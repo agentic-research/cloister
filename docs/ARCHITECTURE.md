@@ -12,7 +12,8 @@ applied to a different place:
 | Where a bundle runs | How the declared graph is held | Strength today |
 |---|---|---|
 | a microVM | cloister builds the node. It holds only the sockets its declared connections grant, so there is nothing else to dial | `capability` |
-| Kubernetes | cloister writes the workload, NetworkPolicies that admit only its own pods and its declared callers, and one that holds its pods to the calls it declares | `policy` |
+| Kubernetes | cloister writes the workload, NetworkPolicies that admit only its own pods and its declared callers, and one that holds its pods to the calls it declares. The policies in its manifest are held to the same callers | `policy` |
+| Kubernetes, a port with `expose = "edge"` | the same, and the policies in the bundle's manifest say who else reaches the port | `none` |
 | Knative | cloister writes or checks the Service and can keep it off the outside network. Nothing says which in-cluster caller may reach it | `none` |
 | Cloud Run, or anything a plan describes | cloister reads the plan and compares it with the declaration. It writes nothing there | `none` |
 | inside another bundle's workerd (two Workers of one host) | the edge does not leave the process. It is a service binding, written into the host's config from the declared connection. The rail that shows the config gives the target Worker no other way in is not built | `none` |

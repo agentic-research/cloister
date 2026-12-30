@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// cli/lib/cluster/manifest-objects.mjs — the objects a manifest holds, as
+// kubectl reads it (ADR-0070 §2, amendment of 2026-12-30).
+//
+// `cluster k8s` checks what an operator's manifest says and copies it unchanged,
+// and kubectl applies the copy. So the text is read here as kubectl reads it, or
+// it is refused: a check of another reading says nothing of what is applied.
+//
+// kubectl's reader is no YAML 1.2 one (cli/lib/yaml-text.mjs). To it `yes`, `on`
+// and `y` are booleans, `0644` is in base eight, `1_000` is a number, and
+// `<<: *defaults` merges a mapping into the one that holds it. So the `yaml`
+// package gives the text of each value here, and this module says what the text
+// is. To kubectl a document may also be a list, of any kind (`collect`).
+//
+// Where the two readers differ on something few manifests hold, it is refused by
+// its line. cli/test/fixtures/kubectl-reads.mjs records what kubectl 1.37.4 made
+// of each manifest there on 2026-12-30, and CI asks the kubectl it runs
+// (dev/kubectl-reads.mjs).
+
+import { LineCounter, Scalar, isAlias, isMap, isScalar, isSeq, parseAllDocuments } from "yaml";
+
+import { isRecord } from "../../../src/wire/json-object.ts";
+import { isObject } from "./manifest-addresses.mjs";
+
+/**
+ * Characters that YAML 1.1 breaks a line at, and YAML 1.2 does not. What follows
+ * one in a comment is a line of its own to kubectl.
+ */
+const OTHER_LINE_BREAK = /[\u0085\u2028\u2029]/;
+
+/** What a scalar written plain is, where it is one of YAML 1.1's words. */
+const WORDS = new Map([
+  ...["", "~", "null", "Null", "NULL"].map((word) => [word, null]),
+  ...["y", "Y", "yes", "Yes", "YES", "true", "True", "TRUE", "on", "On", "ON"].map((word) => [word, true]),
+  ...["n", "N", "no", "No", "NO", "false", "False", "FALSE", "off", "Off", "OFF"].map((word) => [word, false]),
+]);
+
+const WHOLE = /^([-+]?)(0[xX][0-9a-fA-F]+|0[oO][0-7]+|0[bB][01]+|0[0-7]*|[1-9][0-9]*)$/;
+const DECIMAL = /^[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?$/;
+
+/** The whole number that `digits` is to Go, in base ten, sixteen, eight or two, or null where it is none of 64 bits. */
+function wholeNumber(digits) {
+  const [, sign, size] = WHOLE.exec(digits) ?? [];
+  if (size === undefined) return null;
+  // A `0` alone before the digits means base eight to Go, and nothing to BigInt.
+  const n = BigInt(/^0[0-7]/.test(size) ? `0o${size.slice(1)}` : size) * (sign === "-" ? -1n : 1n);
+  return n >= -(2n ** 63n) && n < 2n ** 64n ? n : null;
+}
+
+/**
+ * What the text of a scalar written plain is to kubectl: null, a boolean, a
+ * number, or that text. Where the text begins as a number does, each `_` in it is
+ * dropped first. A time is text, and so is a number of base sixty.
+ */
+function plainValue(text) {
+  if (WORDS.has(text)) return WORDS.get(text);
+  if (!/^[-+.0-9]/.test(text)) return text;
+  const digits = text.startsWith(".") ? text : text.replaceAll("_", "");
+  const whole = wholeNumber(digits);
+  if (whole !== null) return Number(whole);
+  const number = DECIMAL.test(digits) ? Number(digits) : Infinity;
+  return Number.isFinite(number) ? number : text;
+}
+
+/** The start of the tags YAML defines itself: `!!str` is this and `str`. */
+const CORE_TAG = "tag:yaml.org,2002:";
+
+/** What one document of a manifest holds. `at` says on which line a node of it is. */
+function documentValue(doc, at) {
+  /** Each list and mapping that has been read, by its node: an alias gives it again. */
+  const read = new Map();
+
+  const named = (node) => {
+    if (!isAlias(node)) return node;
+    const anchored = node.resolve(doc);
+    if (anchored === undefined) throw new Error(`${at(node)}no anchor "${node.source}" is written before the alias of that name`);
+    return anchored;
+  };
+
+  function scalar(node) {
+    if (node.tag?.startsWith(CORE_TAG) && node.tag !== `${CORE_TAG}str`) {
+      throw new Error(`${at(node)}the tag !!${node.tag.slice(CORE_TAG.length)} is not read here. Write the value without it`);
+    }
+    // Any other tag makes text of what it is on.
+    return node.type === Scalar.PLAIN && node.tag === undefined ? plainValue(node.value) : node.value;
+  }
+
+  /** A mapping's key, as the text that JSON has for one. */
+  function keyText(node) {
+    const key = isScalar(node) ? scalar(node) : undefined;
+    if (typeof key === "string" || typeof key === "boolean" || (Number.isSafeInteger(key) && wholeNumber(node.value.replaceAll("_", "")) !== null)) return String(key);
+    throw new Error(`${at(node)}a key is read here where it is text, a whole number or a boolean. Write this one in quotes`);
+  }
+
+  /** What `<<` merges into the mapping it is in: of several mappings that give one key, the first. */
+  function merged(node) {
+    const from = named(node);
+    const sources = (isSeq(from) ? from.items : [from]).map(named);
+    if (!sources.every(isMap)) throw new Error(`${at(from)}"<<" merges a mapping, or a list of them`);
+    return new Map(sources.reverse().flatMap((source) => Object.entries(value(source))));
+  }
+
+  function mapping(node) {
+    const entries = new Map();
+    const written = new Set();
+    for (const pair of node.items) {
+      const key = named(pair.key);
+      if (isScalar(key) && key.type === Scalar.PLAIN && key.tag === undefined && key.value === "<<") {
+        for (const [name, given] of merged(pair.value)) {
+          if (written.has(name)) {
+            throw new Error(`${at(key)}"<<" merges a value for ${JSON.stringify(name)}, which is written before it. kubectl takes the merged one, and YAML the written one. Write "<<" first`);
+          }
+          entries.set(name, given);
+        }
+        continue;
+      }
+      const name = keyText(key);
+      if (written.has(name)) throw new Error(`${at(key)}the key ${JSON.stringify(name)} is written twice`);
+      written.add(name);
+      entries.set(name, value(pair.value));
+    }
+    return Object.fromEntries(entries);
+  }
+
+  function value(given) {
+    // A key in `{a, b}` has no value.
+    if (given === null) return null;
+    const node = named(given);
+    if (isScalar(node)) return scalar(node);
+    if (!read.has(node)) {
+      read.set(node, undefined);
+      read.set(node, isSeq(node) ? node.items.map(value) : mapping(node));
+    }
+    const found = read.get(node);
+    if (found === undefined) throw new Error(`${at(given)}an alias is of what holds it`);
+    return found;
+  }
+
+  return value(doc.contents);
+}
+
+/** What `kubectl get <kind> -o yaml` wraps the objects it finds in. */
+const LIST = Object.freeze({ group: "", kind: "List" });
+
+/**
+ * Add to `objects` those that `obj`, a document of a manifest, stands for.
+ *
+ * A document with `items` at its top is a list to kubectl, whatever its kind: it
+ * stands for what it lists, and not for itself. An item that states neither an
+ * apiVersion nor a kind has the list's, its kind less `List`, which is how the
+ * API gives a `NetworkPolicyList` or a `ServiceList`.
+ */
+function collect(obj, objects) {
+  if (![obj?.apiVersion, obj?.kind].every((stated) => typeof stated === "string" && stated !== "")) {
+    throw new Error("every document, and every item of a list, must be a Kubernetes object with an apiVersion and a kind");
+  }
+  const { apiVersion, kind, items } = obj;
+  if (items === undefined && !isObject(obj, LIST)) {
+    objects.push(obj);
+    return;
+  }
+  if (!Array.isArray(items)) throw new Error(items === undefined ? "a List with no items" : `a ${kind} whose \`items\` is no list, and kubectl takes any document with \`items\` for one`);
+  const typed = { apiVersion, kind: kind.endsWith("List") ? kind.slice(0, -"List".length) : kind };
+  for (const item of items) {
+    const untyped = isRecord(item) && item.apiVersion === undefined && item.kind === undefined;
+    collect(untyped ? { ...typed, ...item } : item, objects);
+  }
+}
+
+/**
+ * The objects that `text`, a manifest, holds, in its order.
+ *
+ * @param {string} text
+ * @param {string} label what a refusal calls the manifest
+ * @returns {object[]}
+ */
+export function manifestObjects(text, label) {
+  const lines = new LineCounter();
+  const at = (node) => (node?.range ? `line ${lines.linePos(node.range[0]).line}: ` : "");
+  const objects = [];
+  try {
+    const [other] = OTHER_LINE_BREAK.exec(text) ?? [];
+    if (other !== undefined) {
+      const code = other.codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
+      throw new Error(`the text holds U+${code}, which breaks a line for kubectl and for no reader of YAML 1.2. Write it as "\\u${code}", in double quotes`);
+    }
+    const docs = parseAllDocuments(text, { schema: "failsafe", resolveKnownTags: false, lineCounter: lines });
+    for (const [i, doc] of docs.entries()) {
+      // The rest of the parser's message is the manifest's own text, which may be a Secret's.
+      if (doc.errors.length > 0) throw new Error(`YAML parse error: ${doc.errors[0].message.split("\n")[0].replace(/:$/, "")}`);
+      if (i > 0 && !doc.directives.docStart) throw new Error(`${at(doc.contents)}a document begins after "..." with no "---", and kubectl does not apply it`);
+      const value = documentValue(doc, at);
+      if (value !== null) collect(value, objects);
+    }
+  } catch (error) {
+    throw new Error(`${label}: ${error.message}`, { cause: error });
+  }
+  return objects;
+}

@@ -143,9 +143,14 @@ pods to calling each other and what its connections name, unless it declares
 taken a connection out of `cluster.toml`, applying the directory again refuses
 it. It reads rendered YAML, not Helm charts.
 
-It reads the addresses each container starts with: its environment (through
-`envFrom`, `valueFrom` and `$(VAR)` references), args and command. An address
-is any host, in a URL, a DSN or a bare `host:port`. The build fails on an
+The policies that select a pod add up, so a `NetworkPolicy` in your manifest is
+read too, and one that admits a caller you have not declared is refused. A
+caller that is no bundle, such as an ingress controller, reaches a port with
+`expose = "edge"`, and your manifest says which callers those are.
+
+`cluster k8s` reads the addresses each container starts with: its environment
+(through `envFrom`, `valueFrom` and `$(VAR)` references), args and command. An
+address is any host, in a URL, a DSN or a bare `host:port`. The build fails on an
 address that names another bundle with no declared connection, or a port no
 connection reaches; on a cluster DNS name no connection declares; and on a
 name in a bundle's own namespace that is not that bundle's Service.
@@ -347,6 +352,7 @@ placement's files fails when the placement gives a connection less than its
 | `compose`, over a unix socket | The socket's directory, mounted only into the bundle that binds it and its declared callers | `capability` |
 | `compose`, sharing a socket directory with another bundle | That bundle can reach the socket too | `none` |
 | `kubernetes` | A `NetworkPolicy` on the target, which the cluster's network plugin must enforce | `policy` |
+| `kubernetes`, into a port with `expose = "edge"` | The target's manifest says who else calls there | `none` |
 | `knative` | Calls into it arrive through Knative's ingress, which no policy describes | `none` |
 | `cloudRun` | Read from a plan and compared by `inspect`. Nothing is enforced | `none` |
 
@@ -364,9 +370,9 @@ nothing does
 ([ADR-0078 §10](docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
 
 A `NetworkPolicy` admits whatever comes from a pod's node, so `cluster k8s`
-refuses a Service of type `NodePort` or `LoadBalancer`, `externalIPs`, a
-container `hostPort` and `hostNetwork`, except the node port a `microvm`
-bundle is declared to dial
+refuses `hostNetwork`. It takes a Service of type `NodePort` or `LoadBalancer`,
+`externalIPs` or a container's `hostPort` only for ports with `expose = "edge"`,
+or on a bundle a `microvm` one is declared to dial through a node port
 ([ADR-0070](docs/adr/0070-placements-and-channel-strength.md)).
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the full table, including
 edges between Workers inside one `workerd`.

@@ -234,7 +234,8 @@ declared connection reaches it too, as `cluster graph` says the edge is
     Anything on the host can reach it, which is the point, and `up` prints
     each one. Placements that do not lower `edge` yet refuse it by name
     (`kubernetes`: a NodePort plus kind `extraPortMappings`, with the broker
-    work, `cloister-55424e`).
+    work, `cloister-55424e`). *(`kubernetes` takes it since 2026-12-30: the
+    amendment of that date, below.)*
 
   `expose` never chooses an address or a port number: the number is the
   port row's, on every placement.
@@ -379,6 +380,28 @@ The rule above that `expose` never chooses an address or a port number still
 holds: `expose` says only who may reach a port. The number a workload listens
 on is the port row's on every placement. The number on the host is now the
 placement's.
+
+#### Amendment (2026-12-30): on Kubernetes, the manifest says which callers
+
+`edge` on a bundle placed `kubernetes` was refused by name, until cloister could
+write a NodePort for it. But what opens a port on a cluster is a choice the
+declaration does not hold, and is made in objects of the operator's: an Ingress
+or an HTTPRoute, a Service of type `LoadBalancer`, a policy that admits a
+metrics scraper's pods. So cloister opens nothing itself. `cluster.toml` says
+that callers other than the declared ones reach the port, and the bundle's
+manifest says which:
+
+- `cluster k8s` reads the manifest's NetworkPolicies and its Service, and
+  refuses one that opens any other port;
+- `cluster lower` writes a first policy in the manifest, which admits every
+  source to the port, for the operator to narrow;
+- `kind.conf` publishes the node port the Service states for it on the host's
+  loopback, at `127.0.0.1`, as on the other placements of a developer's machine.
+
+Every connection into the port has strength `none`
+([ADR-0070](0070-placements-and-channel-strength.md) §3, amendment of the same
+date). A port that is `edge` in one environment alone says so in that
+environment's placement row (`[[bundles.placements.ports]]`).
 
 ### 3. Databases: the protocol is the wire, the engine is the target
 

@@ -710,7 +710,7 @@ test("the vendored Knative projection is reproducible from Knative's CRD and Kub
   const projected = renderSpec(projectObjectSpec([], {
     api: KNATIVE_SERVING_SPEC.api,
     version: KNATIVE_SERVING_SPEC.version,
-    crds: readCrds(readFileSync(crd, "utf8")),
+    crds: readCrds(readFileSync(crd, "utf8"), crd),
     metadata: JSON.parse(readFileSync(join(dir, "api__v1_openapi.json"), "utf8")),
     metadataVersion: KNATIVE_SERVING_SPEC.objectMeta.version,
   }, KUBERNETES_MAPPING));
@@ -734,7 +734,7 @@ test("a CRD projected with the vendored ObjectMeta is what the generator project
   const projected = renderSpec(projectObjectSpec([], {
     api: KNATIVE_SERVING_SPEC.api,
     version: KNATIVE_SERVING_SPEC.version,
-    crds: readCrds(readFileSync(crd, "utf8")),
+    crds: readCrds(readFileSync(crd, "utf8"), crd),
     metadata: objectMetaDocument(KUBERNETES_OBJECT_META),
     metadataVersion: KUBERNETES_OBJECT_META.version,
   }, KUBERNETES_MAPPING));

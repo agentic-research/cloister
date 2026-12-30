@@ -264,7 +264,7 @@ test("a file that cannot be read or parsed is refused with the bundle that names
   await refuses(lower(toml(), { ...FILES, "web-config.yaml": "kind: [unclosed\n" }), /^bundle "web" manifest web-config\.yaml: YAML parse error: /);
   await refuses(
     lower(toml(), { ...FILES, "web-config.yaml": "just: text\n" }),
-    /^bundle "web" manifest web-config\.yaml: every document must be a Kubernetes object with an apiVersion and a kind$/,
+    /^bundle "web" manifest web-config\.yaml: every document, and every item of a list, must be a Kubernetes object with an apiVersion and a kind$/,
   );
 });
 

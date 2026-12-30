@@ -117,6 +117,7 @@ test("kubernetes and knative: every init and app container's image is read, from
       containers: [{ name: "web", image: `ghcr.io/acme/web:1@${A}` }],
     } } } },
     { apiVersion: "batch/v1", kind: "CronJob", metadata: { name: "nightly" }, spec: { jobTemplate: { spec: { template: { spec: { containers: [{ name: "job", image: "busybox" }] } } } } } },
+    { apiVersion: "v1", kind: "ReplicationController", metadata: { name: "old" }, spec: { template: { spec: { containers: [{ name: "app", image: "ghcr.io/acme/old:1" }] } } } },
     // A core Service runs nothing; a Knative Service of the same kind name does.
     { apiVersion: "v1", kind: "Service", metadata: { name: "web" }, spec: {} },
     { apiVersion: "serving.knative.dev/v1", kind: "Service", metadata: { name: "fn" }, spec: { template: { spec: { containers: [{ name: "fn", image: "ghcr.io/acme/fn:1" }] } } } },
@@ -125,6 +126,7 @@ test("kubernetes and knative: every init and app container's image is read, from
     { workload: 'Deployment "web"', container: "migrate", image: "ghcr.io/acme/migrate:1" },
     { workload: 'Deployment "web"', container: "web", image: `ghcr.io/acme/web:1@${A}` },
     { workload: 'CronJob "nightly"', container: "job", image: "busybox" },
+    { workload: 'ReplicationController "old"', container: "app", image: "ghcr.io/acme/old:1" },
     { workload: 'Service "fn"', container: "fn", image: "ghcr.io/acme/fn:1" },
   ]);
 });
