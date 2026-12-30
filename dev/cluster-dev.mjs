@@ -132,7 +132,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { secretVariables } from "../cli/lib/cluster/compose-placement.mjs";
-import { URL_SCHEMES, envSource, hostAddresses, hostTarget, isSocketPort, rowValue, startOf } from "../cli/lib/cluster/connections.mjs";
+import { MAX_UNIX_SOCKET_PATH, URL_SCHEMES, channelSocketPath, envSource, hostAddresses, hostTarget, isSocketPort, rowValue, startOf } from "../cli/lib/cluster/connections.mjs";
 import { placedEnvRows, runsGateway } from "../cli/lib/cluster/hosts.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
 import { endWith, isRunning as childIsRunning, listenForStop, signalGroup as signalChildGroup } from "../cli/lib/child-processes.mjs";
@@ -175,7 +175,7 @@ const cluster = mod.cluster;
  * The address an env row bound to a connection holds when the bundles run on
  * this host (ADR-0075 §9): its connection's target in the compose env, the
  * env `task cluster:up` starts (`hostTarget`). A port served on a unix socket
- * is the socket, relocated as every socket here is. A port on a number is
+ * is the socket its bundle serves here (`socketHere`). A port on a number is
  * where this launcher starts the bundle that listens on it (`hostAddresses`,
  * ADR-0078 §5). A protocol with no URL form is refused, as emit-compose
  * refuses it, and so is a Service cloister does not place: only a pod of its
@@ -183,9 +183,9 @@ const cluster = mod.cluster;
  */
 function devAddress(bundle, row) {
   const where = `cluster-dev: bundle "${bundle.name}" env "${row.name}"`;
-  const { connection: c, port, address, problem } = hostTarget(cluster, bundle.name, row.connection);
+  const { connection: c, bundle: target, port, address, problem } = hostTarget(cluster, bundle.name, row.connection);
   if (problem) throw new Error(`${where} is bound to connection "${row.connection}", ${problem}`);
-  if (isSocketPort(port)) return relocateSocket(port.socket);
+  if (isSocketPort(port)) return socketHere(target, port.name);
   const listens = `${address.host}:${address.number}`;
   const scheme = URL_SCHEMES[c.appProtocol] ?? "";
   if (!scheme) throw new Error(`${where}: connection "${row.connection}" speaks "${c.appProtocol}", which has no URL form. Give the row a literal value to run it here (it listens on ${listens})`);
@@ -328,15 +328,13 @@ for (const b of cluster.bundles) {
   }
 
   // Translate bundle-declared args by substituting each socket the bundle
-  // serves with where it is here (cluster.toml declares
-  // /run/cloister-uds/X.sock, relocated to /tmp/cloister-dev/run/X.sock, and
-  // its callers' env rows hold the same: `devAddress`), and the workspace's
-  // path (/work, ADR-0078) with the workspace on this host: a native process
-  // is given the directory itself, as compose mounts it. CLOISTER_WORKSPACE
-  // chooses it, as it does for compose. An address token is this host's
-  // loopback, where the other processes dial the port (`hostAddresses`,
-  // ADR-0078 §5).
-  const sockets = (b.ports ?? []).filter(isSocketPort).map((p) => p.socket);
+  // serves with where it is here (`socketHere`, which its callers' env rows
+  // hold too: `devAddress`), and the workspace's path (/work, ADR-0078) with
+  // the workspace on this host: a native process is given the directory
+  // itself, as compose mounts it. CLOISTER_WORKSPACE chooses it, as it does
+  // for compose. An address token is this host's loopback, where the other
+  // processes dial the port (`hostAddresses`, ADR-0078 §5).
+  const sockets = new Map((b.ports ?? []).filter(isSocketPort).map((p) => [p.socket, p.name]));
   const workspaceDir = resolve(ENV.CLOISTER_WORKSPACE ?? REPO);
   const declaresWorkspace = typeof ext.workspace === "string" && ext.workspace !== "";
   let started;
@@ -347,7 +345,7 @@ for (const b of cluster.bundles) {
     process.exit(1);
   }
   const declaredArgs = started.map((a) => {
-    if (sockets.includes(a)) return relocateSocket(a);
+    if (sockets.has(a)) return socketHere(b.name, sockets.get(a));
     if (!declaresWorkspace) return a;
     if (a === WORKSPACE_PATH) return workspaceDir;
     if (a.startsWith(`${WORKSPACE_PATH}/`)) return `${workspaceDir}${a.slice(WORKSPACE_PATH.length)}`;
@@ -693,10 +691,21 @@ function rel(p) {
   return p.startsWith(REPO + "/") ? p.slice(REPO.length + 1) : p;
 }
 
-function relocateSocket(declared) {
-  // declared: "/run/cloister-uds/app/app.sock" → "/tmp/cloister-dev/run/app.sock"
-  const base = declared.split("/").pop();
-  return join(RUN_DIR, base);
+/**
+ * Where bundle `bundle` serves the unix socket its port `name` declares, in
+ * this run. The path cluster.toml declares (`/run/cloister-uds/app/app.sock`)
+ * is one of the bundle's own container, where two bundles may each have a file
+ * of one name. Here they share a file system, so the socket is in RUN_DIR under
+ * the name `cloister cluster up` gives a port's.
+ */
+function socketHere(bundle, name) {
+  const path = channelSocketPath(RUN_DIR, bundle, name);
+  const bytes = Buffer.byteLength(path);
+  if (bytes > MAX_UNIX_SOCKET_PATH) {
+    console.error(`cluster-dev: ${path} is ${bytes} bytes, over the ${MAX_UNIX_SOCKET_PATH} that macOS takes for a unix socket's path: set CLUSTER_DEV_RUN_DIR to a shorter directory`);
+    process.exit(1);
+  }
+  return path;
 }
 
 function inspectorPortFor(bundleName) {

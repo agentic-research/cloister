@@ -1596,19 +1596,19 @@ export function hostAddresses(bundle) {
 /**
  * What connection `name` of bundle `from` reaches when the bundles run as
  * processes on this host, as the dev launcher runs them: its target in the
- * compose env, the env `task cluster:up` starts. `port` is the target
- * bundle's port row there, and `address` is where a run on this host gives a
- * TCP port (`hostAddresses`): the address the target's own args name, so
- * whatever dials it reads the one rule (ADR-0078 §5). It is null for a port
- * served on a unix socket. `problem` says why there is no target, completing
- * "connection <name>, …": the connection has none in that env, or it reaches
- * a Service cloister does not place, whose name only a pod of its cluster
- * resolves (ADR-0069 §1, amendment of 2026-12-08).
+ * compose env, the env `task cluster:up` starts. `bundle` is the target
+ * bundle's name, `port` is its port row there, and `address` is where a run on
+ * this host gives a TCP port (`hostAddresses`): the address the target's own
+ * args name, so whatever dials it reads the one rule (ADR-0078 §5). It is null
+ * for a port served on a unix socket. `problem` says why there is no target,
+ * completing "connection <name>, …": the connection has none in that env, or
+ * it reaches a Service cloister does not place, whose name only a pod of its
+ * cluster resolves (ADR-0069 §1, amendment of 2026-12-08).
  *
  * @param {{bundles?: Array<object>, connections?: Array<object>}} cluster a validated cluster
  * @param {string} from the bundle that declares the connection
  * @param {string} name the connection's name
- * @returns {{connection: object, port: object, address: {host: string, number: number} | null, problem: null} | {problem: string}}
+ * @returns {{connection: object, bundle: string, port: object, address: {host: string, number: number} | null, problem: null} | {problem: string}}
  */
 export function hostTarget(cluster, from, name) {
   const connection = normalizeConnections(cluster?.connections ?? []).find((c) => c.from === from && c.name === name);
@@ -1620,7 +1620,7 @@ export function hostTarget(cluster, from, name) {
   const bundle = (cluster?.bundles ?? []).find((b) => b.name === target.bundle);
   const port = portsFor(checkableBundle(bundle), COMPOSE_ENV).find((p) => p.name === target.port);
   const address = isSocketPort(port) ? null : hostAddresses(bundle).ports.get(target.port) ?? null;
-  return { connection, port, address, problem: null };
+  return { connection, bundle: target.bundle, port, address, problem: null };
 }
 
 /**
@@ -2013,7 +2013,12 @@ export function connectionLabel(c, dialer) {
  */
 export const connectionKey = (from, name) => `${from}\u0000${name}`;
 
-/** The one socket path a (bundle, port) pair lowers to. Both ends use it. */
+/**
+ * The one socket path a (bundle, port) pair has in the directory a run keeps
+ * its sockets in. Whatever serves it and whatever dials it use it. No two
+ * pairs share one: a port's name holds no dot, so the last one ends the
+ * bundle's.
+ */
 export function channelSocketPath(channelDir, bundle, portName) {
   if (typeof bundle !== "string" || bundle === "" || bundle.includes("/") || bundle.includes("\0")) {
     throw new Error(`bundle name ${JSON.stringify(bundle)} cannot name a channel socket`);

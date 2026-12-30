@@ -36,7 +36,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { join, relative, resolve } from "node:path";
 import { clusterFiles } from "./cluster-directory.mjs";
 import { readResolvedCluster } from "./cluster-lock.mjs";
-import { checkableBundle, isExposed, placementFor } from "./connections.mjs";
+import { MAX_UNIX_SOCKET_PATH, channelSocketPath, checkableBundle, isExposed, placementFor } from "./connections.mjs";
 import { dialerOf, hostNameOf, isHosted, placedConnections } from "./hosts.mjs";
 import { buildLaunchPlan, planOptions } from "../../commands/runtime-plan.mjs";
 import { lazyRootfsInCas } from "../runtime/cas-root.mjs";
@@ -44,7 +44,6 @@ import { lazyGuestPlatform, queryPlatformAdmits } from "../runtime/guest-platfor
 import { KILLED_HOST_RUNTIME, hostRuntimeEnv, resolveHostRuntime } from "../runtime/compatibility-client.mjs";
 import { listenForStop } from "../child-processes.mjs";
 import { signalStatus } from "../stop-signals.mjs";
-import { MAX_UNIX_SOCKET_PATH } from "./connections.mjs";
 import { describeEdge, edgePorts, openEdgeListeners } from "./edge-relay.mjs";
 
 /**
@@ -422,7 +421,7 @@ export async function clusterUp({ root, env, deps = {} }) {
       for (const run of runs) {
         const ports = cluster.bundles.find((b) => b.name === run.bundle)?.ports ?? [];
         for (const p of ports.filter(isExposed)) {
-          log(`  ${run.bundle}.${p.name} (${p.appProtocol}): unix://${join(channelDir, `${run.bundle}.${p.name}.sock`)}`);
+          log(`  ${run.bundle}.${p.name} (${p.appProtocol}): unix://${channelSocketPath(channelDir, run.bundle, p.name)}`);
         }
       }
       for (const l of edgeListeners) log(`  ${describeEdge(l.edge)}`);
