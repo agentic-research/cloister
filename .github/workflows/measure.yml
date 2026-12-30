@@ -25,33 +25,33 @@ jobs:
 
           echo "--- a container that has ended is on it"
           "$E" network create ended >/dev/null
-          "$E" run -d --name e --network ended "$IMAGE" true >/dev/null
-          "$E" wait e >/dev/null || true
+          "$E" run -d --name c-ended --network ended "$IMAGE" true >/dev/null
+          "$E" wait c-ended >/dev/null || true
           "$E" ps -a --format '{{ "{{" }}.Names{{ "}}" }} {{ "{{" }}.Status{{ "}}" }}'
           try "network rm" network rm ended
           "$E" network ls --format '{{ "{{" }}.Name{{ "}}" }}' | tr '\n' ' '; echo
-          try "start the ended one again" start -a e
-          "$E" rm -f e >/dev/null
+          try "start the ended one again" start -a c-ended
+          "$E" rm -f c-ended >/dev/null
 
           echo "--- a container that was made and never started is on it"
           "$E" network create made >/dev/null
-          "$E" create --name c --network made "$IMAGE" true >/dev/null
+          "$E" create --name c-made --network made "$IMAGE" true >/dev/null
           try "network rm" network rm made
-          "$E" rm -f c >/dev/null
+          "$E" rm -f c-made >/dev/null
 
           echo "--- a container that runs is on it"
           "$E" network create busy >/dev/null
-          "$E" run -d --name r --network busy "$IMAGE" sleep 300 >/dev/null
+          "$E" run -d --name c-runs --network busy "$IMAGE" sleep 300 >/dev/null
           try "network rm" network rm busy
           "$E" network ls --format '{{ "{{" }}.Name{{ "}}" }}' | tr '\n' ' '; echo
           "$E" ps --format '{{ "{{" }}.Names{{ "}}" }} {{ "{{" }}.Status{{ "}}" }}'
-          "$E" rm -f r >/dev/null
+          "$E" rm -f c-runs >/dev/null
 
           echo "--- a container that runs is on it and on another"
           "$E" network create one >/dev/null; "$E" network create two >/dev/null
-          "$E" run -d --name t --network one "$IMAGE" sleep 300 >/dev/null
-          "$E" network connect two t
-          "$E" stop -t 1 t >/dev/null
+          "$E" run -d --name c-two --network one "$IMAGE" sleep 300 >/dev/null
+          "$E" network connect two c-two
+          "$E" stop -t 1 c-two >/dev/null
           try "network rm one of an ended container's two" network rm two
-          try "start it again" start t
-          "$E" rm -f t >/dev/null || true
+          try "start it again" start c-two
+          "$E" rm -f c-two >/dev/null || true
