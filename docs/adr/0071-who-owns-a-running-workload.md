@@ -365,13 +365,35 @@ up` and `cloister cluster down` remove, of the cluster's project
   tenant's, a relay's. One that runs is stopped first. One that joined its
   network namespace goes before it, and compose makes that one anew where the
   file still names it.
-- **Each network compose made for the project that the file no longer names**,
-  once compose has ended. The engine keeps one that a running container is on,
-  and the command says so.
+- **Each network compose made for the project that the file no longer names.**
+  `up` first stops and removes each of the cluster's containers on one: its
+  networks are not what they were, so compose makes it anew all the same. The
+  engine keeps a network something else is on, and the command says so.
 
-`up` removes the containers before it starts compose, so that a bundle given
-another name finds its port of the host's free. It starts nothing where one
-cannot be removed. `down` takes down the others all the same, and ends with 1.
+`up` does all of it before it starts compose. A bundle given another name finds
+its port of the host's free, and the networks the file names now find room: an
+engine has addresses for so many at a time. While the old ones were removed once
+compose had ended, a cluster whose sixteen bundles, and with them its networks,
+were all given other names did not start on Docker, which said `all predefined
+address pools have been fully subnetted` (measured on 2026-12-30, Docker 29.4.2;
+podman 5.7.0 had room for both). `up` starts nothing where a container cannot be
+stopped or removed.
+
+So what compose refuses of the run's files is refused before that. It refuses a
+secret it is not given
+([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4), and by
+then the last run would have been taken down for nothing. `up` has compose read
+the files first, exactly as it is about to start it with them, and drops the
+answer, which holds each value.
+
+`down` removes the containers, has compose take down the rest, and removes the
+networks. Where a container cannot be removed it takes down the others all the
+same, and ends with 1.
+
+Either asks the engine once to stop all that goes, and it stops them side by
+side. An `up` that replaced sixteen containers whose programs end only when they
+are killed took 167 s on Docker and 166 s on podman while each was waited for in
+turn, and takes 16 s and 25 s.
 
 What stays:
 
@@ -407,5 +429,6 @@ Rejected:
 Held by `cli/test/cluster/compose-containers.test.mjs`, which holds what goes,
 in what order, and what is said of each, by `cli/test/cluster/compose-up.test.mjs`
 and `cli/test/cluster/compose-down.test.mjs`, which hold when each command does
-it, and by CI's compose-hold job, which takes a bundle and a relay out of a
-cluster that runs, on Docker and on podman (`dev/compose-up-images.mjs`).
+it, and by CI's compose-hold job, which takes a connection, a bundle and a relay
+out of a cluster that runs, and leaves out a secret, on Docker and on podman
+(`dev/compose-up-images.mjs`).

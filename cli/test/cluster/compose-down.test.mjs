@@ -51,7 +51,8 @@ test("down removes what the file no longer names: each container before compose 
     networks: ["shop_solo-router", "shop_solo-idle", "shop_debug"],
   });
   assert.deepEqual([code, errors], [0, []]);
-  assert.deepEqual(happened, [LISTED, "docker container inspect c-router c-idle c-debug", "docker stop c-idle", "docker rm --volumes c-idle", COMPOSE, NETWORKS, "docker network rm shop_solo-idle"]);
+  const asked = [LISTED, "docker container inspect c-router c-idle c-debug"];
+  assert.deepEqual(happened, [...asked, "docker stop c-idle", ...asked, "docker rm --volumes c-idle", COMPOSE, NETWORKS, "docker network rm shop_solo-idle"]);
   // The stand-in's compose takes nothing down: what the file names is compose's.
   assert.deepEqual(left, ["c-router", "c-debug"]);
   assert.deepEqual([logs[0], logs[1], logs.at(-1)], [

@@ -16,7 +16,7 @@ import { test } from "node:test";
 import { parse as parseYaml } from "yaml";
 
 import {
-  IMAGE_LABELS, NO_SECRET, composeArgs, composeDrift, composeNames, composeServices, composeUp, contentTag, engineFor, previousRecords, resolveRunImages, staleTags,
+  IMAGE_LABELS, NO_SECRET, composeArgs, composeDrift, composeNames, composeServices, composeUp, contentTag, engineExec, engineFor, previousRecords, resolveRunImages, staleTags,
 } from "../../lib/cluster/compose-up.mjs";
 import { readCompose } from "../../lib/cluster/compose-file.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
@@ -260,7 +260,7 @@ test("up clears what the last run left once each image is known, and before it s
     const e = engine({ images, containers: [container("router", { state: ended(1) })] });
     const asked = [];
     const exec = (bin, args) => {
-      asked.push(args.slice(0, args[0] === "ps" ? 1 : 2).join(" "));
+      asked.push(args[0] === "compose" ? `compose ${args.at(-1)}` : args.slice(0, args[0] === "ps" ? 1 : 2).join(" "));
       return args[0] === refusing ? { status: 1, stdout: "", stderr: "Error: no\n" } : e.exec(bin, args);
     };
     const said = [];
@@ -271,12 +271,14 @@ test("up clears what the last run left once each image is known, and before it s
     const code = await composeUp({ root, file: join(root, "cluster.compose.yaml"), compose: ["docker", "compose"], detach: true }, { exec, spawn, log: () => {}, errLog: (line) => said.push(line), env: {} });
     return { code, asked, said };
   };
-  const held = ["image inspect", `tag ${ID_A}`];
+  const read = ["image inspect", `tag ${ID_A}`, "compose config"];
+  const cleared = [...read, "ps", "container inspect", "network ls", "logs --tail", "rm --volumes"];
   const { code, asked } = await run();
-  assert.deepEqual([code, asked.slice(0, 7)], [0, [...held, "ps", "container inspect", "logs --tail", "rm --volumes", "compose starts"]]);
+  assert.deepEqual([code, asked], [0, [...cleared, "compose starts"]]);
   for (const [refusing, before, why] of [
-    ["ps", [...held, "ps"], "the engine does not say which containers shop has (Error: no)"],
-    ["rm", [...held, "ps", "container inspect", "logs --tail", "rm --volumes"], "router's container could not be removed (Error: no)"],
+    ["compose", read, "compose does not read the compose file (Error: no)"],
+    ["ps", [...read, "ps"], "the engine does not say which containers shop has (Error: no)"],
+    ["rm", cleared, "router's container could not be removed (Error: no)"],
   ]) {
     assert.deepEqual(await run({ refusing }), { code: 1, asked: before, said: [`cloister cluster up: ${why}`, "cloister cluster up: nothing was started"] });
   }
@@ -285,20 +287,22 @@ test("up clears what the last run left once each image is known, and before it s
   assert.deepEqual([imageless.code, imageless.asked, imageless.said.at(-1)], [1, ["image inspect"], "cloister cluster up: nothing was started"]);
 });
 
-test("up removes each container the file no longer names before it starts compose, and each network once compose has ended; it starts nothing when it cannot (ADR-0071)", async (t) => {
+test("before it starts compose, up removes each container the file no longer names, each network, and what runs on one; it starts nothing when it cannot (ADR-0071)", async (t) => {
   const root = await clusterDir();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = join(root, "cluster.compose.yaml");
   const [network] = composeNames(readFileSync(file, "utf8")).networks;
-  const run = async (more = {}) => {
+  const gone = "shop_edge-router-idle";
+  const run = async ({ idle = {}, router = {}, unread = null } = {}) => {
     const e = engine({
       images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] }, [`idle:sha256-${hex("b")}`]: { Id: ID_B, RepoDigests: [] } },
       containers: [
-        { ...recorded("idle", "idle:dev", ID_B, "id"), NetworkSettings: { Networks: { "shop_edge-router-idle": {} } }, ...more },
-        container("router", { networks: [network], state: ended(0) }),
+        { ...recorded("idle", "idle:dev", ID_B, "id"), NetworkSettings: { Networks: { [gone]: {} } }, ...idle },
+        container("router", { networks: [network, gone], ...router }),
         container("debug", { labels: ADDED, networks: ["shop_debug"] }),
       ],
-      networks: [network, "shop_edge-router-idle", "shop_debug"],
+      networks: [network, gone, "shop_debug"],
+      unread,
     });
     const happened = [];
     const exec = (bin, args) => {
@@ -313,23 +317,56 @@ test("up removes each container the file no longer names before it starts compos
     const code = await composeUp({ root, file, compose: ["docker", "compose"], detach: true }, { exec, spawn, log: (line) => logs.push(line), errLog: (line) => errors.push(line), env: {} });
     return { code, happened, logs, errors, left: e.left() };
   };
+  const listed = "network ls --filter label=com.docker.compose.project=shop --format {{.Name}}";
   const { code, happened, logs, left } = await run();
   assert.equal(code, 0);
   assert.deepEqual(happened, [
-    "stop c-idle", "rm --volumes c-idle", "rm --volumes c-router", "compose starts",
+    "stop c-idle", "rm --volumes c-idle", listed, "stop c-router", "rm --volumes c-router", `network rm ${gone}`, "compose starts",
     `image rm idle:sha256-${hex("b")}`,
-    "network ls --filter label=com.docker.compose.project=shop --format {{.Name}}", "network rm shop_edge-router-idle",
   ]);
   assert.deepEqual(left, ["c-debug"]);
-  assert.deepEqual(logs.filter((line) => /idle/.test(line)), [
+  assert.deepEqual(logs.filter((line) => /idle|stopping/.test(line)), [
     "  idle: running",
+    "cloister cluster up: stopping what runs on a network cluster.compose.yaml no longer names (ADR-0071): router",
+    `cloister cluster up: removed network ${gone}, which cluster.compose.yaml no longer names`,
     `cloister cluster up: removed idle:sha256-${hex("b")}, which an earlier build ran under`,
-    "cloister cluster up: removed network shop_edge-router-idle, which cluster.compose.yaml no longer names",
   ]);
 
-  const kept = await run({ unstoppable: true });
-  assert.deepEqual([kept.code, kept.happened, kept.left], [1, ["stop c-idle"], ["c-idle", "c-router", "c-debug"]]);
-  assert.deepEqual(kept.errors, ["cloister cluster up: idle could not be stopped (Error response from daemon: cannot stop container: c-idle)", "cloister cluster up: nothing was started"]);
+  // No network goes while something the engine did not stop is on it, and
+  // nothing of the last run goes when compose does not read the run's files.
+  for (const [more, expected, why] of [
+    [{ idle: { unstoppable: true } }, { happened: ["stop c-idle"], left: ["c-idle", "c-router", "c-debug"] }, "idle could not be stopped (Error response from daemon: cannot stop container: c-idle)"],
+    [{ router: { unstoppable: true } }, { happened: ["stop c-idle", "rm --volumes c-idle", listed, "stop c-router"], left: ["c-router", "c-debug"] }, "router could not be stopped (Error response from daemon: cannot stop container: c-router)"],
+    [{ unread: "required variable KEY is missing a value" }, { happened: [], left: ["c-idle", "c-router", "c-debug"] }, "compose does not read the compose file (required variable KEY is missing a value)"],
+  ]) {
+    const kept = await run(more);
+    assert.deepEqual({ code: kept.code, happened: kept.happened, left: kept.left, errors: kept.errors }, { code: 1, ...expected, errors: [`cloister cluster up: ${why}`, "cloister cluster up: nothing was started"] });
+  }
+});
+
+test("what an engine command answers is read, or dropped where it is not to be, and its words are kept", async () => {
+  const command = ["-e", 'process.stdout.write("each value it reads"); process.stderr.write("why"); process.exitCode = 3;'];
+  assert.deepEqual(await engineExec(process.execPath, command), { status: 3, stdout: "each value it reads", stderr: "why", error: null });
+  assert.deepEqual(await engineExec(process.execPath, command, { stdout: "ignore" }), { status: 3, stdout: "", stderr: "why", error: null });
+});
+
+test("up has compose read the files it starts it with, as it starts it, and drops the answer, which holds each value", async (t) => {
+  const root = await clusterDir("cloister:0.1.0", { extra: ON_WORKSPACE });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, "cluster.compose.yaml");
+  const e = engine({ images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] } } });
+  const read = [];
+  const exec = (bin, args, options) => {
+    if (args[0] === "info") return { status: 0, stdout: rootless, stderr: "" };
+    if (args.at(-1) !== "config") return e.exec(bin, args);
+    if (args.at(-2) !== file) read.push({ args: [bin, ...args], cwd: options.cwd, env: options.env, stdout: options.stdout });
+    return { status: 0, stdout: JSON.stringify(readCompose(readFileSync(file, "utf8"), { env: options.env })), stderr: "" };
+  };
+  const { spawn, seen } = fakeCompose(0);
+  const env = { SHOP_RECEIPT_KEY: "not-a-secret" };
+  assert.equal(await composeUp({ root, file, compose: ["docker", "compose"], detach: true }, { exec, spawn, log: () => {}, errLog: () => {}, env }), 0);
+  assert.deepEqual(read, [{ args: ["docker", ...seen.args.slice(0, -2), "config"], cwd: seen.cwd, env: seen.env, stdout: "ignore" }]);
+  assert.deepEqual([seen.args.at(-2), seen.env], ["up", { ...env, CLOISTER_WORKSPACE_USER: "0:0" }]);
 });
 
 test("up asks compose what it is about to replace of the files it starts it with, with no secret, and only where a container runs in another's network namespace (ADR-0091 §3)", async (t) => {
@@ -425,9 +462,9 @@ const ON_WORKSPACE = `workspace = "write"\n${READS_A_SECRET}`;
 
 /**
  * `up -d` in a cluster whose `router` is given the workspace, and whose
- * gateway reads a secret, run with `env`: what `compose config` and the
- * engine's `info` answer is `config`'s and `info`'s, and an answer that is no
- * text is a failure's words.
+ * gateway reads a secret, run with `env`: what `compose config` answers of the
+ * cluster's file alone, and the engine's `info`, is `config`'s and `info`'s,
+ * and an answer that is no text is a failure's words.
  */
 async function upOnWorkspace(env, { config = (text, given) => JSON.stringify(readCompose(text, { env: given })), info } = {}) {
   const root = await clusterDir("cloister:0.1.0", { extra: ON_WORKSPACE });
@@ -437,7 +474,7 @@ async function upOnWorkspace(env, { config = (text, given) => JSON.stringify(rea
     const answer = (said) => (typeof said === "string" ? { status: 0, stdout: said, stderr: "" } : { status: 1, stdout: "", stderr: said.failed });
     const file = join(root, "cluster.compose.yaml");
     const exec = (bin, args, options) => {
-      if (args.at(-1) === "config") {
+      if (args.at(-1) === "config" && args.at(-2) === file) {
         // Its answer holds each value compose reads, so it is given no secret.
         assert.equal(options.env.SHOP_RECEIPT_KEY, NO_SECRET);
         asked.push({ line: [bin, ...args].join(" "), cwd: options.cwd });
@@ -1060,9 +1097,8 @@ test("a third signal while the run's files are removed stops the removal, naming
     s.signals.emit("SIGTERM");
     assert.equal(await run, 143);
     assert.deepEqual(errors.slice(1), [
-      "cloister cluster up: SIGTERM again: removing the tags and networks an earlier run used. A third signal stops that",
+      "cloister cluster up: SIGTERM again: removing the tags an earlier run used. A third signal stops that",
       `cloister cluster up: kept cloister:sha256-${hex("a")}, which an earlier build ran under`,
-      "cloister cluster up: stopped removing the networks cluster.compose.yaml no longer names; the next `up` or `down` removes them",
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -1096,8 +1132,8 @@ test("a stop once compose has ended waits for the run's files to be removed, say
     assert.equal(await run, 3, "compose's status is the run's");
     assert.deepEqual(verbs(s), [], "nothing is stopped: compose has ended");
     assert.deepEqual(errors, [
-      "cloister cluster up: SIGINT: compose has ended; removing the tags and networks an earlier run used. A third signal stops that",
-      "cloister cluster up: SIGINT again: removing the tags and networks an earlier run used. A third signal stops that",
+      "cloister cluster up: SIGINT: compose has ended; removing the tags an earlier run used. A third signal stops that",
+      "cloister cluster up: SIGINT again: removing the tags an earlier run used. A third signal stops that",
     ]);
     assert.ok(logs.some((l) => /removed cloister:sha256-a{64}, which an earlier build ran under/.test(l)), logs.join("\n"));
   } finally {
