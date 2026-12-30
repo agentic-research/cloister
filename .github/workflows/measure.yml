@@ -6,90 +6,122 @@ name: measure
 permissions:
   contents: read
 jobs:
-  egress:
+  window:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
-    - name: The cluster, and what the API says of a policy
-      run: "set +e\nkind version; kubectl version --client\nkind create cluster --name probe --wait 120s > /tmp/kind.txt 2>&1 || cat /tmp/kind.txt\nk=\"kubectl --context kind-probe\"\n$k get nodes -o wide; $k get pods -A -o wide | cut -c1-140\nfor f in\
-        \ networkpolicy.spec.policyTypes networkpolicy.spec.egress networkpolicy.spec.egress.to networkpolicy.spec.egress.ports networkpolicy.spec.egress.to.ipBlock networkpolicy.spec.egress.to.namespaceSelector networkpolicy.spec.podSelector; do echo\
-        \ \"\u2500\u2500\u2500\u2500 explain $f\"; $k explain $f; done\n"
-    - name: Two hosts outside, four namespaces
+    - name: A cluster, a caller, and ten bundles' files
       run: |
         set +e
+        kind create cluster --name probe --wait 120s > /tmp/kind.txt 2>&1 || cat /tmp/kind.txt
         k="kubectl --context kind-probe"
         IMG=registry.k8s.io/e2e-test-images/agnhost:2.53
         docker pull -q $IMG; kind load docker-image $IMG --name probe > /dev/null 2>&1
-        # Outside the cluster: two containers beside the node, on the node's own docker network, and the runner itself.
         docker run -d --name outside --network kind $IMG netexec --http-port=8123 --udp-port=-1 > /dev/null
-        docker run -d --name outside53 --network kind $IMG netexec --http-port=53 --udp-port=-1 > /dev/null
-        mkdir -p /tmp/www; echo host > /tmp/www/index.html; (cd /tmp/www && nohup python3 -m http.server 8124 > /dev/null 2>&1 &)
-        cat > /tmp/pods.yaml <<YAML
-        $(for ns in held nodns open server; do cat <<ONE
-        ---
+        OUT=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' outside)
+        echo "OUT=$OUT" > /tmp/env.sh
+        cat > /tmp/caller.yaml <<YAML
         apiVersion: v1
         kind: Namespace
-        metadata: { name: $ns }
+        metadata: { name: caller }
         ---
         apiVersion: v1
         kind: Pod
-        metadata: { name: p, namespace: $ns, labels: { app: p } }
+        metadata: { name: p, namespace: caller, labels: { app: p } }
         spec:
           containers:
-          - name: c
+          - { name: c, image: $IMG, imagePullPolicy: IfNotPresent, args: [pause] }
+        YAML
+        $k apply -f /tmp/caller.yaml; $k wait --for=condition=Ready pod/p -n caller --timeout=60s
+        # One directory a bundle, as "cluster k8s" writes it: the namespace, the workload and the policies, by name order.
+        make() { # <ns> <the policies' number>
+          mkdir -p /tmp/k/$1
+          printf 'apiVersion: v1\nkind: Namespace\nmetadata: { name: %s }\n' $1 > /tmp/k/$1/00-namespace.yaml
+          cat > /tmp/k/$1/10-pod.yaml <<YAML
+        apiVersion: v1
+        kind: Pod
+        metadata: { name: p, namespace: $1, labels: { app: p } }
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: calls
+            image: $IMG
+            imagePullPolicy: IfNotPresent
+            command: [sh, -c]
+            args:
+            - |
+              b=\$(date +%s%N); echo "begin \$b"
+              for i in \$(seq 1 120); do
+                if /agnhost connect --timeout=80ms $OUT:8123 > /dev/null 2>&1; then w=out; else w=held; fi
+                echo "\$(( (\$(date +%s%N) - b) / 1000000 )) \$w"; sleep 0.05
+              done
+          - name: serves
             image: $IMG
             imagePullPolicy: IfNotPresent
             args: [netexec, --http-port=8080, --udp-port=-1]
-        ---
-        apiVersion: v1
-        kind: Service
-        metadata: { name: p, namespace: $ns }
-        spec: { selector: { app: p }, ports: [{ name: http, port: 80, targetPort: 8080 }] }
-        ONE
-        done)
-        ---
-        apiVersion: v1
-        kind: Pod
-        metadata: { name: onnode, namespace: server, labels: { app: onnode } }
-        spec:
-          hostNetwork: true
-          containers:
-          - name: c
-            image: $IMG
-            imagePullPolicy: IfNotPresent
-            args: [netexec, --http-port=8125, --udp-port=-1]
         YAML
-        cat > /tmp/policies.yaml <<'YAML'
+          cat > /tmp/k/$1/$2-networkpolicy.yaml <<YAML
         apiVersion: networking.k8s.io/v1
         kind: NetworkPolicy
-        metadata: { name: inside, namespace: held }
+        metadata: { name: deny-ingress, namespace: $1 }
+        spec: { podSelector: {}, policyTypes: [Ingress] }
+        ---
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: { name: inside, namespace: $1 }
         spec:
           podSelector: {}
           policyTypes: [Egress]
           egress:
           - to: [{ namespaceSelector: {} }]
           - ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
-        ---
+        YAML
+        }
+        for i in 1 2 3 4 5; do make after$i 20; make before$i 05; done
+        ls /tmp/k/after1 /tmp/k/before1
+    - name: How soon a pod is held
+      run: |
+        set +e
+        . /tmp/env.sh; k="kubectl --context kind-probe"
+        for i in 1 2 3 4 5; do for order in after before; do
+          ns=$order$i
+          last=$($k get pods -A -o jsonpath='{range .items[*]}{.status.podIP}{"\n"}{end}' | grep '^10\.244\.' | cut -d. -f4 | sort -n | tail -1)
+          # A pod no policy admits, asking each of the next addresses from before the pod is made.
+          $k exec -n caller p -- sh -c "b=\$(date +%s%N); while [ \$(( (\$(date +%s%N) - b) / 1000000000 )) -lt 14 ]; do for n in $((last+1)) $((last+2)) $((last+3)); do /agnhost connect --timeout=40ms 10.244.0.\$n:8080 > /dev/null 2>&1 && echo \"\$(date +%s%N) \$n\"; done; done" > /tmp/in-$ns.txt 2>/dev/null &
+          $k apply -f /tmp/k/$ns > /dev/null
+          $k wait --for=jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}'=0 pod/p -n $ns --timeout=60s > /dev/null
+          wait
+          $k logs -n $ns p -c calls > /tmp/out-$ns.txt
+          ip=$($k get pod p -n $ns -o jsonpath='{.status.podIP}')
+          begin=$(head -1 /tmp/out-$ns.txt | cut -d' ' -f2)
+          echo "$ns ($ip): calls outside: $(grep -c ' out$' /tmp/out-$ns.txt) of $(grep -c ' ' /tmp/out-$ns.txt) got out, the last at $(grep ' out$' /tmp/out-$ns.txt | tail -1 | cut -d' ' -f1) ms; called from a pod nothing admits: $(grep -c " ${ip##*.}\$" /tmp/in-$ns.txt) times, the last $(( ($(grep " ${ip##*.}\$" /tmp/in-$ns.txt | tail -1 | cut -d' ' -f1 || echo $begin) - begin) / 1000000 )) ms after it began"
+        done; done
+        true
+    - name: Policies add up
+      run: |
+        set +e
+        . /tmp/env.sh; k="kubectl --context kind-probe"
+        IMG=registry.k8s.io/e2e-test-images/agnhost:2.53
+        $k create namespace server > /dev/null
+        $k run p -n server --image=$IMG --image-pull-policy=IfNotPresent --labels=app=p -- netexec --http-port=8080 --udp-port=-1 > /dev/null
+        $k expose pod p -n server --port=8080 > /dev/null; $k wait --for=condition=Ready pod/p -n server --timeout=60s > /dev/null
+        ask() { for i in 1 2 3; do $k exec -n caller p -- /agnhost connect --timeout=2s p.server.svc.cluster.local:8080 > /tmp/a.txt 2>&1 && { echo "$1: connected"; return; }; done; echo "$1: $(head -1 /tmp/a.txt)"; }
+        ask "no policy"
+        cat <<'YAML' | $k apply -f - > /dev/null
         apiVersion: networking.k8s.io/v1
         kind: NetworkPolicy
-        metadata: { name: inside, namespace: nodns }
-        spec:
-          podSelector: {}
-          policyTypes: [Egress]
-          egress:
-          - to: [{ namespaceSelector: {} }]
+        metadata: { name: cloister-default-deny-ingress, namespace: server }
+        spec: { podSelector: {}, policyTypes: [Ingress] }
         YAML
-        $k apply -f /tmp/pods.yaml
-        for ns in held nodns open server; do $k wait --for=condition=Ready pod/p -n $ns --timeout=120s; done
-        $k wait --for=condition=Ready pod/onnode -n server --timeout=120s
-    - name: What each pod reaches
-      run: "set +e\nk=\"kubectl --context kind-probe\"\nip() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $1; }\nOUT=$(ip outside); OUT53=$(ip outside53); NODE=$(ip probe-control-plane)\nGW=$(docker network inspect kind\
-        \ --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | tr ' ' '\\n' | grep '\\.' | head -1)\nREG=$(getent ahostsv4 registry.k8s.io | head -1 | cut -d' ' -f1)\nSRV=$($k get pod p -n server -o jsonpath='{.status.podIP}')\nAPI=$($k get svc kubernetes\
-        \ -o jsonpath='{.spec.clusterIP}')\necho \"outside $OUT, outside at 53 $OUT53, node $NODE, runner $GW, registry $REG, server pod $SRV, API $API\"\nask() { # <ns> <what> <host:port>\n  s=$(date +%s%N); a=$($k exec -n $1 p -- /agnhost connect --timeout=3s\
-        \ \"$3\" 2>&1 | head -1); e=$?\n  printf '%-6s %-44s %-46s %s (%s ms)\\n' \"$1\" \"$2\" \"$3\" \"${a:-connected}\" $(( ($(date +%s%N) - s) / 1000000 ))\n}\nall() {\n  for ns in \"$@\"; do\n    ask $ns \"a pod in another namespace, by its Service\"\
-        \ p.server.svc.cluster.local:80\n    ask $ns \"that pod, by its address\" $SRV:8080\n    ask $ns \"a pod on its node's network\" $NODE:8125\n    ask $ns \"the node's kubelet\" $NODE:10250\n    ask $ns \"the API server, by its Service\" kubernetes.default.svc.cluster.local:443\n\
-        \    ask $ns \"a host beside the node\" $OUT:8123\n    ask $ns \"a host beside the node, at port 53\" $OUT53:53\n    ask $ns \"the runner\" $GW:8124\n    ask $ns \"the registry, by address\" $REG:443\n    ask $ns \"the registry, by name\" registry.k8s.io:443\n\
-        \    printf '%-6s %-44s %s\\n' $ns \"a name outside is looked up\" \"$($k exec -n $ns p -- nslookup registry.k8s.io 2>&1 | tail -3 | tr '\\n' ' ' | cut -c1-160)\"\n  done\n}\necho \"\u2550\u2550\u2550\u2550 no policy\"; all held open\n$k apply\
-        \ -f /tmp/policies.yaml; sleep 8\necho \"\u2550\u2550\u2550\u2550 with the policies\"; all held nodns open\necho \"\u2550\u2550\u2550\u2550 a pod made while its namespace has the policy, asked as soon as it runs\"\n$k run fresh -n held --image=registry.k8s.io/e2e-test-images/agnhost:2.53\
-        \ --image-pull-policy=IfNotPresent --restart=Never --command -- sh -c \"for i in 1 2 3 4 5 6; do /agnhost connect --timeout=1s $OUT:8123 && echo connected || echo refused; done\"\n$k wait --for=jsonpath='{.status.phase}'=Succeeded pod/fresh -n\
-        \ held --timeout=60s > /dev/null; $k logs -n held fresh\necho \"\u2550\u2550\u2550\u2550 describe\"; $k describe networkpolicy inside -n held | tail -14\ntrue\n"
+        sleep 6; ask "the default-deny policy"
+        cat <<'YAML' | $k apply -f - > /dev/null
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: { name: chart, namespace: server }
+        spec:
+          podSelector: { matchLabels: { app: p } }
+          ingress: [{ ports: [{ port: 8080 }] }]
+        YAML
+        sleep 6; ask "and one, as a chart renders it, that admits its port from anywhere"
+        $k explain networkpolicy.spec.ingress; $k explain networkpolicy.spec.podSelector | head -30
+        true
