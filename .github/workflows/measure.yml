@@ -5,51 +5,21 @@ on:
 permissions:
   contents: read
 jobs:
-  kvm:
-    runs-on: ubuntu-latest
+  kvm-arm:
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - name: The runner
         run: |
           uname -srm
           nproc
-          free -m | sed -n 2p
-          grep -m1 "model name" /proc/cpuinfo || true
-          echo "cpus with virtualization: $(grep -cE 'vmx|svm' /proc/cpuinfo || true)"
           ls -l /dev/kvm || true
-          id -nG
-      - name: A guest runs
-        run: |
-          cat > "$RUNNER_TEMP/guest.py" <<'PY'
-          import ctypes, fcntl, mmap, os, struct, sys
-          CODE = bytes([0xba, 0xf8, 0x03, 0x00, 0xd8, 0x04, 0x30, 0xee, 0xf4])
+          cat > "$RUNNER_TEMP/vm.py" <<'PY'
+          import fcntl, os
           kvm = os.open("/dev/kvm", os.O_RDWR | os.O_CLOEXEC)
           print("api version", fcntl.ioctl(kvm, 0xAE00, 0))
           vm = fcntl.ioctl(kvm, 0xAE01, 0)
-          memory = mmap.mmap(-1, 4096)
-          memory[: len(CODE)] = CODE
-          address = ctypes.addressof(ctypes.c_char.from_buffer(memory))
-          fcntl.ioctl(vm, 0x4020AE46, struct.pack("<IIQQQ", 0, 0, 0x1000, 4096, address))
-          vcpu = fcntl.ioctl(vm, 0xAE41, 0)
-          run = mmap.mmap(vcpu, fcntl.ioctl(kvm, 0xAE04, 0))
-          sregs = bytearray(312)
-          fcntl.ioctl(vcpu, 0x8138AE83, sregs)
-          struct.pack_into("<Q", sregs, 0, 0)
-          struct.pack_into("<H", sregs, 12, 0)
-          fcntl.ioctl(vcpu, 0x4138AE84, bytes(sregs))
-          regs = [0] * 18
-          regs[0], regs[1], regs[16], regs[17] = 2, 2, 0x1000, 2
-          fcntl.ioctl(vcpu, 0x4090AE82, struct.pack("<18Q", *regs))
-          while True:
-              fcntl.ioctl(vcpu, 0xAE80, 0)
-              reason = struct.unpack_from("<I", run, 8)[0]
-              if reason == 5:
-                  print("the guest halted")
-                  break
-              if reason != 2:
-                  sys.exit(f"the guest ended with {reason}")
-              port, count, at = struct.unpack_from("<HIQ", run, 34)
-              print("the guest wrote", run[at : at + 1], "to port", hex(port))
+          print("a virtual machine was made")
+          print("a virtual cpu was made", fcntl.ioctl(vm, 0xAE41, 0) > 0)
           PY
-          python3 "$RUNNER_TEMP/guest.py" || echo "as the runner's user: exit $?"
-          sudo python3 "$RUNNER_TEMP/guest.py" || echo "as root: exit $?"
+          sudo python3 "$RUNNER_TEMP/vm.py" || echo "as root: exit $?"
