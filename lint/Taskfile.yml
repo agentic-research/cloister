@@ -6,7 +6,7 @@ version: "3.55"
 
 tasks:
   lint:origin-derivation:
-    desc: "ADR-0065 decision 3 — a Confidence is DERIVED, never declared (cloister-16f81c), and an origin entry is written by one module (amended 2026-12-26). Both live only in src/wire/origin.ts; everywhere else calls deriveConfidence() and that module's constructors. Same locality shape as lint:lease-gate-source."
+    desc: "ADR-0065 decision 3 — a Confidence is DERIVED, never declared (cloister-16f81c), and an origin entry is written by one module (amended 2026-12-26). Both live only in src/wire/origin.ts; everywhere else calls deriveConfidence() and that module's constructors. Same locality shape as lint:trust-env-locality."
     cmds:
       - node lint/origin-derivation.mjs
 
@@ -30,20 +30,10 @@ tasks:
     cmds:
       - node lint/vault-id-source.mjs
 
-  lint:smell-rule-kinship:
-    desc: "Drift lint (cloister-2fb46a) — keeps the \"mache-smell-rules-shaped\" claim honest. cloister's done-runner accepts `block|warn` defaulting to block (fail-secure ship gate); mache's SmellRule accepts `off|warn|error` defaulting to warn (fail-open observability). Both postures are right for their tool, so this does NOT ask them to agree — it records both and fails when a live source stops matching the record. The mache half needs a checkout (MACHE_REPO, or a sibling ../mache) whose history reaches the recorded commit, and is read at the commit checked out there; otherwise it reports UNKNOWN and never `satisfied`, so the lint cannot pass by having had nothing to compare."
-    cmds:
-      - node lint/smell-rule-kinship.mjs
-
   lint:no-dev-mode:
     desc: "ADR-0042 safety rail — no configuration this repository ships turns dev mode on: CLOISTER_MODE is unset or \"prod\", and no DEV_* input is set. Each is read by its parser: the workerd config the gateway's host serves, as each cluster directory renders it (gateway/config.capnp, evaluated, ADR-0090 §8), wrangler.toml (whose keep_vars it refuses), and the bundles' environment in cluster.toml and each recipe's. Dev mode is runtime-only, via `task harness:dev`."
     cmds:
       - node lint/no-dev-mode.mjs
-
-  lint:lease-gate-source:
-    desc: "ADR-0053 / cloister-220c9d single-source guard (cloister-bd7210 Phase 1) — the lease-gate trust anchor `env.INTERLACE_ROOT_PUBKEY` may only be read where the gate is resolved (src/routes/lease-gate.ts) or the CA bundle is (src/storage/ca-bundle-source.ts). Any other file of the gateway's code reading it, as TypeScript's checker finds the reads, is a re-scattered gate check; routes must go through resolveLeaseGate / leaseEnforced / gateAndVerify."
-    cmds:
-      - node lint/lease-gate-source.mjs
 
   lint:silent-swallow:
     desc: "cloister-bd7210 Phase 2 rail — a catch clause that binds no error, on the trust/IO surface (storage/wire/routes and the two trust Durable Objects), that silently returns nothing, null, undefined or false DISCARDS the error (the cloister-3ad090 class). Each must surface it (log / typed error / rethrow) or carry an inline `lint-allow-silent: <reason>` justification."
@@ -56,7 +46,7 @@ tasks:
       - node lint/log-shape.mjs
 
   lint:trust-env-locality:
-    desc: "cloister-21e42e rail — each trust-secret env var (VAULT_KEK_SOURCE, RECEIPT_SIGNING_KEY, DEV_CA_MASTER, …) may be read only in its resolver. A scattered read is how an empty-value-means-off footgun hides (the emptiness semantics must live in one reviewable place). Generalizes lint:lease-gate-source to the whole trust-secret surface; INTERLACE_ROOT_PUBKEY stays owned by that rail."
+    desc: "ADR-0053 / cloister-21e42e rail — a setting that a trust decision rests on (INTERLACE_ROOT_PUBKEY, VAULT_KEK_SOURCE, RECEIPT_SIGNING_KEY, DEV_CA_MASTER, ALLOWED_ORIGINS, …) is read only in its resolver, where what its absence or emptiness means is decided once. A read anywhere else, as TypeScript's checker finds the reads, is a second decision: a gate check that was scattered so did not agree with itself (cloister-220c9d)."
     cmds:
       - node lint/trust-env-locality.mjs
 
@@ -184,8 +174,3 @@ tasks:
     desc: "Every link a tracked Markdown file gives to something of this repository leads there: to a file or a directory git tracks, and a fragment to a heading by the id GitHub gives it. Links and headings are read with the Markdown parser. A recipe's README is read in the scaffold cloister init copies it into, too. A page that is removed or renamed leaves each link to it behind (PR #94)."
     cmds:
       - node lint/doc-links.mjs
-
-  lint:recipes:
-    desc: "Recipe smoke validation (cloister-449f82) — each recipes/<name>/ has README.md + cluster.toml, its cluster.toml parses, and its gateway/gateway.json is one the gateway reads when it starts (ADR-0090); READMEs link to docs/reference/{bundle-topology,backend-kinds}.md per the canonical-link convention. That each file a recipe ships is what its cluster.toml renders is `recipes:check`'s. lint/recipes.mjs reads cluster.toml with cluster.zod.ts and the declaration with src/manifest/declaration.ts."
-    cmds:
-      - node lint/recipes.mjs

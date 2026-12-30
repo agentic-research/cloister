@@ -12,8 +12,7 @@
 //     from the file built into the Worker (src/cloudflare.ts). A missing or
 //     bad declaration stops the Worker before it serves;
 //   - by `cloister cluster generate`, before it writes the file
-//     (cli/lib/cluster/emit-gateway.mjs);
-//   - by lint:recipes, for each recipe's file.
+//     (cli/lib/cluster/emit-gateway.mjs).
 //
 // It imports nothing that reaches a platform, so the CLI can run it under
 // Node.

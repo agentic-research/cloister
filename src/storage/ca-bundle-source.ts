@@ -137,7 +137,7 @@ export async function resolveCABundle(env: CoreEnv, nowMs: number, ledger: Bundl
 
 /**
  * The root public key the lease gate pins, or null when none is set, read here
- * rather than from `env` (lint:lease-gate-source). A setting that writes no
+ * rather than from `env` (lint:trust-env-locality). A setting that writes no
  * key is refused (`settingKey`), so the gate refuses each lease before it asks
  * notme and records why (ADR-0085).
  */

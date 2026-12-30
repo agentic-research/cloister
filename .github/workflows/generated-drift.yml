@@ -155,12 +155,9 @@ jobs:
         # carry cloister's data — a generator that emitted a syntactically valid
         # but semantically wrong struct passes drift and fails here.
         #
-        # `cluster:go:verify` existed for exactly that and was invoked by
-        # nothing: not `task lint` (no Go toolchain), not cloister-schema-go.yml
-        # (different surface), not here. Its zod counterpart
-        # (`cluster:zod:verify`) has been a `task lint` dep the whole time, so
-        # the two halves of one property were gated asymmetrically — and the Go
-        # half is the one whose consumers are outside this repo.
+        # `cluster:go:verify` holds exactly that, and it is run here because
+        # `task lint` runs without a Go toolchain. The zod schema needs no such
+        # step: the parser reads every cluster.toml with it.
         #
         # This job already has Go, capnp, Node and Task, so it costs one step.
         run: |

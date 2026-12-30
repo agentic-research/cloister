@@ -25,12 +25,8 @@ tasks:
 
       The init CLI copies a recipe only when it ships gateway/gateway.json AND
       cluster.compose.yaml AND cluster.toml, and renders them anew in the
-      scaffold.
-      recipes/multi-tenant-smoke once shipped without a compose file:
-      `lint:recipes` accepted it, its README told users to run
-      `task init -- --recipe multi-tenant-smoke`, and the CLI answered
-      `unknown recipe`. lint/test/gate-integrity.test.mjs holds every recipe
-      with a README to be instantiable; this task writes what it needs.
+      scaffold. gen/test/recipes.test.mjs holds each directory here to be such
+      a recipe; this task writes what one needs.
     dir: ..
     cmds:
       - node gen/recipes.mjs {{.CLI_ARGS}}
@@ -40,9 +36,3 @@ tasks:
     dir: ..
     cmds:
       - node gen/recipes.mjs --check
-
-  instantiable:
-    desc: "Assert every recipe with a README can actually be instantiated by `task init` — the contract lint:recipes does not check."
-    dir: ..
-    cmds:
-      - node --test lint/test/gate-integrity.test.mjs

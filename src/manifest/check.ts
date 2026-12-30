@@ -6,8 +6,8 @@
 //
 // One function, run wherever a declaration is read: by `readGatewayDeclaration`
 // (the gateway at start, `cloister cluster generate` before it writes
-// gateway/gateway.json, lint:recipes), and by `instantiate` (./runtime.ts) on
-// whatever it is handed. Before ADR-0090 the build ran a second copy of these
+// gateway/gateway.json), and by `instantiate` (./runtime.ts) on whatever it is
+// handed. Before ADR-0090 the build ran a second copy of these
 // checks (gen/build-manifest.mjs), kept in step with this one by hand.
 //
 // It imports nothing that reaches a platform, so the CLI can run it under

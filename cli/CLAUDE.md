@@ -57,16 +57,14 @@ reads it with (`describeRun`), so it refuses what a run refuses of it. Don't
 classify a skill, decide what a state refuses, or name a harness's directory,
 anywhere else.
 
-## A recipe that passes the lint is one `cloister init` takes
+## Each directory in `recipes/` is a recipe `cloister init` lists
 
-Two checks say what a recipe is. `lint:recipes` accepts a `README.md`, a
-`cluster.toml` and a `gateway/gateway.json` the gateway reads. `listRecipes`
-(`cli/commands/init.mjs`) requires `cluster.toml`, `gateway/gateway.json` AND
-`cluster.compose.yaml`. When the two disagreed the weaker one was the gate, so
-`recipes/multi-tenant-smoke` passed the lint, told users to run
-`task init -- --recipe multi-tenant-smoke`, and the CLI answered
-`unknown recipe` (`cloister-449f82`). So `lint/test/gate-integrity.test.mjs`
-asserts that every recipe with a README is instantiable by the CLI.
-`task recipes:generate -- <name>` writes every file a recipe's `cluster.toml`
-renders, a missing compose file too, and `recipes:check` fails `task lint` when
-one does not match it.
+What a recipe is, `listRecipes` (`cli/commands/init.mjs`) alone says: a directory
+with a `cluster.toml`, a `gateway/gateway.json` and a `cluster.compose.yaml`.
+`gen/test/recipes.test.mjs` holds each directory in `recipes/` to it, and to a
+README, but for `recipes/_shared/`, which holds what every scaffold ships. Don't
+write a second check of what a recipe is: one that asked less than the command
+let a recipe ship whose README gave a command that answered `unknown recipe`
+(`cloister-449f82`). `task recipes:generate -- <name>` writes every file a
+recipe's `cluster.toml` renders, and `recipes:check` fails `task lint` when one
+does not match it.
