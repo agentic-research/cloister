@@ -35,7 +35,6 @@ const OPERATOR_TASKS = [
   "add",
   "inputs:pull",
   "cluster:toml",
-  "cluster:emit",
   "cluster:resolve",
   "cluster:up",
   "cluster:down",

@@ -89,11 +89,11 @@ test("a provider URL in a STRING is caught — its `//` is not a comment", (t) =
   // The pre-#204 constant, verbatim. A per-line indexOf("//") cut the line at
   // `https:` and the literal this rail exists for passed clean.
   const root = repository(t, {
-    "dev/harness-dev.mjs": 'const UPSTREAM = "https://api.anthropic.com";\n',
+    "cli/commands/run.mjs": 'const UPSTREAM = "https://api.anthropic.com";\n',
   });
   const hits = findViolations(root);
   assert.equal(hits.length, 1);
-  assert.equal(hits[0].file, "dev/harness-dev.mjs");
+  assert.equal(hits[0].file, "cli/commands/run.mjs");
   assert.equal(hits[0].line, 1);
 });
 
@@ -103,7 +103,7 @@ test("a comment beside a string, a regex, a division or a template is a comment,
   // comment's words were read as code. Where a template's expression holds a
   // comment, it read the comment as part of the template.
   const root = repository(t, {
-    "dev/harness-dev.mjs": [
+    "cli/commands/run.mjs": [
       "const URL_RE = /^https?:\\/\\//; // export OPENAI_BASE_URL=… is documentation",
       'const sep = "//"; /* anthropic, in a block comment */',
       "const tpl = `${sep}`; // codex",

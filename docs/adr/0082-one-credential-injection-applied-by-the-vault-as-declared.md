@@ -420,7 +420,8 @@ declared rate was applied on that path alone.**
   in Shape U, as before.
 - **The declared rate, in the vault.** The route hands the vault the
   service's `rateLimitPerMinute` with the rest of the declaration
-  (`DeclaredService`, `vault/src/inject.ts`). The Durable Object holds each
+  (`DeclaredService`, `vault/src/inject.ts`; since 2026-12-29
+  `src/routes/vault-proxy-credential-store.ts`). The Durable Object holds each
   caller of each service to it as a token bucket (`declaredRate`,
   `vault/src/rate-bucket.ts`): a burst of the rate, refilled at the rate a
   minute, kept in its storage (`service_rate_buckets`, keyed by the caller's
@@ -724,6 +725,12 @@ ready-made headers: the declaration decides how the secret is presented.
 ADR-0058's credential source resolves to that shape. The table is recreated on
 first use, as it was when rows gained `subject_fp`. Nothing in production
 writes credentials before ADR-0058 lands, and the dev seed writes its one again.
+
+*Amended 2026-12-29:* a service may name the binding that holds its credential,
+a secret of the deployment's, which the vault reads at each call and does not
+store ([ADR-0058](0058-vault-credential-source.md), amended the same day). It
+is held to the same rule of what a secret may be, and injected by the same
+function. The dev seed is gone, and nothing in the gateway writes a row.
 
 ### 4. The copies go
 

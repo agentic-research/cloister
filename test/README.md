@@ -21,12 +21,14 @@ Top-level files cover cross-cutting surfaces:
 | `backends.test.ts` | A tool's result as the edge writes it: an upstream's, one that asks the client for input, a value the gateway composes, and the check each passes first (`src/backends.ts`). |
 | `mcp-client.test.ts` | The gateway as an MCP client: the message it sends an upstream, how it reads the answer, and what it answers a request the upstream makes (`src/mcp-client.ts`). |
 | `core-env-authorities.test.ts` | The authority a request through a connection names (ADR-0075 §18). |
+| `core-env-bindings.test.ts` | What the gateway reads at a binding's name its declaration gives, and that an empty name reads nothing. |
 | `edge-route-contract.test.ts` | What a route is given: the request, its environment and `waitUntil`, and nothing that says who the caller is. |
 | `vault-caller-departure.test.ts` | A caller that goes away stops the vault's request to the upstream (ADR-0082). |
 | `obs-log.test.ts` | The structured log: its fields, a value it keeps out, and an error with its causes (`src/obs/log.ts`). |
 | `env.d.ts` | The type of the `env` a test takes from `cloudflare:test`: the gateway's `Env`. |
 | `tsconfig.json` | The type check of the tests (`task type-check`). |
-| `helpers/` | Shared test fixtures — `signed-request.ts` builds a valid lease envelope for any test that hits `/mcp`; `disclosure-check.ts` checks a disclosure page's records as a holder of the page and the master key does (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5); `path-suffix.ts` derives what a lease signs in the URL's place (`URL-CANONICALIZATION.md` §5), which the gateway does not; `refuse-rows.ts` makes a store's table refuse rows, for a test of what follows a write that fails, or takes it away, for one of what follows a read that fails. |
+| [`CLAUDE.md`](CLAUDE.md) | What a new test here needs to know: Claude Code loads it once a session works here. |
+| `helpers/` | Shared test fixtures — `signed-request.ts` builds a valid lease envelope for any test that hits `/mcp`; `declared.ts` gives the gateway, or the `mcpProxy` backend, of the part of a declaration a test writes, each other field as the declaration's reader gives it; `disclosure-check.ts` checks a disclosure page's records as a holder of the page and the master key does (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5); `path-suffix.ts` derives what a lease signs in the URL's place (`URL-CANONICALIZATION.md` §5), which the gateway does not; `refuse-rows.ts` makes a store's table refuse rows, for a test of what follows a write that fails, or takes it away, for one of what follows a read that fails. |
 
 ## Subdirectories
 
@@ -81,8 +83,9 @@ declaration says (`attested-tools.test.ts`, `rsry-backend.test.ts`).
 ### `wire/` — the formats
 
 The suites of [`src/wire/`](../src/wire/), most named for the file they test.
-`cross-check.test.ts` reads what capnp writes, and `llo-net-vectors.test.ts`
-ley-line-open's vectors. The bytes they read are in `fixtures/`.
+`cross-check.test.ts` reads what capnp writes, kept in `wire/fixtures/`, and
+`llo-net-vectors.test.ts` ley-line-open's vectors, in
+`fixtures/llo-leyline-net-v1/`.
 
 ### `storage/` — DO storage helpers
 

@@ -66,8 +66,6 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const LAYERS = Object.freeze({
   // ── core: the declaration ──────────────────────────────────────────────
   "manifest/cluster.capnp": "core/declaration",
-  "src/manifest/cluster-types.ts": "core/declaration",
-  "src/manifest/bundle-drift-guard.ts": "core/declaration",
   "src/manifest/schema-issues.ts": "core/declaration",
   "src/manifest/route-paths.ts": "core/declaration",
   "cli/lib/cluster/toml-to-cluster.mjs": "core/declaration",
@@ -136,6 +134,7 @@ export const LAYERS = Object.freeze({
   "src/vault-store.ts": "core/credentials",
   "src/routes/vault-proxy.ts": "core/credentials",
   "src/routes/vault-proxy-credential-store.ts": "core/credentials",
+  "src/routes/vault-service.ts": "core/credentials",
 
   // ── core: audit ────────────────────────────────────────────────────────
   "src/routes/receipt-emitter.ts": "core/audit",
@@ -177,6 +176,7 @@ export const LAYERS = Object.freeze({
   "src/storage/sql.ts": "core/support",
   "src/wire/base64.ts": "core/support",
   "src/wire/bounded-body.ts": "core/support",
+  "src/wire/bytes.ts": "core/support",
   "src/wire/decimal.ts": "core/support",
   "src/wire/hex.ts": "core/support",
   "src/wire/json-object.ts": "core/support",
@@ -278,8 +278,9 @@ export const LAYERS = Object.freeze({
 
   // ── features ───────────────────────────────────────────────────────────
   "src/routes/mcp.ts": "feature/mcp-gateway",
-  // The gateway's manifest (routes and backends), its backend kinds, and the
-  // wires those backends speak, all serve MCP tool calls.
+  // The gateway's declaration, whose routes and backends are the cluster's own
+  // (core/declaration), the code of its backend kinds, and the wires those
+  // backends speak, all serve MCP tool calls.
   "manifest/cloister.capnp": "feature/mcp-gateway",
   "src/manifest/types.ts": "feature/mcp-gateway",
   // The gateway reads its declaration (gateway/gateway.json, ADR-0090) with
@@ -359,6 +360,7 @@ export const LAYERS = Object.freeze({
   "cli/commands/runtime.mjs": "feature/cli",
   "cli/lib/cluster/generate.mjs": "feature/cli",
   "cli/lib/cluster/lease-authority.mjs": "feature/cli",
+  "cli/lib/cluster/vault-credentials.mjs": "feature/cli",
   "cli/commands/add.mjs": "feature/cli",
   "cli/commands/artifacts-pull.mjs": "feature/cli",
   "cli/commands/init.mjs": "feature/cli",

@@ -33,9 +33,9 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/types.ts";
-import type { DeclaredService } from "../vault/src/inject.ts";
 import { kekHelperToken, kekSourceSpec, kekTenantScoped, vaultKekSource } from "../src/vault-store.ts";
 import { SHAPE_U_ERROR_BODY, type VaultOutcome } from "../src/routes/vault-proxy.ts";
+import type { DeclaredService } from "../src/routes/vault-proxy-credential-store.ts";
 import { deriveKEK, encrypt } from "../vault/src/crypto.ts";
 import { secretRefusal, serviceNameRefusal } from "../vault/src/vault.ts";
 import { answer, heldLifeline, refusal } from "./helpers/vault-outcome.ts";
@@ -46,6 +46,8 @@ const ANY_DECLARED: DeclaredService = {
   upstreamBaseUrl: "https://api.example/",
   upstreamPath: "",
   rateLimitPerMinute: 0,
+  defaultAllowedSubs: [],
+  credentialBinding: "",
 };
 
 // A stable fixture cert fingerprint — what `VerifiedLease.peerFp`
@@ -160,7 +162,7 @@ describe("CredentialVault DO — wiring + smoke", () => {
       "test-api-again",
       "bundle:second:caller",
       new Request("https://gateway.test/", { method: "GET" }),
-      { injection: { kind: "headerNamed", name: "x-api-key" }, upstreamBaseUrl: "https://api.openai.com", upstreamPath: "/v1/models", rateLimitPerMinute: 0 },
+      { injection: { kind: "headerNamed", name: "x-api-key" }, upstreamBaseUrl: "https://api.openai.com", upstreamPath: "/v1/models", rateLimitPerMinute: 0, defaultAllowedSubs: [], credentialBinding: "" },
       heldLifeline(),
     )).json<{ url: string; headers: Array<[string, string]> }>();
     expect(sent.url).toBe("https://api.openai.com/v1/models");
@@ -356,7 +358,7 @@ describe("CredentialVault DO — a refused injection", () => {
         "based-svc",
         "bundle:based:caller",
         new Request("https://anything.invalid/", { method: "GET" }),
-        { injection: { kind: "authorizationBearer" }, upstreamBaseUrl: "https://api.test.example/v1", upstreamPath, rateLimitPerMinute: 0 },
+        { injection: { kind: "authorizationBearer" }, upstreamBaseUrl: "https://api.test.example/v1", upstreamPath, rateLimitPerMinute: 0, defaultAllowedSubs: [], credentialBinding: "" },
         heldLifeline(),
       ));
       // `refusal` reads only a call that sent nothing: a request made would
@@ -384,6 +386,8 @@ describe("CredentialVault DO — a stored secret it would refuse to store", () =
     upstreamBaseUrl:    "https://answer.test",
     upstreamPath:       "/status/200",
     rateLimitPerMinute: 0,
+    defaultAllowedSubs: [],
+    credentialBinding:  "",
   };
 
   /**
@@ -700,6 +704,8 @@ describe("CredentialVault DO — a service's declared rate, for each caller", ()
     upstreamBaseUrl: "https://answer.test",
     upstreamPath:    "/status/200",
     rateLimitPerMinute,
+    defaultAllowedSubs: [],
+    credentialBinding: "",
   });
 
   /** Store a credential for each (subject, service) the calls name, then make them in order. */
@@ -1064,15 +1070,23 @@ describe("CredentialVault DO — VAULT_KEK_SOURCE pin (cloister-fbc6eb)", () => 
   });
 });
 
-// ── ADR-0042: the dev seed ───────────────────────────────────────────────
+// ── ADR-0058, amended 2026-12-29: a credential the declaration names ──────
 
-describe("CredentialVault DO — the dev seed (ADR-0042)", () => {
-  /**
-   * What `run` returns, and every line the vault prints while it runs, in the
-   * vault's own context, with `seed` as its DEV_VAULT_SEED in dev mode. Each
-   * name is a vault of its own, whose seed has not run.
-   */
-  async function whileSeeding<T>(name: string, seed: string, run: (vault: InsideVault) => Promise<T>): Promise<{
+describe("CredentialVault DO — a credential the declaration names (ADR-0058, amended 2026-12-29)", () => {
+  /** What the deployment gives the gateway under the name the service declares. */
+  const KEY = "the-first-not-a-secret";
+  /** A service whose upstream the tests' network echoes (vitest.config.ts). */
+  const NAMED: DeclaredService = {
+    injection:          { kind: "headerNamed", name: "x-api-key" },
+    upstreamBaseUrl:    "https://api.anthropic.com",
+    upstreamPath:       "/v1/messages",
+    rateLimitPerMinute: 0,
+    defaultAllowedSubs: [SUBJECT_FP_A],
+    credentialBinding:  "NAMED_SVC_KEY",
+  };
+
+  /** The vault `name`, in its own context, with `bindings` in place of the ones it has, and every line it prints while `run` runs. */
+  async function given<T>(name: string, bindings: Record<string, unknown>, run: (vault: InsideVault) => Promise<T>): Promise<{
     result: T; printed: string[];
   }> {
     const printed: string[] = [];
@@ -1084,8 +1098,13 @@ describe("CredentialVault DO — the dev seed (ADR-0042)", () => {
       const stub = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(name));
       const result = await runInDurableObject(stub, async (inst) => {
         const vault = inst as unknown as InsideVault;
-        withEnv(vault, { CLOISTER_MODE: "dev", DEV_VAULT_SEED: seed });
-        return run(vault);
+        const pool = vault.env;
+        vault.env = Object.assign(Object.create(pool) as Env, bindings);
+        try {
+          return await run(vault);
+        } finally {
+          vault.env = pool;
+        }
       });
       return { result, printed };
     } finally {
@@ -1093,143 +1112,106 @@ describe("CredentialVault DO — the dev seed (ADR-0042)", () => {
     }
   }
 
-  /** Give the vault each of `bindings` in place of the one it has. */
-  function withEnv(vault: InsideVault, bindings: Partial<Env>): void {
-    vault.env = Object.assign(Object.create(vault.env) as object, bindings) as Env;
+  /** A caller's request to the service `named-svc`, as `declared` says of it. */
+  const called = (vault: InsideVault, declared: DeclaredService = NAMED, caller = SUBJECT_FP_A): Promise<VaultOutcome> =>
+    vault.proxyRequest(caller, "named-svc", caller, new Request("https://gateway.test/vault/proxy/named-svc/v1/messages"), declared, heldLifeline());
+
+  /** What the upstream was sent: its URL and its headers. */
+  async function sent(outcome: VaultOutcome): Promise<{ url: string; headers: Headers }> {
+    const response = answer(outcome);
+    expect(response.status).toBe(200);
+    const echoed = await response.json() as { url: string; headers: Array<[string, string]> };
+    return { url: echoed.url, headers: new Headers(echoed.headers) };
   }
 
-  /** Every line a vault prints while its first proxy request runs the dev seed. */
-  async function printedWhileSeeding(name: string, seed: string): Promise<string[]> {
-    const { printed } = await whileSeeding(name, seed, async (vault) => {
-      await vault.proxyRequest(SUBJECT_FP_A, "unseeded-svc", "anybody", new Request("https://gateway.test/"), ANY_DECLARED, heldLifeline());
+  it("sends what the binding holds to the declared upstream, as the service declares, and derives no key", async () => {
+    let asked = 0;
+    const { result, printed } = await given("named-sent", {
+      NAMED_SVC_KEY: KEY,
+      KEK_HELPER: { fetch: async () => { asked += 1; return new Response(null, { status: 404 }); } },
+    }, async (vault) => {
+      vault.kekPromise = null;
+      const upstream = await sent(await called(vault));
+      return { url: upstream.url, key: upstream.headers.get("x-api-key"), derived: vault.kekPromise !== null };
     });
-    return printed;
-  }
-
-  const seedLines = (printed: readonly string[]) =>
-    printed.map((line) => JSON.parse(line) as Record<string, unknown>).filter((l) => l.target === "vault" && l.op === "dev_seed");
-
-  it("logs a seed that is not JSON by its outcome alone, since JSON.parse's message quotes the seed", async () => {
-    const seed = '{"credential": hunter2}';
-    expect(() => JSON.parse(seed)).toThrow("hunter2");
-    const printed = await printedWhileSeeding("dev-seed-not-json", seed);
-    expect(seedLines(printed)).toEqual([{ target: "vault", op: "dev_seed", outcome: "not_json" }]);
-    expect(printed.join("\n")).not.toContain("hunter2");
+    expect(result).toEqual({ url: "https://api.anthropic.com/v1/messages", key: KEY, derived: false });
+    expect(asked).toBe(0);
+    expect(printed.join("\n")).not.toContain(KEY);
   });
 
-  it("logs a seed it stores as seeded, with its service and peer", async () => {
-    const seed = JSON.stringify({
-      peerFp: SUBJECT_FP_A, service: "seeded-svc", upstream: "https://example.test/api", credential: "x", allowedSubs: ["*"],
+  it("presents an authorizationBasic service's credential with the service's name as its user", async () => {
+    const { result } = await given("named-basic", { NAMED_SVC_KEY: KEY }, async (vault) =>
+      (await sent(await called(vault, { ...NAMED, injection: { kind: "authorizationBasic" } }))).headers.get("authorization"));
+    expect(result).toBe(`Basic ${btoa(`named-svc:${KEY}`)}`);
+  });
+
+  it("reads the binding at each call, so the credential in use is the one the deployment gave last", async () => {
+    const { result } = await given("named-replaced", { NAMED_SVC_KEY: KEY }, async (vault) => {
+      const first = (await sent(await called(vault))).headers.get("x-api-key");
+      Object.assign(vault.env, { NAMED_SVC_KEY: "the-second-not-a-secret" });
+      return [first, (await sent(await called(vault))).headers.get("x-api-key")];
     });
-    const printed = await printedWhileSeeding("dev-seed-stored", seed);
-    expect(seedLines(printed)).toEqual([
-      { target: "vault", op: "dev_seed", outcome: "seeded", service: "seeded-svc", peer_fp: SUBJECT_FP_A },
+    expect(result).toEqual([KEY, "the-second-not-a-secret"]);
+  });
+
+  it("uses no credential the vault stores for the caller of a service that names one, given or not", async () => {
+    const stub = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("named-and-stored"));
+    await stub.putCredential(SUBJECT_FP_A, "named-svc", {
+      upstream: NAMED.upstreamBaseUrl, credential: "stored-not-a-secret", allowedSubs: ["*"],
+    });
+    const { result } = await given("named-and-stored", { NAMED_SVC_KEY: KEY }, async (vault) => {
+      const named = (await sent(await called(vault))).headers.get("x-api-key");
+      Object.assign(vault.env, { NAMED_SVC_KEY: "" });
+      const unset = refusal(await called(vault)).status;
+      // The row is there: a declaration that names no binding sends it.
+      const stored = (await sent(await called(vault, { ...NAMED, credentialBinding: "" }))).headers.get("x-api-key");
+      return { named, unset, stored };
+    });
+    expect(result).toEqual({ named: KEY, unset: 404, stored: "stored-not-a-secret" });
+  });
+
+  it("refuses each caller it has no credential for in the same bytes, and its audit alone says why", async () => {
+    const NAMES_IT = "the binding NAMED_SVC_KEY holds no text";
+    const cases: Array<[why: string, bindings: Record<string, unknown>, declared: DeclaredService, audited: { event: string; reason?: string }]> = [
+      ["the service names none and none is stored", {}, { ...NAMED, credentialBinding: "" }, { event: "credential_missing" }],
+      ["the binding is not there", {}, NAMED, { event: "credential_missing", reason: NAMES_IT }],
+      ["the binding is the empty text", { NAMED_SVC_KEY: "" }, NAMED, { event: "credential_missing", reason: NAMES_IT }],
+      ["the host declares the secret and lacks it", { NAMED_SVC_KEY: null }, NAMED, { event: "credential_missing", reason: NAMES_IT }],
+      ["the binding is a service", { NAMED_SVC_KEY: { fetch: async () => new Response(KEY) } }, NAMED, { event: "credential_missing", reason: NAMES_IT }],
+      ["the service admits another caller", { NAMED_SVC_KEY: KEY }, { ...NAMED, defaultAllowedSubs: [SUBJECT_FP_B] }, { event: "credential_denied" }],
+      ["the service admits no caller", { NAMED_SVC_KEY: KEY }, { ...NAMED, defaultAllowedSubs: [] }, { event: "credential_denied" }],
+      ["the binding holds the vault's own key", { NAMED_SVC_KEY: KEY, VAULT_KEK_SOURCE: " env://NAMED_SVC_KEY " }, NAMED, {
+        event: "credential_missing", reason: "NAMED_SVC_KEY is the variable VAULT_KEK_SOURCE names, the vault's own key",
+      }],
+    ];
+    const answers = new Set<string>();
+    for (const [i, [why, bindings, declared, audited]] of cases.entries()) {
+      const { result, printed } = await given(`named-refused-${i}`, bindings, async (vault) => {
+        const response = refusal(await called(vault, declared));
+        return JSON.stringify({ status: response.status, headers: [...response.headers].sort(), body: await response.text() });
+      });
+      answers.add(result);
+      expect(printed.map((line) => { const { event, reason } = JSON.parse(line) as { event: string; reason?: string }; return { event, reason }; }), why)
+        .toEqual([{ event: audited.event, reason: audited.reason }]);
+      expect(printed.join("\n"), why).not.toContain(KEY);
+    }
+    expect([...answers].map((text) => { const { status, body } = JSON.parse(text) as { status: number; body: string }; return { status, body }; })).toEqual([
+      { status: 404, body: '{"error":"not_found","service":"named-svc"}' },
     ]);
-    const stored = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("dev-seed-stored"));
-    expect(await stored.getCredentialMetadata(SUBJECT_FP_A, "seeded-svc")).toEqual({
-      upstream: "https://example.test/api", allowedSubs: ["*"],
-    });
   });
 
-  it("logs a seed the vault refuses as failed, with the refusal as err", async () => {
-    const seed = JSON.stringify({
-      peerFp: SUBJECT_FP_A, service: "refused-svc", upstream: "http://api.test.example", credential: "x", allowedSubs: ["*"],
+  it("sends no secret it would refuse to store: the call gets the vault's 502, and the log names the binding and the rule", async () => {
+    const { result, printed } = await given("named-unusable", { NAMED_SVC_KEY: `${KEY}\n` }, async (vault) => {
+      const response = refusal(await called(vault));
+      return { status: response.status, body: await response.text() };
     });
-    const printed = await printedWhileSeeding("dev-seed-refused", seed);
-    expect(seedLines(printed)).toEqual([{
-      target: "vault",
-      op: "dev_seed",
-      outcome: "failed",
-      err: { type: "Error", message: "vault: rejected credential — upstream must be an https:// URL, since a credential is sent to it" },
+    expect(result).toEqual({ status: 502, body: SHAPE_U_ERROR_BODY });
+    expect(printed.map((line) => JSON.parse(line) as unknown)).toEqual([{
+      target: "vault", op: "proxy_request", outcome: "declared_secret_refused", subject_fp: SUBJECT_FP_A, service: "named-svc",
+      binding: "NAMED_SVC_KEY", reason: "credential and username must not contain CR, LF or NUL",
     }]);
+    expect(printed.join("\n")).not.toContain(KEY);
   });
-
-  /** A credential for the tests' answer host, and what its service declares. */
-  const SEED = JSON.stringify({
-    peerFp: SUBJECT_FP_A, service: "answer-svc", upstream: "https://answer.test", credential: "hunter2", allowedSubs: ["*"],
-  });
-  const SEEDED: DeclaredService = {
-    injection:          { kind: "headerNamed", name: "x-api-key" },
-    upstreamBaseUrl:    "https://answer.test",
-    upstreamPath:       "/status/200",
-    rateLimitPerMinute: 0,
-  };
-  const STORED = { target: "vault", op: "dev_seed", outcome: "seeded", service: "answer-svc", peer_fp: SUBJECT_FP_A };
-  /** The key helper's answer the first time it is asked, and what the vault logs of the seed then. */
-  const unknownKey = () => new Response(null, { status: 404 });
-  const FAILED = {
-    target: "vault", op: "dev_seed", outcome: "failed",
-    err: { type: "Error", message: "kek-source: KEK_HELPER keychain:// lookup returned 404" },
-  };
-
-  /** What a call for the seeded credential came to: its kind and its status. */
-  async function called(vault: InsideVault): Promise<string> {
-    const outcome = await vault.proxyRequest(
-      SUBJECT_FP_A, "answer-svc", "anybody", new Request("https://gateway.test/", { method: "GET" }), SEEDED, heldLifeline(),
-    );
-    if (outcome.kind !== "refused" && outcome.kind !== "answered") return outcome.kind;
-    await outcome.response.text();
-    return `${outcome.kind} ${outcome.response.status}`;
-  }
-
-  // The vault asks the key helper for its key as it stores the seed, so the
-  // helper here makes the calls that arrive meanwhile. It makes them in a later
-  // microtask: none arrives inside the synchronous step that asks it.
-
-  it("serves a call made while the seed is being stored once it is, and stores it once", async () => {
-    const { result, printed } = await whileSeeding("dev-seed-waited-for", SEED, async (vault) => {
-      const helper = vault.env.KEK_HELPER!;
-      const meanwhile: Array<Promise<string>> = [];
-      withEnv(vault, {
-        KEK_HELPER: {
-          fetch: async (request: Request) => {
-            await Promise.resolve();
-            meanwhile.push(called(vault), called(vault));
-            return helper.fetch(request);
-          },
-        },
-      });
-      const first = await called(vault);
-      return [first, ...await Promise.all(meanwhile), await called(vault)];
-    });
-    expect(result).toEqual(["answered 200", "answered 200", "answered 200", "answered 200"]);
-    expect(seedLines(printed)).toEqual([STORED]);
-  });
-
-  it("tries a seed it could not store again at the next call, one try for the calls made meanwhile", async () => {
-    const { result, printed } = await whileSeeding("dev-seed-tried-again", SEED, async (vault) => {
-      const helper = vault.env.KEK_HELPER!;
-      const meanwhile: Array<Promise<string>> = [];
-      let asked = 0;
-      withEnv(vault, {
-        KEK_HELPER: {
-          fetch: async (request: Request) => {
-            await Promise.resolve();
-            asked += 1;
-            if (asked > 1) return helper.fetch(request);
-            meanwhile.push(called(vault));
-            return unknownKey();
-          },
-        },
-      });
-      const first = await called(vault);
-      return [first, ...await Promise.all(meanwhile), await called(vault), await called(vault)];
-    });
-    expect(result).toEqual(["refused 404", "refused 404", "answered 200", "answered 200"]);
-    expect(seedLines(printed)).toEqual([FAILED, STORED]);
-  });
-
-  it.each([["unset", undefined], ["empty", ""], ["prod", "prod"], ["dev in capitals", "DEV"]])(
-    "stores no seed where CLOISTER_MODE is %s",
-    async (what, mode) => {
-      const { result, printed } = await whileSeeding(`dev-seed-not-read-${what}`, SEED, (vault) => {
-        withEnv(vault, { CLOISTER_MODE: mode });
-        return called(vault);
-      });
-      expect(result).toBe("refused 404");
-      expect(seedLines(printed)).toEqual([]);
-    },
-  );
 });
 
 // ── ADR-0014, amended 2026-12-23: the key unseals what the vault holds ───
@@ -1241,6 +1223,8 @@ describe("CredentialVault DO — a key that does not unseal what it holds (ADR-0
     upstreamBaseUrl:    "https://held.test",
     upstreamPath:       "",
     rateLimitPerMinute: 0,
+    defaultAllowedSubs: [],
+    credentialBinding:  "",
   };
 
   /** The services the vault holds a credential for, in its own context. */

@@ -4,7 +4,7 @@
 // lint:binding-parity — a binding the gateway's code reads is declared on BOTH
 // deployment paths, as the kind the code reads it as (cloister-9aeb3f).
 //
-// CLAUDE.md says config.capnp and wrangler.toml "must stay in sync"; ADR-0001
+// CLAUDE.md said config.capnp and wrangler.toml "must stay in sync"; ADR-0001
 // recorded it as a known weakness ("kept in sync manually — two sources of
 // truth for bindings"). Nothing enforced it, and it had drifted: six bindings
 // existed in wrangler.toml, were READ in src/, and were absent from
@@ -42,10 +42,13 @@
 //     §8). The bindings are the gateway's Worker's: those the template
 //     declares, one for each connection and input (ADR-0075 §14), and the
 //     three the render writes (ADR-0090 §6). It reads the file as committed,
-//     which is what the image serves (`cluster:emit:check-drift` holds it to
+//     which is what the image serves (`cluster:toml:check-drift` holds it to
 //     what cluster.toml renders).
 //   - Cloudflare: wrangler.toml, parsed: its [vars], [durable_objects] and
-//     [[services]], at the top and in each [env.*].
+//     [[services]], at the top and in each [env.*]. A secret the code reads by
+//     name (SECRET_BINDINGS, src/core-env.ts) is in none of them: a deployment
+//     gives it with `wrangler secret put`, and a deploy replaces it with a
+//     [vars] entry of its name (ADR-0090 §5, amended 2026-12-29).
 //
 // A name the code computes (a backend's binding or URL var, the actor's public
 // key, a tenant's binding) is read through `bindingNamed`, so it is not one of
@@ -95,6 +98,7 @@ import { parse as parseToml } from "smol-toml";
 import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, WORKER_ENTRY, WORKER_MODULE, keySourceVariable } from "../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER, gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
+import { SECRET_BINDINGS } from "../src/core-env.ts";
 import { clusterDirectories } from "./lib/clusters.mjs";
 import { COMPUTED_READER, CONFIGURED_READS, NAME_TYPES, envReads } from "./lib/env-reads.mjs";
 import { evalGatewayConfig } from "./lib/workerd-config.mjs";
@@ -127,8 +131,7 @@ export const isDevModeName = (name) => name === MODE || isDevInput(name);
  * refused, so the list carries none that is stale.
  */
 export const DECLARED_ASYMMETRY = {
-  KEK_HELPER:    "workerd-only: the local sign-only KEK helper (ADR-0014 / ADR-0019) has no CF analogue; CF uses vault slices",
-  KEK_HELPER_TOKEN: "workerd-only: the caller token the vault sends KEK_HELPER (ADR-0019, amended 2026-12-23), bound where the helper is; the CF path binds no helper, so no token",
+  KEK_HELPER:    "workerd-only: the key helper is a program of the operator's machine (ADR-0014 / ADR-0019), which a Worker on Cloudflare cannot reach; there the vault's key is the secret an env:// VAULT_KEK_SOURCE names",
   // The five the render writes onto the gateway's Worker (ADR-0090 §2, §6,
   // ADR-0075 §18). Only the workerd entry, src/index.ts, reads the first
   // three (renderedDeclaration, src/gateway.ts). The Cloudflare entry,
@@ -172,7 +175,7 @@ const DECLARATION_FILE = `${GATEWAY_DIRECTORY}/${GATEWAY_FILES.declaration}`;
  * which no read's kind is, so the rail refuses a read of it rather than guess.
  *
  * The file is read as committed, which is what the gateway's image serves.
- * `cluster:emit:check-drift` holds it to what cluster.toml renders, so a
+ * `cluster:toml:check-drift` holds it to what cluster.toml renders, so a
  * binding the template declares and this file lacks is one the gateway does
  * not have until `cloister cluster generate` writes the file again.
  *
@@ -353,14 +356,15 @@ function namesGiven(root, directory, paths, declaredNames) {
 
 /**
  * What each cluster directory's declaration names, held on each of its paths
- * that the name's field's type names, as the kind its reader takes. A name
- * given at several places is reported once, at the first.
+ * that the name's field's type names, as the kind its reader takes. A secret
+ * is held as each secret is (`secretProblem`). A name given at several places
+ * is reported once, at the first.
  *
  * @param {string} root
  * @param {ReturnType<typeof directoryPaths>} directories
  * @param {(value: unknown, file: string) => import("./lib/env-reads.mjs").DeclaredName[]} declaredNames
  * @returns {{ violations: { name: string, problem: string }[], held: number }} `held` counts each
- *   name once on each path's file that declares it as its kind
+ *   name once on each path's file that has it as its kind asks
  */
 export function declaredNameViolations(root, directories, declaredNames) {
   const violations = [];
@@ -382,6 +386,13 @@ export function declaredNameViolations(root, directories, declaredNames) {
           if (given.leftOut) continue;
           problem = `gives ${given.field} no name, which ${path.path} reads as a ${given.kind}: ${path.file} can bind none, so its reader there reads nothing, ` +
             `and its type does not admit leaving it out (\`| ""\`)`;
+        } else if (given.kind === "secret") {
+          const wrong = secretProblem(path, given.name);
+          if (wrong === null) {
+            held.add(`${path.file}\0${given.name}`);
+            continue;
+          }
+          problem = `names ${given.name} as ${given.field}, a secret, and it is ${wrong}`;
         } else if (!path.bindings.has(given.name)) {
           problem = `names ${given.name} as ${given.field}, which ${path.path} reads as a ${given.kind}, and ${path.file} declares no binding of that name`;
         } else if (path.bindings.get(given.name) !== given.kind) {
@@ -557,16 +568,35 @@ export function namespaceClassViolations(directories, reads, exportedClass) {
 }
 
 /**
+ * What is wrong with how `path` declares the secret `name`, or null (ADR-0090
+ * §5, amended 2026-12-29). The workerd path binds it as a text, from its
+ * host's environment. The Cloudflare path has no entry of its name: a
+ * deployment gives a secret with `wrangler secret put`, and a deploy replaces
+ * it with a [vars] entry of its name.
+ */
+function secretProblem(path, name) {
+  const kind = path.bindings.get(name);
+  if (path.path !== "cloudflare") {
+    if (kind === undefined) return `missing from ${path.file}`;
+    return kind === "text" ? null : `declared as ${kind} in ${path.file}, where a secret is a text`;
+  }
+  return kind === undefined ? null : (
+    `declared in ${path.file}: a deploy replaces the secret of that name with the entry, an empty one too. ` +
+    "Remove the entry, and give the secret with `wrangler secret put`"
+  );
+}
+
+/**
  * Every violation in the checkout at `root`, whose one-sided bindings are
- * `asymmetry`'s keys, but for a binding nothing reads, which
- * `unreadBindingViolations` reports.
+ * `asymmetry`'s keys and whose secrets are `secrets`, but for a binding
+ * nothing reads, which `unreadBindingViolations` reports.
  *
  * @returns {{ name: string, problem: string }[]} `name` is a binding's name;
  *   for a value of the environment's types that loses them, or a name that
  *   comes from somewhere other than a declaration, its `file:line`; and for a
  *   name a declaration gives, the declaration and the place in it
  */
-export function findViolations(root = ROOT, asymmetry = DECLARED_ASYMMETRY) {
+export function findViolations(root = ROOT, asymmetry = DECLARED_ASYMMETRY, secrets = SECRET_BINDINGS) {
   const { reads, erasures, names, declaredNames, exportedClass } = envReads(root);
   const directories = directoryPaths(root);
   const own = directories.find((d) => d.directory === ".");
@@ -584,6 +614,14 @@ export function findViolations(root = ROOT, asymmetry = DECLARED_ASYMMETRY) {
     const where = readAt(at);
     const declared = paths.filter(({ bindings }) => bindings.has(name));
     const as = (path) => `declared as ${path.bindings.get(name)} in ${path.file}`;
+    if (secrets.includes(name)) {
+      for (const path of paths) {
+        const problem = secretProblem(path, name);
+        if (problem !== null) out.push({ name, problem: `${where}, is a secret, and ${problem}` });
+      }
+      if (Object.hasOwn(asymmetry, name)) out.push({ name, problem: "carries a declared asymmetry, and is a secret, which is held as one: delete the entry" });
+      continue;
+    }
     if (Object.hasOwn(asymmetry, name)) {
       if (declared.length !== 1) {
         out.push({ name, problem: `${where}, carries a declared asymmetry, and is declared on ${declared.length === 0 ? "neither path" : "both paths: delete the entry"}` });
@@ -640,11 +678,11 @@ async function main() {
     const unread = unreadBindingViolations(ROOT, directories, reads, declaredNames, keys);
     const classes = namespaceClassViolations(directories, reads, exportedClass);
     console.log("lint-binding-parity: clean ✓");
-    console.log(`  ${reads.size - devMode.length} binding(s) the code reads by name resolve on both deployment paths, as the kind they are read as, or carry a declared asymmetry`);
+    console.log(`  ${reads.size - devMode.length} binding(s) the code reads by name are held on both deployment paths: each declared as the kind it is read as, a secret on workerd's alone, or under a declared asymmetry`);
     console.log(`  ${Object.keys(DECLARED_ASYMMETRY).length} declared asymmetr(ies), each read and declared on one path`);
     console.log(`  ${devMode.length} name(s) of dev mode read and declared on neither path, which only a dev run supplies`);
     console.log(`  ${erasures.length} place(s) a value of CoreEnv or Env loses their properties, each in ${COMPUTED_READER.name}`);
-    console.log(`  ${held} binding(s) the declarations of ${directories.length} cluster director(ies) name, each declared on each path that binds it, as the kind it is read as`);
+    console.log(`  ${held} binding(s) the declarations of ${directories.length} cluster director(ies) name, each declared on each path that binds it as the kind it is read as, a secret on workerd's alone`);
     console.log(`  ${unread.held} binding(s) those directories' paths declare, each read by name, named by its directory's declaration for that path, or the variable its gateway's key source names (${keys.size})`);
     console.log(`  ${classes.held} Durable Object binding(s) on those paths, each binding the class the code's type writes, or one class on every path where it writes none`);
     console.log(`  ${configured.length} read(s) of a name a configuration value gives (${NAME_TYPES.configured}), each in ${CONFIGURED_READS.join(", ")}`);

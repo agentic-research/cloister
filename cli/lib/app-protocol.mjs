@@ -120,7 +120,7 @@ function checkKebabSegment(s) {
  * Why `s` is not kebab-case, or null when it is: lowercase ASCII letters,
  * digits and hyphens, with no leading, trailing or doubled hyphen. The rest
  * of an `x-<vendor>-<rest>` label is, and so is a capability's name
- * (lint/capability-scheme.mjs).
+ * (`capabilityProblem`, cluster/capability-matchmaker.mjs).
  */
 export function kebabProblem(s) {
   for (const ch of s) {

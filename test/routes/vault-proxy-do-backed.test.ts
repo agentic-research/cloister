@@ -52,6 +52,7 @@ function serviceConfigFor(name: string, upstreamBaseUrl = "https://api.test.exam
     injection:          { kind: "authorizationBearer" },
     defaultAllowedSubs: ["*"],
     rateLimitPerMinute: 60,
+    credentialBinding:  "",
   };
 }
 

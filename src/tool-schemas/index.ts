@@ -27,7 +27,7 @@
 // and their schemas come from the upstream, when the gateway asks it for its
 // tools (cloister-05334b).
 
-import { z } from "zod";
+import type * as z from "zod";
 import { schemas as bead } from "./beads.ts";
 
 /** Every cloister-resident tool's input schema, keyed by MCP tool name. */

@@ -211,8 +211,22 @@ function isFunction(node) {
   return (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node)) && node.body !== undefined;
 }
 
+/**
+ * What `read` says of a node, asked of it once: a node of a parsed file does
+ * not change, and following a value asks the same of a function each time it
+ * comes through one.
+ */
+function once(read) {
+  const said = new WeakMap();
+  return (node) => {
+    let value = said.get(node);
+    if (value === undefined) said.set(node, (value = read(node)));
+    return value;
+  };
+}
+
 /** The expressions a function returns. */
-function returnsOf(fn) {
+const returnsOf = once((fn) => {
   if (!ts.isBlock(fn.body)) return [fn.body];
   const out = [];
   const visit = (node) => {
@@ -224,10 +238,10 @@ function returnsOf(fn) {
   };
   ts.forEachChild(fn.body, visit);
   return out;
-}
+});
 
 /** The `yield` expressions of a generator. */
-function yieldsOf(fn) {
+const yieldsOf = once((fn) => {
   const out = [];
   const visit = (node) => {
     if (ts.isYieldExpression(node)) out.push(node);
@@ -235,7 +249,7 @@ function yieldsOf(fn) {
   };
   ts.forEachChild(fn.body, visit);
   return out;
-}
+});
 
 /** Whether a statement always leaves the list of statements it is in. */
 function exits(statement) {
@@ -582,21 +596,13 @@ export function readFlow(files) {
     const source = denoted(owner.initializer, seen);
     return source && { specifier: source.specifier, path: [...source.path, ...names] };
   };
-  /**
-   * What an expression is of a module of `names`: the module (`""`), the
-   * name of one of its functions, or null. A submodule is read as its module.
-   */
-  const moduleMember = (expression, names) => {
-    const found = denoted(expression);
+  /** The name of the function a callee is of a module of `names`, or null. A submodule is read as its module. */
+  const importedFunction = (callee, names) => {
+    const found = denoted(callee);
     if (found === null || !names.has(found.specifier)) return null;
-    const below = found.path.slice(Math.max(0, found.path.findIndex((name) => !SUBMODULES.has(name))));
-    if (below.every((name) => SUBMODULES.has(name))) return "";
-    return below.length === 1 ? below[0] : null;
+    const at = found.path.findIndex((name) => !SUBMODULES.has(name));
+    return at !== -1 && at === found.path.length - 1 ? found.path[at] : null;
   };
-  /** The name a module of `names` exports that a callee is, or null. */
-  const importedFunction = (callee, names) => moduleMember(callee, names) || null;
-  /** Whether an expression is a module of `names` (or its `posix`, `win32` or `promises`). */
-  const isModule = (expression, names) => moduleMember(expression, names) === "";
   const pathFunction = (callee) => importedFunction(callee, PATH_MODULES);
   const fsFunction = (callee) => importedFunction(callee, FS_MODULES);
   const urlFunction = (callee) => importedFunction(callee, URL_MODULES);
@@ -1266,7 +1272,7 @@ export function readFlow(files) {
     noneFrom: (index) => index >= values.length,
   });
 
-  const unknownValue = (steps, D) => D.unknown;
+  const unknownValue = (_steps, D) => D.unknown;
   const indexValue = (steps, D) => (D === PATH && steps.length === 0 ? UNNAMED : D.empty);
 
   /** The invocation a platform function makes of the callback it is given as argument `index` of `call`, or null. */
@@ -1387,7 +1393,7 @@ export function readFlow(files) {
         if (name === "apply" && call && ts.isCallExpression(call) && call.expression === parent) {
           const list = call.arguments[1];
           const element = (steps, D) => (list ? flow(list, ["[]", ...steps], D) : D.empty);
-          result.list.push({ site: call, arg: (i, steps, D) => element(steps, D), rest: (i, steps, D) => element(steps, D), noneFrom: () => true });
+          result.list.push({ site: call, arg: (_i, steps, D) => element(steps, D), rest: (_i, steps, D) => element(steps, D), noneFrom: () => true });
           return;
         }
         if (name === "name" || name === "length") return;
@@ -1534,42 +1540,68 @@ export function readFlow(files) {
   // ── Following a value ──────────────────────────────────────────────────
   //
   // `flow` is memoized by the node, the steps, the domain and the guards
-  // carried in. A value that refers to itself (a recursive function, a
-  // variable assigned from itself) is computed again from what its last
-  // round found, until a round finds nothing new; what was computed while
-  // such a value was unsettled is not kept.
+  // carried in. A value may refer to itself, as a recursive function's does,
+  // or a variable's assigned from itself. It is computed in rounds, each from
+  // what the last one found, until a round finds nothing new. What a round
+  // finds of the values on the way rests on what it takes the unsettled one
+  // for: it is kept for that round, is where the next one starts from, and
+  // settles with the value it rests on, as Tarjan's algorithm closes a
+  // strongly connected component.
 
   const memo = new Map();
   const live = new Map();
   const stack = [];
+  /** What this round found of each value that rests on an unsettled one, in the order it was found. */
+  const resting = new Map();
+  /** What the round before it found of each. */
+  const lastRound = new Map();
+  /** Takes what has come to rest since `resting` held `size` values. */
+  const takeResting = (size) => {
+    if (resting.size === size) return [];
+    const taken = [...resting].slice(size);
+    for (const [key] of taken) resting.delete(key);
+    return taken.map(([key, { value }]) => [key, value]);
+  };
   const solve = (key, D, compute) => {
-    const done = memo.get(key);
-    if (done !== undefined) return done;
+    const settled = memo.get(key);
+    if (settled !== undefined) return settled;
+    const top = stack[stack.length - 1];
+    const found = resting.get(key);
+    if (found !== undefined) {
+      top.low = Math.min(top.low, found.low);
+      return found.value;
+    }
     const running = live.get(key);
-    if (running) {
-      running.cycled = true;
-      const top = stack[stack.length - 1];
-      if (top) top.low = Math.min(top.low, running.index);
+    if (running !== undefined) {
+      running.asked = true;
+      top.low = Math.min(top.low, running.index);
       return running.value;
     }
-    const frame = { index: stack.length, value: D.empty, low: Infinity, cycled: false };
+    // `low` is the lowest value of the stack that this one rests on.
+    const frame = { index: stack.length, value: lastRound.get(key) ?? D.empty, low: Infinity, asked: false };
+    const before = resting.size;
     live.set(key, frame);
     stack.push(frame);
     let value;
     try {
       for (let round = 0; ; round++) {
         if (round === MAX_ROUNDS) throw new Error(`lint-structured-parse: a value does not settle after ${MAX_ROUNDS} rounds (${key})`);
-        frame.cycled = false;
         value = compute();
-        if (!frame.cycled || D.key(value) === D.key(frame.value)) break;
-        frame.value = value;
+        if (!frame.asked || D.key(value) === D.key(frame.value)) break;
+        for (const [inner, last] of takeResting(before)) lastRound.set(inner, last);
+        Object.assign(frame, { value, asked: false });
       }
     } finally {
       stack.pop();
       live.delete(key);
     }
-    if (frame.low >= frame.index) memo.set(key, value);
-    else if (stack.length > 0) stack[stack.length - 1].low = Math.min(stack[stack.length - 1].low, frame.low);
+    if (frame.low < frame.index) {
+      resting.set(key, { value, low: frame.low });
+      top.low = Math.min(top.low, frame.low);
+    } else {
+      memo.set(key, value);
+      for (const [inner, last] of takeResting(before)) memo.set(inner, last);
+    }
     return value;
   };
 

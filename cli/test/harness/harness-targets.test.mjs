@@ -10,7 +10,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -187,7 +187,7 @@ test("a run authenticates only in a mode its target declares", async () => {
       const [target] = (await loadHarnessConfig(path)).targets;
       const planned = resolvePlan({
         root: dirname(path), targetName: target.name, setupOnly: true, wantsAudit,
-        credentialEnv: holdsKey ? { [target.apiKeyEnv]: key } : {}, sandbox: null,
+        credentialEnv: holdsKey ? { [target.apiKeyEnv]: key } : {}, shimPort: "8799", sandbox: null,
       }, { env: {} });
       if (typeof takes === "string") {
         assert.deepEqual((await planned).auth, takes === "custody" ? { mode: "custody", apiKey: key } : { mode: "audit" }, what);
@@ -247,6 +247,15 @@ test("a target naming an undeclared service is caught", () => {
   assert.throws(() => serviceFor({ name: "x", service: "nowhere" }, SERVICES), UsageError);
 });
 
+test("a target that declares custody is refused where its service names no binding for its key; one that declares audit alone is not", () => {
+  const services = SERVICES.map((service) => ({ ...service, credentialBinding: "" }));
+  const custody = byName("codex");
+  assert.throws(() => serviceFor(custody, services), (error) => error instanceof UsageError && error.message ===
+    `harness target "codex" declares custody, and its service "${custody.service}" names no credentialBinding, the binding the vault ` +
+    "reads its key from: name one in its [[gateway.vaultProxyServices]] entry (ADR-0058)");
+  assert.equal(serviceFor({ ...custody, authModes: ["audit"] }, services).name, custody.service);
+});
+
 // ── Credential shape follows the SERVICE's declaration ────────────────────
 
 // ── Auth modes are declared, not assumed ──────────────────────────────────
@@ -256,28 +265,26 @@ test("audit is per-target — codex is custody-only", () => {
   assert.ok(!byName("codex").authModes.includes("audit"));
 });
 
-// ── harness:dev must be safe to ASK about (cloister-eb33d4 / eb27ae) ───────
+// ── a run must be safe to ASK about (cloister-eb33d4 / eb27ae) ────────────
 //
-// Both found by trying to use the script rather than read it. `--help` used to
-// fall through and mint an ephemeral dev master + cert, write the key to disk
+// Both found by trying to use the launcher rather than read it. `--help` used
+// to fall through and mint an ephemeral dev master + cert, write the key to disk
 // and write a confinement manifest — so asking what a command does performed its
 // most security-relevant side effect. And the launch path minted FIRST, then
 // discovered a missing .env.local several steps later from `task dev`, leaving
 // a stray key per attempt.
 
-test("--help exits 0 and writes nothing", () => {
-  const dir = mkdtempSync(join(tmpdir(), "harness-help-"));
-  try {
-    const r = spawnSync(process.execPath, [resolve(ROOT, "dev/harness-dev.mjs"), "--help"], {
-      cwd: ROOT, encoding: "utf8", env: { ...process.env, HOME: dir },
-    });
-    assert.equal(r.status, 0, `--help must succeed:\n${r.stderr}`);
-    assert.match(r.stdout, /mints nothing, writes nothing/);
-    // The load-bearing assertion: no credential, no manifest.
-    assert.doesNotMatch(`${r.stdout}${r.stderr}`, /making the run's certificate authority/);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("cloister run --help exits 0 and writes nothing", (t) => {
+  // Where a run keeps what it writes: its user's state and the system's
+  // temporary directory, both this one.
+  const home = mkdtempSync(join(tmpdir(), "harness-help-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const r = spawnSync(process.execPath, [resolve(ROOT, "bin/cloister.mjs"), "run", "--help"], {
+    cwd: ROOT, encoding: "utf8", timeout: 60_000, env: { PATH: process.env.PATH, HOME: home, TMPDIR: home },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /--repo <abs>/);
+  assert.deepEqual(readdirSync(home), []);
 });
 
 test("a missing .env.local fails BEFORE minting, not after", async () => {
@@ -372,8 +379,8 @@ test("a harness declared by its executable's name is the program PATH holds, and
 
   /** @param {string[]} directories */
   const plan = (...directories) => resolvePlan({
-    root: made.root, targetName: target.name, setupOnly: true, wantsAudit: true, credentialEnv: {},
-    sandbox: { provider: "nono", workdirs: [made.repo], label: "--repo" },
+    root: made.root, targetName: target.name, setupOnly: true, wantsAudit: true, credentialEnv: {}, shimPort: "8799",
+    sandbox: { provider: "nono", workdirs: [made.repo] },
   }, {
     env: { PATH: directories.join(":") },
     homedir: () => made.home,

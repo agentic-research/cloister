@@ -32,8 +32,13 @@ export function isHttpEndpoint(value: unknown): value is HttpEndpoint {
   return typeof value === "object" && value !== null && typeof (value as { fetch?: unknown }).fetch === "function";
 }
 
-/** The kinds of binding the gateway reads: a text, a Durable Object namespace, and a service. */
-export type BindingKind = "text" | "namespace" | "service";
+/**
+ * The kinds of binding the gateway reads: a text, a secret, a Durable Object
+ * namespace, and a service. A secret is a text to the code that reads it. A
+ * deployment gives it from its store of secrets, and writes it in no
+ * configuration file (SECRET_BINDINGS).
+ */
+export type BindingKind = "text" | "secret" | "namespace" | "service";
 
 /**
  * The deployment paths: workerd, serving the config `cloister cluster
@@ -73,8 +78,25 @@ export type BindingName<K extends BindingKind = BindingKind, P extends Deploymen
 export type ConfiguredName = string;
 
 /**
+ * The values core reads that are secrets. A deployment gives each from its
+ * store of secrets, and writes it in no configuration file:
+ *
+ *   - under workerd, by an env row of the gateway's host that names a secret
+ *     (ADR-0074 §4). The render refuses one written as a literal;
+ *   - on Cloudflare, by `wrangler secret put`. wrangler.toml's `[vars]` has no
+ *     entry of its name, since a deploy replaces a secret with the entry of
+ *     its name, an empty one too. lint:binding-parity refuses one.
+ *
+ * The vault's key is one more, by the name a deployment gives it
+ * (`env://NAME`, ADR-0014), and so is the credential of each of the vault's
+ * services, by the name its declaration gives (`credentialBinding`, typed
+ * `BindingName<"secret">`; ADR-0058, amended 2026-12-29).
+ */
+export const SECRET_BINDINGS = ["RECEIPT_SIGNING_KEY", "KEK_HELPER_TOKEN"] as const satisfies readonly (keyof CoreEnv)[];
+
+/**
  * What `env` binds at `name`, of whatever kind, or undefined, as it is when
- * `name` is undefined or empty.
+ * `name` is empty.
  *
  * The one place the gateway reads a binding whose name it does not know: one
  * its declaration gives (`BindingName`) or one a configuration value gives
@@ -84,8 +106,8 @@ export type ConfiguredName = string;
  * place a value of either type loses its properties (ADR-0090 §8, amended
  * 2026-12-09).
  */
-export function bindingNamed(env: CoreEnv, name: BindingName | undefined): unknown {
-  return name === undefined || name === "" ? undefined : (env as unknown as Readonly<Record<string, unknown>>)[name];
+export function bindingNamed(env: CoreEnv, name: BindingName): unknown {
+  return name === "" ? undefined : (env as unknown as Readonly<Record<string, unknown>>)[name];
 }
 
 /** The text a binding holds, or undefined when it holds none, an empty one, or another kind. */
@@ -93,13 +115,13 @@ export function boundText(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
-/** The text `env` binds at `name`, or undefined when it binds none, an empty one, or another kind. */
-export function bindingText(env: CoreEnv, name: BindingName<"text"> | undefined): string | undefined {
+/** The text `env` binds at `name`, a secret's too, or undefined when it binds none, an empty one, or another kind. */
+export function bindingText(env: CoreEnv, name: BindingName<"text" | "secret">): string | undefined {
   return boundText(bindingNamed(env, name));
 }
 
 /** The endpoint `env` binds at `name`, or undefined when it binds none or another kind. */
-export function bindingEndpoint(env: CoreEnv, name: BindingName<"service"> | undefined): HttpEndpoint | undefined {
+export function bindingEndpoint(env: CoreEnv, name: BindingName<"service">): HttpEndpoint | undefined {
   const value = bindingNamed(env, name);
   return isHttpEndpoint(value) ? value : undefined;
 }
@@ -256,8 +278,8 @@ export interface CoreEnv {
   /// ── Dev-mode bindings (ADR-0042) ─────────────────────────────────
   /// Set to "dev" to enable the turnkey local-run seams (`task harness:dev`).
   /// MUST be unset / "prod" in every committed production-tier config —
-  /// enforced by `lint:no-dev-mode`. Gates the dev CA-bundle source + the
-  /// vault boot-seed. It never weakens per-request verification (ADR-0042
+  /// enforced by `lint:no-dev-mode`. Gates the dev CA-bundle source and the
+  /// other `DEV_*` names. It never weakens per-request verification (ADR-0042
   /// safety rail; same discipline as ADR-0007's no-INTERLACE_DEV_BYPASS).
   CLOISTER_MODE?: string;
   /// Dev CA master pubkey, written as INTERLACE_ROOT_PUBKEY is: the master of
@@ -373,12 +395,4 @@ export interface CoreEnv {
   /// the host declares it and its process lacks the variable. Read only by
   /// `kekHelperToken` (src/vault-store.ts).
   KEK_HELPER_TOKEN?: string | null;
-  /// Dev vault seed (JSON) — one credential the vault DO ingests before it
-  /// serves a call when `CLOISTER_MODE === "dev"`, via the existing
-  /// putCredential (in-boundary, no external write route). Shape:
-  /// `{ "peerFp", "service", "upstream", "credential", "username"?, "allowedSubs": [..] }`.
-  /// `credential` is the secret itself; the vault presents it as the service
-  /// declares (ADR-0082). Dev-only; production uses the designed ingestion
-  /// surface (ADR-0058).
-  DEV_VAULT_SEED?: string;
 }

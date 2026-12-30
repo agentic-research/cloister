@@ -41,7 +41,7 @@ interface Echoed {
 }
 
 function service(name: string, upstreamBaseUrl: string, injection: InjectionStrategy): VaultProxyService {
-  return { name, upstreamBaseUrl, injection, defaultAllowedSubs: ["*"], rateLimitPerMinute: 0 };
+  return { name, upstreamBaseUrl, injection, defaultAllowedSubs: ["*"], rateLimitPerMinute: 0, credentialBinding: "" };
 }
 
 /** A route whose one service is `svc`; the vault's Durable Object holds its credential. */

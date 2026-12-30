@@ -10,10 +10,10 @@
 // "attested"` type-checks perfectly and is exactly the defect — an artifact
 // asserting a property of its own provenance that nothing verified.
 //
-// So the rule is locality, in the same shape as `lint:lease-gate-source` (the
-// root pubkey is read only in its resolver) and `lint:trust-env-locality` (a
-// trust secret is read only in its own resolver): the Confidence vocabulary
-// lives in ONE module, and everywhere else obtains a value by calling it.
+// So the rule is locality, in the same shape as `lint:trust-env-locality` (a
+// setting that a trust decision rests on is read only in its resolver): the
+// Confidence vocabulary lives in ONE module, and everywhere else obtains a
+// value by calling it.
 //
 // An origin entry says who vouches for a source, and each of that module's
 // constructors says it of the one thing it may be said of: a peer of what it

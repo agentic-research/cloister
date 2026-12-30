@@ -88,6 +88,7 @@ A run ends when the harness does, with the harness's status, and with 1 when clo
 | `--setup-only` |  | make the run's authority, issue a certificate and write the gateway's variables, then remove them; launch nothing |
 | `--audit` |  | forward harness auth and emit a receipt; no key vaulted |
 | `--harness-bin <abs>` |  | absolute path to the harness executable. Required under confinement when the target declares no entryPoint, because there is no $PATH inside the sandbox — and the path is machine-local, so it belongs on the invocation rather than in a shared manifest |
+| `--shim-port <port>` |  | the port of 127.0.0.1 that cloister's shim listens on for the run, the one a confined harness may dial (default: `8799`) |
 | `--no-sandbox` |  | DANGEROUS: skip kernel confinement (debugging only) |
 | `-- <args...>` |  | everything after this is passed to the harness itself. Required for a non-interactive run: with no TTY inside the sandbox the harness has no prompt to read |
 
@@ -204,8 +205,8 @@ Adds the input to the cluster directory's cluster.toml, written as `cloister clu
 | `--dir <path>` |  | cluster directory whose cluster.toml the input is added to (default: `.`) |
 | `--name <name>` |  | input name (default, for a github ref to a repository's root server.json: the repository's name; otherwise required) |
 | `--version <ver>` |  | the version its server.json states, which cluster.toml then declares: a server.json that states another is refused |
-| `--provides <cap>` | repeatable | a capability this input provides, in the lane-3 shape cloister/<name>/v<n> (ADR-0028) |
-| `--requires <cap>` | repeatable | a capability this input requires, in the same shape |
+| `--provides <cap>` | repeatable | a capability this input provides, named cloister/<name>/v<n> (ADR-0028) |
+| `--requires <cap>` | repeatable | a capability this input requires, named the same way |
 
 ```sh
 cloister add github://agentic-research/rosary@main

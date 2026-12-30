@@ -24,15 +24,14 @@ import {
   OTHER_KEY,
   OTHER_KEY_B64URL,
 } from "../helpers/actor.ts";
+import { declared } from "../helpers/declared.ts";
 
 /** A gateway whose declaration gives its actor `fingerprint`. */
 function declaring(fingerprint: string): Gateway {
-  return {
+  return declared({
     metadata: { name: "cloister-test", version: "0.0.0" },
-    actor: { fingerprint, algorithm: "ed25519", pubkeyBinding: "INTERLACE_MASTER_PUBKEY", attestationRepo: "", tunnelEndpoint: "" },
-    policy: { maxCertLifetimeSeconds: 300, requireInterlock: false, minAlgorithm: "ed25519" },
-    routes: [],
-  };
+    actor: { fingerprint, pubkeyBinding: "INTERLACE_MASTER_PUBKEY" },
+  });
 }
 
 /** An environment that gives `values`. */

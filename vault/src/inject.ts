@@ -99,25 +99,6 @@ export const UPSTREAM_STATE_HEADERS: readonly string[] = Object.freeze([
   "set-cookie2",
 ]);
 
-/**
- * What the declaration says about the service a call is for (ADR-0082 §2).
- * The route passes it to the vault, which applies it to the credential it holds.
- */
-export interface DeclaredService {
-  /** The service's declared injection strategy. */
-  injection: Injection;
-  /** The service's declared upstream base. A credential is only sent to the base it was stored for. */
-  upstreamBaseUrl: string;
-  /** The path after `/vault/proxy/<service>`, as the route parsed it: "" or "/…". */
-  upstreamPath: string;
-  /**
-   * The service's declared rate (`rateLimitPerMinute`): the calls a minute the
-   * vault admits from each caller of it, 0 for no limit (`declaredRate`,
-   * vault/src/rate-bucket.ts).
-   */
-  rateLimitPerMinute: number;
-}
-
 /** The caller's side of the request, as the route parsed it. */
 export interface CallerRequest {
   method: string;

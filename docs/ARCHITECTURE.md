@@ -195,9 +195,9 @@ Each class's tier is ADR-0011's three-criterion test applied to it:
 
 | DO | Keyed by | Tier | Holds |
 |---|---|---|---|
-| **`TrustStore`** | `idFromName("cluster")`: one per cluster | hypervisor | Lease counters, the nonce ledger, receipts and the actor CA bundle archive ([ADR-0012](adr/0012-truststore-vs-beadstore.md)) |
+| **`TrustStore`** | `idFromName("cluster")`: one per cluster | hypervisor | Lease counters, the nonce ledger, the attestations, landed and pending, the keys the gateway has signed receipts with, the registry's tags and which repository holds which blob, and the key that seals what a client brings back ([ADR-0012](adr/0012-truststore-vs-beadstore.md); [`src/storage/`](../src/storage/README.md) lists its tables) |
 | **`BlobStore`** | `idFromName("cluster")`: one per cluster | hypervisor | Content-addressed bytes, each blob under its digest, and what has arrived of each upload to the registry until it is one |
-| **`CredentialVault`** | `idFromName(bundleIdName)`: one per bundle ([ADR-0021](adr/0021-per-bundle-vault-instances.md)), named by a `vaultProxy` route's `bundleIdName` | hypervisor | KEK-sealed credentials. One bundle's credentials are a different object from another's. Every instance uses the same KEK unless `VAULT_KEK_TENANT_SCOPED=1`, which derives one per instance |
+| **`CredentialVault`** | `idFromName(bundleIdName)`: one per bundle ([ADR-0021](adr/0021-per-bundle-vault-instances.md)), named by a `vaultProxy` route's `bundleIdName` | hypervisor | Credentials stored for one caller, sealed under the KEK. Nothing in the gateway stores one yet: a service's credential is the binding it names ([ADR-0058](adr/0058-vault-credential-source.md)), which the vault reads at each call. One bundle's credentials are a different object from another's. Every instance uses the same KEK unless `VAULT_KEK_TENANT_SCOPED=1`, which derives one per instance |
 | **`BeadStore`** | `idFromName(repo)`: one per repo | cluster | Bead state, partitioned by repo. ADR-0012 moved it out of the hypervisor tier |
 
 `BeadStore` is the negative example: keying by repo is what makes it
@@ -253,7 +253,7 @@ graph TB
   committed and generated.
   `cloister cluster generate` writes what any cluster directory runs from, and
   a script in `gen/` writes a file only this repository reads (ADR-0087).
-  `cluster:emit:check-drift` and `cluster:ts:check-drift` fail `task lint`
+  `cluster:toml:check-drift` and `cluster:ts:check-drift` fail `task lint`
   when one does not match `cluster.toml`, and `recipes:check` does the same
   for each recipe's files.
 - **The gateway checks its declaration once, where it is read.**
@@ -316,14 +316,14 @@ graph TB
     M -->|"handles(name)"| DO
     M --> MP
     M --> SB
-    M -.->|"declared kinds, not in today's manifest"| UDS
-    M -.-> LN
+    M --> UDS
+    M --> LN
 ```
 
-Today's manifest uses three of the five backend kinds: one `durableObject`
-backend (beads) and many `mcpProxy` and `serviceBinding` backends, one per
-tool family an input declares. The five kinds and when to use each are in
-[`reference/backend-kinds.md`](reference/backend-kinds.md).
+A backend is of one of the kinds
+[`reference/backend-kinds.md`](reference/backend-kinds.md) lists, with when to
+use each. The bead store's is a `durableObject` backend, and each tool family an
+input brings over HTTP is an `mcpProxy` one.
 
 ### EdgeRoute — HTTP/SSE multiplexing
 
@@ -612,9 +612,9 @@ graph TD
 
 `router.ts` and `backends.ts` hold the two interfaces; `manifest/runtime.ts`
 builds every route and backend from the manifest. A new route kind or backend
-kind is a schema field, a TypeScript mirror, and a branch in `runtime.ts`
-(ADRs 0002, 0005, 0015). A new *instance* of an existing kind is a line in
-`cluster.toml`. The diagram shows the main modules, not every file:
+kind is a schema field, the type of each binding it names, and a branch in
+`runtime.ts` (ADRs 0002, 0005, 0015). A new *instance* of an existing kind is a
+line in `cluster.toml`. The diagram shows the main modules, not every file:
 `src/routes/` also holds the OCI registry, the vault proxy, tenant dispatch,
 and the `.well-known` routes.
 
@@ -763,14 +763,15 @@ what each is for, not every entry.
 | Trust anchors | `INTERLACE_ROOT_PUBKEY`, `INTERLACE_MASTER_PUBKEY`, `INTERLACE_ACTOR_FP` | the authority's master key, whose CA bundle the lease gate takes; the actor's public key, which the identity routes publish; that key's fingerprint, which they publish and each receipt names |
 | Receipts | `RECEIPT_SIGNING_KEY`, `RECEIPT_EPOCH` | signed response receipts |
 | Vault | `VAULT_KEK_SOURCE`, `VAULT_KEK_TENANT_SCOPED`, `KEK_HELPER_TOKEN` | where the key-encryption key comes from (a URL spec, ADR-0014), and, under workerd, the caller token the vault sends the key helper (ADR-0019, amended 2026-12-23) |
+| Vault services | the binding each service names, its `credentialBinding` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`), a secret | the credential the vault sends that service's upstream (ADR-0058, amended 2026-12-29) |
 | Operator knobs | `CLOISTER_MODE`, `ALLOWED_HOSTS`, `ALLOWED_ORIGINS` | dev mode, the hosts the gateway answers to beyond the ones every gateway does (ADR-0002, amended 2026-12-26), the web pages it serves (ADR-0015, amended 2026-12-26) |
 | The placement's (workerd only) | `CLOISTER_AUTHORITIES`, `CLOISTER_NAMES` | the authority of each address the placement gives a binding, which every request through that binding names, and the name the gateway's host has on its network, which the gateway answers to (ADR-0075 §18) |
-| Dev only | `DEV_CA_MASTER`, `DEV_CA_EPOCH`, `DEV_CA_ISSUED_AT_MS`, `DEV_RECEIPT_SIGNER`, `DEV_RECEIPT_SIGNER_TOKEN`, `DEV_VAULT_SEED`, `DEV_ALLOWED_SUBS`, `DEV_PASSTHROUGH_SERVICES` | read only when `CLOISTER_MODE=dev`; `lint:no-dev-mode` rejects committed dev material. A run writes each, one its mode does not use empty: its authority's master, its epoch and when the run made it, which its gateway publishes as its actor, and where its receipt signer listens and the token it answers, among them (ADR-0042, amended 2026-12-22, 2026-12-23 and 2026-12-24) |
+| Dev only | `DEV_CA_MASTER`, `DEV_CA_EPOCH`, `DEV_CA_ISSUED_AT_MS`, `DEV_RECEIPT_SIGNER`, `DEV_RECEIPT_SIGNER_TOKEN`, `DEV_ALLOWED_SUBS`, `DEV_PASSTHROUGH_SERVICES` | read only when `CLOISTER_MODE=dev`; `lint:no-dev-mode` rejects committed dev material. A run writes each, one its mode does not use empty: its authority's master, its epoch and when the run made it, which its gateway publishes as its actor, and where its receipt signer listens and the token it answers, among them (ADR-0042, amended 2026-12-22, 2026-12-23 and 2026-12-24) |
 | The gateway's directory (workerd only) | `CLOISTER_GATEWAY`, `CLOISTER_TEMPLATE_RENDERED`, `CLOISTER_TEMPLATE_BUILT` | written by the render into `gateway/config.capnp`: the declaration, and the digests of the template the config was rendered from and the code was built from, compared at start (ADR-0090). On Cloudflare the entry imports the declaration |
 
-Each trust secret is read in exactly one resolver (`lint:lease-gate-source`,
-`lint:trust-env-locality`). New credentials are vault slices on a bundle, not
-new `[vars]` entries (ADR-0010).
+Each trust secret is read only in its resolver (`lint:trust-env-locality`). A
+credential for an upstream is a secret that a vault service names, never a
+`[vars]` entry (ADR-0058).
 
 **Where a configuration value comes from under workerd.** The trust anchors,
 the receipt key and epoch, `INTERLACE_ACTOR_FP`, `VAULT_KEK_SOURCE`,
@@ -1054,7 +1055,7 @@ the threat model's §19.
 
 Two lanes, chosen by whether `ANTHROPIC_API_KEY` is set:
 
-- **Custody** — the key is vaulted and injected at the proxy. The tool's
+- **Custody** — the gateway is given the key, and its vault injects it. The tool's
   environment never holds it, so a compromised tool cannot exfiltrate what it
   cannot read. This is `cloister/credential-isolation/v1` (ADR-0024), and every
   call emits a signed receipt.
@@ -1135,7 +1136,7 @@ what stops it. The last column says where the decision and its history are.
 | A lease-gated answer (`POST /mcp`, `GET /interlace/peers/{fp}`, a registry write, `POST /oauth/token`) | A caller cannot prove what cloister answered | Every 2xx answer a lease admitted carries a signed `Interlace-Receipt` header covering the request, the body, selected headers, the time, the actor the gateway publishes and its key's epoch, written by one function, `receiptedAnswer`. `/interlace/ca-bundle` publishes the key the gateway signs with at each epoch, which it records there before it signs, the past ones retired, and a notice if one is compromised. With neither notme's receipt signer (`NOTME_RECEIPTS`) answering nor `RECEIPT_SIGNING_KEY` set, nothing is emitted. **Open** for the vault's proxy, whose answers carry none: it streams the upstream's answer back, and credential-isolation/v1 leaves what that header holds unspecified | ADR-0007 §13.2 (amended 2026-12-23 and 2026-12-24), `interlace-spec/0.2.0-draft/RECEIPTS.md`, threat model rows L.21, L.29, L.31 and W.15 |
 | `GET /interlace/peers/{fp}` | Learning whether a peer exists, or how long its history is, from how the endpoint answers; forged history; replaying a page cursor for another peer | Not found, denied and bad cursor return byte-identical 404s in constant time. A cursor is sealed for the peer whose page gave it. Lease-gated whenever the gate enforces (scope `disclosure:<fp>`, the fingerprint's `:` written `%3A`), and an auth failure is the same 404. The stream names the cluster's master key, which a verifier compares with the one it holds, and carries the peer's lease counter and, with each row, the request its lease signed, so a row is checked offline (amended 2026-12-24). Reviewed 2026-05-12 | ADR-0007 §11, threat model §9 and §16 |
 | Vault `proxyRequest` / `putCredential` | One caller exhausts the vault in a tight loop; an oversized payload blocks the single-threaded object | A per-caller token bucket (`vault/src/rate-bucket.ts`): reads cost 1, writes 3, proxied requests 5; capacity 100, refill 10 per second. It is stored in SQL, so evicting the object does not refill an attacker's budget. Payload caps (`validateCredentialPayload`): a secret of at most 8 KiB, a username of at most 256 bytes, 64 allowed subjects, and no CR, LF or NUL, checked before anything is encrypted or written. Reviewed 2026-05-12 | `cloister-211b68` (rate limit), `cloister-21b5eb` (size caps) |
-| A refused call to the vault | A caller learns which credential names exist from how a refusal answers | A name with no credential, a caller the credential does not admit, and a credential stored for another upstream are one 404 with one body, each after an access check, and the log alone keeps the reason (`src/vault-store.ts`) | threat model §16.1, `cloister-aa9376`, ADR-0021 |
+| A refused call to the vault | A caller learns which credential names exist from how a refusal answers | A name with no credential, one whose secret the deployment did not give, a caller the credential does not admit, and a credential stored for another upstream are one 404 with one body, each after an access check, and the log alone keeps the reason (`src/vault-store.ts`) | threat model §16.1, `cloister-aa9376`, ADR-0021 |
 | Signing helper (`leyline-sign-helper`) | The master key leaks through a response; another local user calls it; a browser is tricked into calling it; an oversized body | A separate Rust process (LLO `rs/ll-open/sign/`). `POST /sign` returns a signature and key id, never key bytes. Per-caller bearer tokens: the vault sends its own, `KEK_HELPER_TOKEN`, and asks nothing without it, and `task helper:start` runs the helper with that token alone, and with a signing list that allows nothing, since the vault signs nothing. Only `Content-Type: application/json` is accepted, which a cross-site form cannot send. Bodies are capped at 64 KiB. `--require-auth` refuses to start without tokens. `/resolve` denies by default | ADR-0019 (amended 2026-12-23 and 2026-12-26), threat model §15 and §15.A, rows V.5 and V.6; `cloister-7aaab1`, `cloister-7afedc`, `cloister-7b5b9d`, `cloister-7c2179`, `cloister-7c737a`, `cloister-7cd202` (first review), `cloister-9bd96c` (second review) |
 | Harness shim (`src/harness-shim/`) | A request its harness did not make is signed with a run's certificate | It listens on `127.0.0.1`, takes a request that names it by a loopback name and that no web page asked for, and forwards one to the surfaces of the gateway it is given alone, `/mcp` and `/vault/proxy/` for a run, following no redirect. On the registry, where its operator gives it that, it signs the requests of a push and no other. Which program on the machine sent a request it does not know (threat model §11 R.22, open) | ADR-0040, threat model §11 R.13, R.14, R.21, R.23 |
 | BeadStore SQL | Injection | Parameterized queries throughout | |
@@ -1172,7 +1173,7 @@ Reviewers only read. They file a bead for each finding, tagged
 | --- | --- |
 | `src/` (tests in `test/`) | the Worker: router, routes, backends, Durable Objects, wire codecs |
 | `cli/` | the `cloister` command, the only part that ships to an operator's machine |
-| `manifest/` | the capnp schemas: `cloister.capnp` (the gateway's declaration) and `cluster.capnp` (cluster.toml) |
+| `manifest/` | the capnp schemas: `cluster.capnp` (cluster.toml) and `cloister.capnp` (the gateway's declaration, made of its types) |
 | `lint/` | the rails `task lint` runs |
 | `gen/` | code generators and build steps |
 | `dev/` | local launchers, smoke tests, git hooks |
@@ -1206,8 +1207,9 @@ runs against the real tree: an invariant with no rail is a comment.
   [security/adversarial-cycles/](security/adversarial-cycles/)
 - Add a new MCP tool family: add an `[inputs.<name>]` row to `cluster.toml`
   and run `task cluster:toml cluster:ts`. No TypeScript edits in `src/index.ts`
-- Add a new route or backend *kind*: a schema field, its TypeScript mirror,
-  and a branch in `src/manifest/runtime.ts`, after an ADR
+- Add a new route or backend *kind*: a schema field, the type of each binding
+  it names (`src/manifest/types.ts`), and a branch in
+  `src/manifest/runtime.ts`, after an ADR
 - Describe a system you already run: `cloister inspect --terraform plan.json
   --draft --env prod`, described in the [README](../README.md)
 - Change the wire, the trust boundary, or a schema: draft a numbered ADR in

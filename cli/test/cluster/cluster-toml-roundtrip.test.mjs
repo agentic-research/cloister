@@ -310,7 +310,7 @@ test("toml-to-cluster: renderClusterTs emits the canonical cluster.ts shape", ()
   const ts = renderClusterTs(c);
   // Header + import + export const cluster: Cluster = {...} as const;
   assert.match(ts, /AUTO-GENERATED/);
-  assert.match(ts, /import type \{ Cluster \} from "..\/manifest\/cluster-types.ts";/);
+  assert.match(ts, /import type \{ Cluster \} from "\.\/cluster\.zod\.ts";/);
   assert.match(ts, /export const cluster: Cluster = \{[\s\S]+\} as const;/);
   // The data body itself must include the cluster name.
   assert.match(ts, /"name": "test-cluster"/);
@@ -927,26 +927,8 @@ test("Taskfile cluster:toml delegates the whole transaction to the product CLI",
   }
 });
 
-test("Taskfile cluster drift gates delegate to the CLI's no-write check", () => {
-  const graph = taskGraph(REPO_ROOT);
-  for (const taskName of [
-    "cluster:toml:roundtrip",
-    "cluster:emit:check-drift",
-  ]) {
-    const task = graph.get(taskName);
-    assert.ok(task, `a Taskfile must declare ${taskName}`);
-    assert.ok(
-      task.cmds.some((cmd) => /node bin\/cloister\.mjs cluster generate --check --dir \./.test(cmd)),
-      `${taskName} must delegate to cloister cluster generate --check`,
-    );
-    for (const cmd of task.cmds) {
-      assert.doesNotMatch(
-        cmd,
-        /(?:toml-to-cluster|cluster-to-toml|emit-gateway|emit-compose)\.mjs/,
-        `${taskName} must not recreate a projection check outside the CLI`,
-      );
-    }
-  }
+test("Taskfile's cluster drift gate is the CLI's no-write check", () => {
+  assert.deepEqual(taskGraph(REPO_ROOT).get("cluster:toml:check-drift")?.cmds, ["node bin/cloister.mjs cluster generate --check --dir ."]);
 });
 
 // ── cloister-cf7a3b Phase 1a: [inputs.*] schema lands in bidi pipeline ───
@@ -1916,6 +1898,7 @@ kind                = "external"
 [[gateway.vaultProxyServices]]
 name = "anthropic"
 upstreamBaseUrl = "https://api.anthropic.com"
+credentialBinding = "ANTHROPIC_API_KEY"
 defaultAllowedSubs = ["sha256:harness:*"]
 rateLimitPerMinute = 120
 injection = "headerNamed"
@@ -1938,6 +1921,7 @@ injection = "authorizationBearer"
       defaultAllowedSubs: ["sha256:harness:*"],
       rateLimitPerMinute: 120,
       injection: { headerNamed: { name: "x-api-key" } },
+      credentialBinding: "ANTHROPIC_API_KEY",
     },
     {
       name: "anthropic-compatible",
@@ -1945,6 +1929,7 @@ injection = "authorizationBearer"
       defaultAllowedSubs: [],
       rateLimitPerMinute: 60,
       injection: { authorizationBearer: null },
+      credentialBinding: "",
     },
   ]);
 
@@ -1956,6 +1941,11 @@ injection = "authorizationBearer"
   assert.ok(emitted.includes('name = "x-api-key"'));
   assert.ok(emitted.includes('name = "anthropic-compatible"'));
   assert.ok(emitted.includes('injection = "authorizationBearer"'));
+  assert.deepEqual(
+    parseToml(emitted).gateway.vaultProxyServices.map((service) => service.credentialBinding),
+    ["ANTHROPIC_API_KEY", undefined],
+    "a service that names no binding is written with none",
+  );
 
   const reparsed = await parseTomlToCluster(emitted);
   assert.deepEqual(reparsed.gateway.vaultProxyServices, parsed.gateway.vaultProxyServices);

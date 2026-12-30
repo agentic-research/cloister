@@ -35,6 +35,8 @@
 // field into params is the fix, and it is deliberately deferred — v1 must
 // not be relied on for third-party verification until that lands.
 
+import { joined } from "../wire/bytes.ts";
+
 /** Scheme identifier for the fold. Protocol-visible; changing it means v2. */
 export const GLOB_CLOSURE_SCHEME = "glob-closure/v1";
 
@@ -113,9 +115,5 @@ export function encodeGlobClosureParams(patterns: readonly string[]): Uint8Array
     new DataView(len.buffer).setBigUint64(0, BigInt(bytes.length), true);
     parts.push(len, bytes);
   }
-  const total = parts.reduce((n, p) => n + p.byteLength, 0);
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const p of parts) { out.set(p, off); off += p.byteLength; }
-  return out;
+  return joined(parts);
 }

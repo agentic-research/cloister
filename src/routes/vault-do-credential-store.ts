@@ -23,8 +23,7 @@
 // "router" where the route declares none.
 
 import type { Env } from "../types.ts";
-import type { DeclaredService } from "../../vault/src/inject.ts";
-import type { CredentialStore } from "./vault-proxy-credential-store.ts";
+import type { CredentialStore, DeclaredService } from "./vault-proxy-credential-store.ts";
 import { errorResponse, type VaultOutcome } from "./vault-proxy.ts";
 
 export interface VaultDoCredentialStoreDeps {

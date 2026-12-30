@@ -76,11 +76,11 @@ export const MUTANTS = [
   // ── the lint rails: does a no-op finder get caught, or do the live-tree
   // guards (which assert "no violations in the shipped tree") pass vacuously?
   {
-    id: "rail/lease-gate-source:no-op",
-    file: "lint/lib/env-locality.mjs",
-    anchor: "export function ownedReadViolations(root, owned) {",
-    replace: "export function ownedReadViolations(root, owned) {\n  return [];",
-    suite: node("lint/test/lease-gate-source.test.mjs"),
+    id: "rail/trust-env-locality:no-op",
+    file: "lint/trust-env-locality.mjs",
+    anchor: "export function problems(root = REPO_ROOT, owned = OWNED) {",
+    replace: "export function problems(root = REPO_ROOT, owned = OWNED) {\n  return [];",
+    suite: node("lint/test/trust-env-locality.test.mjs"),
     why: "a finder that reports nothing must fail the positive unit cases, not just satisfy the live-tree guard",
   },
   {
@@ -98,14 +98,6 @@ export const MUTANTS = [
     replace: "export function unstructuredLogs(rel, sourceFile, checker) {\n  return [];",
     suite: node("lint/test/log-shape.test.mjs"),
     why: "same — a no-op string-log detector must be caught",
-  },
-  {
-    id: "rail/trust-env-locality:no-op",
-    file: "lint/lib/env-locality.mjs",
-    anchor: "export function ownedReadViolations(root, owned) {",
-    replace: "export function ownedReadViolations(root, owned) {\n  return [];",
-    suite: node("lint/test/trust-env-locality.test.mjs"),
-    why: "same — a no-op trust-env locality detector must be caught",
   },
   {
     id: "rail/dev-escape:no-op",
@@ -126,18 +118,18 @@ export const MUTANTS = [
     why: "`from` is overloaded — [[connections]] from is a bundle name. Reading a connection's `from` as an input's must fail",
   },
   {
-    id: "rail/lease-gate-source:destructuring",
+    id: "rail/trust-env-locality:destructuring",
     file: "lint/lib/env-reads.mjs",
     anchor: "} else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) {",
     replace: "} else if (false) {",
-    suite: node("lint/test/lease-gate-source.test.mjs"),
+    suite: node("lint/test/trust-env-locality.test.mjs"),
     why: "a destructured binding is a read: `const { INTERLACE_ROOT_PUBKEY } = env` got past the rail while it matched text",
   },
   {
     id: "rail/trust-env-locality:stale-owner",
-    file: "lint/lib/env-locality.mjs",
-    anchor: 'if (!at.some((site) => fileOf(site) === file)) violations.push({ name, allow, problem: "unread", at: file });',
-    replace: "void file;",
+    file: "lint/trust-env-locality.mjs",
+    anchor: "if (!at.some((site) => fileOf(site) === file)) said.push(",
+    replace: "if (false) said.push(",
     suite: node("lint/test/trust-env-locality.test.mjs"),
     why: "an owner that reads its binding nowhere leaves the table naming a resolver that is not one",
   },

@@ -557,6 +557,7 @@
         "upstreamBaseUrl": { "type": "string", "description": "The upstream's base URL, to which the request's path is appended: an https:// URL with no username, password, query or fragment, in the form a URL parser writes it." },
         "defaultAllowedSubs": { "type": "array", "items": { "type": "string" } },
         "rateLimitPerMinute": { "type": "integer", "minimum": 0 },
+        "credentialBinding": { "type": "string", "description": "The name of the binding that holds the service's credential: an env row of the bundle that runs the gateway, which names a secret, or a secret of the Worker on Cloudflare. Empty means the service has none, and its calls are refused." },
         "injection": {
           "oneOf": [
             { "type": "object", "properties": { "authorizationBearer": { "type": "null" } }, "required": ["authorizationBearer"], "additionalProperties": false },
@@ -567,7 +568,7 @@
           ]
         }
       },
-      "required": ["name", "upstreamBaseUrl", "defaultAllowedSubs", "rateLimitPerMinute", "injection"],
+      "required": ["name", "upstreamBaseUrl", "defaultAllowedSubs", "rateLimitPerMinute", "credentialBinding", "injection"],
       "additionalProperties": false
     },
     "HarnessTarget": {

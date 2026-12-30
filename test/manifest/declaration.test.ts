@@ -55,16 +55,18 @@ describe("parseGatewayDeclaration", () => {
       .toThrow(/is not a Cloister\.Gateway[\s\S]*rutes/);
   });
 
-  it("refuses a backend of the kind the schema keeps only for its ordinal (httpForward, ADR-0015)", () => {
-    const declaration = {
-      ...IDENTITY,
-      routes: [{
-        path: "/mcp",
-        kind: { mcp: { backends: [{ name: "old", handlesPrefix: "old_", kind: { httpForward: { urlBinding: "OLD_URL" } } }] } },
-      }],
-    };
-    expect(() => parseGatewayDeclaration(declaration))
-      .toThrow(/backend "old" is an httpForward backend, the kind ADR-0015 renamed mcpProxy; declare it as mcpProxy/);
+  it("refuses a kind no cluster declares, of a route, of a backend and of a vault service's injection, naming where", () => {
+    const backend = { name: "old", handlesPrefix: "old_", kind: { httpForward: { urlBinding: "OLD_URL" } } };
+    const service = { name: "svc", upstreamBaseUrl: "https://api.example", injection: { passthrough: null } };
+    const cases: [string, unknown][] = [
+      ["routes.0.kind", { ...IDENTITY, routes: [{ path: "/x", kind: { unheardOf: null } }] }],
+      ["routes.0.kind.mcp.backends.0.kind", { ...IDENTITY, routes: [{ path: "/mcp", kind: { mcp: { backends: [backend] } } }] }],
+      ["vaultProxyServices.0.injection", { ...IDENTITY, routes: [], vaultProxyServices: [service] }],
+    ];
+    for (const [at, declaration] of cases) {
+      expect(() => parseGatewayDeclaration(declaration))
+        .toThrow(new TypeError(`manifest: the gateway's declaration is not a Cloister.Gateway (manifest/cloister.capnp) at ${at}: Invalid input`));
+    }
   });
 
   it("refuses a value for upstreamHost, which the schema keeps only for its ordinal (ADR-0075 §18), and leaves it out", () => {

@@ -3,8 +3,9 @@
 // What a run gives the gateway (ADR-0042, amended 2026-12-22). `wrangler dev`
 // is named the checkout's `.env.local` and then the run's own file, a later
 // file's value over an earlier one's (cli/lib/dev/wrangler-env-files.mjs), so
-// the run writes every dev-mode name the gateway reads, an unused one empty,
-// and `.env.local` sets none of them for a run. Each value is written as the
+// the run writes every dev-mode name the gateway reads and each binding a
+// service of the vault's names for its credential, an unused one empty, and
+// `.env.local` sets none of them for a run. Each value is written as the
 // gateway reads it, in a file of the run's own, readable by the operator
 // alone, in a directory outside the checkout that no grant of a confined run
 // reaches. Among them is where the run's authority signs the gateway's
@@ -48,6 +49,8 @@ const KEY = "fixture-value-not-a-key";
 // Read from the declaration, so no provider is named here.
 const AUDIT = SHIPPED.targets.find((target) => target.authModes.includes("audit"));
 const CUSTODY = SHIPPED.targets.find((target) => target.authModes.includes("custody"));
+/** The binding each service the declaration lists names for its credential. */
+const CREDENTIALS = SHIPPED.services.map((service) => service.credentialBinding).filter((name) => name !== "");
 
 /**
  * A machine a run is planned on: a checkout and a home of the test's own. The
@@ -81,13 +84,14 @@ function machine(t) {
   /** A run of `target` in `mode`, the custody one given `key`. */
   const request = (target, mode, key = KEY) => ({
     root, targetName: target.name, setupOnly: true, wantsAudit: mode === "audit",
-    credentialEnv: mode === "audit" ? {} : { [target.apiKeyEnv]: key }, sandbox: null,
+    credentialEnv: mode === "audit" ? {} : { [target.apiKeyEnv]: key }, shimPort: "8799", sandbox: null,
   });
   return { root, deps, runs, receipts, runsLeft, request, served };
 }
 
-test("a run writes every dev-mode name the gateway reads, and no other", async (t) => {
+test("a run writes every dev-mode name the gateway reads and each binding a service names for its credential, and no other", async (t) => {
   assert.ok(AUDIT && CUSTODY, "the shipped declaration has a target in each mode");
+  assert.ok(CREDENTIALS.length > 1, "the shipped declaration has a service beside the run's that names a binding");
   const { deps, request } = machine(t);
   // The names, as TypeScript's checker finds the gateway's code reading them.
   const read = [...envReads(ROOT).reads.keys()].filter(isDevModeName).sort();
@@ -95,12 +99,13 @@ test("a run writes every dev-mode name the gateway reads, and no other", async (
   for (const [target, mode] of [[AUDIT, "audit"], [CUSTODY, "custody"]]) {
     const plan = await resolvePlan(request(target, mode), deps);
     assert.equal(plan.auth.mode, mode);
-    assert.deepEqual(Object.keys(runVariables(plan, AUTHORITY, SIGNER)).sort(), read, mode);
+    assert.deepEqual(Object.keys(runVariables(plan, AUTHORITY, SIGNER)).sort(), [...read, ...CREDENTIALS].sort(), mode);
   }
 });
 
 test("each value is written as the gateway reads it, and one a mode does not use is empty, which the gateway reads as unset", async (t) => {
   const { deps, request } = machine(t);
+  const unset = Object.fromEntries(CREDENTIALS.map((name) => [name, ""]));
   const audit = await resolvePlan(request(AUDIT, "audit"), deps);
   assert.deepEqual(runVariables(audit, AUTHORITY, SIGNER), {
     CLOISTER_MODE: "dev",
@@ -111,11 +116,14 @@ test("each value is written as the gateway reads it, and one a mode does not use
     DEV_RECEIPT_SIGNER: SIGNER.origin,
     DEV_RECEIPT_SIGNER_TOKEN: SIGNER.token,
     DEV_PASSTHROUGH_SERVICES: AUDIT.service,
-    DEV_VAULT_SEED: "",
+    ...unset,
   });
+  // In custody the vault reads the key from the binding the run's service
+  // names. The run's peer is admitted to every service, so each other
+  // service's binding is empty, whatever `.env.local` gives it.
   const custody = await resolvePlan(request(CUSTODY, "custody"), deps);
-  const { DEV_VAULT_SEED: seed, ...rest } = runVariables(custody, AUTHORITY, SIGNER);
-  assert.deepEqual(rest, {
+  assert.ok(CREDENTIALS.includes(custody.service.credentialBinding), custody.service.credentialBinding);
+  assert.deepEqual(runVariables(custody, AUTHORITY, SIGNER), {
     CLOISTER_MODE: "dev",
     DEV_CA_MASTER: AUTHORITY.masterPubB64Std,
     DEV_CA_EPOCH: "7",
@@ -124,14 +132,8 @@ test("each value is written as the gateway reads it, and one a mode does not use
     DEV_RECEIPT_SIGNER: SIGNER.origin,
     DEV_RECEIPT_SIGNER_TOKEN: SIGNER.token,
     DEV_PASSTHROUGH_SERVICES: "",
-  });
-  // The gateway parses the seed as JSON (`#maybeDevSeed`, src/vault-store.ts).
-  assert.deepEqual(JSON.parse(seed), {
-    peerFp: AUTHORITY.peerFp,
-    service: CUSTODY.service,
-    upstream: custody.service.upstreamBaseUrl,
-    credential: KEY,
-    allowedSubs: [AUTHORITY.peerFp],
+    ...unset,
+    [custody.service.credentialBinding]: KEY,
   });
 });
 
@@ -223,13 +225,11 @@ test("setup serves the authority's own receipt signer on the host's loopback add
 
 test("a value the file cannot carry is refused when the run is planned, before anything is minted, naming the variable and never the value", async (t) => {
   const { deps, request, runsLeft } = machine(t);
-  // The key reaches the file inside the seed's JSON, which escapes every
-  // control character, but no quote.
   const key = "fixture-quote-'-and-`";
   await assert.rejects(
     resolvePlan(request(CUSTODY, "custody", key), { ...deps, devAuthority: () => assert.fail("a plan makes no authority") }),
     (error) => error instanceof LaunchUsageError &&
-      error.message.startsWith("the run cannot write what it gives the gateway: DEV_VAULT_SEED holds both") &&
+      error.message.startsWith(`the run cannot write what it gives the gateway: ${SHIPPED.services.find((s) => s.name === CUSTODY.service).credentialBinding} holds both`) &&
       !error.message.includes("fixture-quote"),
   );
   assert.deepEqual(runsLeft(), []);

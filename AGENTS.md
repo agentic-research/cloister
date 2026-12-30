@@ -23,17 +23,24 @@ from `issue_type` if `owner` is omitted.
 
 `interlace-substrate` is the current workstream. Its threads are rosary's to
 list, with what is open in each: `rsry_thread_list --decade interlace-substrate`.
-What each is for:
+What each is for, and its ADRs up to 0055, the last one sorted by thread:
 
-| Thread | Purpose |
-|---|---|
-| `adrs` | Decision documents |
-| `identity-lease` | notme's lease minter, the wasm certificate verifier, the lease middleware |
-| `discovery` | `.well-known/interlace/` and the capabilities surface |
-| `attestation` | `peer_attestations` in **TrustStore** (ADR-0012), written across objects by ADR-0003's content-addressed handoff |
-| `deployment` | The off-platform story over CF Tunnel / WARP, and the cluster in a pod |
-| `oss-prep` | CLAUDE.md, AGENTS.md, the CI workflows, and the README and ARCHITECTURE kept to the code |
-| `vault` | The credential vault, `vault/` |
+| Thread | Purpose | ADRs |
+|---|---|---|
+| `adrs` | Decision documents | 0008, 0009, 0011, 0012, 0015–0017, 0023, 0025–0031, 0033–0036, 0038, 0040, 0041, 0043, 0045, 0048, 0051, 0052, 0054, 0055 |
+| `identity-lease` | notme's lease minter, the wasm certificate verifier, the lease middleware | 0007, 0053 |
+| `discovery` | `.well-known/interlace/` and the capabilities surface | 0007 |
+| `attestation` | `peer_attestations` in **TrustStore** (ADR-0012), written across objects by ADR-0003's content-addressed handoff | 0007 |
+| `deployment` | The off-platform story over CF Tunnel / WARP, and the cluster in a pod | |
+| `oss-prep` | CLAUDE.md, AGENTS.md, the CI workflows, and the README and ARCHITECTURE kept to the code | |
+| `vault` | The credential vault, `vault/` | 0010, 0013, 0014, 0018, 0019, 0021, 0039, 0042, 0047 |
+| `credential-isolation` | The `cloister/credential-isolation/v1` capability | 0024 |
+| `adversarial` | The red-team rotation, [`docs/security/adversarial-cycles/`](docs/security/adversarial-cycles/) | 0020 |
+
+ADRs 0044, 0046, 0049 and 0050 are in another decade's thread,
+`harness-substrate/compute-substrate`. The `mcp-spec-alignment` thread holds the
+work on cloister as an MCP proxy server, whose draft SEP is in
+[`docs/mcp-seps/`](docs/mcp-seps/).
 
 ## Start your map here
 
@@ -61,10 +68,13 @@ If you're a fresh agent, read these first:
   request.
 - **CredentialVault is wired** as a hypervisor-tier DO (`env.VAULT_STORE`), one
   object for each vault a route names (ADR-0021), per ADR-0013 (slice-grant
-  enforcement via V8 isolate + service-binding-as-syscall). Envelope encryption
-  + per-credential `allowedSubs` glob enforcement; the object makes the request
-  to the upstream itself, so no caller is given a stored credential. Library
-  lifted from notme/vault (cloister-9ad9eb); DO wrapper at `src/vault-store.ts`.
+  enforcement via V8 isolate + service-binding-as-syscall). A service's
+  credential is the binding its declaration names, a secret of the deployment's
+  (ADR-0058). One stored for a caller is sealed (envelope encryption), and
+  nothing in the gateway stores one yet. Each is held to its list of callers
+  (`allowedSubs` globs), and the object makes the request to the upstream
+  itself, so no caller is given a credential. Library lifted from notme/vault
+  (cloister-9ad9eb); DO wrapper at `src/vault-store.ts`.
   Open: a bundle that proves who it is to the vault with a token of its own
   (ADR-0047, `cloister-2b98c0`).
 - **`leyline-sign` lives upstream in LLO** at `rs/ll-open/sign/` as of
@@ -113,7 +123,8 @@ Conventions in this repo:
   are declared there, and `cloister cluster generate` writes
   `gateway/gateway.json` from it (ADR-0090). Mark both on any bead
   that adds or edits a route.
-- `src/manifest/types.ts` is shared by every schema-touching bead.
+- `manifest/cluster.capnp`, and each file `task schemas` writes from it,
+  is shared by every schema-touching bead.
 - `src/manifest/runtime.ts` is shared by route-kind beads.
 - `wrangler.toml` and `config.capnp` always travel together (per
   CLAUDE.md "Source-of-truth files").
@@ -130,7 +141,7 @@ other's unstaged working-tree edits; the second agent has to re-apply.
 **Rule**: before launching two `Agent` tool calls in parallel, compare
 their bead `files` lists. If they intersect on any file in the
 "shared by every X bead" conventions above (`cluster.toml` and
-`gateway/gateway.json`, `src/manifest/types.ts`, `src/manifest/runtime.ts`,
+`gateway/gateway.json`, `manifest/cluster.capnp`, `src/manifest/runtime.ts`,
 `wrangler.toml`/`config.capnp`, threat-model, AGENTS.md, CLAUDE.md,
 README.md), use one of these mitigations:
 

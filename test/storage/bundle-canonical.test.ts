@@ -52,6 +52,21 @@ describe("bundleCanonical", () => {
     expect(vectors.vectors.map(({ inputs }) => inputs.prevKeyId)).toEqual(["master-k0", ""]);
   });
 
+  it("writes a number of any size as an integer, and a shorter key id before a longer one", () => {
+    const bytes = bundleCanonical({
+      epoch: 2 ** 32, seqno: Number.MAX_SAFE_INTEGER, keys: { aa: "AQ==", b: "Ag==" }, keyId: "b", issuedAt: 23, signature: "",
+    });
+    expect(hexEncode(bytes)).toBe([
+      "a6", // a map of six
+      "01", "1b0000000100000000",
+      "02", "1b001fffffffffffff",
+      "03", "a2", "6162", "4102", "626161", "4101", // "b" and its byte, then "aa" and its byte
+      "04", "6162",
+      "05", "60", // no previous key id
+      "06", "17",
+    ].join(""));
+  });
+
   it("produces deterministic bytes (same input -> same output)", () => {
     const a = bundleCanonical({ ...fixtureBundle(), signature: "" });
     const b = bundleCanonical({ ...fixtureBundle(), signature: "" });
@@ -145,6 +160,17 @@ describe("bundleRootProblem", () => {
   it("takes a bundle whose active key is the root and which the root signed", async () => {
     const root = await makeRootKey();
     expect(await bundleRootProblem(await signedBundle(root), root.publicKey)).toBeNull();
+  });
+
+  it("refuses a number that is not whole, is below zero or is too large to be exact, and names it", async () => {
+    const root = await makeRootKey();
+    const bundle = await signedBundle(root);
+    for (const name of ["epoch", "seqno", "issuedAt"] as const) {
+      for (const value of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+        expect(await bundleRootProblem({ ...bundle, [name]: value }, root.publicKey))
+          .toBe(`its ${name}, ${String(value)}, is no whole number from 0 to ${Number.MAX_SAFE_INTEGER}`);
+      }
+    }
   });
 
   it("takes one that lists the key before it too, while a rotation is in flight", async () => {

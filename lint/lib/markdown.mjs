@@ -123,6 +123,37 @@ export function readMarkdown(text) {
   return { passages, tables };
 }
 
+/** The tables of `text` whose first column is headed `heading`. */
+export function tablesHeaded(text, heading) {
+  return readMarkdown(text).tables.filter((table) => textOf(table.header[0].pieces) === heading);
+}
+
+/**
+ * How `tables` fall short of one row for each of `names`, each of which is
+ * `what`. A row's first cell is its name. `file` is where the tables are.
+ *
+ * @param {string} file
+ * @param {Table[]} tables
+ * @param {readonly string[]} names
+ * @param {string} what
+ * @returns {string[]}
+ */
+export function rowProblems(file, tables, names, what) {
+  const found = [];
+  const lineOf = new Map();
+  for (const [cell] of tables.flatMap((table) => table.rows)) {
+    const name = textOf(cell.pieces);
+    const at = `${file}:${cell.line}`;
+    if (!names.includes(name)) found.push(`${at}: ${name} is not ${what}`);
+    else if (lineOf.has(name)) found.push(`${at}: ${name} has a row on line ${lineOf.get(name)} too`);
+    else lineOf.set(name, cell.line);
+  }
+  for (const name of names) {
+    if (!lineOf.has(name)) found.push(`${file} has no row for ${name}, ${what}`);
+  }
+  return found;
+}
+
 /**
  * A document's YAML frontmatter, the lines between a first line `---` and the
  * next one, or null when it opens with none, and the document after it.

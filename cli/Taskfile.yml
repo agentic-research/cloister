@@ -9,11 +9,6 @@ version: "3.55"
 # Node strips its types (cli/test/generated-typescript.test.mjs).
 
 tasks:
-  cluster:emit:
-    desc: "Generate what a cluster directory runs from, from cluster.toml, through the Cloister CLI. This repository's src/generated/cluster.ts is written by `task cluster:ts`."
-    cmds:
-      - node bin/cloister.mjs cluster generate --dir .
-
   # ── cluster.toml source of truth (ADR-0025, cloister-ae06f3) ──────────────
   #
   # `cloister cluster generate` owns the forward transaction: it reads and
@@ -28,12 +23,12 @@ tasks:
   # from cluster.toml, so there is none to export from (ADR-0025, amended
   # 2026-12-19).
   cluster:toml:
-    desc: "Operator workflow alias — generate canonical cluster.toml and every projection a cluster directory runs from, through the Cloister CLI. This repository's src/generated/cluster.ts is written by `task cluster:ts`."
+    desc: "Generate canonical cluster.toml and every projection a cluster directory runs from, through the Cloister CLI. This repository's src/generated/cluster.ts is written by `task cluster:ts`."
     cmds:
       - node bin/cloister.mjs cluster generate --dir .
 
-  cluster:toml:roundtrip:
-    desc: "Compatibility name for the first-party no-write generation check. Verifies every projection `cloister cluster generate` writes matches cluster.toml; `task cluster:ts:check-drift` holds src/generated/cluster.ts."
+  cluster:toml:check-drift:
+    desc: "What `task cluster:toml` writes is what cluster.toml renders, `cluster.compose.yaml` and `gateway/` included: `cloister cluster generate --check`, which writes nothing. `task cluster:ts:check-drift` holds src/generated/cluster.ts."
     cmds:
       - node bin/cloister.mjs cluster generate --check --dir .
 
@@ -53,8 +48,8 @@ tasks:
       - node bin/cloister.mjs artifacts pull --dir . {{.CLI_ARGS}}
 
   cluster:up:
-    desc: "Run the cluster locally via nerdctl/podman/docker compose. Generates first (`cluster:emit`), then delegates to `cloister cluster up` — the SAME verb a scaffolded cluster uses, so this repo's cluster and one you own behave identically, and up refuses a compose file cluster.toml no longer renders. Runtime detection and COMPOSE_CMD live in the CLI, not here."
-    deps: [cluster:emit]
+    desc: "Run the cluster locally via nerdctl/podman/docker compose. Generates first (`cluster:toml`), then delegates to `cloister cluster up` — the SAME verb a scaffolded cluster uses, so this repo's cluster and one you own behave identically, and up refuses a compose file cluster.toml no longer renders. Runtime detection and COMPOSE_CMD live in the CLI, not here."
+    deps: [cluster:toml]
     cmds:
       - node bin/cloister.mjs cluster up --dir . {{.CLI_ARGS}}
 
@@ -98,11 +93,6 @@ tasks:
     desc: "Compatibility alias for setup-only `cloister run`, a check of the setup that mints the identity and writes the gateway's variables, then removes them: `task harness:dev:setup -- --repo <abs>`."
     cmds:
       - node bin/cloister.mjs run --setup-only {{.CLI_ARGS}}
-
-  cluster:emit:check-drift:
-    desc: "First-party no-write generation check for cluster.compose.yaml and every other projection `cloister cluster generate` writes."
-    cmds:
-      - node bin/cloister.mjs cluster generate --check --dir .
 
   test:node:
     desc: "Run every node:test suite: the CLI, the rails, the generators and the dev scripts. Was `test:lint-scripts`, from when they were all in scripts/. (cloister-ac30e7, cloister-ca1dab, cloister-addcdd, cloister-0d5e0f, cloister-9bfbf6, cloister-cf7a3b). Each area keeps its tests beside it (cli/test, lint/test, gen/test, dev/test) — node-native, NOT vitest (these tests shell out via child_process which workerd doesn't have). Also runs the nono harness-isolation suite (cloister-24717d; self-skips when the nono CLI is not installed) plus its outer-sandbox contract (cloister-6f7e77), which pins that an unwritable $HOME degrades to a scoped skip instead of taking the whole file down."

@@ -19,7 +19,7 @@
  * which MCP has the model read so it can correct itself (`CallToolResult`).
  */
 
-import { z } from "zod";
+import * as z from "zod";
 
 import mcpSchema from "./generated/mcp/protocol.2026-07-28.json";
 import { fixedCodes } from "./mcp-error-codes.ts";

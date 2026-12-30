@@ -82,7 +82,9 @@
 //           vault's key, is one: the host lists it (ADR-0014, ADR-0090
 //           §5, amended 2026-12-20). So is the caller token the vault
 //           sends the key helper, KEK_HELPER_TOKEN, when the host declares
-//           it (ADR-0019, amended 2026-12-23).
+//           it (ADR-0019, amended 2026-12-23), and so are the key that
+//           signs receipts and the credential each of the vault's services
+//           names (ADR-0058, amended 2026-12-29).
 //
 //   Inv 3, 6, 8 and 9 — The parser's, for every cluster it reads, since
 //           cluster.toml alone decides them (ADR-0025, amended
@@ -114,12 +116,10 @@
 //           process reachable at the declared address).
 //
 //   Inv 5 — Hypervisor-to-hypervisor service bindings MUST be env rows
-//           bound to connections. Per math-friend ADR-0018 review
-//           gap 5: once notme-identity lands as a second hypervisor
-//           tier bundle, inter-hypervisor topology becomes the next
-//           ungoverned seam — a hypervisor bundle could grant itself
-//           a service binding to another hypervisor without ever
-//           appearing in the declared graph. Inv 5 closes that.
+//           bound to connections (ADR-0018, gap 5). notme-identity is a
+//           second hypervisor-tier bundle, and without this a
+//           hypervisor bundle could grant itself a service binding to
+//           another one that the declared graph does not show.
 //
 // The three checks that read edges (Inv 4, 5, 7) read connections and the
 // env rows bound to them. Those were `[[wires]]` rows until ADR-0075 §9
@@ -240,9 +240,9 @@ import { isRecord } from "../src/wire/json-object.ts";
 import { isCanonicalAbsolutePath } from "../cli/lib/canonical-path.mjs";
 import { linkedImages, ociPins } from "../cli/lib/oci-artifact.mjs";
 import { assertHosts, envRowsOf, gatewayValueRows, hostNameIn, inputHosts, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
-import { isServiceTarget, isSocketPort } from "../cli/lib/cluster/connections.mjs";
+import { envSource, isServiceTarget, isSocketPort } from "../cli/lib/cluster/connections.mjs";
 import { STATE_PATH, stateName } from "../cli/lib/cluster/state.mjs";
-import { GATEWAY_CONFIG_FILE, HELPER_TOKEN_BINDING, KEY_SOURCE_BINDING, keySourceVariable } from "../cli/lib/cluster/gateway-config.mjs";
+import { GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_WORKER, gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { lockedGeneratedBackends } from "../cli/lib/cluster/emit-gateway.mjs";
 import { clusterLock } from "../cli/lib/cluster/cluster-lock.mjs";
@@ -1068,48 +1068,26 @@ function checkInvariant2(workerSvc, bundleName, credentialAllowList, violations)
   }
 }
 
-// The vault's key is the variable a literal `env://NAME` key source of the
-// gateway's host names, which the render binds on the host's Worker from its
-// environment (keySourceVariable, ADR-0014, ADR-0090 §5, amended 2026-12-20).
-// It is a credential binding, which the declaration states by name as it
-// states the key source and the helper: the host lists it in holdsCredential,
-// and the allow-list then keeps it off every other bundle's Worker. Returns
-// the name, or null when the host's key source names none.
-function checkInvariant2Key(host, violations) {
-  let name;
-  try {
-    name = keySourceVariable(host);
-  } catch (e) {
-    violations.push(`lint-bundle-isolation: ${e.message} (Inv 2)`);
-    return null;
-  }
-  if (name === null) return null;
-  if (!(host.holdsCredential ?? []).includes(name)) {
+// Each secret the gateway's host declares is a credential binding: an env row
+// whose value its placement sets from its own store (ADR-0074 §4), which the
+// render binds on the host's Worker from the environment (ADR-0090 §5). They
+// are the vault's key, where its key source names a variable (ADR-0014), the
+// caller token the vault sends the key helper (ADR-0019), the key that signs
+// receipts, and the credential of each of the vault's services (ADR-0058). The
+// host lists each in holdsCredential, and the allow-list then keeps it off
+// every other bundle's Worker. The render holds that each of these is declared
+// as a secret, never as a literal. Returns their names.
+function checkInvariant2Secrets(host, violations) {
+  const names = gatewayValueRows(host).filter((r) => envSource(r) === "secret").map((r) => r.name);
+  for (const name of names) {
+    if ((host.holdsCredential ?? []).includes(name)) continue;
     violations.push(
-      `lint-bundle-isolation: bundle "${host.name}" runs the gateway, and its ${KEY_SOURCE_BINDING} names "${name}", the ` +
-        `variable the vault reads its key from, which the render binds on its Worker (ADR-0014, ADR-0090 §5). "${name}" is ` +
-        `a credential binding: add it to the bundle's holdsCredential list in cluster.toml (Inv 2, ADR-0013).`,
+      `lint-bundle-isolation: bundle "${host.name}" runs the gateway and declares ${name} as a secret, which the render binds on ` +
+        `its Worker (ADR-0074 §4, ADR-0090 §5), so ${name} is a credential binding: add it to the bundle's holdsCredential list ` +
+        `in cluster.toml (Inv 2, ADR-0013).`,
     );
   }
-  return name;
-}
-
-// The caller token the vault sends the key helper is a credential binding
-// too (ADR-0019, amended 2026-12-23). When the gateway's host declares its env
-// row, the render binds it on the host's Worker from the environment, so the
-// host lists it in holdsCredential, and the allow-list then keeps it off every
-// other bundle's Worker. A host that declares none binds the empty text, which
-// holds nothing. Returns whether the host declares it.
-function checkInvariant2Token(host, violations) {
-  const declared = gatewayValueRows(host).some((r) => r?.name === HELPER_TOKEN_BINDING);
-  if (declared && !(host.holdsCredential ?? []).includes(HELPER_TOKEN_BINDING)) {
-    violations.push(
-      `lint-bundle-isolation: bundle "${host.name}" runs the gateway and declares ${HELPER_TOKEN_BINDING}, the caller token ` +
-        `the vault sends the key helper, which the render binds on its Worker (ADR-0019, amended 2026-12-23). ` +
-        `${HELPER_TOKEN_BINDING} is a credential binding: add it to the bundle's holdsCredential list in cluster.toml (Inv 2, ADR-0013).`,
-    );
-  }
-  return declared;
+  return names;
 }
 
 /**
@@ -2164,7 +2142,7 @@ async function checkDirectory(directory, shared) {
   }
 
   // The config the gateway's host runs: what `cloister cluster generate`
-  // rendered for this directory, which `cluster:emit:check-drift` and
+  // rendered for this directory, which `cluster:toml:check-drift` and
   // `recipes:check` hold to cluster.toml. When it is not there, the render
   // `cloister cluster generate` runs says why, or that it was never run.
   const file = resolve(directory.root, GATEWAY_CONFIG_FILE);
@@ -2211,8 +2189,7 @@ async function checkDirectory(directory, shared) {
   const { rows, inputRows } = checkInvariant16Declared(cluster, template, config, names, shared.noNetwork, violations);
   const services = config.services ?? [];
   const credentialAllowList = buildCredentialAllowList(cluster);
-  const keyVariable = checkInvariant2Key(gateway, violations);
-  const tokenDeclared = checkInvariant2Token(gateway, violations);
+  const secrets = checkInvariant2Secrets(gateway, violations);
   // The no-network Worker is no bundle's: it is the service the rail holds
   // every other cluster-tier Worker's global outbound to. Any other service
   // of its name is walked as the Worker it is.
@@ -2254,12 +2231,7 @@ async function checkDirectory(directory, shared) {
       `${workersIn(config).length} Worker(s) its process runs, for Inv 21`,
     `${flagsByDate.size} compatibility date(s) of cluster-tier Worker(s), each turning on only flags that have been read, by what workerd ${WORKERD_VERSION} said when asked, for Inv 1`,
     `${clusterBindingsRead} binding(s) of cluster-tier Worker(s), each of a kind an invariant reads, for Inv 17`,
-    keyVariable === null
-      ? `no variable named by "${host}"'s ${KEY_SOURCE_BINDING}, so no key binding to hold for Inv 2`
-      : `"${keyVariable}", the variable "${host}"'s ${KEY_SOURCE_BINDING} names, a credential binding "${host}" lists, for Inv 2 (ADR-0014)`,
-    tokenDeclared
-      ? `${HELPER_TOKEN_BINDING}, the caller token the vault sends the key helper, a credential binding "${host}" lists, for Inv 2 (ADR-0019)`
-      : `no ${HELPER_TOKEN_BINDING} row declared by "${host}", so no caller token to hold for Inv 2`,
+    `${secrets.length} secret(s) "${host}" declares${secrets.length === 0 ? "" : ` (${secrets.join(", ")})`}, each a credential binding it lists, for Inv 2`,
     `${workersIn(config).reduce((n, w) => n + bindingsOf(w).filter((b) => b.durableObjectNamespace).length, 0)} durableObjectNamespace binding(s) checked for Inv 12 (cloister-f9d473)`,
     `${rows.length} connection binding(s) generated onto a Worker, none declared by hand, ${inputRows.length} binding(s) of inputs that run in no bundle generated the same way, and ` +
       `${(cluster.inputs ?? []).filter((i) => i.serviceBinding).length} input serviceBinding(s) bound, once, for Inv 16 (ADR-0075 §13, §14, §17)`,

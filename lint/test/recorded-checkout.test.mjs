@@ -10,7 +10,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { locateCheckout, locateLlo, lloRequired } from "../lib/recorded-checkout.mjs";
-import { locateMache } from "../smell-rule-kinship.mjs";
 import { locateNotme } from "../timing-invariants.mjs";
 import { gitEnv, gitIn, repository } from "./fixtures/repository.mjs";
 
@@ -54,12 +53,11 @@ test("a worktree's siblings are its repository's too, wherever the worktree is",
   assert.deepEqual(at(worktree), { root: besideWorktree, why: null }, "the nearer one, where there are two");
 });
 
-test("mache, notme and ley-line-open are each found by that rule, under a variable of their own", (t) => {
+test("notme and ley-line-open are each found by that rule, under a variable of their own", (t) => {
   const dir = scratch(t);
   const repoRoot = join(dir, "cloister");
   mkdirSync(repoRoot);
   for (const [locate, name, variable] of [
-    [locateMache, "mache", "MACHE_REPO"],
     [locateNotme, "notme", "NOTME_REPO"],
     [locateLlo, "ley-line-open", "CLOISTER_LLO_ROOT"],
   ]) {

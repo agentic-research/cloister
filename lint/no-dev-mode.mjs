@@ -4,9 +4,9 @@
 // lint:no-dev-mode — ADR-0042's safety rail: no configuration this repository
 // ships for a deployment turns dev mode on.
 //
-// Every dev relaxation (the static CA bundle, the vault boot seed, the authz
-// and passthrough overlays, and the lease gate's one "off", ADR-0053 rule 3)
-// is read only when a Worker's `env.CLOISTER_MODE` is "dev". ADR-0042 states
+// Every dev relaxation (the static CA bundle, the authz and passthrough
+// overlays, and the lease gate's one "off", ADR-0053 rule 3) is read only when
+// a Worker's `env.CLOISTER_MODE` is "dev". ADR-0042 states
 // the rail: CLOISTER_MODE is unset or "prod" in every committed config, and
 // the dev seams' inputs appear in no bundle. Those inputs are the keys named
 // DEV_* (src/core-env.ts, src/types.ts). A dev input named otherwise is not
@@ -26,7 +26,7 @@
 //   - wrangler.toml, which `wrangler deploy` deploys to Cloudflare: its
 //     `vars`, at the top and in each environment;
 //   - the environment of every bundle in each cluster this repository ships:
-//     its own cluster.toml, whose projections cluster:toml:roundtrip holds to
+//     its own cluster.toml, whose projections cluster:toml:check-drift holds to
 //     it, and each recipe's, as `cloister init` lists them.
 //
 // It refuses:

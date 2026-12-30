@@ -46,16 +46,16 @@ order changes once a bead is written, and the store deletes no bead, so
 following the cursors reads each bead once, whatever is written between pages.
 A cursor that names no bead the store holds is refused `-32602`.
 
-## Required bindings
+## The Durable Objects it uses
 
-| Binding | Kind | Where declared | Purpose |
-|---|---|---|---|
-| `BEAD_STORE` | `durableObjectNamespace = "BeadStore"` | [`config.capnp`](../../config.capnp) | DO namespace for per-repo bead storage |
-| `BLOB_STORE` | `durableObjectNamespace = "BlobStore"` | [`config.capnp`](../../config.capnp) | content-addressed substrate (ADR-0003); used by the cross-DO `bead_create` orchestrator |
-| `TRUST_STORE` | `durableObjectNamespace = "TrustStore"` | [`config.capnp`](../../config.capnp) | lease counters + attestation rows; written on every call that writes a bead when the lease gate is on (ADR-0012) |
-
-No env-var URL — the DO is in-process. No vault slice — the tool is
-substrate-managed.
+The backend's `binding` names `BEAD_STORE`, the namespace of the bead stores, one
+for each repository. A call that writes a bead writes two of the gateway's others
+too: `BLOB_STORE`, which keeps the bead's canonical bytes
+([ADR-0003](../adr/0003-content-addressed-bead-store.md)), and, when the lease
+gate is on, `TRUST_STORE`, which keeps its attestation
+([ADR-0012](../adr/0012-truststore-vs-beadstore.md)).
+[The runtime model](../ARCHITECTURE.md#runtime-model) says how each is keyed. All
+of them are in the gateway's own process, so there is no URL and no credential.
 
 ## Version pin
 
@@ -84,8 +84,8 @@ ADR-0012 §13.4 audit handoff. Per
 
 `McpEdgeRoute.callTool` intercepts `tools/call bead_create` and
 delegates to the orchestrator when the lease gate is on. The store's
-other tools stay intra-DO. See [CLAUDE.md](../../CLAUDE.md) §"Cross-DO
-`bead_create` orchestration."
+other tools stay intra-DO. See
+[`src/routes/CLAUDE.md`](../../src/routes/CLAUDE.md#bead_create-crosses-three-objects).
 
 A call of `bead_update`, `bead_close` or `bead_comment` changes a bead in
 place, so the gateway attests the call: a row of what was asked, before the

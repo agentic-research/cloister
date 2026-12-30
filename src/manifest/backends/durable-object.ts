@@ -1,7 +1,7 @@
 /**
  * Generic Durable-Object-backed ToolBackend, parameterized by spec.
  *
- * Spec fields (from manifest/cloister.capnp):
+ * Spec fields (`DoBackend`, manifest/cluster.capnp):
  *   - `binding`  — name of the DurableObjectNamespace binding
  *   - `keyArg`   — name of the tool argument used to derive the DO instance
  *                  (e.g. "repo", "session_id")

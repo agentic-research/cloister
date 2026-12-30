@@ -14,9 +14,8 @@
 //      workdirs, the command still runs — just unconfined, or confined to the
 //      wrong place. Neither failure is loud.
 //
-//      This used to be checked by inspecting the env of a spawned subprocess.
-//      It is now checked on the LaunchRequest itself, which is the change: the
-//      confinement shape is an argument with a type, not JSON in an env var.
+//      It is checked on the LaunchRequest itself: the confinement shape is an
+//      argument with a type.
 //
 // The kernel enforcement itself is covered by
 // tools/harness-sandbox/test/nono-isolation.test.mjs, which asserts EPERM on
@@ -89,11 +88,6 @@ test("parseArgs: an unknown option is rejected rather than ignored", () => {
   assert.throws(() => parseArgs(["--sandbxo"]), /unknown option/);
 });
 
-test("parseArgs: --setup-only and --audit pass through untouched", () => {
-  const a = parseArgs(["--repo", "/r", "--setup-only", "--audit"]);
-  assert.deepEqual(a.passthrough, ["--setup-only", "--audit"]);
-});
-
 test("parseArgs: what follows -- is the harness's, verbatim, and --harness and --target must agree", () => {
   const a = parseArgs(["--repo", "/r", "--harness", "codex", "--", "-p", "--help", "--repo"]);
   assert.deepEqual(a.harnessArgs, ["-p", "--help", "--repo"]);
@@ -136,6 +130,23 @@ test("launching passes the workdirs and a sandbox on the LaunchRequest", async (
   assert.equal(request.targetName, "claude-code");
 });
 
+test("--setup-only, --audit and --shim-port reach the request, which has each one's default when it is not given", async (t) => {
+  const d = scratchDir(t);
+  /** @param {string[]} argv */
+  const asked = async (...argv) => {
+    let request = null;
+    const code = await main(["--repo", d, ...argv], {
+      launch: async (req) => { request = req; return { session: null }; },
+      log: () => {}, errLog: () => {},
+    });
+    assert.equal(code, 0);
+    return { setupOnly: request.setupOnly, wantsAudit: request.wantsAudit, shimPort: request.shimPort };
+  };
+  assert.deepEqual(await asked(), { setupOnly: false, wantsAudit: false, shimPort: "8799" });
+  assert.deepEqual(await asked("--setup-only"), { setupOnly: true, wantsAudit: false, shimPort: "8799" });
+  assert.deepEqual(await asked("--audit", "--shim-port", "9123"), { setupOnly: false, wantsAudit: true, shimPort: "9123" });
+});
+
 test("every --repo reaches the request, in the order given", async (t) => {
   // Order is load-bearing: the first root becomes the harness's cwd, so sorting
   // or de-duplicating here would silently change what a relative path means
@@ -160,22 +171,6 @@ test("--no-sandbox omits the sandbox and warns — confinement is the default", 
   // boolean a mis-read could leave unapplied.
   assert.equal(request.sandbox, null, "--no-sandbox must not silently still confine");
   assert.match(warned, /DANGEROUS|full user/i, "removing the sandbox must be loud");
-});
-
-test("the verb does NOT spawn a second node to re-parse its own flags", async (t) => {
-  // The regression this file's rewrite exists for. `cloister run` used to
-  // serialize its parsed arguments into environment variables and spawn
-  // `node dev/harness-dev.mjs` to parse them back — so the confinement
-  // shape depended on a JSON blob surviving an env var whose name had to match
-  // on both sides. A typo in that name is a silently unconfined run.
-  const d = scratchDir(t);
-  let spawned = false;
-  await main(["--repo", d], {
-    launch: async () => { return { session: null }; },
-    spawn: () => { spawned = true; return { on: () => {} }; },
-    log: () => {}, errLog: () => {},
-  });
-  assert.equal(spawned, false, "the orchestration is called in-process, not re-launched");
 });
 
 // ── how a run's status is decided ─────────────────────────────────────────
@@ -239,23 +234,13 @@ test("validateRepos: no --repo at all still names what the flag is FOR", () => {
 
 // ── no-side-effect paths ──────────────────────────────────────────────────
 
-test("--help and --dry-run never spawn anything", async (t) => {
-  const d = scratchDir(t);
-  let spawned = false;
-  const fakeSpawn = () => {
-    spawned = true;
-    return { on: (evt, cb) => { if (evt === "close") queueMicrotask(() => cb(0)); } };
-  };
-
-  assert.equal(await main(["--help"], { spawn: fakeSpawn, log: () => {} }), 0);
-  assert.equal(spawned, false, "--help must mint nothing and launch nothing");
-
+test("--help and --dry-run launch nothing", async (t) => {
+  const launch = () => assert.fail("nothing is launched");
+  assert.equal(await main(["--help"], { launch, log: () => {} }), 0);
   const home = scratchDir(t);
-  const launch = () => assert.fail("--dry-run launches nothing");
-  assert.equal(await main(["--repo", d, "--dry-run"], {
-    spawn: fakeSpawn, launch, log: () => {}, launchDeps: { homedir: () => home },
+  assert.equal(await main(["--repo", scratchDir(t), "--dry-run"], {
+    launch, log: () => {}, launchDeps: { homedir: () => home },
   }), 0);
-  assert.equal(spawned, false, "--dry-run must be answerable without launching");
 });
 
 // ── the dry run says what a run would do ──────────────────────────────────
@@ -312,7 +297,9 @@ test("--dry-run states the boundary, including what is DENIED", async (t) => {
   assert.equal(run.code, 0, run.err);
   assert.ok(run.out.includes(`  workspace:    ${run.repo}   rw`), "must name the workspace");
   assert.match(run.out, /denied/i, "stating only what is ALLOWED is how people misread a sandbox");
-  assert.match(run.out, /127\.0\.0\.1/, "must say cloister is the only egress");
+  assert.match(run.out, /^ {2}egress: {7}127\.0\.0\.1:8799 only/m, "must say cloister is the only egress");
+  const elsewhere = await dryRun(t, ["--shim-port", "9123"]);
+  assert.match(elsewhere.out, /^ {2}egress: {7}127\.0\.0\.1:9123 only/m, "at the port the run is asked for");
 });
 
 test("--dry-run names the harness's whole environment, in each mode its harness declares", async (t) => {
@@ -439,6 +426,8 @@ test("--dry-run refuses what a run refuses of the command and the declaration", 
     [["--harness", "nope"], /^cloister run: unknown harness target "nope" \(declared: /],
     [["--harness", custodyOnly.name, "--audit"], /^cloister run: target .* does not support --audit/],
     [["--harness-bin", "relative/bin"], /^cloister run: --harness-bin must be absolute/],
+    [["--shim-port", "http"], /^cloister run: --shim-port must be a TCP port from 1 to 65535 .* got "http"$/],
+    [["--shim-port", "8787"], /^cloister run: --shim-port 8787 is the port cloister serves at: name another$/],
     [[], /^cloister run: harness target .* names service "gone-service", which no \[\[gateway\.vaultProxyServices\]\]/, {
       launchDeps: {
         loadHarnessConfig: async () => ({

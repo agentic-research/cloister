@@ -22,10 +22,10 @@ fallthrough = true
 
 # ── Durable Objects ───────────────────────────────────────────────────────
 # BeadStore:  bundle-layer, per-repo (idFromName(repo)), holds work-item state.
-# TrustStore: hypervisor-layer, singleton per cluster, holds trust state
-#             (peer_lease_counters today, peer_attestations + vault planned
-#             per ADR-0010 / ADR-0011). Added 2026-05-09 after the
-#             adversarial review of the BeadStore/TrustStore split.
+# TrustStore: hypervisor-layer, singleton per cluster, holds the trust
+#             state: what each lease's check writes, the attestations, and
+#             the registry's tags (ADR-0012; src/storage/README.md lists
+#             its tables).
 # BlobStore:  hypervisor-layer, singleton per cluster, content-addressed
 #             substrate per ADR-0003 phase 1. Cross-DO bead_create handoff
 #             (ADR-0012) relies on idempotent put. Added 2026-05-09
@@ -35,11 +35,11 @@ bindings = [
   { name = "BEAD_STORE",  class_name = "BeadStore"  },
   { name = "TRUST_STORE", class_name = "TrustStore" },
   { name = "BLOB_STORE",  class_name = "BlobStore"  },
-  # CredentialVault — hypervisor-layer singleton vault. Envelope-encrypted
-  # credentials (HKDF + AES-256-GCM), per-service allowedSubs enforcement,
-  # plaintext-stays-in-DO proxying. Per ADR-0010 + ADR-0013. Lifted from
-  # notme/vault per cloister-9ad9eb (2026-05-09). Library code in
-  # vault/src/{vault,crypto,handler}.ts; DO wrapper in src/vault-store.ts.
+  # CredentialVault — hypervisor-layer, one instance per bundle that a
+  # `vaultProxy` route names (ADR-0021). It sends a request on with the
+  # credential its service names (ADR-0058), or with one it stored sealed
+  # for the caller. The library is vault/src/, and the object is
+  # src/vault-store.ts.
   { name = "VAULT_STORE", class_name = "CredentialVault" }
 ]
 
@@ -127,8 +127,16 @@ entrypoint = "ReceiptSigner"
 # ── The MCP servers behind the gateway ────────────────────────────────────
 # Each is a program of its own, reached at the URL var its backend names
 # (`urlBinding`, cluster.toml). These are their addresses on this host, for
-# `task dev`. A deployment on Cloudflare names the URL each is published at
-# (docs/deployment/off-platform-peers.md).
+# `task dev`, each at the port `task serve:local` reaches it at
+# (dev/test/serve-local.test.mjs). A deployment on Cloudflare names the URL each
+# is published at (docs/deployment/off-platform-peers.md).
+#
+# Each entry of [vars] is a setting, and none is a secret. `wrangler dev` binds
+# what `.env.local` gives over it. A deployment writes its own value here, or
+# gives it on the deploy's command line (`wrangler deploy --var NAME:value`).
+# A secret has no entry, since a deploy replaces the secret of an entry's name
+# with the entry, an empty one too (ADR-0090 §5). `wrangler secret put` gives
+# each: RECEIPT_SIGNING_KEY, and the variable an `env://` VAULT_KEK_SOURCE names.
 [vars]
 ROSARY_MCP_URL  = "http://localhost:8383/mcp"
 LLO_MCP_URL     = "http://localhost:8384/mcp"   # `leyline daemon --mcp-port 8384`
@@ -157,11 +165,6 @@ VAULT_KEK_SOURCE = ""
 VAULT_KEK_TENANT_SCOPED = ""
 
 # ── The lease gate's authority, and the identity routes (ADR-0007) ─────────
-# Each is empty here and given its value by `.env.local`, which every launch
-# names to wrangler, or by `wrangler secret put` in production. Per
-# cloister-e14804: must be declared here so the dev runtime exposes them as
-# `env.X` — wrangler doesn't auto-thread shell env to the worker.
-#
 # The authority's master Ed25519 public key, in base64 or base64url. The gate
 # takes the CA bundle of this key alone, so it must be the key the authority
 # signs with now. Empty turns nothing off: the gate refuses every call, but in
@@ -182,14 +185,13 @@ INTERLACE_MASTER_PUBKEY          = ""
 INTERLACE_ACTOR_FP               = ""    # sha256:<hex>; empty = identity surfaces off, and a receipt names its signing key
 
 # ── Interlace 0.2.0 receipts (cloister-ae713f) ─────────────────────────────
-# Empty default = no emission (Phase 1 dev/test posture). Production
-# operators flip these to enable per-2xx receipt emission. Phase 2
-# cutover (peers fail-closed on missing receipts) is operator action,
+# RECEIPT_SIGNING_KEY, a secret, is the key the gateway signs with: the base64
+# of 64 bytes, an Ed25519 seed and then its public key. With none, and no
+# signer of notme's (NOTME_RECEIPTS), the gateway signs no receipt (Phase 1).
+# Phase 2, where a peer refuses an answer without one, is the operator's step,
 # not a code change.
-RECEIPT_SIGNING_KEY  = ""    # base64-std 64-byte keypair (seed || pub) for receipt signer
 RECEIPT_EPOCH        = ""    # numeric epoch stamp aligned to lease cert epoch
 
-# ── Settings ───────────────────────────────────────────────────────────────
-# Values of one deployment that are not secrets: a deployment sets them here.
+# ── Who the gateway answers ────────────────────────────────────────────────
 ALLOWED_ORIGINS      = ""    # origins of the web pages served, comma-separated; empty = none (ADR-0015)
 ALLOWED_HOSTS        = ""    # hosts this deployment is reached by, comma-separated; empty = localhost and addresses alone (ADR-0002)

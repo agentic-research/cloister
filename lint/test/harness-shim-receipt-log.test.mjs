@@ -119,7 +119,7 @@ async function shimBeforeGateway(t, receiptLog) {
 function writesFailWith(code) {
   return {
     ...fs,
-    write: (fd, buffer, offset, length, position, callback) =>
+    write: (_fd, _buffer, _offset, _length, _position, callback) =>
       callback(Object.assign(new Error(`a write failed with ${code}`), { code }), 0),
   };
 }
@@ -274,7 +274,7 @@ test("after a record cannot be written or synced, no later record is written", a
   const synced = join(dir, "sync.jsonl");
   const unsynced = openReceiptLog(synced, {
     ...fs,
-    fdatasync: (fd, callback) => callback(Object.assign(new Error("a sync failed"), { code: "EIO" })),
+    fdatasync: (_fd, callback) => callback(Object.assign(new Error("a sync failed"), { code: "EIO" })),
   });
   await assert.rejects(unsynced.keep(record(1)), { message: "the record could not be written (EIO)" });
   await assert.rejects(unsynced.keep(record(2)), {

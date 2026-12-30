@@ -8,12 +8,13 @@ thing — a harness, a tool, a pod — what can that thing actually touch?"*
 The one principle underneath everything here: **one declared, default-deny,
 fail-closed policy drives two enforcement planes at once.**
 
-- **The cloister plane** — the V8-isolate boundary, per-bundle vault slices,
-  service-binding-as-syscall (ADR-0013), and the lease gate. This is what a
+- **The cloister plane** — the V8-isolate boundary, service-binding-as-syscall
+  (ADR-0013), the lease gate, and a vault that gives a request its credential
+  on the way out (ADR-0082). This is what a
   *bundle* declares in the manifest. The parser holds each cluster's
   declaration to its rules, and `lint:bundle-isolation` holds this repository's
-  clusters and the configs they render (the invariants in
-  [CLAUDE.md](../../CLAUDE.md)).
+  clusters and the configs they render (the invariants
+  [the script](../../lint/bundle-isolation.mjs) states).
 - **The kernel plane** — an OS sandbox (Seatbelt on macOS, Landlock on Linux)
   applied to a *host process* so its filesystem and network reach are cut to an
   allow-list. This is what `cloister-harness` applies today, and what the
@@ -76,7 +77,7 @@ harness gets:
 | **rw** `~/.claude` and `~/.claude.json` (harness state) | sessions, config |
 | **rw** a scratch directory of the run's own, as `TMPDIR` | made for the run and removed when the harness ends, so no two runs share one |
 | **ro** the harness binary + system dirs | so it can actually start (dylibs, `~/.local/bin`) |
-| **network: blocked**, except **localhost `:8799`**, to dial | the vault-proxy seam — its *only* egress (`connectLocal`); the harness may not listen on it |
+| **network: blocked**, except the shim's port on localhost (**`:8799`**, or what `--shim-port` says), to dial | the vault-proxy seam — its *only* egress (`connectLocal`); the harness may not listen on it |
 
 Everything else is denied, and every outbound host but the proxy. No grant is,
 holds or lies inside `~/.ssh`, `~/.aws` or `~/.config/gcloud`: the sandbox
@@ -111,16 +112,16 @@ invariant tests.
 The nono base profile denies the macOS Keychain Mach services (`securityd`,
 `keychaind`) by default, so a confined harness *cannot* read an OAuth token that
 lives in your login Keychain. Export the provider's API key instead: the run
-puts it in the vault, which injects it at the proxy, and the harness is never
-given it ([`RUNNING.md`](../RUNNING.md#prerequisites)).
+gives it to the gateway, whose vault puts it in each call to the provider, and
+the harness is never given it ([`RUNNING.md`](../RUNNING.md#prerequisites)).
 
 ---
 
 ## Confining services / tools / pods (partly shipped)
 
 A *service* (a `tenants/` backend — an MCP server, a Durable Object, a proxied
-tool) is confined along the **cloister plane** today, and will gain a **kernel
-plane** as the compute-substrate lands.
+tool) is confined along the **cloister plane** wherever it runs, and has a
+kernel of its own where it is placed in a microVM.
 
 ### What's enforced now
 
@@ -174,8 +175,8 @@ and each has a home:
 2. **Configure it** — its backend kind + bindings:
    [`backend-kinds.md`](backend-kinds.md), [`bundle-topology.md`](bundle-topology.md),
    and [`authoring-server-json.md`](../integration/authoring-server-json.md).
-3. **Confine it** — its tier, slice-grants, and (forthcoming) kernel policy: this
+3. **Confine it** — its tier, its slice-grants and where it is placed: this
    doc + [`tenancy-model.md`](tenancy-model.md).
 
-The `tenants/` pages own #1 and #2 per tool today; #3 (the confining dimension per
-tool) is the model above, and becomes per-tool as the compute-substrate lands.
+The `tenants/` pages own #1 and #2 per tool. #3 is the model above, the same for
+every tool.

@@ -79,13 +79,8 @@ manifest/cluster.capnp
   →  schema/cluster.toml.schema.json       gen/cluster-toml-schema.mjs
 ```
 
-```sh
-task cluster:jsonschema          # step 1: capnp → JSON Schema, by LLO's generator
-task cluster:toml:schema         # step 2: reshape it for TOML
-```
-
-Both steps have a drift check in `task lint`
-(`cluster:jsonschema:check-drift`, `cluster:toml:schema:check`).
+`task schemas` runs both steps, with every other file generated from a schema in
+`manifest/`, and `schemas:check`, in `task lint`, fails when one is stale.
 
 Step 1 is LLO's `capnpc-schema-bridge-jsonschema`, the same generator family
 that produces `cluster.zod.ts`, pinned by digest in `schema-bridge.lock.json`.

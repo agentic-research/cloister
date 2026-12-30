@@ -639,27 +639,59 @@ test("a bundle whose Worker `wrangler dev` runs declares one TCP port: with none
   }
 });
 
-test("a socket a bundle serves is one of the run's own, in the bundle's arguments and in the env row of the bundle that dials it", async (t) => {
-  const socket = "/run/cloister-uds/store/store.sock";
+/**
+ * A run directory of the test's own directly under /tmp, whose path leaves a
+ * socket's in it within what the kernel takes, wherever the tests' temp
+ * directory is. Removed when the test ends.
+ */
+function shortRunDirectory(t) {
+  const dir = mkdtempSync("/tmp/cluster-dev-run-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test("a socket a bundle serves is one of the run's own, named for the bundle and its port, in the bundle's arguments and in the env row of the bundle that dials it", async (t) => {
+  // Each is in its own container's directory, so the two files have one name.
+  const names = ["store", "index"];
+  const declared = (name) => `/run/cloister-uds/${name}/server.sock`;
   const { dir, standIn } = await checkout(t, `${clusterToml({
-    toolRows: [["STORE_SOCK", 'connection = "store"']],
-    others: [{ name: "store", args: ["--listen", socket, `${socket}.log`], ports: [9100, socket] }],
-  })}
+    toolRows: names.map((name) => [`${name.toUpperCase()}_SOCK`, `connection = "${name}"`]),
+    others: names.map((name, i) => ({ name, args: ["--listen", declared(name), `${declared(name)}.log`], ports: [9100 + i, declared(name)] })),
+  })}${names.map((name) => `
 [[connections]]
 from = "tool"
-name = "store"
+name = "${name}"
 appProtocol = "art.http"
 
 [[connections.targets]]
 env = "compose"
-bundle = "store"
+bundle = "${name}"
 port = "p1"
-`, ["STORE_SOCK"]);
-  const r = launch(dir, Object.fromEntries(["front", "tool", "store"].map((name) => [binVariable(name), standIn])));
+`).join("")}`, ["STORE_SOCK", "INDEX_SOCK"]);
+  const run = shortRunDirectory(t);
+  const r = launch(dir, { CLUSTER_DEV_RUN_DIR: run, ...Object.fromEntries(["front", "tool", ...names].map((name) => [binVariable(name), standIn])) });
   assert.equal(r.status, 0, r.stderr);
-  const here = join(dir, "run", "store.sock");
-  assert.deepEqual(printedBy(r.stdout, "store"), [`argv --listen ${here} ${socket}.log`, "STORE_SOCK=<unset>"]);
-  assert.deepEqual(printedBy(r.stdout, "tool"), ["argv --flag", `STORE_SOCK=${here}`]);
+  const here = (name) => join(run, `${name}.p1.sock`);
+  for (const name of names) {
+    assert.deepEqual(printedBy(r.stdout, name), [`argv --listen ${here(name)} ${declared(name)}.log`, "STORE_SOCK=<unset>", "INDEX_SOCK=<unset>"]);
+  }
+  assert.deepEqual(printedBy(r.stdout, "tool"), ["argv --flag", `STORE_SOCK=${here("store")}`, `INDEX_SOCK=${here("index")}`]);
+});
+
+test("a run directory that leaves a socket's path over the limit stops the run before anything starts, by the path", async (t) => {
+  const socket = "/run/cloister-uds/store/server.sock";
+  const { dir, standIn } = await checkout(t, clusterToml({ others: [{ name: "store", args: [socket], ports: [9100, socket] }] }));
+  const within = shortRunDirectory(t);
+  /** The run directory in which the socket's path is `bytes` long. */
+  const giving = (bytes) => join(within, "r".repeat(bytes - Buffer.byteLength(join(within, "x", "store.p1.sock")) + 1));
+  const started = (run) => launch(dir, { CLUSTER_DEV_RUN_DIR: run, ...Object.fromEntries(["front", "tool", "store"].map((name) => [binVariable(name), standIn])) });
+  const longest = started(giving(103));
+  assert.equal(longest.status, 0, longest.stderr);
+  assert.deepEqual(printedBy(longest.stdout, "store"), [`argv ${join(giving(103), "store.p1.sock")}`]);
+  const over = started(giving(104));
+  assert.equal(over.status, 1, over.stdout);
+  assert.equal(over.stderr, `cluster-dev: ${join(giving(104), "store.p1.sock")} is 104 bytes, over the 103 that macOS takes for a unix socket's path: set CLUSTER_DEV_RUN_DIR to a shorter directory\n`);
+  assert.doesNotMatch(over.stdout, /argv/, "nothing was started");
 });
 
 test("any other bundle is run by its binary on PATH, rosary's being rsry and llo's leyline, and one PATH holds none for is skipped: the plan names the binary, and the variable that names another program", async (t) => {

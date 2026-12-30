@@ -80,23 +80,16 @@ silently dropped — see `gateway/gateway.json` for the resolved names.
 This is cosmetic (the qualified `name` field is only
 operator/log/disclosure-endpoint-facing); it doesn't affect routing.
 
-## Required bindings
+## How the gateway reaches it
 
-| Binding | Kind | Where | Purpose |
-|---|---|---|---|
-| `MACHE_MCP` | service binding | Generated from [`cluster.toml`](../../cluster.toml), where it is the gateway's env row bound to connection `mache-bundle`, into the config the gateway's host serves (`gateway/config.capnp`, [ADR-0090 §2](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)): a binding to the external service `cloister.MACHE_MCP`, whose address every placement gives on workerd's command line ([ADR-0075 §14, §15](../adr/0075-one-graph.md)). It bypasses the `internet` ACL | The workerd path |
-| `MACHE_MCP_URL` | `[vars]` URL (`http://localhost:7532/mcp` for `task dev`) | [`wrangler.toml`](../../wrangler.toml) | The Cloudflare path (Cloudflare Workers can't declare `external` services) |
+`[inputs.mache]` in [`cluster.toml`](../../cluster.toml) names two bindings. Under
+workerd the gateway asks the service `MACHE_MCP`, an env row of its own bundle
+bound to connection `mache-bundle`, at the address its placement gives. On
+Cloudflare, where there is no such service, it asks the URL `MACHE_MCP_URL` holds
+in [`wrangler.toml`](../../wrangler.toml)
+([which it takes](../reference/backend-kinds.md#the-peer-a-backend-names)).
 
-When a backend has both, the binding wins over the URL var
-([`mcp-proxy.ts`](../../src/manifest/backends/mcp-proxy.ts)). Under
-workerd the binding is generated from `cluster.toml`, and the config binds no
-URL var, since it holds no address (Inv 16 (e),
-[ADR-0075 §14](../adr/0075-one-graph.md)). On Cloudflare there is no
-`external` service to bind, and the URL var in `wrangler.toml` is the path.
-
-No vault slice today. ADR-0010 reframes URL bindings as vault slices;
-when that lands, `MACHE_MCP_URL` becomes a `vaultSlice` declaration on
-the bundle.
+The gateway sends mache no credential, and mache asks for none ([Auth](#auth)).
 
 ## Version pin
 
@@ -108,7 +101,7 @@ mache's `server.json` at a commit, and the `[[bundles]]` entry named
 [`cluster.compose.yaml`](../../cluster.compose.yaml) runs it as service
 `mache`. mache serves only on loopback (`mache serve` refuses any other
 listen address), so its port says `loopbackOnly = true`, and under compose
-a relay presents the port to the gateway at `mache:7532`: a container
+a relay presents the port to the gateway: a container
 beside it, `mache.mcp`, that runs the gateway's image with a config of its own
 ([ADR-0091](../adr/0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)).
 
@@ -116,9 +109,9 @@ beside it, `mache.mcp`, that runs the gateway's image with a config of its own
 
 - Repo: [github.com/agentic-research/mache](https://github.com/agentic-research/mache)
 - Process: `mache serve --http ${CLOISTER_ADDR_mcp} --path /work`, the
-  address being the one its placement gives port `mcp`: `127.0.0.1:7532` in a
-  microVM and on this host, and `127.0.0.1:7533` under compose, where the relay
-  has the port's own number
+  address being the one its placement gives port `mcp`, on loopback: at the port's
+  own number in a microVM and on this host, and at another under compose, where
+  the relay has the port's own
   ([ADR-0078](../adr/0078-needs-are-declared-once-every-placement-provides-them.md) §5)
 - Transport: MCP Streamable HTTP (mark3labs/mcp-go server)
 - `server.json`'s `_meta.art.cloister/v1.groups[]`: navigation,

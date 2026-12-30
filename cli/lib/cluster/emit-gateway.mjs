@@ -40,6 +40,7 @@ export const GATEWAY_DECLARATION = `${GATEWAY_DIRECTORY}/${GATEWAY_FILES.declara
  *   parseGatewayDeclaration: typeof import("../../../src/manifest/declaration.ts").parseGatewayDeclaration,
  *   readGatewayDeclaration: typeof import("../../../src/manifest/declaration.ts").readGatewayDeclaration,
  *   toolSchemas: Readonly<Record<string, unknown>>,
+ *   fields: readonly string[],
  * }} GatewayCode
  */
 
@@ -47,10 +48,10 @@ export const GATEWAY_DECLARATION = `${GATEWAY_DIRECTORY}/${GATEWAY_FILES.declara
 let loading = null;
 
 /**
- * The function the gateway reads its declaration with, and the tool schemas
- * its code registers, loaded once per process.
+ * The function the gateway reads its declaration with, the tool schemas its
+ * code registers, and the fields a declaration has, loaded once per process.
  *
- * Both are the gateway's TypeScript, imported as written: Node strips its
+ * Each is the gateway's TypeScript, imported as written: Node strips its
  * types, since src/ holds only syntax Node strips and names each file it
  * imports as the file is named (tsconfig.json), and the one-file build's
  * bundler reads it as it reads the rest (gen/bundle.mjs).
@@ -67,14 +68,16 @@ export function loadGatewayCode() {
 }
 
 async function load() {
-  const [declaration, schemas] = await Promise.all([
+  const [declaration, schemas, generated] = await Promise.all([
     import("../../../src/manifest/declaration.ts"),
     import("../../../src/generated/tool-schemas.ts"),
+    import("../../../src/generated/cloister.zod.ts"),
   ]);
   return {
     parseGatewayDeclaration: declaration.parseGatewayDeclaration,
     readGatewayDeclaration: declaration.readGatewayDeclaration,
     toolSchemas: schemas.toolSchemas,
+    fields: Object.keys(generated.GatewaySchema.unwrap().shape),
   };
 }
 
@@ -194,31 +197,28 @@ const DEFAULT_IDENTITY = {
 };
 
 /**
- * The gateway's declaration as cluster.toml states it: [gateway]'s metadata,
- * actor, policy and vault proxy services, and [[routes]]. A [gateway] that
- * sets none of those to a value other than the schema's default (what
- * `parseTomlToCluster` gives a cluster.toml with no [gateway]) takes
- * DEFAULT_IDENTITY's metadata and actor, and one that sets any takes the
- * operator's values verbatim, with no merge: `oss-launch-minimal` names no
- * binding for an actor's key, and a merge would name one for it. A value that
- * is its default is the value the parser gives a field the file leaves out,
- * and the TOML writer leaves it out (`writtenFields`, ./cluster-to-toml.mjs),
- * so it declares nothing.
+ * The gateway's declaration as cluster.toml states it: each field of [gateway]
+ * a declaration has too (its metadata, actor, policy and vault proxy
+ * services), and [[routes]]. A [gateway] that sets none of those to a value
+ * other than the schema's default (what `parseTomlToCluster` gives a
+ * cluster.toml with no [gateway]) takes DEFAULT_IDENTITY's metadata and
+ * actor, and one that sets any takes the operator's values verbatim, with no
+ * merge: `oss-launch-minimal` names no binding for an actor's key, and a merge
+ * would name one for it. A value that is its default is the value the parser
+ * gives a field the file leaves out, and the TOML writer leaves it out
+ * (`writtenFields`, ./cluster-to-toml.mjs), so it declares nothing.
  * [gateway]'s other members (harnessTargets, skills) are not the gateway's.
  */
 async function gatewayValue(cluster) {
   const { GatewaySchema } = await loadClusterSchema();
+  const { fields } = await loadGatewayCode();
+  const shared = (gateway) => Object.fromEntries(Object.entries(gateway).filter(([name]) => fields.includes(name)));
   // A [gateway] the file leaves out, as the parser reads it (capnpShape gives
   // each struct the file leaves out, and the schema fills in each default).
-  const unset = gatewayMembers(GatewaySchema.parse(capnpShape({}, "Gateway")));
-  const declared = cluster.gateway === undefined ? unset : gatewayMembers(cluster.gateway);
-  const g = isDeepStrictEqual(declared, unset) ? { ...unset, ...DEFAULT_IDENTITY } : declared;
-  return { ...gatewayMembers(g), vaultProxyServices: g.vaultProxyServices ?? [], routes: cluster.routes ?? [] };
-}
-
-/** The members of [gateway] the gateway's declaration takes. */
-function gatewayMembers(g) {
-  return { metadata: g.metadata, actor: g.actor, policy: g.policy, vaultProxyServices: g.vaultProxyServices };
+  const unset = shared(GatewaySchema.parse(capnpShape({}, "Gateway")));
+  const declared = cluster.gateway === undefined ? unset : shared(cluster.gateway);
+  const gateway = isDeepStrictEqual(declared, unset) ? { ...unset, ...DEFAULT_IDENTITY } : declared;
+  return { ...gateway, routes: cluster.routes ?? [] };
 }
 
 // ── The lock's generated backends, on the /mcp route ──────────────────────

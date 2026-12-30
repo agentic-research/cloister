@@ -6,7 +6,7 @@
 // `File` says what each file is for. A file added with no row is one its
 // reader finds unexplained, and a row whose file has gone describes nothing.
 // So in each README git tracks, each table whose first column is headed `File`
-// is read with a Markdown parser (`readMarkdown`, lint/lib/markdown.mjs):
+// is read with a Markdown parser (`tablesHeaded`, lint/lib/markdown.mjs):
 //
 //   - the first cell of a row names, each in a code span, files git tracks or
 //     directories of them (`routes/`), by their path from the README;
@@ -23,7 +23,7 @@ import { dirname, join, posix, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { readMarkdown, textOf } from "../lib/markdown.mjs";
+import { tablesHeaded } from "../lib/markdown.mjs";
 import { trackedFiles } from "../lib/tracked-files.mjs";
 import { repository } from "./fixtures/repository.mjs";
 
@@ -40,8 +40,7 @@ function fileTables(root) {
   const tracked = trackedFiles(root);
   const held = new Map();
   for (const readme of tracked.filter((file) => posix.basename(file) === "README.md")) {
-    const tables = readMarkdown(readFileSync(join(root, readme), "utf8"))
-      .tables.filter((table) => textOf(table.header[0].pieces) === "File");
+    const tables = tablesHeaded(readFileSync(join(root, readme), "utf8"), "File");
     if (tables.length === 0) continue;
     const from = readme.slice(0, -"README.md".length);
     const beneath = tracked.filter((file) => file.startsWith(from)).map((file) => file.slice(from.length));

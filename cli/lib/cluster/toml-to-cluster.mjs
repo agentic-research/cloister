@@ -47,6 +47,7 @@ import { assertStates } from "./state.mjs";
 import { assertGatewayHost } from "./gateway-host.mjs";
 import { assertLimits } from "./limits.mjs";
 import { assertHosts, inputHosts } from "./hosts.mjs";
+import { assertCapabilityNames, matchCapabilities, MatchError } from "./capability-matchmaker.mjs";
 import { assertIsolation } from "./isolation.mjs";
 import { assertWorkerHosts } from "./worker-connections.mjs";
 import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
@@ -353,7 +354,9 @@ async function checkCluster(validated) {
     }
   }
 
-  //    4d. The capability lattice resolves (ADR-0027 / cloister-e059ea).
+  //    4d. What an input provides or requires is named as a capability is
+  //        (ADR-0028), and the lattice they declare resolves (ADR-0027 /
+  //        cloister-e059ea).
   //        `provides` / `requires` are declared per input in
   //        manifest/cluster.capnp, and the matchmaker is what makes them
   //        MEAN something: an unsatisfied, ambiguous, self-provided or
@@ -372,7 +375,7 @@ async function checkCluster(validated) {
   //        derive this list from the filesystem instead of maintaining it
   //        here.
   const SUBSTRATE_CAPABILITIES = ["cloister/credential-isolation/v1"];
-  const { matchCapabilities, MatchError } = await import("./capability-matchmaker.mjs");
+  assertCapabilityNames(validated.inputs ?? []);
   try {
     matchCapabilities(validated.inputs ?? [], { substrateProvides: SUBSTRATE_CAPABILITIES });
   } catch (e) {
@@ -479,13 +482,7 @@ export function renderClusterTs(cluster) {
 // Source: cluster.toml → ClusterSchema.parse → this file.
 // See ADR-0025 for the bidi pipeline (TOML overlay, capnp substrate).
 
-// Side-effect import: keeps cluster.zod.ts in the dependency graph
-// so \`task lint\`'s tsc pass type-checks the schema-bridge codegen
-// alongside this emitted module. This is the structural anchor for the
-// migration off hand-authored cluster-types.ts (ADR-0025).
-import type {} from "./cluster.zod.ts";
-
-import type { Cluster } from "../manifest/cluster-types.ts";
+import type { Cluster } from "./cluster.zod.ts";
 
 export const cluster: Cluster = ${body} as const;
 `;

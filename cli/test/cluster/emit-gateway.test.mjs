@@ -431,7 +431,7 @@ for (const [what, from, to, message] of [
   ["an upstreamBaseUrl that holds a password", '"https://internal.test"', '"https://operator:sesame@internal.test"', /internal-basic[\s\S]*must not hold a username or a password/],
   ["an upstreamBaseUrl with a query", '"https://internal.test"', '"https://internal.test?"', /internal-basic[\s\S]*must not have a query string or fragment/],
   ["an upstreamBaseUrl a URL parser writes otherwise", '"https://internal.test"', '"https://INTERNAL.test:443"', /internal-basic[\s\S]*is not written as a URL parser writes it: write "https:\/\/internal\.test"/],
-  ["an empty headerNamed name", 'name = "x-api-key"', 'name = ""', /headerNamed\.name must be a non-empty string/],
+  ["an empty headerNamed name", 'name = "x-api-key"', 'name = ""', /headerNamed\.name "" is not a valid HTTP header token/],
 ]) {
   test(`${what} is refused`, async (t) => {
     const services = VAULT_SERVICES.replace(from, () => to);
@@ -503,6 +503,18 @@ metaNamespace = "example"
   }, t);
   assert.equal(gateway.metadata.metaNamespace, "example");
   assert.equal(gateway.metadata.name, "", "nothing is merged from the default");
+});
+
+test("a [gateway] that declares only a skill, which `cloister run` reads, says nothing of the gateway", async (t) => {
+  const { written, gateway } = await generated({
+    "cluster.toml": clusterToml(HEALTH, `
+[[gateway.skills]]
+name = "a-skill"
+digest = "sha256:${"a".repeat(64)}"
+`),
+  }, t);
+  assert.equal(mentions(written, "a-skill"), false, "the declaration has no field for it");
+  assert.equal(gateway.metadata.name, "cloister-art", "nothing of the declaration's own is set, so the default identity stands");
 });
 
 test("a [gateway] reaches the gateway verbatim, with nothing merged from the default", async (t) => {
@@ -694,8 +706,8 @@ protocolMode = "${mode}"
 });
 
 test("the minimal form leaves out the value the reader gives a key it leaves out, whatever that value is", () => {
-  // Every default manifest/cloister.capnp declares but an enum's is its
-  // type's zero, so readers of the writer's own show the rest.
+  // Few of the defaults a declaration's schema states are not their type's
+  // zero, so readers of the writer's own show the rest.
   const reader = (json) => ({ port: json.port ?? 8080, name: json.name ?? "" });
   assert.deepEqual(minimalForm({ port: 8080, name: "gw" }, reader), { name: "gw" });
   assert.deepEqual(minimalForm({ port: 0, name: "gw" }, reader), { port: 0, name: "gw" });

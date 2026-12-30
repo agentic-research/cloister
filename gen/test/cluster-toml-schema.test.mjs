@@ -32,7 +32,7 @@ const errorsFor = (toml) => validate(parseToml(toml), schema);
 const tracked = execFileSync("git", ["-C", ROOT, "ls-files", "*cluster.toml"], { encoding: "utf8" }).trim().split("\n").filter(Boolean);
 
 test("the committed schema is exactly what the generator produces", async () => {
-  assert.equal(readFileSync(SCHEMA_PATH, "utf8"), renderSchema(await buildTomlSchema()), "run `task cluster:toml:schema`");
+  assert.equal(readFileSync(SCHEMA_PATH, "utf8"), renderSchema(await buildTomlSchema()), "run `task schemas`");
   assert.equal(schema.$id, SCHEMA_ID);
 });
 

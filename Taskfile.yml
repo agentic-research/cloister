@@ -65,21 +65,17 @@ tasks:
 
   lint:
     desc: "The gate, run before every commit: tsc, the worker tests, and every rail with the tests that hold it, each a task in `deps`. It starts no container: `task smoke:compose-serves` starts this repository's cluster from the images it pins, in a CI job of its own."
-    # `cluster:zod:verify` runtime-validates cluster.ts against ClusterSchema.
-    # Previously only in `task verify`; promoted to `task lint` after a
-    # cedcf3 Phase 1 schema-change drifted past lint and only surfaced
-    # under `task verify`. Inner-loop catches schema-vs-runtime drift now.
-    deps: [type-check, test, mermaid:lint, lint:timing, lint:bundle-isolation, lint:capability-scheme, lint:tenant-docs, lint:doc-links, lint:doc-invocations, adr:index:check, lint:recipes, recipes:check, test:node, lint:vault-id-source, lint:shim, lint:no-dev-mode, lint:lease-gate-source, lint:silent-swallow, lint:log-shape, lint:trust-env-locality, lint:dev-escape, lint:harness-target-literals, lint:spec-citation, lint:sibling-bead-refs, lint:smell-rule-kinship, lint:binding-parity, lint:conflict-markers, lint:changelog-fragments, lint:replacement-text, lint:mcp-error-codes, lint:media-type, lint:stop-listeners, lint:shell, lint:layers, lint:rust-exits, lint:runtime-processes, lint:guarantees, lint:test-contract, lint:structured-parse, lint:origin-derivation, config:check, cluster:zod:verify, cluster:zod:check-drift, cloister:zod:check-drift, lint:upstream-pins, cluster:emit:check-drift, cluster:ts:check-drift, cluster:toml:roundtrip, cluster:jsonschema:check-drift, cluster:toml:schema:check, cli:schema:check, cli:docs:check, topology:docs:check, wire:fixtures:check, lint:harness-types]
+    deps: [type-check, test, mermaid:lint, lint:timing, lint:bundle-isolation, lint:tenant-docs, lint:doc-links, lint:doc-invocations, adr:index:check, recipes:check, test:node, lint:vault-id-source, lint:shim, lint:no-dev-mode, lint:silent-swallow, lint:log-shape, lint:trust-env-locality, lint:dev-escape, lint:harness-target-literals, lint:spec-citation, lint:sibling-bead-refs, lint:binding-parity, lint:conflict-markers, lint:changelog-fragments, lint:replacement-text, lint:mcp-error-codes, lint:media-type, lint:stop-listeners, lint:shell, lint:layers, lint:rust-exits, lint:runtime-processes, lint:guarantees, lint:test-contract, lint:structured-parse, lint:origin-derivation, config:check, schemas:check, lint:upstream-pins, cluster:toml:check-drift, cluster:ts:check-drift, cli:schema:check, cli:docs:check, topology:docs:check, wire:fixtures:check, lint:harness-types]
 
   verify:
-    desc: Strict gate — `lint` + the stub-companion smoke + Rust supply-chain audit + host-extras feature build + the drift gate for what cluster.toml renders, gateway/gateway.json included (ADR-0090). Slower (spawns Node servers; runs cargo audit/deny + builds the nono closure); use in CI / pre-push.
+    desc: Strict gate — `lint` + the stub-companion smoke + Rust supply-chain audit + host-extras feature build + the harness binary's tests. Slower (spawns Node servers; runs cargo audit/deny + builds the nono closure); use in CI / pre-push.
     cmds:
       - task: lint
       - task: verify:strict
 
   verify:strict:
-    desc: "Strict-only gates run after `lint`: stub smoke, Rust audit/host-extras, and generated drift checks."
-    deps: [smoke:leyline-stub, rs:verify, harness:sandbox:build, harness:sandbox:test, test:harness-binary, cluster:toml:roundtrip]
+    desc: "Strict-only gates run after `lint`, which runs none of them: stub smoke, Rust audit/host-extras, and the harness binary, built and tested."
+    deps: [smoke:leyline-stub, rs:verify, harness:sandbox:test, test:harness-binary]
 
   ci:
     desc: "Run the strict local CI gate once. `task verify` runs `task lint` first, then the strict-only extras, matching the main-push CI superset without running lint twice. Per cloister-8e40ad, `task lint` invokes `test:node`, which drives cluster.toml and cluster.lock.toml through `cloister cluster generate` and asserts the gateway declaration it writes and what it refuses (cli/test/cluster/emit-gateway.test.mjs, ADR-0090). Adding a new validator or schema invariant means adding a case there — never re-implementing the check in CI YAML."

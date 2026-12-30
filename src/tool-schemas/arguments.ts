@@ -8,7 +8,7 @@
 // store's (./beads.ts). Every other tool's arguments are read where the tool
 // is served: an upstream reads its own.
 
-import type { z } from "zod";
+import type * as z from "zod";
 
 import { INVALID_PARAMS, JsonRpcInvocationError, issueLines } from "../backends.ts";
 import { schemas } from "./beads.ts";

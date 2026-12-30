@@ -53,7 +53,7 @@ is yours, and it says who that is
 
 | Bundle           | Tier        | Why it's here                                        |
 | ---------------- | ----------- | ---------------------------------------------------- |
-| `cloister-router` | hypervisor  | Gateway + DO state (BeadStore, TrustStore, BlobStore) |
+| `cloister-router` | hypervisor  | The MCP edge, and the Durable Objects that hold its state |
 | `mache`          | cluster     | Code intelligence (`mache_*` MCP tools)              |
 
 MCP backends advertised on `/mcp`:

@@ -6,13 +6,7 @@
 // Source: cluster.toml → ClusterSchema.parse → this file.
 // See ADR-0025 for the bidi pipeline (TOML overlay, capnp substrate).
 
-// Side-effect import: keeps cluster.zod.ts in the dependency graph
-// so `task lint`'s tsc pass type-checks the schema-bridge codegen
-// alongside this emitted module. This is the structural anchor for the
-// migration off hand-authored cluster-types.ts (ADR-0025).
-import type {} from "./cluster.zod.ts";
-
-import type { Cluster } from "../manifest/cluster-types.ts";
+import type { Cluster } from "./cluster.zod.ts";
 
 export const cluster: Cluster = {
   "metadata": {
@@ -312,7 +306,7 @@ export const cluster: Cluster = {
           ],
           "entryPoint": "",
           "executionMode": "process",
-          "executionModeRationale": "It starts each agent by running cloister run as a host process (rosary:src/cloister_provider.rs). It needs, to run as a guest: that spawn turned into a request to cloister over a declared channel, so cloister starts the agent's run; its git worktrees in the workspace it is given (ADR-0078) and its Keychain use as a vault slice (ADR-0010); its listener (8383) reached across placements, through the broker (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb).",
+          "executionModeRationale": "It starts each agent by running cloister run as a host process (rosary:src/cloister_provider.rs). It needs, to run as a guest: that spawn turned into a request to cloister over a declared channel, so cloister starts the agent's run; its git worktrees in the workspace it is given (ADR-0078); the sign-in its agents take from the Keychain given to their requests by the vault (ADR-0082); its listener (8383) reached across placements, through the broker (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb).",
           "runs": "",
           "workspace": "write",
           "limits": {
@@ -727,6 +721,7 @@ export const cluster: Cluster = {
         "upstreamBaseUrl": "https://api.anthropic.com",
         "defaultAllowedSubs": [],
         "rateLimitPerMinute": 120,
+        "credentialBinding": "ANTHROPIC_API_KEY",
         "injection": {
           "headerNamed": {
             "name": "x-api-key"
@@ -738,6 +733,7 @@ export const cluster: Cluster = {
         "upstreamBaseUrl": "https://api.openai.com",
         "defaultAllowedSubs": [],
         "rateLimitPerMinute": 120,
+        "credentialBinding": "OPENAI_API_KEY",
         "injection": {
           "authorizationBearer": null
         }

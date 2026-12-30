@@ -748,10 +748,12 @@ type VaultProxyService struct {
 	// The service's name, as the path of a request for it gives it: 1 to 63 lower-case letters, digits, dots, underscores and hyphens, the first a letter or a digit.
 	Name string `json:"name"`
 	// The upstream's base URL, to which the request's path is appended: an https:// URL with no username, password, query or fragment, in the form a URL parser writes it.
-	UpstreamBaseUrl    string                          `json:"upstreamBaseUrl"`
-	DefaultAllowedSubs []string                        `json:"defaultAllowedSubs"`
-	RateLimitPerMinute uint32                          `json:"rateLimitPerMinute"`
-	Injection          VaultProxyServiceInjectionUnion `json:"injection"`
+	UpstreamBaseUrl    string   `json:"upstreamBaseUrl"`
+	DefaultAllowedSubs []string `json:"defaultAllowedSubs"`
+	RateLimitPerMinute uint32   `json:"rateLimitPerMinute"`
+	// The name of the binding that holds the service's credential: an env row of the bundle that runs the gateway, which names a secret, or a secret of the Worker on Cloudflare. Empty means the service has none, and its calls are refused.
+	CredentialBinding string                          `json:"credentialBinding"`
+	Injection         VaultProxyServiceInjectionUnion `json:"injection"`
 }
 
 type HarnessTarget struct {

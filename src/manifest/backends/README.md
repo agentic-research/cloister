@@ -1,6 +1,6 @@
 # `src/manifest/backends/` — `ToolBackend` implementations
 
-A file for each `kind` in the [`manifest/cloister.capnp`](../../../manifest/cloister.capnp)
+A file for each `kind` in the [`manifest/cluster.capnp`](../../../manifest/cluster.capnp)
 `Backend` union, and the files they share. A kind's file implements the
 `ToolBackend` interface from `src/backends.ts`: which tools the backend
 lists, whether it answers a name (`handles`), and its call (`invoke`). So
@@ -68,8 +68,8 @@ dynamic-tools merge rules and the 2026-12-23 amendment for the names.
 Adding a new backend kind is a three-file commit (per
 [`manifest/README.md`](../../../manifest/README.md)):
 
-1. Add the `kind` + per-kind spec struct in `manifest/cloister.capnp`.
-2. Mirror the spec in `src/manifest/types.ts`.
+1. Add the `kind` + per-kind spec struct in `manifest/cluster.capnp`.
+2. Type each binding it names in `src/manifest/types.ts`.
 3. Add a file here, implementing `ToolBackend`, and register it in
    `src/manifest/runtime.ts`'s kind→factory map.
 

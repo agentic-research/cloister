@@ -28,6 +28,7 @@ import { McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import type { Gateway, HttpForwardBackend } from "../../src/manifest/types.ts";
 import type { Env } from "../../src/types.ts";
+import { declared, declaredProxy } from "../helpers/declared.ts";
 
 // ── Fixtures ─────────────────────────────────────────────────────────────
 
@@ -74,15 +75,12 @@ function envWith(url: string): Env {
 }
 
 function rsrySpec(opts: { claims?: string[]; dynamicTools?: boolean } = {}): HttpForwardBackend {
-  return {
-    protocolMode:   "current",
-    urlBinding:     "ROSARY_MCP_URL",
-    tools:          [],
-    dynamicTools:   opts.dynamicTools ?? true,
-    stripPrefix:    "",
-    claims:         opts.claims,
-    requiresSession: false,
-  };
+  return declaredProxy({
+    protocolMode: "current",
+    urlBinding:   "ROSARY_MCP_URL",
+    dynamicTools: opts.dynamicTools ?? true,
+    claims:       opts.claims,
+  });
 }
 
 function mockFetch(respond: (method: string, body: unknown) => Response): {
@@ -189,7 +187,7 @@ describe("rsry_* mcpProxy: handles() routing (claim-aware per cloister-8ede3f)",
 
 describe("rsry_* mcpProxy: instantiate() integration (cloister-c2bd47)", () => {
   function gatewayWithRsry(): Gateway {
-    return {
+    return declared({
       metadata: { name: "test-rsry-integration", version: "0.0.0" },
       routes: [
         {
@@ -217,19 +215,7 @@ describe("rsry_* mcpProxy: instantiate() integration (cloister-c2bd47)", () => {
           },
         },
       ],
-      actor: {
-        fingerprint:     "",
-        algorithm:       "ed25519",
-        pubkeyBinding:   "",
-        attestationRepo: "",
-        tunnelEndpoint:  "",
-      },
-      policy: {
-        maxCertLifetimeSeconds: 300,
-        requireInterlock:       false,
-        minAlgorithm:           "ed25519",
-      },
-    };
+    });
   }
 
   it("manifest pipeline accepts the rsry-only Gateway and produces one /mcp route", () => {

@@ -35,6 +35,7 @@ The same code runs on workerd and on Cloudflare Workers
 | `harness-shim/` | A program of its own, not a part of the Worker: it signs a lease for a client that signs none ([README](harness-shim/README.md)) |
 | `generated/` | What the schemas and `cluster.toml` render, committed and never edited by hand |
 | `Taskfile.yml` | The tasks that run the Worker and its tests |
+| [`CLAUDE.md`](CLAUDE.md) | What a change to this code needs to know: Claude Code loads it once a session works here |
 
 ## How a request is answered
 
@@ -69,8 +70,8 @@ route among them, gives a tool call to the backend that lists the tool.
 
 | Goal | File(s) |
 |---|---|
-| Add a route | A kind in `manifest/cloister.capnp`, its mirror in `manifest/types.ts`, what it answers in `manifest/route-claims.ts`, its class in `routes/<name>.ts`, and its branch in `manifest/runtime.ts` |
-| Add a kind of MCP backend | A kind in `manifest/cloister.capnp`, its mirror in `manifest/types.ts`, its class in `manifest/backends/<kind>.ts`, and its branch in `manifest/runtime.ts` |
+| Add a route | A kind in `manifest/cluster.capnp`, each binding it names typed in `manifest/types.ts`, what it answers in `manifest/route-claims.ts`, its class in `routes/<name>.ts`, and its branch in `manifest/runtime.ts` |
+| Add a kind of MCP backend | A kind in `manifest/cluster.capnp`, each binding it names typed in `manifest/types.ts`, its class in `manifest/backends/<kind>.ts`, and its branch in `manifest/runtime.ts` |
 | Add a tool to a backend | Declare it in `cluster.toml`, with its input schema registered in `src/tool-schemas/` when the gateway's code serves it, or as its `inputSchemaJson` when an upstream does. `task cluster:toml cluster:ts` writes `gateway/gateway.json` and `src/generated/cluster.ts` |
 | Change the capnp wire format | `wire/cloister.capnp`, its codec in `src/wire/`, and the fixtures, which `task wire:fixtures` writes (`task lint` fails until you do) |
 | Add a Durable Object | Its class in a file beside `beads.ts`, exported from `durable-objects.ts` and declared in both `wrangler.toml` and `config.capnp` |

@@ -352,6 +352,23 @@ bundled from this checkout: the key the shell holds reaches the vault, and
 the render reads each of a list of key sources as the vault does. The
 helper's schemes still reach no helper under compose or the image.
 
+**Amended 2026-12-29: a secret is given as one.** Two of the values the code
+reads by name are secrets: the key the gateway signs receipts with, and the
+caller token the vault sends the key helper. `SECRET_BINDINGS`
+(`src/core-env.ts`) names them, and each path takes them from its store of
+secrets alone.
+
+- On Cloudflare, `wrangler.toml` declared `RECEIPT_SIGNING_KEY` empty in
+  `[vars]`, as it declares each setting, and a deploy replaces a remote secret
+  with the var of its name. So a key given with `wrangler secret put` was
+  replaced by the empty text at the next deploy. A secret has no entry there
+  now, and `lint:binding-parity` refuses one. The guides told a deployment to
+  give every value with `wrangler secret put`. They tell the two apart: a
+  setting is written in `[vars]`, or given as `wrangler deploy --var`.
+- Under workerd, the render refused the caller token written as a literal in
+  `cluster.toml`, and took the signing key as one. It refuses both, since what
+  a literal says is in `cluster.toml` and in each file rendered from it.
+
 ### 6. A config rendered for other code is refused at start
 
 The config takes the code's Durable Object namespaces from the image, and
@@ -583,6 +600,20 @@ give. A binding the template writes is not one a peer may be named by:
 the fields that hold them, since the CLI ships with no TypeScript checker.
 `cli/test/cluster/gateway-config.test.mjs` holds that list to the one the rail
 reads by type, over a declaration of every kind and each one shipped here.
+
+**Amended 2026-12-29: a name the declaration gives may be a secret's.** A
+service of the vault's names the binding that holds its credential
+(`credentialBinding`, [ADR-0058](0058-vault-credential-source.md), amended the
+same day). The field is typed `BindingName<"secret">`, and the rail holds each
+name it gives as it holds a secret the code names (§5): bound as a text in the
+config the gateway's host serves, and written in no `wrangler.toml`. The render
+binds it from the environment when the host declares an env row of it, and as
+the empty text when the host declares none, and it refuses a row that writes
+the value as a literal. A text the declaration names may be one the template
+binds too. A secret is a binding of its own, since the vault sends what it
+holds to an upstream: a name that a binding of the template's, a generated
+one, the vault's key or the actor's public key has is refused, and the refusal
+says which.
 
 ## Not decided here
 

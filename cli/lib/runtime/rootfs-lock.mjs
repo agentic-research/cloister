@@ -214,7 +214,7 @@ export function lockedOci(lock, bundle, cluster) {
 }
 
 /**
- * The recorded rootfs rows on `pin` (a `lockedPin` result) for `bundle`:
+ * The recorded rootfs rows on `pin` (a bundle's `lockedPin` result):
  * `[{platform, digest, image, symlinks}]`, empty when none is recorded.
  *
  * The pin is a row of a lock read as every command reads one (`heldLock`), so
@@ -225,7 +225,7 @@ export function lockedOci(lock, bundle, cluster) {
  * checked here: `digest` (blake3-256) and `image` (equal to the pin), which
  * `runtime plan` checks on the row it selects.
  */
-export function rootfsRows(pin, bundle) {
+export function rootfsRows(pin) {
   const rows = pin?.oci?.[ROOTFS_KEY];
   if (rows === undefined) return [];
   const seen = new Set();

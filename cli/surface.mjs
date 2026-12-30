@@ -16,70 +16,21 @@
 // It is wrong in three ways: it derives documentation from BEHAVIOUR rather than
 // both from a declaration; it puts N subprocess spawns in the lint path; and it
 // only works while every `--help` is side-effect free, which is a property that
-// has already failed once here (harness-dev.mjs `--help` used to mint a
+// has already failed once here (the harness launcher's `--help` used to mint a
 // credential — cloister-eb33d4). A declaration cannot have that bug.
 //
-// ── Why plain data, not zod (yet) ─────────────────────────────────────────
+// ── Why plain data ────────────────────────────────────────────────────────
 //
-// zod is the right layer for VALIDATING parsed argv — types, required, defaults,
-// refinements — and cli-run.mjs currently does that by hand. But the shape a
-// documentation emitter needs, and the shape a future schema-bridge emitter
-// would consume, is plain declarative data. Keeping this as data means Phase 2
-// (ADR-0036: lift the multi-output IR to LLO once proven across ≥2 schemas) can
-// consume it without unwrapping a validation library first. Wiring zod in as the
-// argv validator is the natural next step and does not change this shape.
+// A command's parser reads its flags and arguments from this declaration too
+// (cli/lib/flags.mjs, ADR-0077 Part 3), so what a command accepts is what its
+// help lists. Plain data is what the parser, the help and the page can each walk,
+// with no validation library's types to unwrap first.
 //
 // ── Colour lives in the renderer ──────────────────────────────────────────
 //
 // Nothing here colours text. Colour is a property of the help PROJECTION, not
 // of a command's identity — the docs emitter has to get clean markdown from the
 // same source.
-
-/**
- * The env-var contract between `cloister run` and the harness launcher.
- *
- * These names were string literals in TWO files with nothing pairing them:
- * cli-run.mjs wrote them, harness-dev.mjs read them. Rename either side and
- * `cloister run --repo X` silently confines to process.cwd() instead of X — the
- * wrong tree, with every test still green, because a test that only checks the
- * CLI SETS a variable cannot notice the consumer stopped reading it.
- *
- * Declared here so both sides reference one definition, and railed by
- * cli/test/cli-surface.test.mjs asserting the consumer still honours it.
- * The process boundary between them is a separate concern (cloister-d8599e);
- * this is the part that drifts silently.
- */
-export const HARNESS_ENV = Object.freeze({
-  /** Absolute path the harness is confined to — the ONLY writable surface. */
-  workdir: "HARNESS_WORKDIR",
-  workdirs: "HARNESS_WORKDIRS",
-  /** Selects the confinement provider. */
-  sandbox: "SANDBOX",
-  /** The only provider harness-dev.mjs implements. */
-  sandboxProvider: "nono",
-  /**
-   * Absolute path to the harness executable, per-machine.
-   *
-   * Under confinement there is no $PATH inside the sandbox, so the binary must
-   * be named by absolute path. `entryPoint` on the harnessTargets row is the
-   * DECLARED form — but the path is machine-local
-   * (`/Users/me/.local/bin/claude` is not a fact about the cluster), so
-   * committing it to a shared manifest would be wrong. This is the
-   * per-invocation rung of the ladder the launcher already implements:
-   *
-   *     HARNESS_CMD  >  TARGET.entryPoint  >  TARGET.name ($PATH, unconfined only)
-   */
-  harnessBin: "HARNESS_CMD",
-  /**
-   * JSON array of arguments passed through to the harness itself.
-   *
-   * Needed for any non-interactive run: with no TTY inside the sandbox, claude
-   * defaults to --print and exits asking for a prompt. Everything after `--` on
-   * the cloister run line lands here, which is what makes an ephemeral attested
-   * run scriptable rather than interactive-only.
-   */
-  harnessArgs: "HARNESS_ARGS",
-});
 
 /**
  * @typedef {{flag: string, value?: string, summary: string, required?: boolean | string,
@@ -183,6 +134,7 @@ export const COMMANDS = [
       { flag: "--setup-only", summary: "make the run's authority, issue a certificate and write the gateway's variables, then remove them; launch nothing" },
       { flag: "--audit", summary: "forward harness auth and emit a receipt; no key vaulted" },
       { flag: "--harness-bin", value: "<abs>", summary: "absolute path to the harness executable. Required under confinement when the target declares no entryPoint, because there is no $PATH inside the sandbox — and the path is machine-local, so it belongs on the invocation rather than in a shared manifest" },
+      { flag: "--shim-port", value: "<port>", default: "8799", summary: "the port of 127.0.0.1 that cloister's shim listens on for the run, the one a confined harness may dial" },
       { flag: "--no-sandbox", summary: "DANGEROUS: skip kernel confinement (debugging only)" },
       { flag: "--", value: "<args...>", summary: "everything after this is passed to the harness itself. Required for a non-interactive run: with no TTY inside the sandbox the harness has no prompt to read" },
     ],
@@ -315,8 +267,8 @@ export const COMMANDS = [
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory whose cluster.toml the input is added to" },
       { flag: "--name", value: "<name>", summary: "input name (default, for a github ref to a repository's root server.json: the repository's name; otherwise required)" },
       { flag: "--version", value: "<ver>", summary: "the version its server.json states, which cluster.toml then declares: a server.json that states another is refused" },
-      { flag: "--provides", value: "<cap>", repeatable: true, summary: "a capability this input provides, in the lane-3 shape cloister/<name>/v<n> (ADR-0028)" },
-      { flag: "--requires", value: "<cap>", repeatable: true, summary: "a capability this input requires, in the same shape" },
+      { flag: "--provides", value: "<cap>", repeatable: true, summary: "a capability this input provides, named cloister/<name>/v<n> (ADR-0028)" },
+      { flag: "--requires", value: "<cap>", repeatable: true, summary: "a capability this input requires, named the same way" },
     ],
     examples: [
       "cloister add github://agentic-research/rosary@main",
@@ -878,7 +830,7 @@ export const COMMANDS = [
 /**
  * Per-command help, derived.
  *
- * cli-run.mjs used to hardcode its own option list, which is how `--harness-bin`
+ * `cloister run` used to hardcode its own option list, which is how `--harness-bin`
  * could be declared, documented and parsed while `cloister run --help` did not
  * mention it — the same defect as the top-level list, one level down. Both help
  * texts and the docs page now read from this one declaration.

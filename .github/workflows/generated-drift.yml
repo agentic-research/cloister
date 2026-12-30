@@ -111,8 +111,8 @@ jobs:
 
       - name: Assert no drift in src/generated/
         # Forward-leg drift gate. Reverse leg + cluster.toml canonical
-        # check is `task cluster:toml:roundtrip` below — the same
-        # task local dev runs (it's also a `task verify` dep), so a
+        # check is `task cluster:toml:check-drift` below — the same
+        # task local dev runs (it's also a `task lint` dep), so a
         # developer can repro this CI check with one command.
         run: |
           if ! git diff --exit-code src/generated/; then
@@ -140,12 +140,12 @@ jobs:
         # v0.12.1 and v0.13.0 emitters produce byte-identical output, so the
         # drift was entirely cloister's own schema advancing past its bindings.
         #
-        # `task schema-bridge:build` fetches the digest-pinned generators, so
-        # this needs no Rust toolchain — only capnp (above) + gofmt.
+        # gen/schema-bridge.mjs fetches the digest-pinned generator, so this
+        # needs no Rust toolchain — only capnp (above) + gofmt.
         run: |
-          if ! task cluster:go:check-drift; then
+          if ! task schemas:go:check; then
             echo "::error::pkg/cluster/cluster.go has drift; regenerate locally + commit:" >&2
-            echo "::error::  task cluster:go && git add pkg/ && git commit" >&2
+            echo "::error::  task schemas && git add pkg/ && git commit" >&2
             exit 1
           fi
 
@@ -155,12 +155,9 @@ jobs:
         # carry cloister's data — a generator that emitted a syntactically valid
         # but semantically wrong struct passes drift and fails here.
         #
-        # `cluster:go:verify` existed for exactly that and was invoked by
-        # nothing: not `task lint` (no Go toolchain), not cloister-schema-go.yml
-        # (different surface), not here. Its zod counterpart
-        # (`cluster:zod:verify`) has been a `task lint` dep the whole time, so
-        # the two halves of one property were gated asymmetrically — and the Go
-        # half is the one whose consumers are outside this repo.
+        # `cluster:go:verify` holds exactly that, and it is run here because
+        # `task lint` runs without a Go toolchain. The zod schema needs no such
+        # step: the parser reads every cluster.toml with it.
         #
         # This job already has Go, capnp, Node and Task, so it costs one step.
         run: |
@@ -172,12 +169,12 @@ jobs:
           fi
 
       - name: Assert no cluster.toml canonical-form drift
-        # Reverse-leg drift gate (ADR-0025). `task cluster:toml:roundtrip`
-        # is the SAME drift check operators run via `task verify`. CI
+        # Reverse-leg drift gate (ADR-0025). `task cluster:toml:check-drift`
+        # is the SAME drift check `task lint` runs. CI
         # just invokes it; if the task ever gains new checks, CI
         # follows automatically. Per cloister-8e40ad.
         run: |
-          if ! task cluster:toml:roundtrip; then
+          if ! task cluster:toml:check-drift; then
             echo "::error::cluster.toml, gateway/ (gateway.json, config.capnp) or cluster.compose.yaml is not what cluster.toml renders; regenerate locally + commit:" >&2
             echo "::error::  task cluster:toml" >&2
             echo "::error::  git add cluster.toml gateway/ cluster.compose.yaml && git commit" >&2

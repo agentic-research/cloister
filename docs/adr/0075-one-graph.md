@@ -947,6 +947,9 @@ namespace (§8).
   ties the two. Both are a host run's addresses, and `cluster.toml` declares
   no host env: its targets are for `compose`, where rosary and the
   companion listen on sockets.
+  *2026-12-30: a test ties the two (`dev/test/serve-local.test.mjs`). Each URL
+  var a backend names has the port `task serve:local` gives that backend's
+  peer.*
 - Crediting workerd (§4.3) is still not done. A connection between two
   Workers in one workerd is now bound in the process, with no address.
   Crediting it `capability` also needs a check that nothing else reaches the

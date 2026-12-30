@@ -44,7 +44,8 @@ the declaration and wires the right concrete `EdgeRoute` class into the
 | `vault-proxy-route.ts` | `/vault/proxy/{service}/…` | The vault's proxy, `cloister/credential-isolation/v1`: the lease, the service the path names, and then the call. Per [ADR-0024](../../docs/adr/0024-credential-isolation-capability.md). |
 | `vault-proxy.ts` | what `vault-proxy-route.ts` answers | The answer to each outcome of a call, the call's record and its metric, the request an audit passthrough sends, and the grammar of the path. Per [ADR-0082](../../docs/adr/0082-one-credential-injection-applied-by-the-vault-as-declared.md). |
 | `vault-proxy-credential-store.ts` | what an admitted call is handed to | The interface a store of credentials implements: it holds the credential and makes the request. |
-| `vault-do-credential-store.ts` | that interface on workerd and Cloudflare | Hands the call to the vault's Durable Object, which decrypts the credential, injects it and asks the upstream. Per [ADR-0021](../../docs/adr/0021-per-bundle-vault-instances.md). |
+| `vault-service.ts` | read by the declaration's types and the vault's | A vault service as a cluster declares it: the generated type, whose `credentialBinding` names a secret the gateway is given. The route's own type of a service and the vault's are made of it. |
+| `vault-do-credential-store.ts` | that interface on workerd and Cloudflare | Hands the call to the vault's Durable Object, which reads the credential, injects it and asks the upstream. Per [ADR-0021](../../docs/adr/0021-per-bundle-vault-instances.md). |
 | `receipt-guard.ts` | the record of a call through the vault | Refuses one that holds what `credential-isolation/v1` forbids it to. |
 | `bundle-auth.ts` | called by no route yet (threat model §20) | Which bundle a request to the vault is from: notme's token and its proof, checked by notme's SDK, and whether the token grants what the request needs. Per [ADR-0047](../../docs/adr/0047-vault-bundle-identity.md). |
 | `bundle-token-verify.ts` | asked by `bundle-auth.ts` | The two rules cloister adds to the SDK's check: which scopes a token grants, and the name the vault knows the bundle by. |
@@ -56,6 +57,7 @@ the declaration and wires the right concrete `EdgeRoute` class into the
 | `http-proxy.ts` | an `httpProxy` route's path and every path beneath it | Relays to the upstream whose URL its binding holds, with the client's path, less the route's `stripPrefix`, beneath that URL. Runs on Cloudflare alone. Per [ADR-0002](../../docs/adr/0002-edge-router-protocol-agnostic-backends.md), amended 2026-12-25. |
 | `relay.ts` | a request handed on whole | Sends the request of `tenant-dispatch.ts`, `notme-identity.ts` or `http-proxy.ts` to its peer alone, following no redirect, and gives the peer's answer, or a 502 when there is none, logged with the binding. Each goes on as it came but for the fields of its connection. Per [ADR-0002](../../docs/adr/0002-edge-router-protocol-agnostic-backends.md), amended 2026-12-25 and 2026-12-26. |
 | `health.ts` | `GET /health` | The gateway is up: a liveness probe's, with no lease. |
+| [`CLAUDE.md`](CLAUDE.md) | none | What a change to a route needs to know, the lease gate's rules first: Claude Code loads it once a session works here. |
 
 What the gateway answers a `GET` with here, it answers a `HEAD` with too,
 without the content, but for the disclosure
@@ -107,8 +109,7 @@ check enforces is one function's to say for all of them (`resolveLeaseGate`).
   [ADR-0002](../../docs/adr/0002-edge-router-protocol-agnostic-backends.md)
   and [`manifest/README.md`](../../manifest/README.md).
 - **Why path matching uses `URLPattern`** — Web Platform standard,
-  workerd-native, no regex maintenance burden. See top-level
-  [`CLAUDE.md`](../../CLAUDE.md).
+  workerd-native, no regex maintenance burden. See [`CLAUDE.md`](CLAUDE.md).
 - **Why bead-create has its own orchestrator** — it makes a bead in the
   gateway's own store, so the bead can wait, out of sight, for its
   attestation. The store's other tools stay intra-DO, and a call of one that

@@ -3,7 +3,7 @@ name = "cloister-agent-cluster"
 version = "0.1.0"
 
 [[bundles]]
-description = "Gateway + Durable Object state (BeadStore, TrustStore, BlobStore)"
+description = "Gateway: the MCP edge, and the Durable Objects that hold its state"
 holdsCredential = [ "KEK_HELPER", "KEK_HELPER_TOKEN", "VAULT_KEK_SOURCE", "VAULT_STORE" ]
 hypervisorRationale = "Mediates trust (lease verification, attestation rows, cross-DO handoff per ADR-0012). Singleton: the only TCP listener for external traffic. Three-criterion test per ADR-0011."
 kind = "external"
@@ -89,7 +89,7 @@ tier = "cluster"
 [bundles.external]
 args = [ "serve", "--transport", "http", "--port", "${CLOISTER_PORT_mcp}" ]
 executionMode = "process"
-executionModeRationale = "It starts each agent by running cloister run as a host process (rosary:src/cloister_provider.rs). It needs, to run as a guest: that spawn turned into a request to cloister over a declared channel, so cloister starts the agent's run; its git worktrees in the workspace it is given (ADR-0078) and its Keychain use as a vault slice (ADR-0010); its listener (8383) reached across placements, through the broker (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb)."
+executionModeRationale = "It starts each agent by running cloister run as a host process (rosary:src/cloister_provider.rs). It needs, to run as a guest: that spawn turned into a request to cloister over a declared channel, so cloister starts the agent's run; its git worktrees in the workspace it is given (ADR-0078); the sign-in its agents take from the Keychain given to their requests by the vault (ADR-0082); its listener (8383) reached across placements, through the broker (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb)."
 workspace = "write"
 
 [[bundles.external.env]]

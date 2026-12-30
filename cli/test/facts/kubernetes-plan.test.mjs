@@ -212,7 +212,7 @@ for (const [what, change, message] of [
   ["a selector that is not one of the entry's maps", (s) => { s.report.standsFor.selector = "spec.other"; }, /selector must be one of the entry's "maps"/],
   ["a label map the target does not read", (s) => { s.report.standsFor.labels = "metadata.labels"; }, /labels "metadata\.labels" is not one of kubernetes_deployment_v1's "maps"/],
   ["a target type the mapping does not describe", (s) => { s.report.standsFor.toTypes = ["kubernetes_pod_v1"]; }, /names "kubernetes_pod_v1", which this mapping does not describe/],
-  ["a scope attribute the target does not read", (s, m) => { m.types.kubernetes_deployment_v1.read = []; m.types.kubernetes_deployment_v1.report.show = []; }, /scope "metadata\.namespace" is not read by kubernetes_deployment_v1/],
+  ["a scope attribute the target does not read", (_s, m) => { m.types.kubernetes_deployment_v1.read = []; m.types.kubernetes_deployment_v1.report.show = []; }, /scope "metadata\.namespace" is not read by kubernetes_deployment_v1/],
   ["a map that is not a map of strings", (s) => { s.maps = ["spec.type"]; s.report.standsFor.selector = "spec.type"; }, /"kubernetes_service_v1\.spec\.type" is not a map of strings/],
   ["an unknown key on standsFor", (s) => { s.report.standsFor.guess = true; }, /standsFor has unknown key "guess"/],
 ]) {
@@ -232,7 +232,6 @@ test("no reader names a Kubernetes resource type: the mapping is the only place"
 // ── one definition, and every type that refers to it is run ──────────────────
 
 const RAW = JSON.parse(readFileSync(here("../../lib/facts/mappings/kubernetes.json"), "utf8"));
-const likeOf = (type) => RAW.types[type].like ?? type;
 const ALL_WORKLOAD_TYPES = Object.keys(KUBERNETES_MAPPING.types).filter((type) => KUBERNETES_MAPPING.types[type].report?.bundle);
 // The provider's own types. A kind of object a manifest holds is read from a
 // differently shaped document, and is run in kubernetes-manifest.test.mjs.

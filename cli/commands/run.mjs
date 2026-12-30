@@ -6,20 +6,17 @@
 //     cloister run --harness claude-code --repo /abs/path/to/repo
 //     cloister run --harness claude-code --repo /abs/api --repo /abs/shared
 //
-// This is a DOOR, deliberately. The orchestration — make the run's
-// certificate authority, build the declared default-deny confinement profile,
-// exec the harness under nono (Seatbelt on macOS, Landlock on Linux) — lives
-// in cli/lib/harness/launch.mjs, and this file calls it IN-PROCESS.
+// This file reads the command line, and no more. The orchestration — make the
+// run's certificate authority, build the declared default-deny confinement
+// profile, exec the harness under nono (Seatbelt on macOS, Landlock on Linux)
+// — lives in cli/lib/harness/launch.mjs, which it calls in its own process,
+// with a request that has a type. Handed to another program as text,
+// `--repo a --repo b` — the shape of the confinement — would rest on a name
+// two programs must agree on, and one that has it wrong starts a run that is
+// not confined as asked.
 //
-// It used to spawn `node dev/harness-dev.mjs` and hand its already-parsed
-// flags over as environment variables. That round-trip is where orchestration
-// stops being first-party: every value crossing it becomes an untyped string,
-// and `--repo a --repo b` — the shape of the confinement — depended on a JSON
-// blob surviving an env var whose name had to match on both sides. A typo in
-// that name is a silently unconfined run.
-//
-// Taskfile aliases delegate to this command; they do not own a second launch
-// path.
+// It is the one way to start a run (ADR-0042, amended 2026-12-30). The
+// `harness:dev` tasks are aliases of it.
 //
 // ── What the confinement actually gives you ────────────────────────────────
 //
@@ -75,8 +72,9 @@ export class RunUsageError extends Error {}
  * --flags reaches it unmangled.
  *
  * @param {string[]} argv
- * @returns {{repos:string[], harness:string|null, harnessBin:string|null, dryRun:boolean,
- *            passthrough:string[], sandbox:boolean, harnessArgs:string[], deprecatedTarget:boolean}}
+ * @returns {{repos:string[], harness:string|null, harnessBin:string|null, shimPort:string,
+ *            dryRun:boolean, setupOnly:boolean, audit:boolean, sandbox:boolean,
+ *            harnessArgs:string[], deprecatedTarget:boolean}}
  */
 export function parseArgs(argv) {
   let flags;
@@ -93,9 +91,10 @@ export function parseArgs(argv) {
     repos: flags.repo,
     harness: flags.harness ?? flags.target ?? null,
     harnessBin: flags.harnessBin ?? null,
+    shimPort: flags.shimPort,
     dryRun: flags.dryRun,
-    // The launcher reads these two as the flags they are.
-    passthrough: [...(flags.setupOnly ? ["--setup-only"] : []), ...(flags.audit ? ["--audit"] : [])],
+    setupOnly: flags.setupOnly,
+    audit: flags.audit,
     sandbox: !flags.noSandbox,
     harnessArgs: flags.passthrough,
     deprecatedTarget: flags.target !== undefined,
@@ -141,13 +140,13 @@ export function validateRepo(repo) {
  *
  * Per-value checks (absolute, exists, is a directory) are `--repo`'s own syntax
  * and live above. The SET rules — no duplicates, no nesting — are a property of
- * the confinement, so they live in the pipeline and every door gets them; this
- * only supplies the flag's vocabulary and re-raises in the CLI's error type.
+ * the confinement, so the pipeline states them (`validateWorkdirSet`), and this
+ * re-raises its refusal in the command's error type.
  */
 export function validateRepos(repos) {
   if (!repos || repos.length === 0) validateRepo(null); // throws, named
   try {
-    return validateWorkdirSet(repos.map(validateRepo), "--repo");
+    return validateWorkdirSet(repos.map(validateRepo));
   } catch (e) {
     if (e instanceof LaunchUsageError) throw new RunUsageError(e.message);
     throw e;
@@ -326,29 +325,25 @@ export async function main(argv, deps = {}) {
     return 2;
   }
 
-  // The LaunchRequest is built from the flags this file already parsed. No
-  // env round-trip: `repos` arrives as a string[] with a type, not as JSON in a
-  // variable whose name has to match on both sides of a spawn. A dry run reads
+  // The LaunchRequest is built from the flags this file parsed. A dry run reads
   // the same request a run is given.
   //
   // Confinement is the POINT of this verb, so sandbox is present unless the
-  // operator asked for it not to be — the opposite default to the underlying
-  // task, where it is opt-in. Absence is the only "off": there is no
+  // operator asked for it not to be. Absence is the only "off": there is no
   // `{enabled: false}` for a mis-read boolean to leave unapplied.
   const request = {
     root: ROOT,
     targetName: args.harness,
-    setupOnly: args.passthrough.includes("--setup-only"),
-    wantsAudit: args.passthrough.includes("--audit"),
+    setupOnly: args.setupOnly,
+    wantsAudit: args.audit,
     // WHICH env var holds the key is the target's declaration, so resolving it
     // here would mean restating that mapping in a second place.
     credentialEnv: deps.env ?? process.env,
+    shimPort: args.shimPort,
     sandbox: args.sandbox
       ? {
           provider: "nono",
           workdirs: repos,
-          // The flag's name, so a refusal names what was typed.
-          label: "--repo",
           harnessBin: args.harnessBin,
           harnessArgs: args.harnessArgs,
         }

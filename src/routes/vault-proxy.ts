@@ -26,6 +26,7 @@ import { describeError, logEvent } from "../obs/log.ts";
 import { hexEncode } from "../wire/hex.ts";
 import { INTERLACE_RECEIPT_HEADER } from "../wire/receipts.ts";
 import { VAULT_PROXY_PREFIX } from "../manifest/route-paths.ts";
+import type { VaultProxyServiceConfig } from "./vault-service.ts";
 
 /**
  * Discriminated union of injection strategies per
@@ -48,24 +49,9 @@ export type InjectionStrategy =
  * `Gateway.vaultProxyServices` registry. `cluster.toml` is the operator
  * source of truth and the capnp manifest is emitted from it.
  */
-export interface VaultProxyService {
-  /** Logical service name, e.g. "openai". Matches the path segment. */
-  name: string;
-  /** Upstream base URL, e.g. "https://api.openai.com". */
-  upstreamBaseUrl: string;
+export interface VaultProxyService extends Omit<VaultProxyServiceConfig, "injection"> {
   /** Where the credential is injected into the upstream request. */
   injection: InjectionStrategy;
-  /**
-   * Glob list applied when a credential is added without explicit
-   * allowedSubs (e.g. `[ "skill/openai/*" ]`).
-   */
-  defaultAllowedSubs: string[];
-  /**
-   * The calls a minute the vault admits from each caller of the service, in
-   * a bucket it keeps for each (peerFp, service) (`declaredRate`,
-   * vault/src/rate-bucket.ts). 0 = unlimited (NOT recommended).
-   */
-  rateLimitPerMinute: number;
 }
 
 /**

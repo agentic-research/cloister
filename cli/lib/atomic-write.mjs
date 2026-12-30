@@ -29,10 +29,6 @@
 // complete new one — never a half-written one. This is not a test-only
 // concern: the same exposure exists whenever CI regenerates while another step
 // reads, which is the normal shape of a parallel build.
-//
-// `task cluster:zod` and `task cluster:go` already do this in shell (write to
-// $TMPDIR, then mv). This is the same discipline for the Node generators, so
-// the property does not depend on which language a given generator is in.
 
 import { mkdirSync, writeFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, basename, join } from "node:path";

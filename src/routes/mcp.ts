@@ -333,21 +333,20 @@ export class McpEdgeRoute implements EdgeRoute {
     // cloister-55d31c: `2024-11-05` used to be advertised beside it. SEP-2567
     // deleted sessions and SEP-2575 replaced the handshake, so the session-based
     // lifecycle is legacy, and the decision on this substrate is no legacy
-    // posture. Line ~352 validates the declared header against this list, so
-    // dropping the entry is what makes a 2024-11-05 request actually rejected
-    // rather than merely undocumented.
+    // posture. The declared header is held to this list
+    // (`readSessionlessMessage`), so dropping the entry is what makes a
+    // 2024-11-05 request actually rejected rather than merely undocumented.
     //
     // This is a BREAKING change to the served edge, deliberately: a client
-    // pinned to 2024-11-05 now gets UnsupportedProtocolVersionError. It is
-    // recoverable per-deployment — `supportedVersions` from the manifest wins
-    // over this default, so an operator who must serve a pinned client can
-    // declare it. Only the default moved.
+    // pinned to 2024-11-05 now gets UnsupportedProtocolVersionError. A
+    // declaration's `supportedProtocolVersions` wins over this default, but no
+    // cluster.toml gives it yet (manifest/cloister.capnp), so no generated
+    // gateway serves such a client.
     //
     // NOT touched: src/manifest/backends/mcp-proxy.ts still sends 2024-11-05 in
     // its `initialize` to UPSTREAMS. That is not legacy posture, it is interop
-    // with servers cloister does not control (mache + rosary are
-    // mark3labs/mcp-go); removing it there would break the handshake, exactly
-    // as with requiresSession.
+    // with servers that keep sessions (mache, rosary); removing it there would
+    // break the handshake, exactly as with requiresSession.
     this.supportedVersions =
       supportedVersions && supportedVersions.length > 0
         ? supportedVersions

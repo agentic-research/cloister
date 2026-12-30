@@ -1,12 +1,14 @@
 # `vault/` — sealed credential vault library
 
 The vault library that backs cloister's `CredentialVault` Durable
-Object. Stores third-party API keys (encrypted with AES-GCM envelope
-encryption), proxies outbound requests with identity-scoped access
-checks, and never lets plaintext credentials surface in pipelines or
-prompts. The library keeps nothing: its functions work on what they are
-given, and the Durable Object (`src/vault-store.ts`) keeps the rows in its
-SQLite and calls them.
+Object, which proxies outbound requests with identity-scoped access
+checks, presents third-party API keys to their upstreams, and never lets
+plaintext credentials surface in pipelines or prompts. A key is the secret
+the deployment gives under the binding its service names
+([ADR-0058](../docs/adr/0058-vault-credential-source.md)), or one stored for
+one caller, encrypted with AES-GCM envelope encryption. The library keeps
+nothing: its functions work on what they are given, and the Durable Object
+(`src/vault-store.ts`) keeps the rows in its SQLite and calls them.
 
 This directory was lifted from
 [`notme`](https://github.com/agentic-research/notme) on **2026-05-09**
@@ -19,9 +21,10 @@ the library's one home (`cloister-9ad9eb` / `notme-9af5dd`).
 
 | File | Responsibility |
 |------|----------------|
+| [`CLAUDE.md`](CLAUDE.md) | What a change to the vault needs to know: Claude Code loads it once a session works here. |
 | `NOTICE` | Apache 2.0 §4(c) attribution + lift provenance + the AGPL re-licensing decision. |
 | `src/vault.ts` | What a service may be named (`serviceNameRefusal`), the stored record and the checks a credential passes before it is stored (`validateCredentialPayload`), the `allowedSubs` matcher (`checkAccess`), and what a refusal says. |
-| `src/inject.ts` | The one credential injection ([ADR-0082](../docs/adr/0082-one-credential-injection-applied-by-the-vault-as-declared.md)): the upstream request, computed from the declared strategy, the stored secret and the caller's request, with no platform types and no I/O. Also what an upstream base is (`upstreamBaseRefusal`), the one function that writes an upstream's URL (`upstreamUrl`), and what of an answer returns, an upstream's or a relay's peer's (`returnedResponse`). |
+| `src/inject.ts` | The one credential injection ([ADR-0082](../docs/adr/0082-one-credential-injection-applied-by-the-vault-as-declared.md)): the upstream request, computed from the declared strategy, the secret and the caller's request, with no platform types and no I/O. Also what an upstream base is (`upstreamBaseRefusal`), the one function that writes an upstream's URL (`upstreamUrl`), and what of an answer returns, an upstream's or a relay's peer's (`returnedResponse`). |
 | `src/relayed-fields.ts` | Which header fields of a message a relay hands on: each but the ones of the connection it came on (RFC 9110 §7.6.1). Every relay reads each message's fields by it: the vault, the gateway's own ([`src/routes/relay.ts`](../src/routes/README.md)) and the harness shim ([`src/harness-shim`](../src/harness-shim/README.md)). |
 | `src/crypto.ts` | AES-256-GCM envelope encryption. KEK (key-encryption-key) wraps a per-credential DEK (data-encryption-key). Pure Web Crypto — no npm deps. |
 | `src/handler.ts` | The denial audit: the structured record logged when the vault refuses a call. The request handler that came with the library went with ADR-0082. |
@@ -40,11 +43,13 @@ flowchart LR
     INJ["vault/src/inject.ts<br/>(the one injection)"]
     CRY["vault/src/crypto.ts<br/>(seal / unseal)"]
     KEK["vault/src/kek-source.ts<br/>(KEK URL → bytes)"]
+    BND["the binding the service names<br/>(the deployment's secret)"]
     SQL[("DO SQLite<br/>(the sealed rows)")]
     UP[("upstream API")]
 
     RT -->|"the declared service,<br/>the caller's request"| DO
     DO --> VLT
+    DO --> BND
     DO --> KEK
     DO --> CRY
     DO --> SQL
@@ -53,10 +58,12 @@ flowchart LR
 ```
 
 The route passes the Durable Object what the declaration says of the
-service: its injection, its upstream base and the path it parsed. The
-Durable Object checks the caller, unseals the credential, and applies the
-injection, and only to the upstream the credential was stored for
-(ADR-0082 §2).
+service (its injection, its upstream base, the callers it admits and the
+binding that holds its credential) and the path it parsed. The Durable Object
+checks the caller, reads that binding, and applies the injection. For a
+service that names none, it unseals the credential stored for the caller, and
+sends it only to the upstream it was stored for (ADR-0082 §2). Nothing in the
+gateway stores one yet.
 
 The library never opens its own network sockets or files. The DO
 provides storage and makes the request; the `leyline-sign-helper` Rust

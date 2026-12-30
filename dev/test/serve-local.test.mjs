@@ -33,6 +33,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { build } from "esbuild";
+import { parse as parseToml } from "smol-toml";
 
 import {
   BUILD_IMPORT_PATH,
@@ -51,6 +52,7 @@ import {
 import { endedWithin, stopGroup } from "../../cli/lib/child-processes.mjs";
 import { readCompose } from "../../cli/lib/cluster/compose-file.mjs";
 import { emitCompose } from "../../cli/lib/cluster/emit-compose.mjs";
+import { GATEWAY_DECLARATION } from "../../cli/lib/cluster/emit-gateway.mjs";
 import {
   CODE_IMPORT,
   GATEWAY_BINDINGS,
@@ -58,6 +60,7 @@ import {
   KEY_SOURCE_BINDING,
   WORKER_MODULE,
   codeCapnp,
+  declaredServiceNames,
   gatewayServiceBindings,
   keySourceVariable,
   renderGatewayConfig,
@@ -89,6 +92,16 @@ test("a run on this host gives an address to every external service of the root'
   assert.deepEqual(Object.keys(addresses).sort(), external);
   // Some come from cluster.toml, so the hand table is not the whole of it.
   assert.ok(Object.keys(addresses).length > Object.keys(HAND_ADDRESSES).length, "every address is a hand entry, so none was read from cluster.toml");
+});
+
+test("under `task dev` wrangler.toml gives the gateway each peer at the port a run on this host reaches it at", async () => {
+  const addresses = hostRunAddresses(await rootCluster());
+  const peers = declaredServiceNames(JSON.parse(readFileSync(join(ROOT, GATEWAY_DECLARATION), "utf8"))).filter(({ url }) => url !== "");
+  assert.ok(peers.length > 0, "no backend names a URL var, so nothing was compared");
+  const { vars } = parseToml(readFileSync(join(ROOT, "wrangler.toml"), "utf8"));
+  for (const { name, url } of peers) {
+    assert.equal(new URL(vars[url]).port, addresses[`${GATEWAY_WORKER}.${name}`].split(":").at(-1), url);
+  }
 });
 
 test("a run on this host gives every TCP socket of the root's rendered config this host's loopback, at the port it has, and names no other (ADR-0078 §5)", async () => {
@@ -566,18 +579,21 @@ const askAt = (host, port, path = "/") => {
  * Start `task serve:local`'s program in `dir`, laid out as a checkout, with
  * `argv` as what follows the task's `--`, in a process group of its own, and
  * wait until it serves at `port` of this host's loopback. Throws with what it
- * wrote when it ends first, or serves nothing in 20 seconds.
+ * wrote when it ends first, or serves nothing in 20 seconds. `said` answers
+ * what has been read of its standard output, which is all of it once the
+ * launcher emits "close".
  */
 async function launched(dir, argv, port, env) {
   const launcher = spawn(process.execPath, [join(ROOT, "dev", "serve-local.mjs"), ...argv], { cwd: dir, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
-  let wrote = "";
+  let wrote = "", said = "";
   for (const stream of [launcher.stdout, launcher.stderr]) stream.setEncoding("utf8").on("data", (text) => (wrote += text));
+  launcher.stdout.on("data", (text) => (said += text));
   for (let waited = 0; (await askAt("127.0.0.1", port)) === "ECONNREFUSED"; waited += 50) {
     if (!(await endedWithin(launcher, 50)) && waited < 20_000) continue;
     await stopGroup(launcher);
     throw new Error(`the run served nothing at 127.0.0.1:${port}:\n${wrote}`);
   }
-  return launcher;
+  return { launcher, said: () => said };
 }
 
 test("task serve:local serves this checkout's gateway on this host's loopback alone, each peer at the address its run gives, and keeps the store where CLOISTER_DO_PATH says; a --socket-addr after `--` moves it", { timeout: 90_000 }, async (t) => {
@@ -601,8 +617,11 @@ test("task serve:local serves this checkout's gateway on this host's loopback al
     writeFileSync(join(dir, "cluster.toml"), toml);
 
     const at = `127.0.0.1:${helper.address().port}`;
+    const reached = { ...hostRunAddresses(await parseTomlToCluster(toml)), KEK_HELPER: at };
     const answers = async (...argv) => {
-      launcher = await launched(dir, [`--external-addr=KEK_HELPER=${at}`, ...argv], port, { CLOISTER_DO_PATH: run.store });
+      const started = await launched(dir, [`--external-addr=KEK_HELPER=${at}`, ...argv], port, { CLOISTER_DO_PATH: run.store });
+      launcher = started.launcher;
+      const closed = once(launcher, "close");
       const said = [await askAt("127.0.0.1", port, "/KEK_HELPER"), await askAt(elsewhere, port, "/BEAD_STORE?object")];
       // The run ends by the signal that asked it to, once workerd has ended.
       launcher.kill("SIGTERM");
@@ -614,6 +633,8 @@ test("task serve:local serves this checkout's gateway on this host's loopback al
       }
       assert.deepEqual(ended, [null, "SIGTERM"]);
       launcher = undefined;
+      await closed;
+      assert.equal(started.said(), Object.entries(reached).map(([service, address]) => `serve:local: the gateway reaches ${service} at ${address}\n`).join(""));
       return said;
     };
     assert.deepEqual(await answers(), [`the helper to ${at}`, "ECONNREFUSED"], `the run listens at ${elsewhere} too, or its Worker reached no peer`);

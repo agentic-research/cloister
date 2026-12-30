@@ -17,6 +17,7 @@ import {
 import mcpSchema from "../src/generated/mcp/protocol.2026-07-28.json";
 import type { Env, JsonRpcResponse, McpTool } from "../src/types.ts";
 import { GOLDEN_GATEWAY } from "./helpers/signed-request.ts";
+import { declaredProxy } from "./helpers/declared.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -219,11 +220,11 @@ describe("McpEdgeRoute — a call reaches the backend that lists its name (ADR-0
     const llo = upstream("from llo");
     const route = new McpEdgeRoute([
       new McpProxyToolBackend(
-        { protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_", claims: ["find_callers"] },
+        declaredProxy({ protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_", claims: ["find_callers"] }),
         "mache_", mache.fetcher,
       ),
       new McpProxyToolBackend(
-        { protocolMode: "current", urlBinding: "LLO_MCP_URL", tools: [], dynamicTools: true, claims: ["find_callers"] },
+        declaredProxy({ protocolMode: "current", urlBinding: "LLO_MCP_URL", tools: [], dynamicTools: true, claims: ["find_callers"] }),
         "", llo.fetcher,
       ),
     ], GOLDEN_GATEWAY);
@@ -572,8 +573,8 @@ describe("protocol version acceptance (cloister-c8e3bd)", () => {
   it("REJECTS the retired session-based 2024-11-05 revision", async () => {
     // The breaking half of no-legacy-posture (cloister-55d31c). SEP-2567 deleted
     // sessions, so this revision names a lifecycle the substrate no longer
-    // implements. Recoverable per-deployment: `supportedVersions` from the
-    // manifest overrides the default this now excludes.
+    // implements. A declaration's `supportedProtocolVersions` overrides the
+    // default this excludes, and no cluster.toml gives it yet.
     const res = await call("2024-11-05");
     expect(res.status).toBe(400);
     const body = (await res.json()) as JsonRpcResponse;
@@ -1047,7 +1048,7 @@ describe("a notification is accepted with 202 and no body", () => {
     }
   }
   const proxied = (prefix: string) => new Told(
-    { protocolMode: "current", urlBinding: "UPSTREAM", tools: [], dynamicTools: true, stripPrefix: prefix, requiresSession: true },
+    declaredProxy({ protocolMode: "current", urlBinding: "UPSTREAM", tools: [], dynamicTools: true, stripPrefix: prefix, requiresSession: true }),
     prefix,
     () => { throw new Error("the upstream is asked nothing"); },
   );

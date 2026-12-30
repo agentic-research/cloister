@@ -57,25 +57,17 @@ the call's `repo` argument, and rosary's tools take a `scope` or a `repo_path`
 instead (interlace-spec 0.2.0-draft
 [SCOPES.md](../../interlace-spec/0.2.0-draft/SCOPES.md) §4.1).
 
-## Required bindings
+## How the gateway reaches it
 
-| Binding | Kind | Where | Purpose |
-|---|---|---|---|
-| `ROSARY_BUNDLE` | service binding | Generated from [`cluster.toml`](../../cluster.toml), where it is the gateway's env row bound to connection `rosary-bundle`, into the config the gateway's host serves (`gateway/config.capnp`, [ADR-0090 §2](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)): a binding to the external service `cloister.ROSARY_BUNDLE`. Every placement gives its address on workerd's command line, from the port `cluster.toml` declares for rosary: compose `rosary:8383`, `task serve:local` `127.0.0.1:8383` ([ADR-0075 §14, §15](../adr/0075-one-graph.md)) | The workerd path |
-| `ROSARY_MCP_URL` | `text = "http://localhost:8383/mcp"` | [`wrangler.toml`](../../wrangler.toml) | Where a gateway under `wrangler dev` reaches rosary on this host |
+`[inputs.rosary]` in [`cluster.toml`](../../cluster.toml) names two bindings. Under
+workerd the gateway asks the service `ROSARY_BUNDLE`, an env row of its own bundle
+bound to connection `rosary-bundle`, at the address its placement gives. On
+Cloudflare, where there is no such service, it asks the URL `ROSARY_MCP_URL` holds
+in [`wrangler.toml`](../../wrangler.toml)
+([which it takes](../reference/backend-kinds.md#the-peer-a-backend-names)).
 
-When a backend has both, the binding wins over the URL var
-([`mcp-proxy.ts`](../../src/manifest/backends/mcp-proxy.ts)). Under
-workerd the binding is generated from `cluster.toml` and `config.capnp`
-declares no URL var, since it holds no address (Inv 16 (e),
-[ADR-0075 §14](../adr/0075-one-graph.md)). On Cloudflare
-there is no `external` service to bind, and the URL var in
-`wrangler.toml` is the path.
-
-No vault slice today. Phase 1 of ADR-0033 puts no credential on the wire, so
-who reaches rosary's port decides who calls it ([Auth](#auth)). Phase 2
-(deferred) adds bearer-token auth via vault per ADR-0024 cred-iso/v1 when a
-deployment shape needs cross-tenant rosary consumption.
+The gateway sends rosary no credential, and rosary asks for none, so who reaches
+rosary's port decides who calls it ([Auth](#auth)).
 
 ## Version pin
 
@@ -138,9 +130,8 @@ The gateway checks each call's lease and its scope at `/mcp`
 Rosary's own server takes no credential, so whoever reaches its port can call
 it. Under compose that is the gateway alone, the one other bundle on its network
 (`cloister cluster graph` says so of the edge). A deployment where others reach
-it needs a credential on that wire, which would come from the vault
-([ADR-0024](../adr/0024-credential-isolation-capability.md)). None is declared
-today.
+it needs a credential on that wire, which no backend sends its upstream yet
+([ADR-0033](../adr/0033-bd-substrate-binding.md) D4, its Phase 2).
 
 ## Coexistence with `bead_*` (cloister's BeadStore DO)
 

@@ -38,7 +38,7 @@ export const SUBJECT_BUDGET: BucketLimits = Object.freeze({
 });
 
 /**
- * A service's declared rate (`rateLimitPerMinute`, manifest/cloister.capnp), as
+ * A service's declared rate (`rateLimitPerMinute`, manifest/cluster.capnp), as
  * the bucket the vault keeps for each caller of it: as many calls as the rate,
  * refilled at the rate, so a caller makes that many in a burst and that many a
  * minute after it. Each call costs one. 0 declares no limit, and is no bucket.

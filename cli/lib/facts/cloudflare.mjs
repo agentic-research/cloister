@@ -309,7 +309,7 @@ function rowsAt(values, markers, segments, modes = [], expressions = undefined) 
   const hold = (place, marker, whole) => withheld.push({ at: place.join("."), why: whyMarked(marker) ?? SENSITIVE, whole });
   for (const [depth, segment] of segments.entries()) {
     const next = [];
-    for (const { value, marker, at, under, written } of level) {
+    for (const { value, marker, at, written } of level) {
       // A row marked whole: the list under it is not read at all.
       if (isLeaf(marker)) { hold(at, marker, true); continue; }
       if (!isRecord(value)) continue;

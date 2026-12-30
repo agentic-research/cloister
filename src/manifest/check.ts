@@ -6,8 +6,8 @@
 //
 // One function, run wherever a declaration is read: by `readGatewayDeclaration`
 // (the gateway at start, `cloister cluster generate` before it writes
-// gateway/gateway.json, lint:recipes), and by `instantiate` (./runtime.ts) on
-// whatever it is handed. Before ADR-0090 the build ran a second copy of these
+// gateway/gateway.json), and by `instantiate` (./runtime.ts) on whatever it is
+// handed. Before ADR-0090 the build ran a second copy of these
 // checks (gen/build-manifest.mjs), kept in step with this one by hand.
 //
 // It imports nothing that reaches a platform, so the CLI can run it under
@@ -80,7 +80,7 @@ export function checkGateway(g: Gateway): void {
     if ("mcp" in r.kind) {
       for (const b of r.kind.mcp.backends) checkBackend(b);
       checkNamesDisjoint(r.kind.mcp.backends);
-      checkAttested(r.kind.mcp.attests ?? [], r.kind.mcp.backends);
+      checkAttested(r.kind.mcp.attests, r.kind.mcp.backends);
     }
   }
 
@@ -101,7 +101,7 @@ export function checkGateway(g: Gateway): void {
 
   // The vault proxy's service registry is built here as the route builds it,
   // so a list it refuses is refused before anything serves it.
-  buildServiceRegistry(g.vaultProxyServices ?? []);
+  buildServiceRegistry(g.vaultProxyServices);
 }
 
 /**
@@ -224,7 +224,7 @@ function checkBackend(b: Backend): void {
   }
 
   const peer = peerNames(b.kind);
-  if (peer !== undefined && peer.names.every(([, name]) => name === undefined || name === "")) {
+  if (peer !== undefined && peer.names.every(([, name]) => name === "")) {
     const [[onWorkerd], [onCloudflare]] = peer.names;
     throw new TypeError(
       `manifest: backend "${b.name}" does not say how its ${peer.what} is reached: it gives neither ${onWorkerd}, ` +
@@ -253,7 +253,7 @@ function peerNames(k: BackendKind): { what: string; names: readonly [PeerName, P
   return { what: "companion", names: [["companionBinding", companionBinding], ["companionUrlBinding", companionUrlBinding]] };
 }
 
-type PeerName = readonly [field: string, name: string | undefined];
+type PeerName = readonly [field: string, name: string];
 
 /**
  * What an `mcpProxy` backend's naming needs (`ProxyToolNames`, ./spec.ts;
@@ -264,7 +264,7 @@ type PeerName = readonly [field: string, name: string | undefined];
  * it declares, so it claims none.
  */
 function checkProxyNames(name: string, prefix: string, spec: HttpForwardBackend): void {
-  const claims = spec.claims ?? [];
+  const claims = spec.claims;
   if (spec.dynamicTools !== true) {
     if (claims.length > 0) {
       throw new TypeError(
@@ -297,7 +297,7 @@ function checkProxyNames(name: string, prefix: string, spec: HttpForwardBackend)
       );
     }
   }
-  const strip = spec.stripPrefix ?? "";
+  const strip = spec.stripPrefix;
   if (claims.length === 0 && !strip.startsWith(prefix) && !prefix.startsWith(strip)) {
     throw new TypeError(
       `manifest: backend "${name}" can list none of its upstream's tools: it lists each under its stripPrefix ` +

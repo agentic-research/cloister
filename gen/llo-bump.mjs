@@ -19,12 +19,13 @@
 // revs with leyline-core resolving three times in one lockfile. The rail was
 // added after that; the manual process that caused it never changed.
 //
-// ── The channel list is imported, never restated ─────────────────────────────
+// ── The lists are the rail's, never restated ─────────────────────────────────
 //
-// `upstreamChannels()` comes from the rail. A bump script with its own copy
-// would be a CHECKER and a WRITER disagreeing: add a fifth channel, the writer
-// silently skips it, the checker correctly fails every bump afterwards, and the
-// bug presents as "the rail is broken".
+// What is moved is what `lint:upstream-pins` reads: `collectLloPins`,
+// `lloWorkspaces` and `collectInputPins` come from it. A bump script with a list
+// of its own would be a CHECKER and a WRITER disagreeing: add a channel, the
+// writer silently skips it, the checker correctly fails every bump afterwards,
+// and the bug presents as "the rail is broken".
 //
 // ── Two preconditions that were lore, not code ───────────────────────────────
 //
@@ -42,20 +43,20 @@
 //      is half-bumped AND green until someone regenerates.
 //
 // Both are refusals here rather than notes, because a precondition that lives in
-// a commit message protects exactly one person once.
+// a commit message protects exactly one person once. A release that lists a
+// vector nobody has decided on is refused too (`copiesOf`,
+// gen/vendor-llo-spec.mjs), and each before anything is written.
 //
 // Usage: node gen/llo-bump.mjs <tag> [--dry-run]
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { resolve, dirname } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { locateCheckout } from "../lint/lib/recorded-checkout.mjs";
-import { collectInputPins, collectLloPins, lloWorkspaces, upstreamChannels } from "../lint/upstream-pins.mjs";
-import { LLO_SPECS, vendorLloSpecs } from "./vendor-llo-spec.mjs";
+import { collectInputPins, collectLloPins, lloWorkspaces } from "../lint/upstream-pins.mjs";
+import { copiesOf, LLO_LIST, vendorLloSpecs } from "./vendor-llo-spec.mjs";
 import { sha256 } from "../cli/lib/runtime/llo-release.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
@@ -189,10 +190,9 @@ function generatorDigests(assets, families) {
 // ── Writers ──────────────────────────────────────────────────────────────────
 //
 // NO PATTERN MATCHING. `lint:structured-parse` requires a format with a parser
-// to be parsed, and CLAUDE.md records a `name = "X"` TOML regex producing four
-// phantom binding-parity violations before a real parser replaced it. A regex
-// that WRITES is worse than one that reads: a near-miss corrupts the file
-// instead of miscounting.
+// to be parsed: a `name = "X"` TOML regex once gave four phantom binding-parity
+// violations, before a real parser replaced it. A regex that WRITES is worse
+// than one that reads: a near-miss corrupts the file instead of miscounting.
 //
 // But a parse/serialise round-trip is equally wrong here: it drops comments,
 // which a manifest carries and a cluster.toml may.
@@ -291,62 +291,9 @@ function writeGeneratorLock(tag, digests, dry, wasm = {}) {
   if (!dry) writeFileSync(abs, `${JSON.stringify(lock, null, 2)}\n`);
 }
 
-/**
- * Re-vendor the generated execution/v1 contract artifact.
- *
- * This is the step that cannot be a version string: the artifact is GENERATED
- * from LLO's schema by LLO's plugin, so bumping the pins without regenerating
- * leaves cloister validating against the previous contract while claiming the
- * new one: `callLloJson` checks each request it sends LLO and each reply against
- * the artifact (ADR-0063 §1). `llo-execution-contract.lock.json` records the
- * pair.
- *
- * The generator comes from the DIGEST-VERIFIED path, never a hand download.
- * The v0.15.0 re-vendor was first done with a binary fetched straight from the
- * release, which is the exact unverified input schema-bridge.lock.json exists
- * to refuse.
- */
-function revendorArtifact(tag, commit, lloRoot, dry) {
-  const plugin = sh("node", [resolve(ROOT, "gen/fetch-schema-bridge.mjs"),
-                             "capnpc-schema-bridge-tooldefs"]);
-  const tmp = mkdtempSync(join(tmpdir(), "llo-revendor-"));
-  const specDir = join(tmp, "spec");
-  mkdirSync(specDir, { recursive: true });
-  // `git archive | tar -x` rather than a checkout: no working-tree mutation in
-  // the LLO clone, which may be someone's active branch.
-  execFileSync("sh", ["-c",
-    `git -C ${JSON.stringify(lloRoot)} archive ${JSON.stringify(tag)} rs/ll-core/schema-spec | tar -x -C ${JSON.stringify(specDir)}`,
-  ]);
-  const specRoot = join(specDir, "rs/ll-core/schema-spec");
-  const out = join(tmp, "out");
-  mkdirSync(out, { recursive: true });
-  sh("capnp", ["compile", `-o${plugin}:${out}`, "--src-prefix=.",
-               "execution/v1/execution.capnp"], { cwd: specRoot });
-
-  const generated = join(out, "execution.tools.json");
-  if (!existsSync(generated)) die("capnp produced no execution.tools.json — check the plugin");
-  const bytes = readFileSync(generated);
-  const sha = sha256(bytes);
-
-  const artifactPath = resolve(ROOT, "src/generated/llo-execution-tools.json");
-  const unchanged = existsSync(artifactPath)
-    && sha256(readFileSync(artifactPath)) === sha;
-
-  if (!dry) {
-    writeFileSync(artifactPath, bytes);
-    const lp = resolve(ROOT, "llo-execution-contract.lock.json");
-    const lock = JSON.parse(readFileSync(lp, "utf8"));
-    lock.sourceCommit = commit;
-    lock.sourceTag = tag;
-    lock.sha256 = sha;
-    writeFileSync(lp, `${JSON.stringify(lock, null, 2)}\n`);
-  }
-  return { sha, unchanged };
-}
-
 // ── Entry ────────────────────────────────────────────────────────────────────
 
-function main(argv) {
+async function main(argv) {
   const dry = argv.includes("--dry-run");
   const tag = argv.find((a) => !a.startsWith("--"));
   if (!tag) die("usage: node gen/llo-bump.mjs <tag> [--dry-run]");
@@ -361,30 +308,21 @@ function main(argv) {
 
   process.stdout.write(`llo-bump: ${tag}\n`);
   const commit = resolveCommit(tag, lloRoot);
+  // Each of these throws what it refuses, before GitHub is asked for anything.
+  copiesOf(lloRoot, { tag, commit });
+  const pins = collectLloPins();
+  const inputs = collectInputPins();
   const release = requireRelease(tag, families, wasmNames);
   process.stdout.write(`  release OK — ${release.count} pinned assets present\n`);
-
-  // The channel list is the RAIL's, imported. See the header.
-  let channels;
-  let pins;
-  let inputs;
-  try {
-    channels = upstreamChannels();
-    pins = collectLloPins();
-    inputs = collectInputPins();
-  } catch (error) {
-    die(error.message);
-  }
-  process.stdout.write(`  ${channels.length} channel(s) from lint:upstream-pins\n`);
 
   const digests = generatorDigests(release.assets, families);
   const n = writeCargo(pins, commit, version, dry);
   const locks = writeLocks(lloWorkspaces(pins), dry);
   writeInputs(inputs, commit, version, { dry });
   writeGeneratorLock(tag, digests, dry, wasmDigests(release.assets, wasmNames));
-  // Needs only the checkout, so it is never skipped. It refuses unless the
-  // checkout is at the tag being bumped to.
-  const vendored = vendorLloSpecs(lloRoot, { tag, commit, dry });
+  // After the lock, which pins the generator that writes one of these files. A
+  // dry run writes no lock, so there it is the one pinned now.
+  const kept = await vendorLloSpecs(lloRoot, { tag, commit, dry });
 
   process.stdout.write(
     `${dry ? "  DRY RUN — nothing written\n" : ""}` +
@@ -392,18 +330,8 @@ function main(argv) {
     `  locks: ${dry ? "would re-resolve" : "re-resolved"} ${locks.join(", ")}\n` +
     `  inputs: ${inputs.map((pin) => pin.name).join(", ")} @ ${commit.slice(0, 8)} / ${version}\n` +
     `  generator: schema-bridge.lock.json @ ${tag}, ${families.length} famil(ies) + ${wasmNames.length} wasm module(s) re-digested\n` +
-    `  spec fixtures: ${LLO_SPECS.length} spec(s) + leyline-net/v1 vectors, ${vendored.written.length ? `re-vendored ${vendored.written.length} file(s)` : "unchanged"}\n`,
+    `  files kept of it: ${dry ? "would write" : "wrote"} ${kept.length}, ${LLO_LIST} among them\n`,
   );
-  // The artifact is generated, so it is part of the bump rather than a
-  // follow-up. Skippable only because `capnp` is not everywhere.
-  if (argv.includes("--skip-revendor")) {
-    process.stdout.write("  artifact: SKIPPED (--skip-revendor)\n");
-  } else {
-    const { sha, unchanged } = revendorArtifact(tag, commit, lloRoot, dry);
-    process.stdout.write(
-      `  artifact: ${unchanged ? "unchanged" : "regenerated"} @ ${sha.slice(0, 16)}…\n`,
-    );
-  }
 
   if (!dry) {
     // Each cluster.toml written has a lock that is no longer its own, which the
@@ -411,13 +339,16 @@ function main(argv) {
     const resolves = [...new Set(inputs.map((pin) => dirname(pin.file)))].map((dir) => `node bin/cloister.mjs cluster resolve --dir ${dir}`);
     process.stdout.write(
       `\n  Next: ${resolves.join("\n        ")}\n` +
-      "        task cluster:emit cluster:ts recipes:generate\n" +
+      "        task schemas cluster:toml cluster:ts recipes:generate\n" +
       "        then task lint && task rs:test\n",
     );
   }
-  return 0;
 }
 
 if (startedAsScript(import.meta)) {
-  process.exit(main(process.argv.slice(2)));
+  try {
+    await main(process.argv.slice(2));
+  } catch (error) {
+    die(error.message);
+  }
 }

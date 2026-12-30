@@ -150,7 +150,7 @@ export function buildErrorResponse(type: string, service: string): { error: stri
 // ── Access control ──────────────────────────────────────────────────────────
 
 /** Check if a subject matches any of the allowed glob patterns. */
-export function checkAccess(allowedSubs: string[], sub: string): boolean {
+export function checkAccess(allowedSubs: readonly string[], sub: string): boolean {
   // Reject subs with control characters (newlines, tabs, etc.)
   // Prevents injection of multi-line values that could bypass glob matching
   if (/[\x00-\x1f]/.test(sub)) return false;

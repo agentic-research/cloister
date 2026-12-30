@@ -24,7 +24,7 @@ import {
 } from "../../src/routes/vault-proxy-route.ts";
 import type { CredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
 import type { Env } from "../../src/types.ts";
-import type { DeclaredService } from "../../vault/src/inject.ts";
+import type { DeclaredService } from "../../src/routes/vault-proxy-credential-store.ts";
 import {
   CONSTANT_TIME_ERROR_BODY,
   PROXY_SERVER_HEADER_VALUE,
@@ -106,6 +106,7 @@ describe("VaultProxyRoute.handle — composition wiring (cloister-8f57f0 route m
         injection: { kind: "authorizationBearer" },
         defaultAllowedSubs: [TEST_PEER_FP],
         rateLimitPerMinute: 60,
+        credentialBinding: "OPENAI_API_KEY",
       } satisfies VaultProxyService : null,
     });
 
@@ -117,7 +118,7 @@ describe("VaultProxyRoute.handle — composition wiring (cloister-8f57f0 route m
     expect(res.status).toBe(200);
     expect(await res.text()).toBe('{"ok":true}');
     // The caller's request as it came, with the body the lease verified, and
-    // the declaration's injection, base, the parsed path and the rate.
+    // the service's row whole, with the path the route parsed.
     expect(forwarded).toEqual([{
       peerFp:    TEST_PEER_FP,
       service:   "openai",
@@ -125,10 +126,13 @@ describe("VaultProxyRoute.handle — composition wiring (cloister-8f57f0 route m
       url:       "http://x/vault/proxy/openai/v1/chat?stream=1",
       body:      "{}",
       declared:  {
+        name:               "openai",
         injection:          { kind: "authorizationBearer" },
         upstreamBaseUrl:    "https://api.openai.test",
         upstreamPath:       "/v1/chat",
+        defaultAllowedSubs: [TEST_PEER_FP],
         rateLimitPerMinute: 60,
+        credentialBinding:  "OPENAI_API_KEY",
       },
     }]);
   });
@@ -142,6 +146,7 @@ describe("VaultProxyRoute.handle — composition wiring (cloister-8f57f0 route m
         injection: { kind: "authorizationBearer" },
         defaultAllowedSubs: ["sha256:other-peer"], // not TEST_PEER_FP
         rateLimitPerMinute: 60,
+        credentialBinding: "",
       }),
     });
     const res = await route.handle(
@@ -169,6 +174,7 @@ describe("VaultProxyRoute.handle — composition wiring (cloister-8f57f0 route m
         injection: { kind: "authorizationBearer" },
         defaultAllowedSubs: [TEST_PEER_FP],
         rateLimitPerMinute: 60,
+        credentialBinding: "",
       }),
       bundleIdName: "route-no-credential",
     });
@@ -239,6 +245,7 @@ describe("VaultProxyRoute.handle — auto-select VaultDoCredentialStore when env
     injection: { kind: "authorizationBearer" },
     defaultAllowedSubs: [TEST_PEER_FP],
     rateLimitPerMinute: 60,
+    credentialBinding: "",
   });
 
   it("delegates to vault DO's proxyRequest when env.VAULT_STORE is set", async () => {
@@ -280,6 +287,7 @@ describe("VaultProxyRoute.handle — auto-select VaultDoCredentialStore when env
         injection: { kind: "authorizationBearer" },
         defaultAllowedSubs: ["sha256:other-peer"], // not TEST_PEER_FP
         rateLimitPerMinute: 60,
+        credentialBinding: "",
       }),
       // No deps.credentials → forward path via env.VAULT_STORE
     });
@@ -434,6 +442,7 @@ describe("VaultProxyRoute.handle — the route's own refusals, as credential-iso
     injection: { kind: "authorizationBearer" },
     defaultAllowedSubs: allowed,
     rateLimitPerMinute: 60,
+    credentialBinding: "",
   });
 
   async function expectRefusal(res: Response, status: number, body: string): Promise<void> {
@@ -516,6 +525,7 @@ describe("VaultProxyRoute.handle — the service's declared rate, applied by the
         injection:          { kind: "headerNamed", name: "x-api-key" },
         defaultAllowedSubs: [TEST_PEER_FP],
         rateLimitPerMinute: 2,
+        credentialBinding:  "",
       } satisfies VaultProxyService : null,
       receipts: { emit: (receipt) => { receipts.push(receipt); } },
       bundleIdName,

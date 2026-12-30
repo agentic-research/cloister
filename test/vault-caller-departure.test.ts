@@ -22,7 +22,7 @@
 
 import { env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import type { DeclaredService } from "../vault/src/inject.ts";
+import type { DeclaredService } from "../src/routes/vault-proxy-credential-store.ts";
 import { RATE_LIMITS } from "../vault/src/rate-bucket.ts";
 import { Router } from "../src/router.ts";
 import type { VaultOutcome, VaultProxyService } from "../src/routes/vault-proxy.ts";
@@ -64,6 +64,8 @@ function declaredAt(upstreamPath: string): DeclaredService {
     upstreamBaseUrl: STREAM_BASE,
     upstreamPath,
     rateLimitPerMinute: 0,
+    defaultAllowedSubs: [],
+    credentialBinding: "",
   };
 }
 
@@ -216,6 +218,7 @@ describe("the vault's route — the request keeps nothing under waitUntil", () =
       injection: { kind: "headerNamed", name: "x-api-key" },
       defaultAllowedSubs: ["*"],
       rateLimitPerMinute: 0,
+      credentialBinding: "",
     };
     const router = new Router([new VaultProxyRoute({
       leaseVerifier: admitsAs(peer),

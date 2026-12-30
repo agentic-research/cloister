@@ -7,6 +7,8 @@
 // be made to hold is bounded here, as the MCP TypeScript SDK bounds what its
 // transport reads (`readRequestBody`, `server/requestBody.js`).
 
+import { joined } from "./bytes.ts";
+
 /** What reading a request's body up to a bound gave. */
 export type BoundedBody =
   | { readonly kind: "read"; readonly bytes: Uint8Array }
@@ -45,13 +47,7 @@ export async function boundedBody(request: Request, maxBytes: number): Promise<B
     if (received > maxBytes) return { kind: "tooLarge" };
     chunks.push(chunk.slice());
   }
-  const bytes = new Uint8Array(received);
-  let at = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, at);
-    at += chunk.byteLength;
-  }
-  return { kind: "read", bytes };
+  return { kind: "read", bytes: joined(chunks) };
 }
 
 /**

@@ -375,20 +375,19 @@ cluster declares these:
 | `/.well-known/…` | Discovery: the Interlace index, OpenID configuration and JWKS, WebFinger, NIP-05 and an MCP registry listing | None |
 | `/health` | Liveness | None |
 
-**Backends.** `/mcp` merges the tools of five kinds of backend: a Durable
-Object, another MCP server over HTTP, a service binding, a unix socket, and
-ley-line-open's wire protocol
-([docs/reference/backend-kinds.md](docs/reference/backend-kinds.md)). Here
-that is the bead store's `bead_*` tools, ley-line-open's daemon tools
-(`lsp_*`, `hdc_*`, `sheaf_*`, `llo_execution_*` and others), mache's
-`mache_*`, rosary's `rsry_*`, and canonical-hours. Each input is pinned by
-its content digest in `cluster.lock.toml`.
+**Backends.** `/mcp` merges the tools of the backends its route declares
+([the kinds there are](docs/reference/backend-kinds.md)). Here those are the
+bead store's `bead_*` tools, ley-line-open's daemon tools (`lsp_*`, `hdc_*`,
+`sheaf_*`, `llo_execution_*` and others), mache's `mache_*`, rosary's `rsry_*`,
+and canonical-hours. Each input is pinned by its content digest in
+`cluster.lock.toml`.
 
 **State.** Four Durable Objects, each a SQLite database: `BeadStore` (work
 items, one per repository), `TrustStore` (one per cluster: lease counters,
 seen nonces, attestations, the registry's tags and membership, and the
 keys the gateway signs receipts with, by epoch), `BlobStore` (content-addressed bytes) and
-`CredentialVault` (sealed API keys and each caller's rate limit).
+`CredentialVault` (credentials sealed for one caller, and each caller's rate
+limit).
 
 **The lease.** A caller signs each request. It sends its certificate as
 `Authorization: Signet <base64url DER>`, and an Ed25519 signature over the
@@ -404,15 +403,20 @@ with no key, which then refuses every call
 **The vault.** It implements `cloister/credential-isolation/v1`, which
 ley-line-open specifies
 ([ADR-0024](docs/adr/0024-credential-isolation-capability.md)). A service
-names one upstream and how its key is presented: a bearer token, basic auth, a
-named header, a query parameter or a JSON body field. The vault seals each key
-with AES-GCM under a key it derives from `VAULT_KEK_SOURCE`, sends a key only
-to the upstream it was stored for, and follows no redirect. It returns the
+names one upstream, the callers it admits, the binding that holds its key, and
+how the key is presented: a bearer token, basic auth, a named header, a query
+parameter or a JSON body field. The deployment gives that binding as a secret
+([GETTING-STARTED §10](GETTING-STARTED.md#10-hardening-for-prod)). The vault
+reads it at each call, sends it to that upstream alone, and follows no redirect
+([ADR-0058](docs/adr/0058-vault-credential-source.md)). It returns the
 upstream's answer as the upstream wrote it, except the cookies set for the
 vault's key and the two headers the capability keeps for the proxy, `Server`
 and `Interlace-Receipt`. Its own refusals take one of two fixed shapes
 ([ADR-0082](docs/adr/0082-one-credential-injection-applied-by-the-vault-as-declared.md)).
-This repository declares two services, `anthropic` and `openai`.
+The vault can also keep a key for one caller, sealed with AES-GCM under a key
+it derives from `VAULT_KEK_SOURCE`. Nothing in the gateway stores one yet.
+This repository declares two services, `anthropic` and `openai`, which admit no
+caller until `defaultAllowedSubs` names one.
 
 **Receipts.** A successful response to a leased call carries an
 `Interlace-Receipt` header: a signature over the request and the response, made
@@ -578,8 +582,8 @@ network by port, so a run there is refused. See
 [docs/reference/confinement-model.md](docs/reference/confinement-model.md).
 
 **Local databases are not encrypted at rest.** Beads, trust state and blobs
-sit in plain SQLite files where the runtime keeps them. The vault's keys
-inside them are sealed; the rest is not. On macOS, `task dev:securevol` puts
+sit in plain SQLite files where the runtime keeps them. A key the vault
+stores is sealed; the rest is not. On macOS, `task dev:securevol` puts
 them on an encrypted volume
 ([ADR-0039](docs/adr/0039-local-do-sqlite-security.md)).
 

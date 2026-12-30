@@ -1,30 +1,36 @@
-# cluster.capnp — Cluster manifest schema (ADR-0009 Phase 1).
+# cluster.capnp — what a cluster declares.
 #
-# Sibling to manifest/cloister.capnp. cloister.capnp declares the ROUTE
-# TABLE of a single workerd Worker; cluster.capnp declares the BUNDLE
-# TOPOLOGY of N processes deployed together as "the cluster."
+# An operator writes it in `cluster.toml` (ADR-0025), one for each cluster
+# directory: the bundles, the connections between them, the inputs they run,
+# where each bundle is placed (ADR-0070), and the gateway's routes and
+# backends. What reads the file is generated from this schema: the types it
+# is checked by (src/generated/cluster.zod.ts) and the published schema an
+# editor reads (schema/cluster.toml.schema.json).
+# cli/lib/cluster/toml-to-cluster.mjs holds it to the rules a type cannot
+# state.
 #
-# A consumer repo declares a `Cluster` value at the root (typically
-# <repo>/cluster.capnp). The cloister build pipeline compiles that value
-# into a typed TS module which the deployment emitters consume — no
-# runtime parsing.
-#
-# This is the "Helm chart" of a cloister deployment: bundles + connections +
-# storage policy. Emitters that consume it include:
-#
-#   cli/lib/cluster/emit-compose.mjs        → docker-compose.yaml (nerdctl/podman/compose)
-#   cli/lib/cluster/emit-gateway.mjs        → gateway/gateway.json, the gateway's declaration (ADR-0090)
-#   cli/commands/runtime-plan.mjs   → cloister/host-runtime/v1 launch plans
-#
-# Per cloister-be0607 / ADR-0009 amendment 2026-05-10. The other ADR-0009
-# substrate targets (Firecracker, WASI, unikernel) are NOT covered by
-# this schema; Phase 1 ships workerd-on-OCI only.
+# manifest/cloister.capnp, beside it, is the gateway's own declaration, which
+# `cloister cluster generate` writes from this one, with the workerd config
+# the gateway runs and the compose file (ADR-0090). Its routes, backends,
+# actor, policy and vault services are the structs below, which it imports
+# (ADR-0031, amended 2026-12-30). What another placement reads is made when a
+# command asks for it (docs/reference/cli.md).
 #
 # ── Schema-evolution rules (per ADR-0004) ─────────────────────────────────
-# Capnp's wire-compat rules apply. New fields/variants append at higher
-# ordinals; never renumber existing tags. Treat this file as
-# forwards/backwards compatible — consumer manifests built against an
-# older cloister must still parse here.
+# Capnp's, quoted from capnproto.org/language.html § "Evolving Your Protocol":
+#
+#   - "New fields, enumerants, and methods may be added to structs, enums,
+#     and interfaces, respectively, as long as each new member's number is
+#     larger than all previous members." So a new field or variant is
+#     appended, at the next ordinal.
+#   - "You cannot change a field, method, or enumerant's number." Nor is a
+#     retired field's ordinal given to a new one, which would renumber it. The
+#     field stays in place, and a cluster.toml that still writes it is refused
+#     by name (`WITHHELD`, cli/lib/cluster/withheld-fields.mjs).
+#   - "Any symbolic name can be changed, as long as the type ID / ordinal
+#     numbers stay the same." That is so of a message, which holds no names.
+#     A cluster.toml, its lock and a gateway's declaration are read by name, so
+#     a renamed field is another field to every file written before.
 
 @0x801fbcc157921d1a;
 
@@ -62,38 +68,20 @@ struct Cluster $Traits.doc("A cloister cluster: its bundles, how they connect, a
   # The field keeps its ordinal (ADR-0004) and is always empty; its default
   # is declared, so a file leaves the table out.
   storage  @3 :StoragePolicy = () $Traits.doc("Retired: a value is refused. Declare state on the bundle that keeps it.");
-  # Per ADR-0026 / cloister-cf7a3b Phase 1a — composable inputs
-  # (tools / skills / agent defs / bundles). Operator names the input
-  # by `ref = "..."` + `version = "..."`; cloister resolves at compose
-  # time. Empty list = no external inputs (back-compat with pre-Phase-1
-  # cluster.toml). Resolver lands in Phase 1b (cloister-cf7a3b).
+  # What the cluster composes from elsewhere: tools, skills, agent definitions
+  # and bundles (ADR-0026). Each names a `ref` and a `version`, and `cloister
+  # cluster resolve` fetches it, checks it and pins it in cluster.lock.toml.
+  # Empty, the cluster takes nothing from elsewhere.
   inputs   @4 :List(InputSpec) $Traits.doc("External tools, skills and bundles the cluster composes, each pinned by reference and version.");
-  # ── Routes (Phase 2 of "cloister.capnp as build artifact" arc,
-  # cloister-345ad1 / ADR-0031) ──────────────────────────────────────────
+  # ── Routes (ADR-0031) ─────────────────────────────────────────────────
   #
-  # Route declarations `cloister cluster generate` writes into the
-  # gateway's declaration, gateway/gateway.json (ADR-0090). Mirrors the
-  # Route struct + per-kind specs from `manifest/cloister.capnp`. The
-  # operator authors routes alongside bundles in `cluster.toml`. Empty
-  # list = no routes declared.
+  # What the gateway serves, which `cloister cluster generate` writes into
+  # its declaration, gateway/gateway.json (ADR-0090). Empty list = no routes
+  # declared.
   routes   @5 :List(Route) $Traits.doc("The HTTP routes the gateway serves.");
-  # ── Gateway (Phase 4a of "cloister.capnp as build artifact" arc,
-  # cloister-c919d7 / ADR-0031) ──────────────────────────────────────────
+  # ── Gateway (ADR-0031) ────────────────────────────────────────────────
   #
-  # Operator-authored Gateway-level surface (metadata + actor + policy)
-  # that `cloister cluster generate` writes into gateway/gateway.json
-  # (ADR-0090). Mirrors the `Cloister.Gateway` struct from
-  # `manifest/cloister.capnp` (same rationale as `routes` above —
-  # cluster.capnp is the self-contained operator schema; the gateway's
-  # declaration is downstream).
-  #
-  # Phase 4a closed the gap left by Phase 2: before it the emitter
-  # pinned `gateway.metadata` / `actor` / `policy` to ART-default
-  # values (the cloister-art template), which left the per-recipe
-  # `cloister.capnp` files hand-edited to preserve their distinctive
-  # identity (Phase 3 Hybrid Model A). With this field populated, the
-  # TOML values are used; with it setting nothing (back-compat for
-  # pre-Phase-4a cluster.toml), the default identity and policy are.
+  # What the operator says of the gateway itself: `struct Gateway`, below.
   #
   # Append-only ordinal per ADR-0004.
   gateway  @6 :Gateway $Traits.doc("The gateway's own identity and policy, and its vault proxy services, harness targets and skills.");
@@ -477,7 +465,7 @@ struct ConnectionSpec $Traits.doc("One declared outbound connection from a bundl
 # exactly one of the two. cloudRun / cloudSql targets (ADR-0069 §1, §3)
 # arrive later as appended fields.
 struct ConnectionTarget $Traits.doc("What answers a connection in one environment: a bundle's port, or a Kubernetes Service cloister does not place.") {
-  env @0 :Text $Traits.doc("The environment, for example 'local'. Unique within a connection.");      # e.g. "local"; unique within a connection
+  env @0 :Text $Traits.doc("The environment, for example 'local'. Unique within a connection.");      # e.g. "local", the name a command takes as `--env`; unique within a connection
   bundle @1 :Text $Traits.doc("The target bundle. Never the connection's own from bundle. Empty when the target is a kubernetesService.");   # a declared bundle, never the connection's `from`
   port @2 :Text $Traits.doc("The name of a port on the target bundle whose expose is not 'none'. Empty when the target is a kubernetesService.");     # a port NAME on `bundle`, whose expose is not "none"
   # A Service in the cluster that is no bundle, such as one the operator runs
@@ -537,10 +525,10 @@ struct WorkerdBundle $Traits.doc("A bundle that runs as a Worker inside another 
   env @2 :List(EnvVar) $Traits.doc("The connections this Worker reads, one row each: the row's name is the service binding, and 'connection' names the connection it is bound to.");
 }
 
-# ── ExternalBundle: subprocess container ──────────────────────────────────
+# ── ExternalBundle: an image of its own ───────────────────────────────────
 #
-# Most bundles in Phase 1 are external: cloister-router, mache, rosary,
-# notme. Each ships as its own OCI image, runs as its own container.
+# A bundle that has an OCI image of its own, which its placement in each
+# environment runs.
 struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a process placed in each environment.") {
   # OCI image reference, e.g. "cloister:0.1.0" or
   # "ghcr.io/agentic-research/mache:0.8.0". Resolved by the runtime's
@@ -780,8 +768,9 @@ struct StoragePolicy $Traits.doc("Retired: a value is refused. Declare state on 
 # server.json states (`version`). `cloister cluster resolve` fetches each,
 # checks it and pins it in cluster.lock.toml.
 #
-# Phase 2 adds registry resolution; Phase 3 adds signature verification.
-# See `docs/adr/0026-tool-composition-model.md`.
+# An input is fetched by its `ref` alone, and no signature is checked: asking a
+# registry for a name, and checking who signed what it gives, are later phases
+# of ADR-0026 (docs/adr/0026-tool-composition-model.md).
 
 struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster composes.") {
   # Logical name used as the inputs-block key in cluster.toml. Must be
@@ -820,29 +809,26 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
   from @4 :Text $Traits.doc("A local checkout to use while developing, as a file URL. It overrides ref, so it must not be committed.");
 
 
-  # ── Lego-blocks capability declarations (ADR-0027 forward-compat) ──
+  # ── Lego-blocks capability declarations (ADR-0027) ──
   #
   # The substrate-as-kernel framing (cloister-1b59a2) treats every input
   # as a node in a capability lattice: studs out (provides), anti-studs
-  # in (requires). The matchmaker at compose time connects studs ↔
-  # anti-studs by capability name + version.
+  # in (requires). The matchmaker (cli/lib/cluster/capability-matchmaker.mjs)
+  # connects studs ↔ anti-studs by capability name + version, as the parser
+  # reads the file. What it cannot resolve refuses the cluster: a `requires`
+  # that no input provides, that several do, or that an input provides for
+  # itself, and a cycle. A match is checked, and nothing is wired from it yet
+  # (docs/reference/capability-lattice.md).
   #
-  # Format: reverse-DNS capability identifier with version suffix, e.g.
+  # Format: `cloister/<name>/v<n>` and no other (ADR-0028), e.g.
   # "cloister/mcp-tool/v1", "cloister/credential-isolation/v1",
   # "cloister/skill/v1", "cloister/data-backend/v1".
   #
-  # Phase 1a: schema only — fields land, resolver is a no-op, matchmaker
-  # is future work. This lets operators DECLARE capability intent ahead
-  # of the substrate that consumes the declaration; the contract is
-  # forward-compatible with ADR-0027 (when it lands the matchmaker
-  # implementation reads these directly without schema change).
-  #
-  # Empty lists = no capability declarations (current behavior — inputs
-  # are typed purely by ref/version, not by what they implement).
+  # Empty lists = no capability declarations: the input is known by its
+  # ref and version, not by what it implements.
 
-  # Capabilities this input PROVIDES (studs out). The substrate matches
-  # these against routes / bindings / other inputs declaring matching
-  # `requires`.
+  # Capabilities this input PROVIDES (studs out), which the matchmaker
+  # matches with the `requires` of the other inputs.
   provides @5 :List(Text) $Traits.doc("Capabilities this input offers, for example 'cloister/mcp-tool/v1'.");
 
   # Capabilities this input REQUIRES (anti-studs in). Resolver picks
@@ -859,21 +845,16 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
   # route's backends in the gateway's declaration (gateway/gateway.json,
   # ADR-0090).
   #
-  # `urlBinding` names the env-var binding that holds the upstream URL
-  # (e.g. "LLO_MCP_URL") — used at request time when the runtime can't
-  # reach the upstream through a workerd Service binding.
+  # The gateway reaches the input by a name for each deployment path:
+  # `serviceBinding` (e.g. "LSP_MCP"), a service binding of the workerd config
+  # `cloister cluster generate` renders (gateway/config.capnp), and
+  # `urlBinding` (e.g. "LLO_MCP_URL"), the variable that holds its URL on
+  # Cloudflare. HttpForwardBackend, below, says which is asked first. A
+  # generated backend that has neither name is refused (ADR-0005, amended
+  # 2026-12-27).
   #
-  # `serviceBinding` names a workerd Fetcher binding (e.g. "LSP_MCP")
-  # that resolves to an `external` server entry in config.capnp.
-  # When set + bound, the runtime calls `env[serviceBinding].fetch(...)`
-  # and skips the `internet` ACL entirely. See HttpForwardBackend
-  # in manifest/cloister.capnp for the precedence rules.
-  #
-  # Both fields are optional. Phase 1 keeps existing hand-declared
-  # backend shells as the fallback; when both a [[generatedBackends]]
-  # row AND a hand-shell with the same backend name exist, generation
-  # warns + prefers the generated row (so operators can stage the
-  # migration upstream by upstream).
+  # A backend cluster.toml declares under a generated row's name gives way to
+  # the generated one, with a warning.
   urlBinding @7 :Text $Traits.doc("The binding that holds the input's upstream URL.");
   serviceBinding @8 :Text $Traits.doc("The workerd service binding that reaches the input, used in preference to urlBinding when set.");
 
@@ -1026,7 +1007,8 @@ struct TenancySpec $Traits.doc("Where an input runs in the cluster, and with whi
   # The bundle this input runs in (ADR-0089 §5). Empty means the bundle of
   # the input's own name, when one is declared, and otherwise none: the
   # input runs outside the cluster and is reached by a connection or a URL.
-  # Nothing is read from a bundle's tier or declaration order.
+  # Nothing is read from a bundle's tier or declaration order. One function
+  # reads it, for every reader: `inputHosts` (cli/lib/cluster/hosts.mjs).
   host @4 :Text $Traits.doc("The bundle this input runs in. Empty: the bundle of the input's name, if one is declared; otherwise the input runs outside the cluster.");
 
   # Explicit co-tenancy edges. A non-empty list asserts these inputs run
@@ -1053,22 +1035,14 @@ struct EdgeSpec $Traits.doc("Retired: an edge is written as a connection (ADR-00
   transport   @3 :Text $Traits.doc("What an edge declared as its transport. A connection's carrier is derived.");
 }
 
-# ── Route + per-kind specs (Phase 2 of "cloister.capnp as build artifact"
-# arc, cloister-345ad1 / ADR-0031) ────────────────────────────────────────
+# ── Route + per-kind specs ────────────────────────────────────────────────
 #
-# Mirrors the Route struct + per-kind specs from `manifest/cloister.capnp`.
-# `cloister cluster generate` writes these Route declarations into the
-# gateway's declaration, gateway/gateway.json (ADR-0090).
-#
-# Why mirror instead of import the cloister.capnp definitions?
-#
-#   - cluster.capnp is the operator surface; it should be self-contained.
-#     A consumer manifest depends on ONE schema file, not two.
-#   - The cloister.capnp schema (Gateway) describes a generated artifact
-#     (the gateway's declaration); it shouldn't be a dependency of
-#     cluster.capnp.
-#   - The two schemas evolve at different cadences. Mirroring lets each
-#     extend its own ordinals without coupling the other's evolution.
+# What a gateway serves, which an operator writes beside the bundles
+# (ADR-0031). `cloister cluster generate` writes these rows into the gateway's
+# declaration, gateway/gateway.json (ADR-0090). That declaration's schema,
+# manifest/cloister.capnp, takes these structs from here, so a route and a
+# backend are defined once, and a gateway reads what a cluster can declare
+# (ADR-0031, amended 2026-12-30).
 #
 # Append-only ordinals per ADR-0004. New variants land at higher ordinal
 # tags; never renumber existing tags. When in doubt re-read the schema-
@@ -1076,84 +1050,134 @@ struct EdgeSpec $Traits.doc("Retired: an edge is written as a connection (ADR-00
 
 struct Route {
   # Where the route is mounted: it answers only requests at this path or
-  # beneath it, segment by segment (ADR-0002, amended 2026-12-24). Mirrors
-  # manifest/cloister.capnp's Route; see that file for what each kind
-  # answers and where a kind that serves fixed paths is mounted.
+  # beneath it, segment by segment (ADR-0002, amended 2026-12-24). What it
+  # answers there is its kind's claims (src/manifest/route-claims.ts), and
+  # the router gives a request to the first route in the list whose claims
+  # answer it. A kind that serves where a specification or a client looks for
+  # it is mounted there, and the gateway refuses that kind at any other path.
+  # It refuses a route the routes before it answer in full, too.
   path @0 :Text;
 
   kind :union {
-    # GET <path> → liveness: that the gateway is up, and nothing of its peers.
+    # GET <path> → liveness: that the gateway is up, and nothing of its
+    # peers (src/routes/health.ts).
     health              @1 :Void;
 
-    # GET|POST <path> → MCP edge (JSON-RPC + SSE), aggregating ToolBackends.
+    # POST <path> → the MCP edge, JSON-RPC, which lists and calls the tools
+    # of all its backends.
     mcp                 @2 :McpRouteSpec;
 
-    # <path>/* → service binding (Fetcher), with optional prefix strip.
+    # <path>/* → a service binding (Fetcher), with an optional prefix taken
+    # off. Mounted at `/identity`, for the NOTME binding.
     serviceBindingProxy @3 :ServiceBindingProxySpec;
 
-    # <path> and <path>/* → HTTP forward to a URL (read from env var binding).
+    # <path> and <path>/* → an HTTP forward to a URL, which a text binding
+    # holds. Cloudflare's alone: a workerd config holds no URL, so `cloister
+    # cluster generate` refuses one where it renders a config (ADR-0090 §8).
     httpProxy           @4 :HttpProxySpec;
 
-    # GET <path> → Interlace `.well-known` discovery doc, body synthesized
-    # at request time from the Gateway's actor + policy fields and the
-    # capabilities aggregated across the manifest's mcp routes.
+    # GET <path> → the Interlace `.well-known` discovery doc (ADR-0007), its
+    # body written at request time from the gateway's actor and policy, and
+    # the capabilities of the gateway's mcp routes. Mounted at
+    # `/.well-known/interlace/index.json`.
     wellKnownInterlace  @5 :Void;
 
-    # GET <path>/:fp → Selective disclosure of peer_attestations rows.
-    # Mounted at `/interlace/peers`. Lease-gated whenever the gate
-    # enforces (ADR-0053).
+    # GET <path>/:fp → selective disclosure of peer_attestations rows
+    # (cloister-bdef0c; threat model §9). Mounted at `/interlace/peers`.
+    # Lease-gated whenever the gate enforces (ADR-0053).
     disclosure          @6 :Void;
 
-    # Multi-format identity discovery bridge — surfaces the cluster's
-    # native Interlace identity under the OIDC, WebFinger, and Nostr
-    # NIP-05 well-known paths, plus a minimal `client_credentials` token
-    # endpoint. Mounted at `/`, which holds each of those paths.
+    # The gateway's Interlace identity under the paths OIDC, WebFinger and
+    # Nostr's NIP-05 look for one, and a minimal `client_credentials` token
+    # endpoint (cloister-c9922f). One route for five paths, because all five
+    # derive from one identity. Mounted at `/`, which holds each of them:
+    # `/.well-known/openid-configuration`, `/.well-known/jwks.json`,
+    # `/.well-known/webfinger`, `/.well-known/nostr.json` and
+    # `/oauth/token`.
     wellKnownIdentityBridge @7 :Void;
 
-    # OCI Distribution Spec (v1.1) registry. Mounted at `/v2`; it answers
-    # the `/v2/*` endpoints.
+    # An OCI Distribution Spec (v1.1) registry (cloister-cabd57), mounted at
+    # `/v2`. It answers `/v2/`, `/v2/_catalog`, `/v2/<name>/tags/list`,
+    # `/v2/<name>/manifests/<ref>`, `/v2/<name>/blobs/<digest>`, and the
+    # uploads beneath `/v2/<name>/blobs/uploads/`. Its blobs are BlobStore's,
+    # and its tags TrustStore's (`registry_tags`). Pulls are anonymous, and a
+    # push needs a lease whose scope covers `oci:write:<name>`.
     ociRegistry             @8 :Void;
 
-    # MCP Registry OpenAPI surface — cloister as a private MCP Registry.
-    # Mounted at `/.well-known/mcp-registry`; it answers the v0.1
-    # server-discovery sub-paths.
+    # The MCP Registry OpenAPI surface: cloister as a private MCP Registry
+    # (ADR-0016, cloister-a30e40). Mounted at `/.well-known/mcp-registry`; it
+    # answers `v0.1/servers` (the list) and `v0.1/servers/{name}` (one of
+    # them) beneath it, and takes no write. The catalog is written from the
+    # gateway's mcp routes: a server.json for each backend whose server a
+    # consumer could reach itself, an mcpProxy or a leylineNet one.
     wellKnownMcpRegistry    @9 :Void;
 
-    # Interlace 0.2.0 archival CA bundle endpoint. Mounted at
-    # `/interlace/ca-bundle`; it answers `/interlace/ca-bundle` +
-    # `/interlace/ca-bundle/<epoch>`.
+    # Interlace 0.2.0's archival CA bundles (RECEIPTS.md §2.3, §2.7), mounted
+    # at `/interlace/ca-bundle`: the list there, and one epoch's bundle at
+    # `/interlace/ca-bundle/<epoch>`. A verifier fetches a retired epoch's
+    # public keys and compromise notices here, to check receipts signed before
+    # a key rotated. TrustStore keeps them (`actor_ca_bundle`,
+    # cloister-ae713f).
     caBundle                @10 :Void;
 
-    # `cloister/credential-isolation/v1` route. Mounted at `/vault/proxy`;
-    # it answers `/vault/proxy/<service>/<rest...>`.
+    # A call to an upstream with a credential its caller never holds
+    # (`cloister/credential-isolation/v1`, ADR-0024, cloister-8f57f0). Mounted
+    # at `/vault/proxy`; it answers `/vault/proxy/<service>/<rest...>` for each
+    # service `gateway.vaultProxyServices` declares. Lease-gated whenever the
+    # gate enforces (ADR-0053).
     vaultProxy              @11 :VaultProxySpec;
 
-    # Per-tenant dispatch route (ADR-0030 §A2 / cloister-0f144c).
-    # Mirrors manifest/cloister.capnp's TenantDispatchSpec; see that
-    # file for the operator-facing semantics.
+    # Per-tenant dispatch (ADR-0030 §A2 / cloister-0f144c): a tenant's
+    # requests go to that tenant's gateway, through a service binding. Each row
+    # answers beneath the route's path: an SNI row every path at its host, so
+    # its route is mounted at `/`, and a path-prefix row its prefix and every
+    # path beneath it. The route admits nobody: the tenant's gateway checks
+    # the lease, after the dispatch. A tenant nobody declared is answered the
+    # gateway's one 404 (threat model §13.7.1).
     tenantDispatch          @12 :TenantDispatchSpec;
   }
 }
 
 # ── VaultProxySpec: per-route config for `vaultProxy` Route.kind ──────────
 struct VaultProxySpec {
-  # Logical bundle name passed to `env.VAULT_STORE.idFromName(...)`.
-  # Empty → defaults to "router".
+  # The name of the vault the route uses: `env.VAULT_STORE.idFromName(...)`.
+  # Each name is a vault Durable Object of its own, with its own storage, rate
+  # buckets and in-flight cap (ADR-0021). Empty is "router", the name every
+  # gateway used before a route could give one (cloister-6f06cc). A gateway
+  # has one `vaultProxy` route, and so one name: each claims `/vault/proxy`,
+  # and a second is refused (`checkGateway`, src/manifest/check.ts).
   bundleIdName @0 :Text;
 }
 
 # ── TenantDispatchSpec (ADR-0030 §A2 / cloister-0f144c) ──────────────────
-# Mirrors manifest/cloister.capnp's TenantDispatchSpec verbatim — the
-# cluster manifest carries the same routing-table shape so `cloister
-# cluster generate` can write it into gateway/gateway.json.
 struct TenantDispatchSpec {
+  # The routing table. A request for an SNI row's host goes to that row,
+  # whichever routes come before this one (ADR-0002, amended 2026-12-26). Any
+  # other this route is given goes to the first path-prefix row, in order,
+  # that holds its path. One table may hold rows of both modes. Two rows for
+  # one host are refused, and so is a row the rows before it answer in full
+  # (ADR-0002, amended 2026-12-24).
   tenants @0 :List(TenantDispatchRow);
 }
 
 struct TenantDispatchRow {
+  # The tenant's name, which no other row of the table has. A `perTenant`
+  # bundle the row's binding reaches runs an instance of that name.
   name       @0 :Text;
+
+  # How a request is matched to the row. Any other mode is refused.
+  #   "sni"         — its host is `matchValue`
+  #   "path-prefix" — its path is `matchValue` or beneath it, and the prefix
+  #                   comes off before the request is sent on, so the tenant
+  #                   sees the inner path
   mode       @1 :Text;
+
+  # What is matched:
+  #   for "sni", one hostname (e.g. "alice.cluster.example.com")
+  #   for "path-prefix", a path (e.g. "/t/alice")
   matchValue @2 :Text;
+
+  # The service binding (Fetcher) the request is sent to, by name.
   binding    @3 :Text;
 }
 
@@ -1161,21 +1185,32 @@ struct TenantDispatchRow {
 struct McpRouteSpec {
   backends @0 :List(Backend);
 
-  # The tools whose calls the gateway attests (ADR-0012, amended 2026-12-27;
-  # `AttestedTool`, manifest/cloister.capnp, says what it writes of each).
+  # The tools whose calls the gateway attests (ADR-0012, amended 2026-12-27).
+  # Before it asks a tool's backend, the gateway writes a row in its peer's
+  # chain that names the request, and before it answers the client, one that
+  # names the answer. It keeps the bytes of both.
   attests  @1 :List(AttestedTool) $Traits.doc("The tools whose calls the gateway attests. It keeps each call's request and answer.");
 }
 
+# The gateway writes the record of what a call asked for and of what its tool
+# answered, so it holds for a tool another server runs, whatever that server
+# keeps. Name the tools that write. `bead_create` is not one of them: the
+# gateway writes that bead itself, and its attestation with it.
 struct AttestedTool $Traits.doc("A tool the gateway attests each call of: what was asked, and what was answered.") {
-  # The tool's name, as the route lists it.
+  # The tool's name, as the route lists it. A declaration that names a tool no
+  # backend of the route can list, or names one twice, is refused.
   tool   @0 :Text $Traits.doc("The tool's name, as the route lists it.");
 
-  # Where the tool's answer names the bead it wrote.
+  # Where the tool's answer names the bead it wrote, as a JSON Pointer
+  # (RFC 6901) into the tool's value: its `structuredContent`, or else the JSON
+  # of its one text. The answer's row carries that id (`bead_id`), which the
+  # audit finds a bead's rows by.
   beadId @1 :Text $Traits.doc("Where the tool's answer names the bead it wrote: a JSON Pointer such as '/id'. Empty when the answer names none.");
 }
 
 struct Backend {
-  # Human-friendly id, must be unique within the McpRouteSpec.
+  # Human-friendly id, must be unique within the McpRouteSpec. Error messages
+  # give it, so keep it stable across minor reconfigs.
   name          @0 :Text;
 
   # Tool-name prefix: every tool the backend declares starts with it, and so
@@ -1192,13 +1227,17 @@ struct Backend {
     # workerd Fetcher service binding (notme-bot, future internal Workers).
     serviceBinding @3 :ServiceBindingBackend;
 
-    # Unix-domain-socket forward — placeholder; reserves the kind.
+    # A unix socket on the gateway's host, which cloister-companion opens
+    # (ADR-0005, amended 2026-05-10).
     udsForward     @4 :UdsForwardBackend;
 
-    # leyline-net wire to cloister-companion (ADR-0005).
+    # leyline-net, through cloister-companion (ADR-0005): the gateway sends it
+    # a capnp ToolCall over HTTP, and it answers a capnp ToolResult.
     leylineNet     @5 :LeylineNetBackend;
 
-    # MCP Proxy Server upstream (ADR-0015 Phase 1).
+    # MCP Proxy Server upstream (ADR-0015 Phase 1): the gateway is an MCP
+    # client of it. It was `httpForward` before that ADR named it for what it
+    # is in MCP's terms, and its struct keeps the older name.
     mcpProxy       @6 :HttpForwardBackend;
   }
 }
@@ -1209,32 +1248,46 @@ struct DoBackend {
   # Name of the DurableObjectNamespace binding (e.g. "BEAD_STORE").
   binding @0 :Text;
 
-  # Argument key whose value names the DO instance (e.g. "repo").
+  # Argument key whose value names the DO instance (e.g. "repo"): the gateway
+  # calls `ns.idFromName(args[keyArg])`.
   keyArg  @1 :Text;
 
-  # Tools this backend advertises in tools/list.
+  # Tools this backend advertises in tools/list, which lists every backend's
+  # of the route. Two of one name are a build error.
   tools   @2 :List(McpTool);
 }
 
 struct HttpForwardBackend {
-  # Name of the text-var binding holding the URL (e.g. "LLO_MCP_URL").
+  # Name of the text binding that holds the upstream's URL (e.g.
+  # "LLO_MCP_URL"). Cloudflare reaches the upstream by it. A workerd config
+  # holds no URL (ADR-0090 §5), so workerd reaches it by `serviceBinding`,
+  # which wins where both are bound.
   urlBinding @0 :Text;
 
   # Asserted catalog. With `dynamicTools = false` (default) this is the
-  # full tools/list. With `dynamicTools = true` this is an override set.
+  # full tools/list. With `dynamicTools = true` this is an override set: a
+  # name present here keeps this schema even when the upstream lists the same
+  # name, and an empty list takes every schema from the upstream.
   tools      @1 :List(McpTool);
 
   # When true, cloister fetches `tools/list` from the upstream at request
-  # time and caches with a TTL. Each upstream tool the backend claims is
-  # listed as `${stripPrefix}${upstream_name}` (ADR-0006, amended 2026-12-23).
+  # time and caches it for 60 seconds. Each upstream tool the backend claims
+  # is listed as `${stripPrefix}${upstream_name}`, the name a call of it is
+  # sent back by (ADR-0006, amended 2026-12-23).
   dynamicTools @2 :Bool;
 
   # Prefix to remove from tool names before forwarding `tools/call`, and so
-  # the prefix each upstream tool is listed with.
+  # the prefix each upstream tool is listed with (ADR-0006, amended
+  # 2026-12-23). An upstream that uses bare names (mache: `get_overview`) is
+  # listed under this one (`"mache_"`, so `mache_get_overview`). One that
+  # already prefixes its tools (LLO: `lsp_hover`) leaves it empty.
   stripPrefix @3 :Text;
 
-  # When true, cloister speaks MCP Streamable HTTP per spec (initialize +
-  # captured `Mcp-Session-Id` on every subsequent request).
+  # When true, cloister speaks MCP Streamable HTTP with a session: POST
+  # `initialize` first, capture the `Mcp-Session-Id` response header, and send
+  # it on every later `tools/list` and `tools/call`. An upstream that keeps
+  # sessions, as mache and rosary do, refuses a request that names none. Leave
+  # it false for a stateless one (the LLO daemon).
   requiresSession @4 :Bool;
 
   # Retired (ADR-0015, amended 2026-12-23). It held the protocol mode as
@@ -1243,20 +1296,32 @@ struct HttpForwardBackend {
   # 2025-11-25 lifecycle without a word. The mode is `protocolMode @8`, a
   # `ProtocolMode`, which holds the modes the proxy implements and no other.
   #
-  # The ordinal STAYS (ADR-0004): only the NAME changed, which is safe
-  # because capnp puts ordinals on the wire and names only in generated
-  # code. Do not reuse @5 for anything else.
+  # The ordinal STAYS (ADR-0004), under a new name: `protocolMode @8` took
+  # the old one, so a file written before the change still names the mode as it
+  # did. Do not reuse @5 for anything else.
   protocolModeRetired @5 :Text $Traits.doc("Retired: a value is refused. The mode is protocolMode.");
 
-  # Name of a workerd Service binding (Fetcher) that resolves to this
-  # backend (e.g. "MACHE_MCP"). When non-empty + bound, the runtime
-  # calls `env[serviceBinding].fetch(...)` instead of routing through
-  # `fetch(env[urlBinding] + path)`.
+  # Name of a workerd service binding (Fetcher) that reaches the upstream
+  # (e.g. "MACHE_MCP"). When it is non-empty and bound, the gateway calls
+  # `env[serviceBinding].fetch(...)` in place of a fetch of `urlBinding`'s
+  # URL. The rendered config declares the binding, and the external service it
+  # points at, from the connection or the input of that name (ADR-0075 §14,
+  # §17). So the request goes to that one service, and not through the
+  # Worker's own way out, which would have to admit a private address.
+  # Cloudflare has no external services, and takes `urlBinding`.
   serviceBinding @6 :Text;
 
   # Explicit list of the upstream tools this backend lists, by the names the
   # upstream lists them under. When non-empty, the backend lists just these,
-  # each with its stripPrefix added (ADR-0006, amended 2026-12-23).
+  # each as `${stripPrefix}${name}`, which must start with `handlesPrefix`.
+  # When empty (default), it lists each upstream tool whose listed name starts
+  # with `handlesPrefix`, and the build refuses one whose `handlesPrefix` is
+  # empty too. Only a backend with `dynamicTools` claims (ADR-0006, amended
+  # 2026-12-23).
+  #
+  # Operators rarely write it: the resolver fills it in from a server.json's
+  # `_meta.art.cloister/v1.groups[].upstreamNames`, so that one upstream can
+  # be split over several backends (cloister-8ede3f).
   claims @7 :List(Text);
 
   # Which revision of MCP the gateway speaks to the upstream (ADR-0015
@@ -1267,9 +1332,21 @@ struct HttpForwardBackend {
 }
 
 enum ProtocolMode $Traits.doc("Which MCP revision the gateway speaks to an mcpProxy upstream.") {
-  current @0;  # 2025-11-25: initialize, and a session when the backend requires one
-  next    @1;  # 2026-07-28, sessionless: server/discover, and the revision on every request
-  auto    @2;  # next first, and current once the upstream refuses it (ADR-0015, amended 2026-12-26)
+  # MCP 2025-11-25: `initialize`, then `notifications/initialized`, and the
+  # captured `Mcp-Session-Id` on every later request when the backend
+  # requires a session.
+  current @0;
+  # MCP 2026-07-28, sessionless: every request carries the
+  # `MCP-Protocol-Version` header and a `_meta` block with `clientInfo`,
+  # `clientCapabilities` and `protocolVersion`; the catalog is read through
+  # `server/discover`, not `initialize`. No `Mcp-Session-Id`, and no
+  # `notifications/initialized`.
+  next @1;
+  # `next` first, and `current` once the upstream refuses `server/discover`
+  # or a call, for as long as the gateway runs. A refusal that only a server
+  # of `next`'s revision gives is no sign of an older one (ADR-0015, amended
+  # 2026-12-26).
+  auto @2;
 }
 
 struct ServiceBindingBackend {
@@ -1280,7 +1357,14 @@ struct ServiceBindingBackend {
 }
 
 struct UdsForwardBackend {
-  # Path to the UDS socket the upstream listens on.
+  # Path of the unix socket the upstream listens on (e.g.
+  # "/run/cloister-uds/mache.sock"). A Worker cannot open one a request
+  # names, so the gateway POSTs a capnp ToolCall to cloister-companion (the
+  # one the two bindings below name) with two HTTP headers:
+  #   X-Cloister-Transport: uds
+  #   X-Cloister-Socket-Path: <socketPath>
+  # The companion opens the socket and hands the bytes on (ADR-0005, amended
+  # 2026-05-10, cloister-46fc1a).
   socketPath @0 :Text;
 
   tools      @1 :List(McpTool);
@@ -1293,11 +1377,14 @@ struct UdsForwardBackend {
   companionUrlBinding @3 :Text $Traits.doc("The variable that holds the companion's HTTP URL on Cloudflare.");
 }
 
+# The wire between the gateway and the companion is wire/cloister.capnp
+# (ADR-0005; cloister-5183bc).
 struct LeylineNetBackend {
   # Name of the text-var binding holding cloister-companion's HTTP URL.
   companionUrlBinding @0 :Text $Traits.doc("The variable that holds the companion's HTTP URL on Cloudflare.");
 
-  # Logical id the companion uses to route to the actual upstream.
+  # Logical id the companion uses to route to the actual upstream. The
+  # companion's own configuration maps it to a transport.
   upstreamId          @1 :Text;
 
   tools               @2 :List(McpTool);
@@ -1325,7 +1412,10 @@ struct ServiceBindingProxySpec {
 }
 
 struct HttpProxySpec {
-  # Name of the text-var binding holding the upstream URL.
+  # Name of the text-var binding holding the upstream URL, which Cloudflare
+  # binds. A workerd config holds no URL (ADR-0090 §5), so `cloister cluster
+  # generate` refuses this route where it renders one; `serviceBindingProxy`
+  # reaches a peer there.
   # A request's path and query go beneath the URL, so it is http or https with
   # no username, password, query or fragment (ADR-0002, amended 2026-12-25).
   urlBinding  @0 :Text;
@@ -1342,51 +1432,47 @@ struct McpTool {
   name            @0 :Text;
   description     @1 :Text;
 
-  # JSON Schema for the tool's input. Stored as raw JSON text to round-trip
-  # without losing fidelity.
+  # JSON Schema for the tool's input, as the JSON text MCP sends: capnp has no
+  # type for a JSON Schema. The gateway parses it once, when it starts. Leave
+  # it empty for a tool whose schema the gateway's code registers
+  # (src/tool-schemas/).
   inputSchemaJson @2 :Text;
 }
 
-# ── Gateway-level surface (Phase 4a of "cloister.capnp as build artifact"
-# arc, cloister-c919d7 / ADR-0031) ────────────────────────────────────────
+# ── Gateway-level surface (ADR-0031) ──────────────────────────────────────
 #
-# Mirrors `Cloister.Gateway` from `manifest/cloister.capnp` — operator-
-# authored manifest identity (metadata), Interlace identity (actor),
-# Interlace policy, and credential-isolation service declarations. Same
-# rationale as Route above: cluster.capnp is the self-contained operator
-# schema; the gateway's declaration (gateway/gateway.json) is the
-# downstream generated artifact. Mirroring keeps the two schemas
-# independently evolvable + decouples cluster.capnp consumers from the
-# cloister.capnp schema dependency.
+# What an operator says of the gateway: the declaration's own identity
+# (metadata), its Interlace identity (actor) and policy, and the services its
+# vault proxy serves. Those four go into the gateway's declaration
+# (gateway/gateway.json), by the structs below (ADR-0031, amended
+# 2026-12-30). Its harness targets and skills are read by `cloister run`, and
+# the gateway is not given them.
 #
 # Append-only ordinals per ADR-0004. New optional fields land at higher
 # ordinals; never renumber. A Gateway value whose metadata, actor, policy
-# and vaultProxyServices set nothing (the back-compat default for
-# pre-Phase-4a cluster.toml) takes the default identity and policy; see
-# `gatewayValue` in cli/lib/cluster/emit-gateway.mjs for the rule.
+# and vaultProxyServices set nothing, as a cluster.toml with no [gateway] has
+# it, takes the default identity and policy, and one that sets any is taken as
+# it is written, with no merge (`gatewayValue`, cli/lib/cluster/emit-gateway.mjs).
 
 struct Gateway {
   # Logical manifest name + version. Distinct from `cluster.metadata`:
   # cluster.metadata.name is the deployment identity ("art-default",
-  # surfaced in container labels); gateway.metadata.name is the manifest
-  # identity ("cloister-art", "cloister-agent-cluster", surfaced inside
-  # the workerd Worker's gateway). Per ADR-0004 + ADR-0009.
+  # surfaced in container labels); gateway.metadata.name is the identity of
+  # the gateway's declaration ("cloister-art", "cloister-agent-cluster"). Per
+  # ADR-0004 + ADR-0009.
   metadata @0 :GatewayMetadata;
 
-  # Interlace actor identity (ADR-0007). Empty `fingerprint` ⇒ Interlace
-  # discovery disabled (the recipe that ships without `.well-known/
-  # interlace/` — e.g. oss-launch-minimal).
+  # Interlace actor identity (ADR-0007). With no fingerprint, here or in
+  # INTERLACE_ACTOR_FP, the gateway publishes no actor.
   actor    @1 :Actor;
 
   # Interlace policy (ADR-0007) — peers learn the actor's requirements
   # before initiating. Cert lifetime + interlock + min-algorithm.
   policy   @2 :InterlacePolicy;
 
-  # `cloister/credential-isolation/v1` service registry (ADR-0024).
-  # The emitter projects this list into `Cloister.Gateway.vaultProxyServices`
-  # so `cluster.toml` remains the operator source of truth for both the
-  # vaultProxy route and its upstream service declarations. Empty list =
-  # no services declared; `/vault/proxy/*` stays safe-closed.
+  # `cloister/credential-isolation/v1` service registry (ADR-0024,
+  # cloister-8f57f0): what the `vaultProxy` route serves. Empty list = no
+  # services declared, and every `/vault/proxy/*` request is refused.
   #
   # Append-only ordinal per ADR-0004.
   vaultProxyServices @3 :List(VaultProxyService);
@@ -1394,14 +1480,13 @@ struct Gateway {
   # Harness profiles (cloister-742e19, ADR-0057). A harness is a lattice
   # PARTICIPANT, not a target the substrate special-cases: Claude Code and
   # Codex are two rows here, and adding a third is an operator writing TOML,
-  # never an edit to `dev/harness-dev.mjs`.
+  # never an edit to the launcher (cli/lib/harness/launch.mjs).
   #
   # Declared here rather than in a script for the same reason as
   # vaultProxyServices above — `cluster.toml` is the operator source of truth.
-  # Each entry's `service` MUST name a vaultProxyServices entry; the two halves
-  # now live in one file, so the agreement is checkable by the manifest
-  # pipeline rather than reconciled at runtime. Empty list = no harness
-  # declared; `task harness:dev` fails closed naming the empty set.
+  # Each entry's `service` names a vaultProxyServices entry, which the parser
+  # holds. Empty list = no harness declared: `cloister run` starts none, and
+  # says so.
   #
   # Append-only ordinal per ADR-0004.
   harnessTargets @4 :List(HarnessTarget);
@@ -1419,7 +1504,7 @@ struct Gateway {
 }
 
 struct HarnessTarget {
-  # Selector for `task harness:dev -- --target <name>`.
+  # What `cloister run --harness <name>` selects it by.
   name @0 :Text;
 
   # Vault service this harness authenticates through. MUST match a
@@ -1428,7 +1513,7 @@ struct HarnessTarget {
   service @1 :Text;
 
   # Absolute path to the harness executable — the SAME concept as
-  # `BundleExternal.entryPoint`, not a bare command name. Confined execution
+  # `ExternalBundle.entryPoint`, not a bare command name. Confined execution
   # execs by path with no `$PATH` lookup inside the sandbox, so a bare name
   # would have to be resolved at runtime (that resolution is where
   # `claude: command not found` came from). Empty ⇒ resolve `name` on `$PATH`
@@ -1436,9 +1521,9 @@ struct HarnessTarget {
   # confinement.
   entryPoint @2 :Text;
 
-  # Env var the operator sets to supply an API key (custody mode). The key is
-  # written to the vault seed and injected inside the vault DO; it never enters
-  # the harness environment.
+  # Env var the operator sets to supply an API key (custody mode). A run gives
+  # the key to the gateway under its service's `credentialBinding`, and it is
+  # injected inside the vault DO; it never enters the harness environment.
   apiKeyEnv @3 :Text;
 
   # Env var the harness reads to find the vault proxy.
@@ -1544,8 +1629,12 @@ struct HarnessTarget {
   provenance @9 :Text;
 }
 
+# A service the vault proxy sends a call to with a credential its caller never
+# holds. What it means is the specification's, ley-line-open's
+# leyline-schema-spec/credential-isolation/v1/.
 struct VaultProxyService {
-  # Logical service name — matches `/vault/proxy/<name>/<rest>`.
+  # Logical service name — matches `/vault/proxy/<name>/<rest>`. Two services
+  # of one name are refused.
   #
   # A request names the service by it, so what it may be is one rule
   # (`serviceNameRefusal`, vault/src/vault.ts), the one the route reads a
@@ -1564,26 +1653,63 @@ struct VaultProxyService {
   # request may go is the gateway's way out (ADR-0082, amended 2026-12-20).
   upstreamBaseUrl @1 :Text $Traits.doc("The upstream's base URL, to which the request's path is appended: an https:// URL with no username, password, query or fragment, in the form a URL parser writes it.");
 
-  # Glob list of `peerFp` values authorized to use this service.
-  # Empty list = deny-all.
+  # Glob list of `peerFp` values authorized to use this service, matched by
+  # the vault's own matcher (`checkAccess`, vault/src/vault.ts). Empty list =
+  # deny-all, so an operator opts each caller in.
   defaultAllowedSubs @2 :List(Text);
 
   # Per-(peerFp, service) bucket capacity in calls/minute, applied by the
-  # vault (`declaredRate`, vault/src/rate-bucket.ts). 0 = unlimited.
+  # vault (`declaredRate`, vault/src/rate-bucket.ts). 0 = unlimited (NOT
+  # recommended).
   rateLimitPerMinute @3 :UInt32;
 
+  # The binding that holds the service's credential, a secret the deployment
+  # gives the gateway (ADR-0058, amended 2026-12-29). Where a bundle runs the
+  # gateway, it is that bundle's env row of this name, which names a secret
+  # its placement sets from its own store (ADR-0074 §4). On Cloudflare it is
+  # the secret `wrangler secret put` gives the Worker under this name.
+  #
+  # The vault reads it at each call, for a caller `defaultAllowedSubs` names,
+  # and sends it to `upstreamBaseUrl` as `injection` says. So it is a binding
+  # of its own: the name of a secret the gateway reads for itself is refused
+  # (`SECRET_BINDINGS`, src/core-env.ts).
+  # The value is never written here: `cloister cluster generate` refuses an
+  # env row that writes one as a literal.
+  #
+  # Empty: the vault looks for a credential it stored for the caller, which
+  # nothing stores yet, so each call is refused.
+  # Append-only ordinal per ADR-0004.
+  credentialBinding @9 :Text $Traits.doc("The name of the binding that holds the service's credential: an env row of the bundle that runs the gateway, which names a secret, or a secret of the Worker on Cloudflare. Empty means the service has none, and its calls are refused.");
+
+  # Where the credential goes in the request the vault sends
+  # (vault/src/inject.ts). The specification holds the list: another strategy
+  # is an extension of it.
   injection :union {
+    # `Authorization: Bearer <credential>`, as OpenAI takes one.
     authorizationBearer @4 :Void;
+
+    # `Authorization: Basic base64(<username>:<credential>)`. The username is
+    # the one stored with the credential, or else the service's `name`.
     authorizationBasic  @5 :Void;
+
+    # The credential as it is, in the header it names, as Anthropic takes one
+    # in `x-api-key`.
     headerNamed         @6 :HeaderNamedSpec;
+
+    # The credential, URL-encoded, in the query parameter it names.
     queryParam          @7 :QueryParamSpec;
+
+    # The credential in the JSON body, at a dotted path (e.g.
+    # `auth.client_secret`). The vault reads the body whole to set it, so the
+    # body is not streamed, and a GET or a HEAD, which has none, is refused.
     bodyField           @8 :BodyFieldSpec;
-    # NOTE (ADR-0040 amendment): `passthrough @9` exists in the CONSUMER
-    # schema (manifest/cloister.capnp) + runtime, and is reachable in dev via
-    # the DEV_PASSTHROUGH_SERVICES overlay. Declaring it here — so operators
-    # can set `injection = "passthrough"` in cluster.toml for a production
-    # Max/audit deployment — is a follow-up (needs the zod/Go schema-bridge
-    # regen). Keep the ordinal reserved as @9 when it lands.
+
+    # An audit passthrough (ADR-0040, amended 2026-07-07) is no member yet: it
+    # sends on the caller's own credential and injects none, and records the
+    # call. A run in audit mode names the services it is for, in
+    # DEV_PASSTHROUGH_SERVICES, which only dev mode reads. A cluster that is to
+    # declare one waits on that ADR's follow-up, which adds it here at the next
+    # ordinal free.
   }
 }
 
@@ -1613,11 +1739,10 @@ struct SkillDeclaration {
 
 struct GatewayMetadata {
   # e.g. "cloister-art", "cloister-agent-cluster". Distinct from
-  # cluster.metadata.name (the deployment identity). Empty string ⇒
-  # the emitter falls through to the ART-default template.
+  # cluster.metadata.name (the deployment identity).
   name    @0 :Text;
-  # Semver of the manifest, bumped by the consumer when their slice
-  # changes. Empty string ⇒ fall-through (same rule as `name`).
+  # Semver of the gateway's declaration, not cloister's own: its operator
+  # bumps it when what it declares changes.
   version @1 :Text;
 
   # The `_meta` extension namespace this deployment publishes under —
@@ -1625,7 +1750,8 @@ struct GatewayMetadata {
   # constant.
   #
   # It already appears in three places that must agree: the key cloister emits
-  # into its MCP Registry `_meta` envelope, the key downstream projects write in
+  # into its MCP Registry `_meta` envelope (`metaKey`,
+  # src/routes/well-known-mcp-registry.ts), the key downstream projects write in
   # their own server.json `_meta` (canonical-hours, mache), and the key external
   # readers match on. A cross-repo graph generator currently hardcodes
   # "art.cloister/v1 -> cloister" precisely because nothing machine-readable
@@ -1638,28 +1764,70 @@ struct GatewayMetadata {
   metaNamespace @2 :Text;
 }
 
+# Interlace actor identity (ADR-0007): the master public key the binding
+# `pubkeyBinding` names holds, and its fingerprint, which the discovery index
+# and the identity bridge publish.
 struct Actor {
   # "sha256:" and the 64 lowercase hex digits of the SHA-256 of the actor's
-  # master public key. Empty, the gateway takes the fingerprint
-  # INTERLACE_ACTOR_FP gives, and with neither it publishes no actor.
+  # master public key; the gateway refuses any other text (ADR-0007, amended
+  # 2026-12-24). Empty, the gateway takes the fingerprint INTERLACE_ACTOR_FP
+  # gives, and with neither it publishes no actor.
   fingerprint     @0 :Text;
+
   # The master key's signature algorithm: ed25519 unless declared, and the
-  # gateway refuses any other, since it publishes the key as an Ed25519 key
-  # (ADR-0007, amended 2026-12-24).
+  # gateway refuses any other, since each page that publishes the key writes an
+  # Ed25519 key (ADR-0007, amended 2026-12-24).
   algorithm       @1 :Text = "ed25519";
+
   # Name of the binding that holds the master public key (e.g.
-  # "INTERLACE_MASTER_PUBKEY"): its 32 bytes, in base64 or base64url, which
-  # the gateway publishes only as the key `fingerprint` names. The key never
-  # appears here.
+  # "INTERLACE_MASTER_PUBKEY"): its 32 bytes, in base64 or base64url. The key
+  # never appears here. The gateway publishes it only as the key `fingerprint`
+  # names: with another key bound, the discovery index and the identity bridge
+  # answer 503 (ADR-0007, amended 2026-12-24).
+  #
+  # The identity bridge publishes this key in `nostr.json`. Its JWKS
+  # publishes it only when no delegated signer is bound: with `NOTME_JWT`
+  # bound, JWKS asks notme for the key `/oauth/token` is signed with
+  # (`JwtSigner.issuerPublicKey`) and publishes that instead.
+  #
+  # ⚠ A DELEGATED JWT SIGNER MUST NOT SHARE THE MASTER KEY. If the master is
+  # ever a key some other party can be asked to sign arbitrary bytes
+  # with, that is an authentication bypass rather than a forgery oracle:
+  # notme's own access tokens (typ "at+jwt", iss "https://auth.notme.bot")
+  # are signed with the master, and `verifyAccessToken`'s issuer check is
+  # optional and unchecked by default — deliberately, so the SDK works
+  # against self-hosted deployments — so most verifiers never notice an
+  # impersonated issuer. Per notme PR #62 / cloister-5f7e5c.
+  #
+  # Key separation is the load-bearing control, not the claim checks: the
+  # delegated signature must not verify under the master public key, and
+  # that holds even if every claim check were deleted.
+  #
+  # The receipts fix of notme's ADR-014 does NOT transfer here. Receipts were
+  # safe on a shared key because the Interlace spec pins eight fields, so a
+  # signer can validate → re-encode → compare and the signable set is closed. A
+  # JWT payload has no schema; arbitrary claims ARE the useful surface, so there
+  # is nothing to canonicalize and nothing left worth having.
+  #
+  # So this binding never holds the delegated signer's key. The JWKS asks the
+  # signer for that one, and names either key by the actor's fingerprint, its
+  # `kid`.
   pubkeyBinding   @2 :Text;
-  # Where this actor publishes its bilateral attestation chains. Empty
-  # ⇒ in-DO storage (the BeadStore `peer_attestations` table per
-  # ADR-0007).
+
+  # Where this actor publishes its bilateral attestation chains, which the
+  # discovery index gives: the URL of a git repo, an IPFS pin, etc. Empty ⇒
+  # only the gateway's own store (TrustStore's `peer_attestations`, ADR-0012),
+  # which the `disclosure` route reads.
   attestationRepo @3 :Text;
-  # Optional CF Tunnel hostname or other off-platform endpoint.
+
+  # Optional CF Tunnel hostname or other off-platform endpoint, which the
+  # discovery index gives. Empty ⇒ the actor is reached at its gateway's
+  # public face alone.
   tunnelEndpoint  @4 :Text;
 }
 
+# What the actor asks of a peer. The discovery index publishes it, so a peer
+# learns it before it initiates (ADR-0007).
 struct InterlacePolicy {
   # Maximum lifetime (seconds) for ephemeral certs the actor will accept:
   # 300 (5 min) unless declared. No Interlace spec states a default, so this
@@ -1675,7 +1843,9 @@ struct InterlacePolicy {
   # require (ADR-0007, amended 2026-12-23).
   requireInterlock       @1 :Bool;
   # Minimum signature algorithm the actor will accept on incoming certs:
-  # ed25519 unless declared. The gateway's lease check verifies Ed25519
+  # ed25519 unless declared. One stricter than the actor's own `algorithm`
+  # (an actor that signs with ed25519 and accepts only ml-dsa-44 from peers)
+  # waits for a lease check that verifies it: the check verifies Ed25519
   # certificates alone, so the gateway refuses any other value (ADR-0007,
   # amended 2026-12-23).
   minAlgorithm           @2 :Text = "ed25519";

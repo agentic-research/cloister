@@ -12,8 +12,7 @@
 //     from the file built into the Worker (src/cloudflare.ts). A missing or
 //     bad declaration stops the Worker before it serves;
 //   - by `cloister cluster generate`, before it writes the file
-//     (cli/lib/cluster/emit-gateway.mjs);
-//   - by lint:recipes, for each recipe's file.
+//     (cli/lib/cluster/emit-gateway.mjs).
 //
 // It imports nothing that reaches a platform, so the CLI can run it under
 // Node.
@@ -65,11 +64,11 @@ export function readGatewayDeclaration(
 
 /**
  * The declaration's shape only: checked against the schema's generated zod,
- * with every field the JSON leaves out at the schema's default. A field the
- * schema does not define is refused, and so is a backend of the kind the
- * schema keeps only to hold its ordinal. `readGatewayDeclaration` starts
- * here; `cloister cluster generate` uses it alone for the form it writes,
- * since a tool's schema is the code's, not the cluster's.
+ * with every field the JSON leaves out at the schema's default. A field or a
+ * kind the schema does not define is refused, and so is a value of a field it
+ * keeps only to hold its ordinal. `readGatewayDeclaration` starts here;
+ * `cloister cluster generate` uses it alone for the form it writes, since a
+ * tool's schema is the code's, not the cluster's.
  */
 export function parseGatewayDeclaration(json: unknown): Gateway {
   const parsed = GatewaySchema.safeParse(json);
@@ -111,20 +110,8 @@ function proxyOf(path: string, spec: DeclaredServiceBindingProxySpec): ServiceBi
   return kept;
 }
 
-/**
- * `httpForward @3` is in the schema only to hold its ordinal: ADR-0015
- * renamed the kind `mcpProxy`, and the gateway does not dispatch it. The
- * gateway's types leave it out, which refused it while a declaration was
- * compiled into the code; a declaration read when the gateway starts is
- * refused here.
- */
 function backendOf(b: DeclaredBackend): Backend {
   const k = b.kind;
-  if ("httpForward" in k) {
-    throw new TypeError(
-      `manifest: backend "${b.name}" is an httpForward backend, the kind ADR-0015 renamed mcpProxy; declare it as mcpProxy`,
-    );
-  }
   if ("mcpProxy" in k) return { ...b, kind: { mcpProxy: mcpProxyOf(b.name, k.mcpProxy) } };
   return { ...b, kind: k };
 }

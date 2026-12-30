@@ -5,19 +5,20 @@
 // the codegen needs a new mapping — extend it, don't
 // hand-author this file.
 
-import { z } from "zod";
+import * as z from "zod";
 
+/** Which MCP revision the gateway speaks to an mcpProxy upstream. */
 export const ProtocolModeSchema = z.enum(["current", "next", "auto"]);
 export type ProtocolMode = "current" | "next" | "auto";
 
-export const MetadataSchema: z.ZodType<Metadata> = z.lazy(() =>
+export const GatewayMetadataSchema: z.ZodType<GatewayMetadata> = z.lazy(() =>
   z.object({
     name: z.string().default(""),
     version: z.string().default(""),
     metaNamespace: z.string().default(""),
   }).strict());
 
-export interface Metadata {
+export interface GatewayMetadata {
   name: string;
   version: string;
   metaNamespace: string;
@@ -79,17 +80,20 @@ export interface InterlacePolicy {
 
 export const VaultProxyServiceSchema: z.ZodType<VaultProxyService> = z.lazy(() =>
   z.object({
+    /** The service's name, as the path of a request for it gives it: 1 to 63 lower-case letters, digits, dots, underscores and hyphens, the first a letter or a digit. */
     name: z.string().default(""),
+    /** The upstream's base URL, to which the request's path is appended: an https:// URL with no username, password, query or fragment, in the form a URL parser writes it. */
     upstreamBaseUrl: z.string().default(""),
     defaultAllowedSubs: z.array(z.string()).readonly().default([]),
     rateLimitPerMinute: z.number().int().nonnegative().default(0),
+    /** The name of the binding that holds the service's credential: an env row of the bundle that runs the gateway, which names a secret, or a secret of the Worker on Cloudflare. Empty means the service has none, and its calls are refused. */
+    credentialBinding: z.string().default(""),
     injection: z.union([
       z.object({ authorizationBearer: z.null() }).strict(),
       z.object({ authorizationBasic: z.null() }).strict(),
       z.object({ headerNamed: HeaderNamedSpecSchema }).strict(),
       z.object({ queryParam: QueryParamSpecSchema }).strict(),
       z.object({ bodyField: BodyFieldSpecSchema }).strict(),
-      z.object({ passthrough: z.null() }).strict(),
     ]),
   }).strict());
 
@@ -98,12 +102,13 @@ export interface VaultProxyService {
   upstreamBaseUrl: string;
   defaultAllowedSubs: readonly string[];
   rateLimitPerMinute: number;
-  injection: { authorizationBearer: null } | { authorizationBasic: null } | { headerNamed: HeaderNamedSpec } | { queryParam: QueryParamSpec } | { bodyField: BodyFieldSpec } | { passthrough: null };
+  credentialBinding: string;
+  injection: { authorizationBearer: null } | { authorizationBasic: null } | { headerNamed: HeaderNamedSpec } | { queryParam: QueryParamSpec } | { bodyField: BodyFieldSpec };
 }
 
 export const GatewaySchema: z.ZodType<Gateway> = z.lazy(() =>
   z.object({
-    metadata: MetadataSchema,
+    metadata: GatewayMetadataSchema,
     routes: z.array(RouteSchema).readonly().default([]),
     actor: ActorSchema,
     policy: InterlacePolicySchema,
@@ -112,7 +117,7 @@ export const GatewaySchema: z.ZodType<Gateway> = z.lazy(() =>
   }).strict());
 
 export interface Gateway {
-  metadata: Metadata;
+  metadata: GatewayMetadata;
   routes: readonly Route[];
   actor: Actor;
   policy: InterlacePolicy;
@@ -123,6 +128,7 @@ export interface Gateway {
 export const McpRouteSpecSchema: z.ZodType<McpRouteSpec> = z.lazy(() =>
   z.object({
     backends: z.array(BackendSchema).readonly().default([]),
+    /** The tools whose calls the gateway attests. It keeps each call's request and answer. */
     attests: z.array(AttestedToolSchema).readonly().default([]),
   }).strict());
 
@@ -134,6 +140,7 @@ export interface McpRouteSpec {
 export const ServiceBindingProxySpecSchema: z.ZodType<ServiceBindingProxySpec> = z.lazy(() =>
   z.object({
     binding: z.string().default(""),
+    /** Retired: a value is refused. A request through the binding names the authority the gateway's host dials. */
     upstreamHost: z.string().default(""),
     stripPrefix: z.string().default(""),
   }).strict());
@@ -179,7 +186,6 @@ export const BackendSchema: z.ZodType<Backend> = z.lazy(() =>
     handlesPrefix: z.string().default(""),
     kind: z.union([
       z.object({ durableObject: DoBackendSchema }).strict(),
-      z.object({ httpForward: HttpForwardBackendSchema }).strict(),
       z.object({ serviceBinding: ServiceBindingBackendSchema }).strict(),
       z.object({ udsForward: UdsForwardBackendSchema }).strict(),
       z.object({ leylineNet: LeylineNetBackendSchema }).strict(),
@@ -190,12 +196,15 @@ export const BackendSchema: z.ZodType<Backend> = z.lazy(() =>
 export interface Backend {
   name: string;
   handlesPrefix: string;
-  kind: { durableObject: DoBackend } | { httpForward: HttpForwardBackend } | { serviceBinding: ServiceBindingBackend } | { udsForward: UdsForwardBackend } | { leylineNet: LeylineNetBackend } | { mcpProxy: HttpForwardBackend };
+  kind: { durableObject: DoBackend } | { serviceBinding: ServiceBindingBackend } | { udsForward: UdsForwardBackend } | { leylineNet: LeylineNetBackend } | { mcpProxy: HttpForwardBackend };
 }
 
+/** A tool the gateway attests each call of: what was asked, and what was answered. */
 export const AttestedToolSchema: z.ZodType<AttestedTool> = z.lazy(() =>
   z.object({
+    /** The tool's name, as the route lists it. */
     tool: z.string().default(""),
+    /** Where the tool's answer names the bead it wrote: a JSON Pointer such as '/id'. Empty when the answer names none. */
     beadId: z.string().default(""),
   }).strict());
 
@@ -217,31 +226,6 @@ export interface DoBackend {
   tools: readonly McpTool[];
 }
 
-export const HttpForwardBackendSchema: z.ZodType<HttpForwardBackend> = z.lazy(() =>
-  z.object({
-    urlBinding: z.string().default(""),
-    tools: z.array(McpToolSchema).readonly().default([]),
-    dynamicTools: z.boolean().default(false),
-    stripPrefix: z.string().default(""),
-    requiresSession: z.boolean().default(false),
-    protocolModeRetired: z.string().default(""),
-    serviceBinding: z.string().default(""),
-    claims: z.array(z.string()).readonly().default([]),
-    protocolMode: ProtocolModeSchema.default("current"),
-  }).strict());
-
-export interface HttpForwardBackend {
-  urlBinding: string;
-  tools: readonly McpTool[];
-  dynamicTools: boolean;
-  stripPrefix: string;
-  requiresSession: boolean;
-  protocolModeRetired: string;
-  serviceBinding: string;
-  claims: readonly string[];
-  protocolMode: ProtocolMode;
-}
-
 export const ServiceBindingBackendSchema: z.ZodType<ServiceBindingBackend> = z.lazy(() =>
   z.object({
     binding: z.string().default(""),
@@ -257,7 +241,9 @@ export const UdsForwardBackendSchema: z.ZodType<UdsForwardBackend> = z.lazy(() =
   z.object({
     socketPath: z.string().default(""),
     tools: z.array(McpToolSchema).readonly().default([]),
+    /** The service binding workerd reaches the companion through: the env row the gateway's host binds to its connection to it. */
     companionBinding: z.string().default(""),
+    /** The variable that holds the companion's HTTP URL on Cloudflare. */
     companionUrlBinding: z.string().default(""),
   }).strict());
 
@@ -270,9 +256,11 @@ export interface UdsForwardBackend {
 
 export const LeylineNetBackendSchema: z.ZodType<LeylineNetBackend> = z.lazy(() =>
   z.object({
+    /** The variable that holds the companion's HTTP URL on Cloudflare. */
     companionUrlBinding: z.string().default(""),
     upstreamId: z.string().default(""),
     tools: z.array(McpToolSchema).readonly().default([]),
+    /** The service binding workerd reaches the companion through: the env row the gateway's host binds to its connection to it. */
     companionBinding: z.string().default(""),
   }).strict());
 
@@ -281,6 +269,33 @@ export interface LeylineNetBackend {
   upstreamId: string;
   tools: readonly McpTool[];
   companionBinding: string;
+}
+
+export const HttpForwardBackendSchema: z.ZodType<HttpForwardBackend> = z.lazy(() =>
+  z.object({
+    urlBinding: z.string().default(""),
+    tools: z.array(McpToolSchema).readonly().default([]),
+    dynamicTools: z.boolean().default(false),
+    stripPrefix: z.string().default(""),
+    requiresSession: z.boolean().default(false),
+    /** Retired: a value is refused. The mode is protocolMode. */
+    protocolModeRetired: z.string().default(""),
+    serviceBinding: z.string().default(""),
+    claims: z.array(z.string()).readonly().default([]),
+    /** Which MCP revision the gateway speaks to the upstream: 'current' (2025-11-25), 'next' (2026-07-28, sessionless) or 'auto'. */
+    protocolMode: ProtocolModeSchema.default("current"),
+  }).strict());
+
+export interface HttpForwardBackend {
+  urlBinding: string;
+  tools: readonly McpTool[];
+  dynamicTools: boolean;
+  stripPrefix: string;
+  requiresSession: boolean;
+  protocolModeRetired: string;
+  serviceBinding: string;
+  claims: readonly string[];
+  protocolMode: ProtocolMode;
 }
 
 export const McpToolSchema: z.ZodType<McpTool> = z.lazy(() =>

@@ -876,6 +876,13 @@ jobs:
       - name: Install Node dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Install capnp
+        # LLO's generator writes one of the files compared, the execution
+        # contract, of the schema capnp hands it.
+        uses: ./.github/actions/ubuntu-packages
+        with:
+          packages: capnproto
+
       - name: Clone ley-line-open at the pinned tag
         # The tag is the one schema-bridge.lock.json pins; lint:upstream-pins
         # holds every other channel to it.

@@ -159,7 +159,7 @@ export function buildLaunchPlan(cluster, lock, options) {
   // image and recorded beside it; a plan is never emitted without it
   // (cloister-991e65). Process mode is unchanged and keeps the image digest.
   const digest = external.executionMode === "microvm"
-    ? microvmRootfs(lock, pin, options)
+    ? microvmRootfs(pin, options)
     : oci.digest;
 
   // ADR-0069 / ADR-0070 §4 (cloister-991e65): declared ports + connections
@@ -306,7 +306,8 @@ export function lowerEnvironment(bundleName, env, dials = new Map(), addresses =
       throw new Error(
         `bundle ${bundleText} environment variable ${JSON.stringify(name)} is bound to secret ${JSON.stringify(entry.secret)}; ` +
           `a launch plan carries no secret, and the only credential path into a microVM is the vault ` +
-          `(confinement/v1 §5). Give this bundle the credential through a vault slice`,
+          `(confinement/v1 §5), which gives a request its credential on the way out (ADR-0081 §2, ADR-0082). ` +
+          `A value that is not a credential is a literal`,
       );
     }
     if (typeof entry?.connection === "string" && entry.connection !== "") {
@@ -333,15 +334,16 @@ export function lowerEnvironment(bundleName, env, dials = new Map(), addresses =
 /**
  * The recorded, present rootfs for a microvm bundle ON THIS HOST'S GUEST
  * PLATFORM, or a refusal naming the exact command that fixes it.
- * `options.guestPlatform()` names the platform the host runtime boots and
- * `options.rootfsInCas(hex)` answers whether the CAS holds a rootfs; both are
- * and `options.platformAdmits` (`(platform, candidates) => {admitted, overlapping}`) answers platform admission
- * (LLO's rule, via the host runtime); all are required, so a caller cannot skip either check (cloister-1c4ef5).
+ * `options.guestPlatform()` names the platform the host runtime boots,
+ * `options.rootfsInCas(hex)` answers whether the CAS holds a rootfs, and
+ * `options.platformAdmits` (`(platform, candidates) => {admitted, overlapping}`)
+ * answers platform admission (LLO's rule, via the host runtime). All three are
+ * required, so a caller cannot skip a check (cloister-1c4ef5).
  */
-function microvmRootfs(lock, pin, options) {
+function microvmRootfs(pin, options) {
   const bundle = options.bundle;
   const oci = pin.oci;
-  const rows = rootfsRows(pin, bundle);
+  const rows = rootfsRows(pin);
   const pulls = pullable(pin);
   // Where the rows live, for messages: on the row that pins the image
   // (lockedPin), which a bundle shares with every bundle that runs the image.

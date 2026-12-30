@@ -7,8 +7,8 @@
 // the engine, the wasm32 modules the Worker imports, and the microVM worker.
 // The CLI fetches two of them, so this is the CLI's: `cloister runtime install`
 // takes the microVM worker and `cloister dev wasm` the Worker's module. The
-// repository's own tasks reach it through `gen/fetch-schema-bridge.mjs`, the
-// script that prints a verified generator's path.
+// repository's own tasks run the generators through `gen/schema-bridge.mjs`,
+// and `gen/fetch-schema-bridge.mjs` prints the path of any of them.
 //
 // ── Why the digest, not the tag ───────────────────────────────────────────
 //

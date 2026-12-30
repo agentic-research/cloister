@@ -57,25 +57,21 @@ it. A server that names no tools is given a prefix, its input's name: this one's
 would be listed as `canonical-hours_<tool>`
 ([ADR-0026](../adr/0026-tool-composition-model.md), amended 2026-12-27).
 
-## Required bindings
+## How the gateway reaches it
 
-| Binding | Kind | Where | Purpose |
-|---|---|---|---|
-| `CANONICAL_HOURS_MCP` | service, to the external service `cloister.CANONICAL_HOURS_MCP` | [`gateway/config.capnp`](../../gateway/config.capnp), written from the input's `serviceBinding` | The workerd path. The config gives the service `127.0.0.1:0`, and no placement gives it an address, since canonical-hours runs in no bundle; a run on this host does (`task serve:local` gives `127.0.0.1:2000`, where `eve dev` listens by default) |
-| `CANONICAL_HOURS_MCP_URL` | `text = "http://localhost:2000/mcp"` | [`wrangler.toml`](../../wrangler.toml) | The Cloudflare path. A text binding in a workerd config holds no http(s) URL (Inv 16 (e), [ADR-0075 §14](../adr/0075-one-graph.md)), so only `wrangler.toml` declares it |
+`[inputs.canonical-hours]` in [`cluster.toml`](../../cluster.toml) names two
+bindings. Under workerd the gateway asks the service `CANONICAL_HOURS_MCP`. No
+placement gives that an address, since canonical-hours runs in no bundle, and
+`task serve:local` gives it the one `eve dev` listens at by default. On
+Cloudflare, where there is no such service, the gateway asks the URL
+`CANONICAL_HOURS_MCP_URL` holds in [`wrangler.toml`](../../wrangler.toml)
+([which it takes](../reference/backend-kinds.md#the-peer-a-backend-names)).
 
-`lint:binding-parity` holds each on its path, as its kind: the backend's
-`serviceBinding` on workerd and its `urlBinding` on Cloudflare
-([ADR-0090](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)
-§8). Until it did, the backend named no service binding, so the workerd path
-reached nothing, and no rail said so.
-
-No vault slice today. canonical-hours' two mutating tools are gated
-independently by its own `MCP_ACTION_TOKEN` default-deny check
-(canonical-hours-49ba33) — cloister does not (yet) forward any
-credential into that gate; a caller reaching canonical-hours' mutating
-tools *through* cloister today needs `MCP_ACTION_TOKEN` unset-and-thus-
-denied, or wired directly (not via cloister) with the header set.
+The gateway sends canonical-hours no credential.
+`resolve_addressed_review_threads` and `dismiss_stale_bot_reviews` ask each
+caller for canonical-hours' own `MCP_ACTION_TOKEN`, and refuse a call without it
+(canonical-hours-49ba33), so through the gateway each is refused. To use them,
+ask canonical-hours itself, with the token.
 
 ## Verification
 

@@ -12,11 +12,12 @@
 // (GATEWAY_ARGS, which apko.yaml's `cmd` is held to), and asks the gateway.
 //
 // The gateway's Worker refuses to start on a config that does not fit the
-// code it runs: one rendered from another template, and one no render wrote.
-// Each is run here on the code the build wrote, to its exit. It refuses to
-// start, too, when its host is not given the authority of each address it
-// dials a binding at, which every placement sets (ADR-0075 §18). Given one,
-// a request through the binding names it, and a peer reads its own name.
+// code it runs: one rendered from another template, one no render wrote, and
+// one that embeds a declaration the code's schema does not admit. Each is run
+// here on the code the build wrote, to its exit. It refuses to start, too, when
+// its host is not given the authority of each address it dials a binding at,
+// which every placement sets (ADR-0075 §18). Given one, a request through the
+// binding names it, and a peer reads its own name.
 //
 // And it reads what the gateway sends as it is on the wire, where workerd has
 // the last word: a HEAD's answer goes without its content, and a tenant's
@@ -80,6 +81,7 @@ import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
 import { get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
 import { closed, listening as listeningOnLoopback } from "../../lint/test/fixtures/harness-shim.mjs";
 import { pinOf, receiptKey } from "../../lint/test/fixtures/receipting-gateway.mjs";
+import { SECRET_BINDINGS } from "../../src/core-env.ts";
 import { createShimServer } from "../../src/harness-shim/index.ts";
 import { openReceiptLog } from "../../src/harness-shim/receipt-log.ts";
 import { fingerprintOf } from "../../src/routes/actor-fingerprint.ts";
@@ -229,6 +231,14 @@ test("the build writes the Worker wrangler bundles and code.capnp beside it, whi
   assert.ok(wasm.length > 0, `the build wrote no wasm module: ${files.join(", ")}`);
   assert.equal(readFileSync(join(dir, "code.capnp"), "utf8"), codeCapnp(TEMPLATE, wasm));
   assert.match(ran.stdout, /emit-workerd-code: wrote .*code\.capnp/);
+});
+
+test("the build carries the messages zod has in one language, the one the gateway answers in", { timeout: 180_000 }, () => {
+  // A module of the Worker's that imports `{ z }` brings zod whole, in each of
+  // its languages. One that imports it as a namespace brings what it uses.
+  const { sources } = JSON.parse(readFileSync(join(builtCode().dir, `${WORKER_MODULE.file}.map`), "utf8"));
+  const languages = sources.filter((source) => posix.dirname(source).endsWith("/zod/v4/locales"));
+  assert.deepEqual(languages.map((source) => posix.basename(source)), ["en.js"]);
 });
 
 test("the build names the wrangler it runs, which prints no banner, asks the npm registry nothing, and sends no usage metrics", { timeout: 180_000 }, () => {
@@ -409,14 +419,17 @@ test("the staged code serves this checkout's gateway/ by the image's command", {
 /**
  * The cluster.toml of a cluster directory (this checkout's own, unless `from`
  * names another), parsed, its gateway's host declaring one more env row for
- * each of `values`, by its name. The parser freezes what it returns, so the
- * rows are added to a copy, as a cluster.toml that declares them would parse.
+ * each of `values`, by its name: a literal, or a secret of the row's name
+ * where the value is one (SECRET_BINDINGS), which the caller gives workerd in
+ * its environment. The parser freezes what it returns, so the rows are added
+ * to a copy, as a cluster.toml that declares them would parse.
  */
 async function clusterDeclaring(values, from = REPO) {
   const parsed = structuredClone(await parseTomlToCluster(readFileSync(join(from, "cluster.toml"), "utf8")));
   const host = parsed.bundles.find((b) => b.workerdServiceName === GATEWAY_WORKER && b.kind.external);
   for (const [name, value] of Object.entries(values)) {
-    host.kind.external.env.push({ name, value, connection: "", path: "", secret: "", secretKey: "" });
+    const source = SECRET_BINDINGS.includes(name) ? { value: "", secret: name } : { value, secret: "" };
+    host.kind.external.env.push({ name, connection: "", path: "", secretKey: "", ...source });
   }
   return parsed;
 }
@@ -1714,6 +1727,18 @@ test("the gateway stops at start on a config rendered from another template, nam
   assert.equal(code, 1, output);
   assert.ok(output.includes(`rendered from template ${templateDigest(edited)}`), output);
   assert.ok(output.includes(`built from template ${templateDigest(TEMPLATE)}`), output);
+});
+
+test("the gateway stops at start on a declaration its schema does not admit, and says where and what is wrong (§3)", { timeout: 180_000 }, async () => {
+  const { root } = stagedCode();
+  const dir = join(work, "other-shape");
+  mkdirSync(dir);
+  const run = cluster(dir);
+  writeFileSync(join(run.mount, GATEWAY_FILES.declaration), JSON.stringify({ ...DECLARATION, metadata: { ...DECLARATION.metadata, name: 7 } }));
+  const { code, output } = await runToExit([...imageArgs(root, run.config), ...run.flags], { env: hostEnvironment() });
+  assert.equal(code, 1, output);
+  // What is wrong is zod's to say, in the words the build keeps.
+  assert.ok(output.includes("the gateway's declaration is not a Cloister.Gateway (manifest/cloister.capnp) at metadata.name: Invalid input: expected string, received number"), output);
 });
 
 test("the gateway stops at start on a config no render wrote, which gives its Worker no declaration", { timeout: 180_000 }, async () => {

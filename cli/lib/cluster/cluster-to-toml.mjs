@@ -47,7 +47,7 @@ import { NO_GRANT } from "./isolation.mjs";
  *     void variants emit just the kind tag (no subtable)
  *
  * Given the same input, produces byte-identical output. This is what
- * makes `task cluster:toml:roundtrip` a meaningful drift gate.
+ * makes `task cluster:toml:check-drift` a meaningful drift gate.
  *
  * @param {object} cluster
  * @returns {string} canonical TOML
@@ -296,10 +296,10 @@ function writtenFields(table, schema) {
 // ["name", "service", "entryPoint", "executable", "apiKeyEnv", "baseUrlEnv",
 //  "stateDirEnv", "stateDir", "provenance"] plus two arrays by hand, and adding
 // `subscriptionTokenEnv` to the schema (ADR-0064) made this function DELETE it
-// from cluster.toml on the next `task cluster:emit` — a valid, schema-declared
-// field, silently erased by the round-trip. CLAUDE.md records that exact shape
-// happening to a typo'd `[inputs.*]` key; it turns out it happens to correct
-// keys too.
+// from cluster.toml on the next `task cluster:toml` — a valid, schema-declared
+// field, silently erased by the round-trip. The CLAUDE.md beside this file
+// records that exact shape happening to a typo'd `[inputs.*]` key; it turns out
+// it happens to correct keys too.
 //
 // Iterating the value cannot omit a field the projection produced, which makes
 // the writer structurally unable to be the narrower half of the round-trip.
@@ -328,6 +328,9 @@ function canonicalizeVaultProxyService(svc) {
   }
   if (typeof svc.rateLimitPerMinute === "number") {
     body.rateLimitPerMinute = svc.rateLimitPerMinute;
+  }
+  if (typeof svc.credentialBinding === "string" && svc.credentialBinding !== "") {
+    body.credentialBinding = svc.credentialBinding;
   }
 
   const injection = isRecord(svc.injection)

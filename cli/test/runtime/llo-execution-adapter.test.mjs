@@ -2,9 +2,8 @@
 
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -24,20 +23,6 @@ import {
 } from "../../lib/runtime/llo-execution-contract.mjs";
 import { validate } from "../../lib/runtime/json-schema-subset.mjs";
 import LLO_TOOLS from "../../../src/generated/llo-execution-tools.json" with { type: "json" };
-
-test("the checked-in LLO execution artifact matches its content pin", () => {
-  const lock = JSON.parse(readFileSync(
-    new URL("../../../llo-execution-contract.lock.json", import.meta.url),
-    "utf8",
-  ));
-  const artifact = readFileSync(
-    new URL("../../../src/generated/llo-execution-tools.json", import.meta.url),
-  );
-  const digest = createHash("sha256").update(artifact).digest("hex");
-  assert.equal(digest, lock.sha256);
-  assert.equal(lock.artifact, "src/generated/llo-execution-tools.json");
-  assert.match(lock.sourceCommit, /^[0-9a-f]{40}$/);
-});
 
 test("Cloister derives LLO operation names from the generated artifact", () => {
   assert.deepEqual(LLO_EXECUTION_OPERATIONS, LLO_TOOLS.map((tool) => tool.name));

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Another repository's checkout, read as a record of it observed at one
-// commit. smell-rule-kinship.mjs reads mache so, and timing-invariants.mjs
-// notme.
+// commit. timing-invariants.mjs reads notme so.
 //
 // A checkout says something of a record only where its history reaches the
 // commit the record was observed at. An older checkout, or another

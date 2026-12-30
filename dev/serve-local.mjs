@@ -372,6 +372,8 @@ async function main(argv) {
     console.error(`serve:local: ${e.message}`);
     process.exit(1);
   }
+  // By the name `--external-addr` takes, so that a peer is moved as it is shown.
+  for (const [service, address] of Object.entries(addresses)) console.log(`serve:local: the gateway reaches ${service} at ${address}`);
   const workerd = workerdBinary();
   const child = spawn(workerd, serveArgs({ store, addresses, sockets: hostRunSockets(cluster), extra }), { stdio: "inherit", env: environment });
   // Each signal that asks this to stop asks workerd to, and this ends when

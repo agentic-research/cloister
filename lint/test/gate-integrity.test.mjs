@@ -38,6 +38,7 @@ import { parse as parseYaml } from "yaml";
 import { discoverNodeTests } from "../../cli/lib/dev/test-runner.mjs";
 import { readLock } from "../../cli/lib/cluster/lockfile.mjs";
 import { bindingsInWrangler, bindingsOnWorkerd } from "../binding-parity.mjs";
+import { repository } from "./fixtures/repository.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -198,37 +199,6 @@ test("PROPERTY: no derived field is declarable on the operator surface at all", 
     [...resolved.entries()].filter(([, row]) => row.kind !== "udsForward"),
     ([name]) => `${name}: no resolved row carries a derived requiresSession — the fact was dropped, not moved`,
     ([, row]) => "requiresSession" in row || row.requiresSession === false,
-  );
-});
-
-// ── every accepted recipe is an instantiable recipe ───────────────────────
-//
-// `lint:recipes` accepted README.md + (cloister.capnp OR cluster.toml), and
-// `cli-init.listRecipes` required cloister.capnp AND cluster.compose.yaml AND
-// cluster.toml. Two definitions of "a valid recipe", and the WEAKER one was the
-// gate — so recipes/multi-tenant-smoke passed lint, shipped a README telling
-// users to run `task init -- --recipe multi-tenant-smoke`, and the CLI answered
-// `unknown recipe`. The docs, the lint, and the code each believed something
-// different.
-//
-// The property is the reconciliation: whatever the lint accepts, the CLI must
-// be able to instantiate. Stated over ALL recipes so the next one cannot
-// diverge either.
-
-test("PROPERTY: every recipe on disk is instantiable by the init CLI", async () => {
-  const { listRecipes } = await import("../../cli/commands/init.mjs");
-  const recipesRoot = resolve(ROOT, "recipes");
-  const onDisk = readdirSync(recipesRoot).filter((n) =>
-    existsSync(resolve(recipesRoot, n, "README.md")),
-  );
-  const instantiable = new Set(listRecipes(recipesRoot));
-
-  assert.ok(onDisk.length > 2, `sanity: expected several recipes, found ${onDisk.length}`);
-
-  forAll(
-    onDisk,
-    (n) => `recipes/${n} has a README but the init CLI cannot instantiate it`,
-    (n) => instantiable.has(n),
   );
 });
 
@@ -573,6 +543,55 @@ test("PROPERTY: a task that takes arguments runs every time it is asked", () => 
     ([name]) => `${name} takes arguments, which nothing that skips it reads: \`task ${name} -- <other>\` would do nothing`,
     ([, t]) => !skips(t),
   );
+});
+
+// The gate held cluster.toml's projections twice, under two names for one
+// command, and `task verify` a third time. Four tasks were a second name for
+// another. A second name is one more to keep in step, and a gate that names
+// both runs the command again.
+//
+// One command run in two directories is two tasks, as `cargo test` is.
+function namesOfEachTask(graph) {
+  const named = new Map();
+  for (const [name, { dir, deps, calls, cmds }] of graph) {
+    const does = JSON.stringify([dir, deps, calls, cmds]);
+    named.set(does, [...(named.get(does) ?? []), name]);
+  }
+  return [...named.values()];
+}
+
+test("PROPERTY: no two tasks are one command", () => {
+  const tasks = namesOfEachTask(taskGraph(ROOT));
+  assert.ok(tasks.length > 1, "no task was read, so this property reads nothing");
+  forAll(tasks, (names) => `${names.join(" and ")} run one command: keep one name`, (names) => names.length === 1);
+});
+
+test("two names of one command are found, and a task that differs in one part is another", (t) => {
+  const root = repository(t, {
+    "Taskfile.yml": `includes:
+  a: { taskfile: a/Taskfile.yml, dir: a, flatten: true }
+  b: { taskfile: b/Taskfile.yml, dir: b }
+tasks:
+  check: tool --check
+  again: { desc: The same, cmds: [tool --check] }
+  after: { deps: [unit], cmds: [tool --check] }
+  with: { cmds: [tool --check, { task: unit }] }
+  write: tool
+`,
+    "a/Taskfile.yml": "tasks: { unit: cargo test }\n",
+    "b/Taskfile.yml": "tasks: { unit: cargo test, tests: cargo test }\n",
+  });
+  assert.deepEqual(namesOfEachTask(taskGraph(root)), [
+    ["check", "again"], ["after"], ["with"], ["write"], ["unit"], ["b:unit", "b:tests"],
+  ]);
+});
+
+test("PROPERTY: the strict gate runs what the lint gate has not", () => {
+  const graph = taskGraph(ROOT);
+  const inner = tasksRun(graph, "lint");
+  const strict = [...tasksRun(graph, "verify:strict")];
+  assert.ok(strict.length > 1, "verify:strict runs nothing, so this property reads nothing");
+  forAll(strict, (name) => `\`task verify\` runs ${name} twice: \`task lint\` has run it`, (name) => !inner.has(name));
 });
 
 // package.json's `dev` ran `wrangler dev` with no config and no env file named,

@@ -32,6 +32,7 @@ import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, KEY_SOURCE_BINDING, WORKER_ENTRY
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { bundleIn, editToml } from "../../cli/test/fixtures/parsed.mjs";
+import { SECRET_BINDINGS } from "../../src/core-env.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -90,7 +91,7 @@ async function checkout({
       "}",
     ] : []),
     ...(nameTypes ? [
-      'export type BindingKind = "text" | "namespace" | "service";',
+      'export type BindingKind = "text" | "secret" | "namespace" | "service";',
       'export type DeploymentPath = "workerd" | "cloudflare";',
       "export type BindingName<K extends BindingKind = BindingKind, P extends DeploymentPath = DeploymentPath> = string;",
       "export type ConfiguredName = string;",
@@ -257,6 +258,40 @@ test("a binding read and declared on neither path is a violation, unless it is o
   });
 });
 
+test("a secret is a text of the workerd path's, and no entry of wrangler.toml's: a deploy replaces the secret with the entry of its name", async () => {
+  const env = { GHOST_BINDING: "string" };
+  const secrets = ["GHOST_BINDING"];
+  await inCheckout({ env, template: declareGhost }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {}, secrets)), []);
+    assert.deepEqual(lines(findViolations(dir, { GHOST_BINDING: "a reason that is long enough to read" }, secrets)), [
+      "GHOST_BINDING: carries a declared asymmetry, and is a secret, which is held as one: delete the entry",
+    ]);
+  });
+  // At the top, and in an environment of the deployment's.
+  for (const wrangler of [vars("GHOST_BINDING"), '[env.production.vars]\nGHOST_BINDING = ""\n']) {
+    await inCheckout({ env, wrangler, template: declareGhost }, (dir) => {
+      assert.deepEqual(lines(findViolations(dir, {}, secrets)), [
+        "GHOST_BINDING: read at src/x.ts:2, is a secret, and declared in wrangler.toml: a deploy replaces the secret of that name " +
+          "with the entry, an empty one too. Remove the entry, and give the secret with `wrangler secret put`",
+      ]);
+    });
+  }
+  await inCheckout({ env }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {}, secrets)), [`GHOST_BINDING: read at src/x.ts:2, is a secret, and missing from ${GATEWAY_CONFIG_FILE}`]);
+  });
+  await inCheckout({ env, template: (text) => replaceOnce(declareGhost(text), '"GHOST_BINDING",\n      text = ""', '"GHOST_BINDING",\n      json = "{}"') }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {}, secrets)), [
+      `GHOST_BINDING: read at src/x.ts:2, is a secret, and declared as json in ${GATEWAY_CONFIG_FILE}, where a secret is a text`,
+    ]);
+  });
+});
+
+test("each secret of the shipped code is read, as a text", () => {
+  const { reads } = envReads(ROOT);
+  assert.ok(SECRET_BINDINGS.length >= 2, SECRET_BINDINGS.join(", "));
+  for (const name of SECRET_BINDINGS) assert.equal(reads.get(name)?.kind, "text", name);
+});
+
 test("a binding declared as another kind than the code reads it as is a violation, on each path", async () => {
   // Read as a service, declared on both paths as text: a fetch through it
   // would call a method a string does not have, wherever the gateway runs.
@@ -359,7 +394,7 @@ test("the shipped declarations name bindings of each kind, on each path, and the
   const { declaredNames } = envReads(ROOT);
   const given = declaredNames(JSON.parse(readFileSync(resolve(ROOT, "gateway/gateway.json"), "utf8")), "gateway/gateway.json");
   const shapes = new Set(given.filter((g) => g.name !== "").map((g) => `${g.kind}:${g.paths.join("+")}`));
-  for (const shape of ["service:workerd+cloudflare", "namespace:workerd+cloudflare", "text:cloudflare", "service:workerd", "text:workerd+cloudflare"]) {
+  for (const shape of ["service:workerd+cloudflare", "namespace:workerd+cloudflare", "text:cloudflare", "service:workerd", "text:workerd+cloudflare", "secret:workerd+cloudflare"]) {
     assert.ok(shapes.has(shape), `the root's declaration names no binding of the shape ${shape}; got ${[...shapes].join(", ")}`);
   }
   const directories = directoryPaths(ROOT);
@@ -394,6 +429,31 @@ test("a name the declaration gives is held on each path its field's type names, 
       "gateway/gateway.json at backends[0].url and 1 more: names NOPE_URL as Backend.url, which cloudflare reads as a text, and wrangler.toml declares no binding of that name",
     ]);
   });
+});
+
+test("a secret the declaration names is held as one the code names is: a text of the workerd path's, and no entry of wrangler.toml's", async () => {
+  const types = [
+    'import type { BindingName } from "../core-env.js";',
+    'export interface Gateway { key?: BindingName<"secret"> | "" }',
+    "",
+  ].join("\n");
+  const declaration = { types, value: { key: "GHOST_BINDING" } };
+  const named = "gateway/gateway.json at key: names GHOST_BINDING as Gateway.key, a secret, and it is";
+  const cases = [
+    ["a text under workerd alone", { template: declareGhost }, []],
+    ["an entry of wrangler.toml's too", { template: declareGhost, wrangler: vars("GHOST_BINDING") }, [
+      `${named} declared in wrangler.toml: a deploy replaces the secret of that name with the entry, an empty one too. ` +
+        "Remove the entry, and give the secret with `wrangler secret put`",
+    ]],
+    ["no binding under workerd", {}, [`${named} missing from ${GATEWAY_CONFIG_FILE}`]],
+    ["another kind under workerd", { template: (text) => replaceOnce(declareGhost(text), '"GHOST_BINDING",\n      text = ""', '"GHOST_BINDING",\n      json = "{}"') }, [
+      `${named} declared as json in ${GATEWAY_CONFIG_FILE}, where a secret is a text`,
+    ]],
+    ["a declaration that names none", { declaration: { types, value: {} } }, []],
+  ];
+  for (const [label, options, expected] of cases) {
+    await inCheckout({ declaration, ...options }, (dir) => assert.deepEqual(lines(findViolations(dir, {})), expected, label));
+  }
 });
 
 test("a field the declaration leaves out is refused on each path that binds it, unless its type admits leaving it out", async () => {

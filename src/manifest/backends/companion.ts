@@ -17,14 +17,14 @@ import { canonical, type CanonicalValue } from "../../storage/canonical.ts";
 import { base64Encode } from "../../wire/base64.ts";
 import { encodeToolCall } from "../../wire/tool-call.ts";
 import { decodeToolResult, type Content, type ToolResult } from "../../wire/tool-result.ts";
-import type { CompanionBindings } from "../types.ts";
+import type { LeylineNetBackend, UdsForwardBackend } from "../types.ts";
 import { boundUpstream, unboundUpstream, type Send } from "./upstream.ts";
 
 /**
  * How to reach the companion `spec` names. When neither of its names is bound,
  * the refusal gives both; `cannot` says what could not be done.
  */
-export function companionOf(env: Env, spec: CompanionBindings, fetchImpl: typeof fetch, cannot: string): Send {
+export function companionOf(env: Env, spec: UdsForwardBackend | LeylineNetBackend, fetchImpl: typeof fetch, cannot: string): Send {
   const send = boundUpstream(env, spec.companionBinding, spec.companionUrlBinding, fetchImpl);
   if (send !== null) return send;
   throw new JsonRpcInvocationError(

@@ -96,11 +96,11 @@ export interface Env extends CoreEnv {
   // BeadStore is bundle-layer (per-repo, idFromName(repo)). Holds work-item
   // state — beads + comments. See src/beads.ts.
   BEAD_STORE: DurableObjectNamespace;
-  // TrustStore is hypervisor-layer (singleton per cluster). Holds trust
-  // state — peer_lease_counters today, peer_attestations + vault planned.
-  // Per ADR-0011 + the 2026-05-09 review. See src/trust-store.ts. Typed by
-  // its class, so a stub's methods are the class's own: `trustStoreStub`
-  // there reaches the singleton.
+  // TrustStore is hypervisor-layer (singleton per cluster). Holds the trust
+  // state: what each lease's check writes, the attestations, and the
+  // registry's tags (ADR-0012; src/storage/README.md lists its tables). See
+  // src/trust-store.ts. Typed by its class, so a stub's methods are the
+  // class's own: `trustStoreStub` there reaches the singleton.
   TRUST_STORE: DurableObjectNamespace<TrustStore>;
   // BlobStore is hypervisor-layer (singleton per cluster). Content-
   // addressed substrate per ADR-0003 phase 1. Cross-DO writes
@@ -110,15 +110,11 @@ export interface Env extends CoreEnv {
   // driver does not import (lint/layers.mjs), so the stub is typed where
   // the class is: `blobStoreStub` there.
   BLOB_STORE: DurableObjectNamespace;
-  // CredentialVault is hypervisor-layer (singleton per cluster).
-  // Per-cluster credential vault — envelope-encrypted credentials,
-  // per-service allowedSubs glob enforcement, plaintext-stays-in-DO
-  // proxying. Per ADR-0010 (architectural frame) + ADR-0013
-  // (enforcement model: V8-isolate + service-binding-as-syscall).
-  // Identity propagation from in-cluster bundles to vault is
-  // unresolved until the first workerd-bundle Worker ships — see
-  // src/vault-store.ts header comment for the open options. Typed by its
-  // class, so a stub's methods are the class's own.
+  // CredentialVault is hypervisor-layer, one instance per bundle that a
+  // `vaultProxy` route names (ADR-0021). It sends a request on with the
+  // credential its service names (ADR-0058), or with one it stored sealed
+  // for the caller. See src/vault-store.ts. Typed by its class, so a
+  // stub's methods are the class's own.
   VAULT_STORE?: DurableObjectNamespace<CredentialVault>;
 
   // The gateway's declaration and the digests the workerd entry compares
@@ -205,7 +201,7 @@ export interface Env extends CoreEnv {
   /// When `CLOISTER_MODE === "dev"`, the vault-proxy route forces these
   /// services to `injection = passthrough` — forward the caller's own auth,
   /// inject no key, receipt the call. For OAuth-subscription harnesses (Claude
-  /// Code Max) run locally: audit, not custody. Dev-only; production declares
-  /// passthrough in the committed manifest. Per ADR-0040 amendment + ADR-0042.
+  /// Code Max) run locally: audit, not custody. Dev-only, and no cluster.toml
+  /// can declare a passthrough yet. Per ADR-0040 amendment + ADR-0042.
   DEV_PASSTHROUGH_SERVICES?: string;
 }

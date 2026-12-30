@@ -40,9 +40,9 @@ task dev:bootstrap    # generates .env.local with DEV_VAULT_KEK (gitignored)
 The bootstrap step is one-time and idempotent: it adds to `.env.local` only
 what the file does not set, and changes nothing it sets. It writes a per-user
 dev KEK to `.env.local` per [ADR-0014 v2](docs/adr/0014-pluggable-kek-source.md);
-without it `task dev` will refuse to start (the vault DO requires
-`VAULT_KEK_SOURCE` to resolve to real key material — no plaintext
-fallback in committed config). The file stays out of git.
+without the file `task dev` will refuse to start (the vault seals what it
+stores under the key `VAULT_KEK_SOURCE` names — no plaintext fallback in
+committed config). The file stays out of git.
 
 Run the test suite to confirm everything compiles:
 
@@ -133,13 +133,11 @@ after an edit to `config.capnp`, run both.
 
 **Where Path B reaches each peer:** the rendered config writes no
 address. `task serve:local` gives each external service the address its peer
-listens at on this host ([`dev/serve-local.mjs`](dev/serve-local.mjs)): mache
-`127.0.0.1:7532`, ley-line-open's daemon `8384`, notme `8788` and rosary
-`8383`, read from the ports `cluster.toml` declares for them, and
-canonical-hours `2000` and the key helper `8786`, which run in no bundle. A
-peer that is not running fails only the calls that reach it. To move one for a
-run, append its flag. A connection's service is named for the Worker and its
-binding:
+listens at on this host, and prints each as it starts: the port `cluster.toml`
+declares for a peer that is a bundle, and what
+[`dev/serve-local.mjs`](dev/serve-local.mjs) names for canonical-hours and the
+key helper, which run in no bundle. A peer that is not running fails only the
+calls that reach it. To move one for a run, append its flag, by the name printed:
 `task serve:local -- --external-addr=cloister.MACHE_MCP=127.0.0.1:9000`
 ([ADR-0075 §14, §15](docs/adr/0075-one-graph.md)). Each request through a
 binding is addressed to the host and port its peer is dialled at, or to
@@ -150,8 +148,8 @@ to start without ([ADR-0075 §18](docs/adr/0075-one-graph.md)).
 
 **Where Path B's configuration values come from:** the trust anchors, the
 receipt key and epoch, the actor fingerprint, the vault's KEK source and
-per-tenant flag, the bead store, the hosts it answers to and the web pages it
-serves are values of one deployment. The gateway reads one only when
+per-tenant flag, each vault service's key, the hosts it answers to and the web
+pages it serves are values of one deployment. The gateway reads one only when
 `cloister-router` declares it in `cluster.toml`, as an env row of the binding's
 name bound to no connection
 ([ADR-0090 §5](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
@@ -244,9 +242,9 @@ faster.
 > metadata — live on disk in plaintext SQLite files. The vault
 > ciphertexts *inside* those files ARE AES-GCM-encrypted (per
 > ADR-0013/0014); the bead/trust/blob tables are not. Don't drop
-> production-sensitive data into a dev install. On-disk
-> encryption-at-rest of the SQLite files themselves is an open
-> follow-on (no ADR yet — file one if you need it).
+> production-sensitive data into a dev install. On macOS,
+> `task dev:securevol` puts the files on an encrypted volume
+> ([ADR-0039](docs/adr/0039-local-do-sqlite-security.md)).
 
 ### Path C — `task cluster:dev` (full cluster topology, mac-native)
 
@@ -596,7 +594,7 @@ each difference ([ADR-0026](docs/adr/0026-tool-composition-model.md), amended
 One more task checks without writing:
 
 ```sh
-task cluster:toml:roundtrip                          # drift gate — task verify runs this
+task cluster:toml:check-drift                        # drift gate — task lint runs this
 ```
 
 `cluster.toml` is the operator surface ([ADR-0025](docs/adr/0025-bidi-toml-pipeline.md));
@@ -668,7 +666,8 @@ You should see the gateway's own six `bead_*` tools, and the tools of each
 upstream that answers. One that isn't running leaves its tools out of the
 list, and the others still work. The gateway asks mache at the URL
 `MACHE_MCP_URL` names in `wrangler.toml` (Path A), or at the address
-`dev/serve-local.mjs` gives `MACHE_MCP` (Path B): both are port `7532`.
+`task serve:local` prints for `cloister.MACHE_MCP` (Path B). The port is the
+same.
 
 ## 6. Wire upstreams (only what you need)
 
@@ -935,8 +934,16 @@ node -e '
 > shell either: a value reaches the Worker from a file it is named, or as a
 > `--var`. See [config sources](docs/reference/config-sources.md).
 
-Production deploys use `wrangler secret put <NAME>` instead of
-`.env.local`. `POST /mcp` requires a Signet lease cert, which notme issues
+A deployment on Cloudflare reads no `.env.local`. It gives each setting its
+value in `wrangler.toml`'s `[vars]`, or on the deploy's command line, as
+`--var NAME:value`. It gives each secret (`RECEIPT_SIGNING_KEY`, the binding
+each vault service names for its key, and the variable an `env://` key source
+names) with `wrangler secret put NAME`. Give no
+setting that way: a deploy replaces a secret with the `[vars]` entry of its
+name, an empty one too
+([ADR-0090 §5](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+
+`POST /mcp` requires a Signet lease cert, which notme issues
 ([§5](#5-smoke-tests)).
 
 Under workerd (the image, `task serve:local`, compose), the gateway reads
@@ -966,13 +973,56 @@ in the gateway's own store. Look for it in the gateway's log, or with
   where the apko image keeps the DO SQLite files (ADR-0078 §4). A volume
   mounted at `/data/do`, as before ADR-0078 §4, fails to start: the
   image makes that path a file
-- give the vault its key (below): where the image runs, only an
-  `env://` key source reaches it, since only `task serve:local` gives
-  the key helper an address
+- give each vault service its key, as a secret (below)
 - terminate TLS at a reverse proxy (cloister speaks HTTP at the
   workerd boundary; TLS is upstream of the substrate)
 
+### A vault service's key
+
+`/vault/proxy/<service>` sends a call to the upstream its service declares,
+with the service's key in it. `cluster.toml` names the callers the service
+admits and the binding that holds the key, and never the key
+([ADR-0058](docs/adr/0058-vault-credential-source.md), amended 2026-12-29).
+This repository declares `anthropic` and `openai`, and names the binding of
+each. They admit no caller until you name one, in the service's
+`[[gateway.vaultProxyServices]]` table:
+
+```toml
+credentialBinding = "ANTHROPIC_API_KEY"
+defaultAllowedSubs = ["sha256:<64 lowercase hex>"]  # the peer a caller's lease names, or a glob
+```
+
+Where workerd runs the gateway (the image, `task serve:local`, compose,
+Kubernetes), declare the binding on the gateway's host as a secret, and list
+it in that bundle's `holdsCredential`:
+
+```toml
+[[bundles.external.env]]
+name = "ANTHROPIC_API_KEY"
+secret = "ANTHROPIC_API_KEY"
+```
+
+Then run `cloister cluster generate`. The placement sets the binding from its
+own store: compose and `task serve:local` from the variable the secret names,
+Kubernetes from a `Secret`, whose name there a
+`[[bundles.placements.secrets]]` row gives
+([ADR-0074 §4](docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md)).
+A row that writes the key as a literal is refused. On Cloudflare, give the
+Worker the secret: `wrangler secret put ANTHROPIC_API_KEY`.
+
+The vault reads the binding at each call and stores nothing of it, so a key is
+changed where the deployment keeps it. A service that admits callers and whose
+key is not given refuses each call with a 404: the gateway's log names the
+binding, and `cloister cluster generate` names the service.
+
 ### Vault KEK — never in committed config
+
+The vault can also store a credential for one caller, sealed under a key of its
+own, the KEK. Nothing in the gateway stores one yet, so a gateway whose
+services each name a binding asks for no KEK, and this section is for one that
+does (ADR-0058, "What is still open"). Where the image runs, only an `env://`
+key source reaches the vault, since only `task serve:local` gives the key
+helper an address.
 
 The credential vault DO derives its envelope-encryption KEK from a
 secret it resolves when it first needs it. Per [ADR-0014 v2](docs/adr/0014-pluggable-kek-source.md)
@@ -1501,8 +1551,8 @@ failure modes with fixes.
 
 **If you're operating it** —
 [`docs/deployment/cluster-in-a-pod.md`](docs/deployment/cluster-in-a-pod.md)
-covers the three deployment targets (`task cluster:dev` mac-native,
-nerdctl/podman/docker compose, k8s deferred);
+covers the deployment targets: `task cluster:dev` on your own machine,
+compose (nerdctl, podman or docker) and Kubernetes;
 [`docs/security/threat-model.md`](docs/security/threat-model.md) is
 what this surface defends against and where the open gaps are; the
 [`docs/perf/`](docs/perf/) docs have measured per-step latency on

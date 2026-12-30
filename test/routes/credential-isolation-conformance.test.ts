@@ -11,13 +11,8 @@
 // (vitest.config.ts) echoes back the request the vault sent upstream, and the
 // test compares it with the request the vector pins.
 //
-// The vector files' integrity (byte-equal to what LLO published) is checked
-// in lint/test/credential-isolation-vectors.test.mjs. Three other files run
-// against the code they pin: path-parsing (vault-proxy-path-vectors.test.ts),
-// reserved-response-headers (vault-proxy-reserved-headers.test.ts) and
-// adversarial-credential-leak (receipt-guard.test.ts). The signing
-// canonicalization, envelope parsing, receipt-commitment and error-response
-// files are next (ADR-0082, Consequences).
+// gen/vendor-llo-spec.mjs keeps the vectors, and says which others of this
+// spec run, and where.
 
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -143,6 +138,8 @@ async function runThroughVault(v: InjectionVector, index: number): Promise<Echoe
     upstreamBaseUrl: v.inputs.upstream_base,
     upstreamPath: parsed!.upstreamPath,
     rateLimitPerMinute: 0,
+    defaultAllowedSubs: [],
+    credentialBinding: "",
   }, heldLifeline()));
   expect(res.status, `vector ${v.name}: the vault forwarded the call`).toBe(200);
   return (await res.json()) as Echoed;

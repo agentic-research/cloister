@@ -20,44 +20,12 @@
 // MITM that broke notme's TLS could swap in a malicious bundle. Now every
 // bundle is held to `INTERLACE_ROOT_PUBKEY` before caching (`bundleRootProblem`).
 
-import { Encoder } from "cbor-x";
 import type { CABundle } from "./ca-bundle-cache.ts";
 import { base64Decode, base64Encode } from "../wire/base64.ts";
+import { joined } from "../wire/bytes.ts";
 import { hexEncode } from "../wire/hex.ts";
+import { canonicalCbor } from "../wire/receipts-cbor.ts";
 import { verifyEd25519 } from "../wire/receipts.ts";
-
-// CBOR encoder configured to match signet/Go's fxamacker/cbor canonical
-// output byte-for-byte. Three settings matter:
-//
-//   - mapsAsObjects: false — preserve Map → CBOR map (needed for integer keys)
-//   - useRecords: false — no cbor-x record extension; plain CBOR
-//   - tagUint8Array: false — RFC 8949 plain bytes (major type 2), not the
-//     RFC 8746 typed-array tag. signet's Go encoder writes plain bytes.
-const cborEncoder = new Encoder({
-  mapsAsObjects:  false,
-  useRecords:     false,
-  tagUint8Array:  false,
-});
-
-/**
- * Sort string-keyed entries by RFC 8949 §4.2 canonical order:
- * "bytewise lexicographic order of deterministic encodings." For UTF-8
- * text strings, equivalent to: shorter first; equal-length compared bytewise.
- */
-function sortStringKeysCanonical(
-  entries: Array<[string, Uint8Array]>,
-): Array<[string, Uint8Array]> {
-  const enc = new TextEncoder();
-  return [...entries].sort((a, b) => {
-    const ab = enc.encode(a[0]);
-    const bb = enc.encode(b[0]);
-    if (ab.length !== bb.length) return ab.length - bb.length;
-    for (let i = 0; i < ab.length; i++) {
-      if (ab[i] !== bb[i]) return ab[i] - bb[i];
-    }
-    return 0;
-  });
-}
 
 /**
  * Produce canonical signing bytes for a CABundle. Must match
@@ -72,34 +40,42 @@ function sortStringKeysCanonical(
  *     6: bundle.IssuedAt,  // int64
  *   }
  *
- * Integer keys 1-6 are already in canonical bytewise order. The inner
- * `keys` map needs explicit RFC 8949 §4.2 ordering on its string keys.
+ * A key is its raw bytes in the signed form, as signet's map[string][]byte has
+ * it, and base64 text in the bundle's JSON. The text keys of `keys` stand in
+ * the order RFC 8949 §4.2 gives them, whichever order the JSON has.
  *
- * CABundle.keys is a Record<string, base64-string>; signet's Go-side has
- * map[string][]byte. To match Go bytes, base64-decode here so CBOR
- * encodes values as bytes (major type 2), not as text strings.
+ * Every number of a bundle must be one the form writes (`numberProblem`).
  */
 export function bundleCanonical(bundle: CABundle): Uint8Array {
-  const keysEntries = sortStringKeysCanonical(
-    Object.entries(bundle.keys).map(([kid, b64]) => [kid, base64Decode(b64)]),
-  );
-  const keysMap = new Map<string, Uint8Array>(keysEntries);
-
-  const message = new Map<number, unknown>([
-    [1, bundle.epoch],
-    [2, bundle.seqno],
-    [3, keysMap],
-    [4, bundle.keyId],
-    [5, bundle.prevKeyId ?? ""],
-    [6, bundle.issuedAt],
+  const values = [
+    bundle.epoch,
+    bundle.seqno,
+    Object.fromEntries(Object.entries(bundle.keys).map(([kid, b64]) => [kid, base64Decode(b64)])),
+    bundle.keyId,
+    bundle.prevKeyId ?? "",
+    bundle.issuedAt,
+  ];
+  // The head of a map this small, and each key of 1 to 6, is one byte (RFC 8949 §3).
+  return joined([
+    Uint8Array.of(0xa0 | values.length),
+    ...values.flatMap((value, i) => [Uint8Array.of(i + 1), canonicalCbor(value)]),
   ]);
+}
 
-  // cbor-x returns Buffer in Node, Uint8Array on Workers/V8. Normalize so
-  // crypto.subtle and tests see a stable type cross-platform.
-  const out = cborEncoder.encode(message);
-  return out instanceof Uint8Array && out.constructor === Uint8Array
-    ? out
-    : new Uint8Array(out as ArrayLike<number>);
+/**
+ * Why a number of `bundle` is none its signed form writes, or null when each is
+ * one. signet writes them as 64-bit integers, of which JSON and the language
+ * carry exactly those up to `Number.MAX_SAFE_INTEGER`, and none of a bundle's
+ * is below zero.
+ */
+function numberProblem(bundle: CABundle): string | null {
+  for (const name of ["epoch", "seqno", "issuedAt"] as const) {
+    const value = bundle[name];
+    if (!Number.isSafeInteger(value) || value < 0) {
+      return `its ${name}, ${String(value)}, is no whole number from 0 to ${Number.MAX_SAFE_INTEGER}`;
+    }
+  }
+  return null;
 }
 
 /**
@@ -148,7 +124,8 @@ export async function rootAnchor(root: Uint8Array): Promise<string> {
  * its signature verifies under that key. So one key signs a bundle and verifies
  * the certificates it admits. A bundle whose active key is another is refused
  * whoever signed it, as it is after the authority rotates its master key, until
- * the gateway pins the new one (ADR-0007, amended 2026-12-24).
+ * the gateway pins the new one (ADR-0007, amended 2026-12-24). One with a number
+ * its signed form does not write (`numberProblem`) has no form to check.
  *
  * The reason names each key by the first characters of its text, which is
  * public: the two tell an operator which key the gateway was given and which
@@ -157,6 +134,8 @@ export async function rootAnchor(root: Uint8Array): Promise<string> {
 export async function bundleRootProblem(bundle: CABundle, root: Uint8Array): Promise<string | null> {
   const written = bundleKey(bundle, bundle.keyId);
   if (written === undefined) return "it lists no key by its keyId, so it names no active key";
+  const notWhole = numberProblem(bundle);
+  if (notWhole !== null) return notWhole;
   let active: string, signature: Uint8Array, signed: Uint8Array;
   try {
     active = base64Encode(base64Decode(written));

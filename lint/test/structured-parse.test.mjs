@@ -7,6 +7,8 @@
 
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+import fc from "fast-check";
 import { parse as parseToml } from "smol-toml";
 
 import { readFlow } from "../lib/read-flow.mjs";
@@ -352,6 +354,75 @@ test("a value is followed into the functions it is given and out of what they re
       "lib/a.mjs": lib,
       "b.mjs": 'const lib = await import(new URL("./lib/a.mjs", import.meta.url).href);\nlib.readText("x.toml").split("\\n");\nlib.count("y.md");',
     }, ["format:TOML"]],
+  ]);
+});
+
+// Functions that call one another, as lists: what each calls, and whether it
+// gives a file of its own too, function i the file k<i>.json.
+
+/** The files function `from` may give: its own, and each of those it reaches. */
+const reached = (functions, from) => {
+  const seen = new Set([from]);
+  for (const at of seen) for (const callee of functions[at].calls) seen.add(callee);
+  return [...seen].filter((at) => functions[at].gives).map((at) => `k${at}.json`).sort();
+};
+
+/**
+ * The files the rail finds each of `asked` to give, in the order they are
+ * asked, where a function gives a file's name, or its text.
+ */
+const followed = (functions, asked, give) => {
+  const text = [
+    IMPORTS,
+    ...functions.map(({ calls, gives }, at) => {
+      const given = [...calls.map((callee) => `f${callee}(n)`), ...(gives ? [give === "name" ? `"k${at}.json"` : `readFileSync("k${at}.json", "utf8")`] : [])];
+      return `function f${at}(n) { return ${given.join(" || ") || "undefined"}; }`;
+    }),
+    ...asked.map((at) => (give === "name" ? `readFileSync(f${at}(1), "utf8").split("\\n");` : `f${at}(1).split("\\n");`)),
+  ].join("\n");
+  const { matches } = readFlow(new Map([["x.mjs", text]]));
+  return asked.map((_, line) => [...new Set(matches
+    .filter((match) => match.sinkLine === 2 + functions.length + line)
+    .flatMap((match) => match.names))].sort());
+};
+
+test("functions that call one another give each file any of them reaches, whichever is asked first", () => {
+  const cluster = fc.integer({ min: 1, max: 6 }).chain((size) => {
+    const one = fc.nat({ max: size - 1 });
+    return fc.record({
+      functions: fc.array(fc.record({ calls: fc.array(one, { maxLength: 3 }), gives: fc.boolean() }), { minLength: size, maxLength: size }),
+      asked: fc.array(one, { minLength: 1, maxLength: 4 }),
+      give: fc.constantFrom("name", "text"),
+    });
+  });
+  fc.assert(fc.property(cluster, ({ functions, asked, give }) => {
+    assert.deepEqual(followed(functions, asked, give), asked.map((at) => reached(functions, at)));
+  }), {
+    numRuns: 400,
+    // While the first is unsettled, the third comes through what was found of the second.
+    examples: [[{ functions: [{ calls: [1, 2], gives: true }, { calls: [0], gives: false }, { calls: [1], gives: false }], asked: [0, 2], give: "name" }]],
+  });
+});
+
+test("many functions that all call one another are followed once a round, not along each path through them", () => {
+  // There are more paths through these than could ever be followed.
+  const every = Array.from({ length: 30 }, (_, at) => at);
+  const functions = every.map(() => ({ calls: every, gives: true }));
+  const run = () => followed(functions, [0, 29], "name");
+  const found = runInNewContext("run()", { run }, { timeout: 20_000 });
+  assert.deepEqual(found, [reached(functions, 0), reached(functions, 29)]);
+});
+
+test("a value found on the way to one that refers to itself settles with it, and answers for itself", () => {
+  holds([
+    ["a call of the function within it, which a match is given too", {
+      "a.mjs": script(
+        'import * as lib from "./b.mjs";',
+        'f(1).split("\\n");',
+        'function f(n) { return lib.test(f(n - 1)) || readFileSync("k.json", "utf8"); }',
+      ),
+      "b.mjs": "export function test(text) { return text; }",
+    }, ["format:JSON", "format:JSON"]],
   ]);
 });
 

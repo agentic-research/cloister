@@ -151,8 +151,7 @@ describe("wireResponse — the wire's response for what a call came to", () => {
       retryAfter:   res.headers.get("retry-after"),
     };
   }
-  const refusedWith  = async (response: Response) => read(await wireResponse({ kind: "refused", response }));
-  const answeredWith = async (response: Response) => read(await wireResponse({ kind: "answered", response }));
+  const refusedWith = async (response: Response) => read(await wireResponse({ kind: "refused", response }));
 
   it("writes the vault DO's `{error:not_found, service:...}` 404 as Shape R", async () => {
     const result = await refusedWith(new Response('{"error":"not_found","service":"openai"}', {
@@ -360,6 +359,7 @@ describe("proxiedResponse — the wire's response, and a receipt for each call t
     injection:          { kind: "authorizationBearer" },
     defaultAllowedSubs: ["*"],
     rateLimitPerMinute: 60,
+    credentialBinding:  "",
   };
 
   function spyEmitters(): {

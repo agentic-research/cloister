@@ -63,9 +63,7 @@ export class PreconditionError extends Error {
  * Kernel confinement as REQUESTED, before resolution.
  *
  * @typedef {object} SandboxRequest
- * @property {"nono"} provider    The only provider. An unknown string is a
- *                                LaunchUsageError at the bin boundary, so this
- *                                type never carries one.
+ * @property {"nono"} provider    The only provider.
  * @property {string[]} workdirs  The writable roots, in the order given. The
  *                                FIRST is the primary and becomes the harness's
  *                                cwd, so order is meaningful and is never sorted.
@@ -74,39 +72,36 @@ export class PreconditionError extends Error {
  *                                served from (./run-filesystem.mjs).
  * @property {string|null} [harnessBin]  Declared executable override.
  * @property {string[]} [harnessArgs]    Passed through to the harness verbatim.
- * @property {string} [label]            How the door spells a root in errors
- *                                       (`--repo`, `HARNESS_WORKDIRS`), so one
- *                                       validator can speak both vocabularies.
  */
 
 /**
  * What the CALLER wants, before any resolution.
  *
- * Both bins construct one — harness-dev.mjs from argv + process.env, cli-run.mjs
- * from its already-parsed args with no env round-trip. Nothing downstream of
- * this type reads process.argv or process.env, which is what lets `cloister run`
- * call the pipeline directly instead of spawning node to re-parse an
- * environment it just constructed.
+ * `cloister run` makes one from its parsed flags, so what a run is asked for
+ * travels in it, each part with its type. Two things come from the
+ * environment: the provider's key (`credentialEnv`), and the harness when no
+ * flag names one (`HARNESS_TARGET`, which `resolveTarget` reads).
  *
  * @typedef {object} LaunchRequest
  * @property {string}      root        Repo root, absolute.
- * @property {string|null} targetName  null ⇒ the declared default target.
+ * @property {string|null} targetName  null ⇒ the one `HARNESS_TARGET` names,
+ *                                     or else the declared default target.
  * @property {boolean}     setupOnly
  * @property {boolean}     wantsAudit  --audit was passed explicitly.
  * @property {Record<string, string|undefined>} credentialEnv
  *                                     Where the target's declared key env var is
  *                                     read from, AFTER the target is known —
  *                                     which env var to read is the target's
- *                                     declaration, so the door cannot resolve it
- *                                     in advance without restating that mapping.
- *                                     Both doors pass process.env: an API key is
- *                                     genuinely an operator-supplied environment
- *                                     value, unlike the roots a run is confined
- *                                     to, which are arguments and travel as them.
+ *                                     declaration, so the command cannot resolve
+ *                                     it in advance without restating that
+ *                                     mapping. `cloister run` passes process.env:
+ *                                     an API key is genuinely an
+ *                                     operator-supplied environment value, unlike
+ *                                     the roots a run is confined to, which are
+ *                                     arguments and travel as them.
  * @property {SandboxRequest|null} sandbox  null ⇒ unconfined.
- * @property {string} [shimPort]       As the operator writes it
- *                                     (HARNESS_SHIM_PORT); 8799 when absent
- *                                     or empty (`requestedShimPort`).
+ * @property {string} shimPort         `--shim-port`, as the operator writes it
+ *                                     (`requestedShimPort`).
  */
 
 /**
@@ -177,6 +172,9 @@ export class PreconditionError extends Error {
  * @property {import("./targets.mjs").HarnessTarget} target
  *                                         The harness-targets.mjs row.
  * @property {any} service                 The vaultProxyServices row.
+ * @property {readonly import("./targets.mjs").VaultProxyService[]} services
+ *                                         Every row, whose credential bindings
+ *                                         a run sets, its own to the key.
  * @property {readonly import("./targets.mjs").SkillDeclaration[]} skills
  *                                         Declared skills, verified BEFORE
  *                                         minting (ADR-0061).

@@ -32,11 +32,14 @@ the point is that an unsatisfiable declaration is rejected, never silently
 approximated. What `openclaw` reaches is still what you declare for it: the
 match is checked, and nothing is wired from it yet.
 
-A capability ref is `cloister/<name>/v<n>`: a name in lower case and hyphens, and
-a major version alone. `v1` stays indefinitely for back-compat. `task lint`
-refuses any other shape in `provides` or `requires` (`lint:capability-scheme`,
-[ADR-0028](../adr/0028-capability-scheme.md)), so the third-party names under a
-DNS root of their own that ADR-0027 describes are not taken yet.
+A capability is named `cloister/<name>/v<n>`: a name in lower-case letters,
+digits and hyphens, and a major version alone. `v1` stays indefinitely for
+back-compat. A `cluster.toml` in which an input provides or requires anything
+else is refused, with the input, the value and what is wrong with it
+([ADR-0028](../adr/0028-capability-scheme.md)). So a grant that a certificate
+carries (`urn:signet:cap:…`) and a workload's identity (`wimse://…`) are told
+apart from a capability, and the third-party names under a DNS root of their own
+that ADR-0027 describes are not taken yet.
 
 ## What gets rejected, and why
 
@@ -45,8 +48,8 @@ All four are build failures, with the consumer and capability named:
 | code | when | example message |
 |---|---|---|
 | `unsatisfied` | nothing provides a required capability | `input "openclaw" requires "cloister/code-intelligence/v1" but no input provides it` |
-| `ambiguous` | two or more inputs provide it | ``input "openclaw" requires "cap/v1"; ambiguous between mache, llo — keep one, and leave "cap/v1" out of every other input's `provides` `` |
-| `self-provided` | an input requires what only it provides | `input "solo" requires "cap/v1" but only provides it to itself` |
+| `ambiguous` | two or more inputs provide it | ``input "openclaw" requires "cloister/skill/v1"; ambiguous between mache, llo — keep one, and leave "cloister/skill/v1" out of every other input's `provides` `` |
+| `self-provided` | an input requires what only it provides | `input "solo" requires "cloister/skill/v1" but only provides it to itself` |
 | `cycle` | the require-graph loops | `cycle in capability graph: a → b → a` |
 
 `self-provided` is rejected because self-satisfaction isn't wiring — it

@@ -93,7 +93,7 @@ tier = "cluster"
 [bundles.external]
 args = [ "serve", "--transport", "http", "--port", "${CLOISTER_PORT_mcp}" ]
 executionMode = "process"
-executionModeRationale = "It starts each agent by running cloister run as a host process (rosary:src/cloister_provider.rs). It needs, to run as a guest: that spawn turned into a request to cloister over a declared channel, so cloister starts the agent's run; its git worktrees in the workspace it is given (ADR-0078) and its Keychain use as a vault slice (ADR-0010); its listener (8383) reached across placements, through the broker (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb)."
+executionModeRationale = "It starts each agent by running cloister run as a host process (rosary:src/cloister_provider.rs). It needs, to run as a guest: that spawn turned into a request to cloister over a declared channel, so cloister starts the agent's run; its git worktrees in the workspace it is given (ADR-0078); the sign-in its agents take from the Keychain given to their requests by the vault (ADR-0082); its listener (8383) reached across placements, through the broker (ley-line-open-e2c5ce); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb)."
 workspace = "write"
 
 [[bundles.external.env]]
@@ -335,6 +335,7 @@ digest = "sha256:8940e07ea53b215ca934ea72539bcdc9878c74c659e1e13c5d7254220cd6a48
 name = "pr-board"
 
 [[gateway.vaultProxyServices]]
+credentialBinding = "ANTHROPIC_API_KEY"
 defaultAllowedSubs = []
 injection = "headerNamed"
 name = "anthropic"
@@ -345,6 +346,7 @@ upstreamBaseUrl = "https://api.anthropic.com"
 name = "x-api-key"
 
 [[gateway.vaultProxyServices]]
+credentialBinding = "OPENAI_API_KEY"
 defaultAllowedSubs = []
 injection = "authorizationBearer"
 name = "openai"

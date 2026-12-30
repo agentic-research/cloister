@@ -33,31 +33,18 @@ tasks:
     cmds:
       - node gen/cluster-ts.mjs --check
 
-  # schema-bridge tasks
-  #
-  # Build-time codegen pipeline that lowers capnp schemas into zod
-  # validators + matching TS/Go types. The plugin is LLO's
-  # `leyline-schema-bridge` crate (rs/ll-open/schema-bridge), consumed as
-  # a SHA-pinned git dep anchored in rs/crates/cas — cloister no longer
-  # vendors it (ADR-0036 Phase 2, LLO PR #222, bead cloister-a7346b).
-  #
-  # Intentionally NOT wired into `task verify` or `task lint` yet —
-  # this is a migration step. The output sits beside the existing
-  # capnp-eval pipeline (src/generated/cluster.ts) and the legacy file
-  # imports it as a side-effect to keep it in the dependency graph for
-  # `task lint`'s tsc pass.
   llo:bump:
-    desc: "Move EVERY ley-line-open channel from one input — a release tag (cloister-464216). Usage: task llo:bump -- v0.16.0 [--dry-run] [--skip-revendor]. Derives the channel list from lint:upstream-pins rather than a second copy, so adding a channel updates checker and writer together. Refuses to write unless the tag resolves to a commit (`^{}` — a tag-object sha is a valid git object and an invalid cargo rev) AND a published release carries every generator binary (a tag can exist while the release does not; bumping there points schema-bridge.lock.json at 404s while git-resolved channels succeed — half-bumped and green). Re-vendors the generated execution/v1 artifact too, which callLloJson checks each request and reply against, so a stale one checks them against the previous contract, and the leyline-net/v1 wire vectors the codecs are tested against."
+    desc: "Move EVERY ley-line-open channel from one input — a release tag (cloister-464216). Usage: task llo:bump -- v0.16.0 [--dry-run]. Takes what it moves from lint:upstream-pins rather than a second copy, so adding a channel updates checker and writer together, and writes every file cloister keeps of the release (`llo:vendor`). Refuses to write unless the tag resolves to a commit (`^{}` — a tag-object sha is a valid git object and an invalid cargo rev), a published release carries every generator binary (a tag can exist while the release does not; bumping there points schema-bridge.lock.json at 404s while git-resolved channels succeed — half-bumped and green), AND each vector the release lists is one gen/vendor-llo-spec.mjs keeps or leaves out."
     cmds:
       - node gen/llo-bump.mjs {{.CLI_ARGS | default "--help"}}
 
   llo:vendor:
-    desc: "Re-vendor every ley-line-open spec file cloister tests against (confinement/v1 schema, execution/v1, credential-isolation/v1 and leyline-net/v1 vectors) from git at the release schema-bridge.lock.json pins, checked against LLO's own VECTORS.sha256 where it lists a file. Usage: task llo:vendor -- <ley-line-open checkout>. `task llo:bump` does this itself."
+    desc: "Write every file cloister keeps of ley-line-open's, from git at the release schema-bridge.lock.json pins: the specs' schemas and vectors, MCP's schema, the annotations of manifest/, and the execution contract its generator writes. gen/ley-line-open.sha256 lists them. Usage: task llo:vendor -- <ley-line-open checkout>. `task llo:bump` does this itself."
     cmds:
       - node gen/vendor-llo-spec.mjs {{.CLI_ARGS}}
 
   llo:vendor:check:
-    desc: "Fail unless every vendored ley-line-open spec file is the pinned release's. Usage: task llo:vendor:check -- <ley-line-open checkout>. CI's llo-checked job runs it against a fresh clone at the pinned tag, so it never skips for want of a checkout."
+    desc: "Fail unless every file cloister keeps of ley-line-open's is the pinned release's. Usage: task llo:vendor:check -- <ley-line-open checkout>. CI's llo-checked job runs it against a fresh clone at the pinned tag, so it never skips for want of a checkout."
     cmds:
       - node gen/vendor-llo-spec.mjs --check {{.CLI_ARGS}}
 
@@ -66,224 +53,41 @@ tasks:
     cmds:
       - node gen/facts-sources.mjs --check
 
-  schema-bridge:build:
-    # Every task that runs a generator depends on this one, and `task lint`
-    # starts several at once. Task runs it once, and each waits for that run
-    # to end, so a run asks the release for each generator once
-    # (gen/test/fetch-schema-bridge.test.mjs).
-    run: once
-    desc: "Fetch LLO's schema-bridge capnp plugins (zod + go + jsonschema) as DIGEST-PINNED published binaries (cloister-9170d0). Was `cargo build` against a SHA-pinned git dep, which sat at v0.7.9 while the fix cloister needed shipped in 0.11.3 — the regen ran green against a five-minor-stale generator and nothing reported it. Digests live in schema-bridge.lock.json and are verified on EVERY run, cached under rs/target/schema-bridge/<version>/ so a warm tree needs no network."
+  # The files generated from the schemas in manifest/.
+  #
+  # LLO's `leyline-schema-bridge` crate (rs/ll-open/schema-bridge) writes them:
+  # zod validators with their TypeScript types, JSON Schemas and Go types. Its
+  # generators are binaries of the release schema-bridge.lock.json pins
+  # (ADR-0036 Phase 2, bead cloister-a7346b; cloister-9170d0).
+  # gen/schema-bridge.mjs fetches each one once, keeps it under rs/target/, and
+  # holds it to its digest on every run.
+  schemas:
+    desc: "Write every file generated from the schemas in manifest/: the zod and JSON Schema ones, the published cluster.toml schema, and the Go types. Run it after an edit of a schema; `schemas:check` (in `task lint`) fails if you forget. Requires the `capnp` CLI, and `gofmt` for the Go types, which come last. When a JSON output of the CLI changes shape, run `node gen/cli-schema.mjs --bump <Output>` too: `cli:schema:check` says so."
     cmds:
-      - node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-zod
-      - node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-go
-      - node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-jsonschema
+      - node gen/schema-bridge.mjs zod jsonschema
+      - node gen/cluster-toml-schema.mjs
+      - node gen/schema-bridge.mjs go
 
-  cluster:zod:
-    desc: "Regenerate src/generated/cluster.zod.ts via schema-bridge. Run after cluster.capnp schema edits; `cluster:zod:check-drift` (in `task lint`) fails if you forget."
-    deps: [schema-bridge:build]
+  schemas:check:
+    desc: "Fail when a file generated from the schemas in manifest/ is not what they generate now. IN `task lint`. Requires the `capnp` CLI. The Go types are `schemas:go:check`'s."
     cmds:
-      - |
-        set -eu
-        # `capnp compile` exits 0 even when the plugin errors and
-        # writes nothing — its stderr carries the real diagnostic.
-        # Generate into a tmpdir + existence-check + atomic move into
-        # src/generated/. An in-place existence check is insufficient
-        # because cluster.zod.ts is already committed: a failing
-        # plugin run that writes nothing would leave the OLD file in
-        # tree and `[ -f … ]` would falsely pass. Same shape as
-        # :check-drift below.
-        TMPDIR=$(mktemp -d)
-        trap 'rm -rf "$TMPDIR"' EXIT
-        capnp compile -o"$(node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-zod)":"$TMPDIR" manifest/cluster.capnp
-        if [ ! -f "$TMPDIR/cluster.zod.ts" ]; then
-          echo "FAIL — schema-bridge produced no cluster.zod.ts; check capnp stderr above" >&2
-          exit 1
-        fi
-        mv "$TMPDIR/cluster.zod.ts" src/generated/cluster.zod.ts
+      - node gen/schema-bridge.mjs --check zod jsonschema
+      - node gen/cluster-toml-schema.mjs --check
 
-  cluster:zod:verify:
-    desc: "End-to-end semantic check — ClusterSchema (from cluster.zod.ts) must accept the real cluster const (from cluster.ts). Surfaced the union-shape bug during the initial schema-bridge wiring; lives here to lock that property in."
+  schemas:go:check:
+    desc: "Fail when the Go types, pkg/cluster/cluster.go, are not what manifest/cluster.capnp generates now. Runs in the generated-drift workflow, which installs Go — NOT in `task lint`/`verify`, which run without one. Requires the `capnp` CLI + `gofmt`."
     cmds:
-      - node gen/validate-cluster-zod.mjs
-
-  cluster:zod:check-drift:
-    desc: "Drift check — regenerate cluster.zod.ts into a temp file and diff against the committed copy. Fails if schema-bridge's output diverges from what's checked in. IN `task lint`. Requires the `capnp` CLI."
-    deps: [schema-bridge:build]
-    cmds:
-      - |
-        set -eu
-        TMPDIR=$(mktemp -d)
-        trap 'rm -rf "$TMPDIR"' EXIT
-        # `capnp compile` exits 0 even when the plugin errors and
-        # writes nothing — its stderr carries the real diagnostic.
-        # Check that the output file actually landed before diffing,
-        # otherwise `diff` would fail on a missing file with a
-        # misleading "DRIFT" framing.
-        capnp compile -o"$(node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-zod)":"$TMPDIR" manifest/cluster.capnp
-        if [ ! -f "$TMPDIR/cluster.zod.ts" ]; then
-          echo "FAIL — schema-bridge produced no cluster.zod.ts; check capnp stderr above" >&2
-          exit 1
-        fi
-        if ! diff -u src/generated/cluster.zod.ts "$TMPDIR/cluster.zod.ts"; then
-          echo "" >&2
-          echo "DRIFT — committed src/generated/cluster.zod.ts differs from what" >&2
-          echo "schema-bridge would generate today. Run \`task cluster:zod\` to" >&2
-          echo "regenerate, then commit." >&2
-          exit 1
-        fi
-        echo "OK — cluster.zod.ts matches the schema-bridge codegen output"
-
-  cloister:zod:
-    desc: "Regenerate src/generated/cloister.zod.ts via schema-bridge. Run after manifest/cloister.capnp edits; `cloister:zod:check-drift` (in `task lint`) fails if you forget. This file is a DIFF TARGET, not a replacement for src/manifest/types.ts — see cloister-bfd981. types.ts stays hand-written until schema-bridge projects capnp doc comments (ley-line-open-d554a0), because the generated file carries none and deleting the hand copy would trade duplication for lost documentation."
-    deps: [schema-bridge:build]
-    cmds:
-      - |
-        set -eu
-        # Same shape as cluster:zod — `capnp compile` exits 0 even when the
-        # plugin errors and writes nothing, so generate into a tmpdir and
-        # existence-check before the atomic move. An in-place check would
-        # falsely pass by leaving the previously-committed file in tree.
-        TMPDIR=$(mktemp -d)
-        trap 'rm -rf "$TMPDIR"' EXIT
-        capnp compile -o"$(node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-zod)":"$TMPDIR" manifest/cloister.capnp
-        if [ ! -f "$TMPDIR/cloister.zod.ts" ]; then
-          echo "FAIL — schema-bridge produced no cloister.zod.ts; check capnp stderr above" >&2
-          exit 1
-        fi
-        mv "$TMPDIR/cloister.zod.ts" src/generated/cloister.zod.ts
-
-  cloister:zod:check-drift:
-    desc: "Drift check for src/generated/cloister.zod.ts. IN `task lint`. Closes the gap that manifest/cloister.capnp was the only schema in the tree with NO generated projection and therefore no way to notice src/manifest/types.ts disagreeing with it (cloister-bfd981). Requires the `capnp` CLI."
-    deps: [schema-bridge:build]
-    cmds:
-      - |
-        set -eu
-        TMPDIR=$(mktemp -d)
-        trap 'rm -rf "$TMPDIR"' EXIT
-        capnp compile -o"$(node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-zod)":"$TMPDIR" manifest/cloister.capnp
-        if [ ! -f "$TMPDIR/cloister.zod.ts" ]; then
-          echo "FAIL — schema-bridge produced no cloister.zod.ts; check capnp stderr above" >&2
-          exit 1
-        fi
-        if ! diff -u src/generated/cloister.zod.ts "$TMPDIR/cloister.zod.ts"; then
-          echo "" >&2
-          echo "DRIFT — committed src/generated/cloister.zod.ts differs from what" >&2
-          echo "schema-bridge would generate today. Run \`task cloister:zod\` to" >&2
-          echo "regenerate, then commit." >&2
-          exit 1
-        fi
-        echo "OK — cloister.zod.ts matches the schema-bridge codegen output"
-
-  cluster:go:
-    desc: "Regenerate pkg/cluster/cluster.go via schema-bridge (Go emitter). Run after cluster.capnp schema edits; `cluster:go:check-drift` (in the generated-drift workflow) fails if you forget. Requires `capnp` CLI + `gofmt`."
-    deps: [schema-bridge:build]
-    cmds:
-      - |
-        set -eu
-        # Same atomic-move pattern as cluster:zod (the plugin can
-        # silently write nothing on stderr; existence-check first).
-        TMPDIR=$(mktemp -d)
-        trap 'rm -rf "$TMPDIR"' EXIT
-        capnp compile -o"$(node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-go)":"$TMPDIR" manifest/cluster.capnp
-        if [ ! -f "$TMPDIR/cluster.go" ]; then
-          echo "FAIL — schema-bridge produced no cluster.go; check capnp stderr above" >&2
-          exit 1
-        fi
-        # Pipe through `gofmt -s` (simplify) for canonical formatting.
-        # The Rust emitter intentionally doesn't do column alignment;
-        # gofmt is the authoritative formatter for Go. Per
-        # cloister-76a9ea hand-off note.
-        gofmt -s "$TMPDIR/cluster.go" > pkg/cluster/cluster.go
-
-  cluster:go:check-drift:
-    desc: "Drift check — regenerate pkg/cluster/cluster.go into a temp file (gofmt'd) and diff against the committed copy. Fails if schema-bridge's Go output diverges from what's checked in. Runs in the generated-drift workflow, which installs Go — NOT in `task lint`/`verify`, which run without one. Requires `capnp` + `gofmt`."
-    deps: [schema-bridge:build]
-    cmds:
-      - |
-        set -eu
-        TMPDIR=$(mktemp -d)
-        trap 'rm -rf "$TMPDIR"' EXIT
-        capnp compile -o"$(node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-go)":"$TMPDIR" manifest/cluster.capnp
-        if [ ! -f "$TMPDIR/cluster.go" ]; then
-          echo "FAIL — schema-bridge produced no cluster.go; check capnp stderr above" >&2
-          exit 1
-        fi
-        gofmt -s "$TMPDIR/cluster.go" > "$TMPDIR/cluster.gofmt.go"
-        if ! diff -u pkg/cluster/cluster.go "$TMPDIR/cluster.gofmt.go"; then
-          echo "" >&2
-          echo "DRIFT — committed pkg/cluster/cluster.go differs from what" >&2
-          echo "schema-bridge would generate today. Run \`task cluster:go\` to" >&2
-          echo "regenerate, then commit." >&2
-          exit 1
-        fi
-        echo "OK — pkg/cluster/cluster.go matches the schema-bridge Go codegen output"
+      - node gen/schema-bridge.mjs --check go
 
   cluster:go:verify:
-    desc: "End-to-end Go round-trip — the cluster const (dumped from src/generated/cluster.ts) must unmarshal into the generated Go types and round-trip without loss. Parallel to cluster:zod:verify. Requires Go toolchain."
+    desc: "End-to-end Go round-trip — the cluster const (dumped from src/generated/cluster.ts) must unmarshal into the generated Go types and round-trip without loss. Requires Go toolchain."
     cmds:
       - dev/verify-go.sh
 
-  cli:schema:
-    desc: "Regenerate src/generated/cli.zod.ts and the published schema/cli.schema.json from manifest/cli.capnp, the declaration of the CLI's JSON outputs (ADR-0077). After an output's shape changes, also run `node gen/cli-schema.mjs --bump <Output>`: it records the new shape in schema/cli-formats.lock.json and decides the bump, minor for an addition, major for anything removed or retyped."
-    deps: [schema-bridge:build]
-    cmds:
-      - node gen/cli-schema.mjs
-
   cli:schema:check:
-    desc: "Drift and version gate for the CLI's JSON outputs (ADR-0077): the committed cli.zod.ts and cli.schema.json are what schema-bridge generates from manifest/cli.capnp, and no output's shape changed without its formatVersion changing. IN `task lint`. Requires the `capnp` CLI."
-    deps: [schema-bridge:build]
+    desc: "Version gate for the CLI's JSON outputs (ADR-0077): no output's shape in schema/cli.schema.json changed without its formatVersion changing. IN `task lint`. `node gen/cli-schema.mjs --bump <Output>` records a new shape in schema/cli-formats.lock.json and decides the bump, minor for an addition, major for anything removed or retyped."
     cmds:
       - node gen/cli-schema.mjs --check
-
-  cluster:jsonschema:
-    desc: "Regenerate src/generated/cluster.schema.json, LLO schema-bridge's JSON Schema for cluster.capnp (the capnp shape). Run after cluster.capnp edits, then `task cluster:toml:schema`."
-    deps: [schema-bridge:build]
-    cmds:
-      - |
-        set -eu
-        # Same shape as cluster:zod: `capnp compile` exits 0 even when the
-        # plugin errors and writes nothing, so generate into a tmpdir and
-        # check the file landed before replacing the committed one.
-        TMPDIR=$(mktemp -d)
-        trap 'rm -rf "$TMPDIR"' EXIT
-        capnp compile -o"$(node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-jsonschema)":"$TMPDIR" manifest/cluster.capnp
-        if [ ! -f "$TMPDIR/cluster.schema.json" ]; then
-          echo "FAIL — schema-bridge produced no cluster.schema.json; check capnp stderr above" >&2
-          exit 1
-        fi
-        mv "$TMPDIR/cluster.schema.json" src/generated/cluster.schema.json
-
-  cluster:jsonschema:check-drift:
-    desc: "Drift check for src/generated/cluster.schema.json against LLO schema-bridge's output. IN `task lint`. Requires the `capnp` CLI. The published cluster.toml schema is built from this file, so a stale copy would publish a schema for last week's cluster.capnp."
-    deps: [schema-bridge:build]
-    cmds:
-      - |
-        set -eu
-        TMPDIR=$(mktemp -d)
-        trap 'rm -rf "$TMPDIR"' EXIT
-        capnp compile -o"$(node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-jsonschema)":"$TMPDIR" manifest/cluster.capnp
-        if [ ! -f "$TMPDIR/cluster.schema.json" ]; then
-          echo "FAIL — schema-bridge produced no cluster.schema.json; check capnp stderr above" >&2
-          exit 1
-        fi
-        if ! diff -u src/generated/cluster.schema.json "$TMPDIR/cluster.schema.json"; then
-          echo "" >&2
-          echo "DRIFT — committed src/generated/cluster.schema.json differs from what" >&2
-          echo "schema-bridge would generate today. Run \`task cluster:jsonschema\` and" >&2
-          echo "\`task cluster:toml:schema\`, then commit." >&2
-          exit 1
-        fi
-        echo "OK — cluster.schema.json matches the schema-bridge codegen output"
-
-  cluster:toml:schema:
-    desc: "Regenerate schema/cluster.toml.schema.json, the published JSON Schema for cluster.toml, from src/generated/cluster.schema.json. Run after `task cluster:jsonschema`."
-    cmds:
-      - node gen/cluster-toml-schema.mjs
-
-  cluster:toml:schema:check:
-    desc: "Drift gate for schema/cluster.toml.schema.json. IN `task lint`. The schema is what editors and other tools read, and the parser refuses any key it does not define, so a stale copy would refuse a field the capnp schema just gained."
-    cmds:
-      - node gen/cluster-toml-schema.mjs --check
 
   artifacts:golden:
     desc: "Regenerate ADR-0067 golden files from the artifact registry. Run this when an emitted artifact changes DELIBERATELY, then commit the diff — that diff is the review. A confinement change also moves the confinementDigest in every minted cert."

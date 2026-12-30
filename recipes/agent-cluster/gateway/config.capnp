@@ -12,8 +12,8 @@
 # A binding the template takes from the environment is a value of the
 # gateway's configuration (ADR-0090 §5). It is taken `fromEnvironment` here
 # when "cloister-router" declares the value, which the placement sets in its
-# environment, and is the empty text when it does not. So is a text
-# binding gateway.json names, the actor's public key (§8).
+# environment, and is the empty text when it does not. So is each
+# text gateway.json names: the actor's public key, or a vault service's credential (§8).
 
 using Workerd = import "/workerd/workerd.capnp";
 using Code = import "/cloister/code.capnp";
@@ -160,10 +160,10 @@ const cloisterWorker :Workerd.Worker = (
       durableObjectNamespace = "BeadStore",
     ),
 
-    # TrustStore DO — hypervisor-layer, singleton per cluster. Holds
-    # peer_lease_counters today; peer_attestations + vault planned per
-    # ADR-0010 / ADR-0011. Added 2026-05-09 after the adversarial review
-    # of the BeadStore/TrustStore split.
+    # TrustStore DO — hypervisor-layer, singleton per cluster. Holds the
+    # trust state: what each lease's check writes, the attestations, and
+    # the registry's tags (ADR-0012; src/storage/README.md lists its
+    # tables).
     ( name = "TRUST_STORE",
       durableObjectNamespace = "TrustStore",
     ),
@@ -176,11 +176,11 @@ const cloisterWorker :Workerd.Worker = (
       durableObjectNamespace = "BlobStore",
     ),
 
-    # CredentialVault DO — hypervisor-layer singleton vault. Per ADR-0010 +
-    # ADR-0013. Envelope-encrypted (HKDF + AES-256-GCM); plaintext stays
-    # in the DO. Library code lifted from notme/vault (cloister-9ad9eb).
-    # Identity propagation from in-cluster bundles is unresolved until
-    # the first workerd-bundle Worker lands.
+    # CredentialVault DO — hypervisor-layer, one instance per bundle that a
+    # `vaultProxy` route names (ADR-0021). It sends a request on with the
+    # credential its service names (ADR-0058), or with one it stored sealed
+    # for the caller. The library is vault/src/, and the object is
+    # src/vault-store.ts.
     ( name = "VAULT_STORE",
       durableObjectNamespace = "CredentialVault",
     ),
@@ -296,7 +296,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:27d94376ca71b475a36d1748325ba7b56aec577ad7f72868878c61a7ebdd7de4" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:09c7c8c9742035f988e627feef42be132cfa0fa0af9cd2a2702f232c7b58bc61" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # The authority the host dials each binding at, which every placement
     # sets in the host's environment from the addresses it gives. The gateway
@@ -305,7 +305,7 @@ const cloisterWorker :Workerd.Worker = (
     # The name the host has on its placement's network, which the placement
     # sets there too, and the gateway answers to (ADR-0002, ADR-0075 §18).
     ( name = "CLOISTER_NAMES", fromEnvironment = "CLOISTER_NAMES" ),
-    # Named by gateway.json's actor.pubkeyBinding (ADR-0090 §8).
+    # Named by gateway.json as actor.pubkeyBinding (ADR-0090 §8).
     # "cloister-router" declares no value of that name, so it is empty (§5).
     ( name = "INTERLACE_MASTER_PUBKEY", text = "" ),
     # Generated from cluster.toml (ADR-0075 §14): connection "mache-bundle".

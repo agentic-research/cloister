@@ -28,7 +28,7 @@
 // array is checked against its bound first, so one over it is one problem,
 // whatever it holds.
 
-import { z } from "zod";
+import * as z from "zod";
 
 import { MAX_DECLARED_ORIGINS, MAX_ORIGIN_URI_LENGTH, UNNAMED_ORIGIN } from "../wire/origin.ts";
 
