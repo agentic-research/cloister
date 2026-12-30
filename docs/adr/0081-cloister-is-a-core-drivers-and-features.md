@@ -226,8 +226,11 @@ Most of the gaps are one boundary, the one
 [ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)
 names as its north star: a call between bundles is admitted by its channel and
 is not authenticated per call, scoped or recorded; Kubernetes, Knative and
-Cloud Run give a workload its credential; and no placement holds a bundle's
-outbound traffic to the hosts it declares (`cloister-1569a0`).
+Cloud Run give a workload its credential; and no placement holds a bundle that
+calls hosts outside the cluster to the ones it calls (`cloister-1569a0`). That a
+bundle calls any is declared
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §10,
+amended 2026-12-30).
 
 ### 3. Dependencies point inward
 
