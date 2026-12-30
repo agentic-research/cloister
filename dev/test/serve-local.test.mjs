@@ -579,8 +579,9 @@ const askAt = (host, port, path = "/") => {
  * Start `task serve:local`'s program in `dir`, laid out as a checkout, with
  * `argv` as what follows the task's `--`, in a process group of its own, and
  * wait until it serves at `port` of this host's loopback. Throws with what it
- * wrote when it ends first, or serves nothing in 20 seconds. `said` is what
- * it wrote on standard output until then.
+ * wrote when it ends first, or serves nothing in 20 seconds. `said` answers
+ * what has been read of its standard output, which is all of it once the
+ * launcher emits "close".
  */
 async function launched(dir, argv, port, env) {
   const launcher = spawn(process.execPath, [join(ROOT, "dev", "serve-local.mjs"), ...argv], { cwd: dir, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -592,7 +593,7 @@ async function launched(dir, argv, port, env) {
     await stopGroup(launcher);
     throw new Error(`the run served nothing at 127.0.0.1:${port}:\n${wrote}`);
   }
-  return { launcher, said };
+  return { launcher, said: () => said };
 }
 
 test("task serve:local serves this checkout's gateway on this host's loopback alone, each peer at the address its run gives, and keeps the store where CLOISTER_DO_PATH says; a --socket-addr after `--` moves it", { timeout: 90_000 }, async (t) => {
@@ -620,7 +621,7 @@ test("task serve:local serves this checkout's gateway on this host's loopback al
     const answers = async (...argv) => {
       const started = await launched(dir, [`--external-addr=KEK_HELPER=${at}`, ...argv], port, { CLOISTER_DO_PATH: run.store });
       launcher = started.launcher;
-      assert.equal(started.said, Object.entries(reached).map(([service, address]) => `serve:local: the gateway reaches ${service} at ${address}\n`).join(""));
+      const closed = once(launcher, "close");
       const said = [await askAt("127.0.0.1", port, "/KEK_HELPER"), await askAt(elsewhere, port, "/BEAD_STORE?object")];
       // The run ends by the signal that asked it to, once workerd has ended.
       launcher.kill("SIGTERM");
@@ -632,6 +633,8 @@ test("task serve:local serves this checkout's gateway on this host's loopback al
       }
       assert.deepEqual(ended, [null, "SIGTERM"]);
       launcher = undefined;
+      await closed;
+      assert.equal(started.said(), Object.entries(reached).map(([service, address]) => `serve:local: the gateway reaches ${service} at ${address}\n`).join(""));
       return said;
     };
     assert.deepEqual(await answers(), [`the helper to ${at}`, "ECONNREFUSED"], `the run listens at ${elsewhere} too, or its Worker reached no peer`);

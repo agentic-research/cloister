@@ -193,15 +193,6 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
     }
   });
 
-  it("rejects a credentialBinding beside an audit passthrough, which carries the caller's own credential", () => {
-    expect(() => buildServiceRegistry([
-      { name: "x", upstreamBaseUrl: "https://x.test", rateLimitPerMinute: 0, injection: { passthrough: null }, credentialBinding: "X_API_KEY" },
-    ])).toThrow(new TypeError(
-      `manifest: vaultProxyService "x".credentialBinding names "X_API_KEY", and its injection is passthrough, ` +
-      `which carries the caller's own credential, so nothing would read it: leave one of the two out`,
-    ));
-  });
-
   it("rejects a credentialBinding that is no text", () => {
     expect(() => buildServiceRegistry([
       { name: "x", upstreamBaseUrl: "https://x.test", rateLimitPerMinute: 0, injection: { authorizationBearer: null }, credentialBinding: 7 as unknown as string },

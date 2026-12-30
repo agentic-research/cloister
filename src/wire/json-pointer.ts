@@ -3,7 +3,7 @@
 // A JSON Pointer (RFC 6901): a text that names one value of a JSON document,
 // by the members and the indexes on the way to it. A declaration writes one
 // where a tool's answer holds a value the gateway keeps (`AttestedTool`,
-// manifest/cloister.capnp).
+// manifest/cluster.capnp).
 
 import { canonicalDecimalValue } from "./decimal.ts";
 

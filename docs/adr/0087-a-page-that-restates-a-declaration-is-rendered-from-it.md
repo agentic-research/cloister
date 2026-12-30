@@ -124,7 +124,8 @@ rendered or checked. All were read on 2026-12-04.
   for the enum". The enum is the `Backend.kind` union in
   `manifest/cloister.capnp`.
   *Done 2026-12-30: it names the union, and `lint/test/declared-tables.test.mjs`
-  holds its table to it.*
+  holds its table to it. The union is `manifest/cluster.capnp`'s now (ADR-0031,
+  amended the same day).*
 - **The recipe READMEs' bundle tables.** Each recipe declares its bundles in
   its own `cluster.toml`. Its README lists them again, with their tiers. Each
   recipe's `cluster.toml` still describes the gateway with the three-class

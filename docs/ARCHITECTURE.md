@@ -323,7 +323,7 @@ graph TB
 A backend is of one of the kinds
 [`reference/backend-kinds.md`](reference/backend-kinds.md) lists, with when to
 use each. The bead store's is a `durableObject` backend, and each tool family an
-input brings is an `mcpProxy` one.
+input brings over HTTP is an `mcpProxy` one.
 
 ### EdgeRoute — HTTP/SSE multiplexing
 
@@ -1173,7 +1173,7 @@ Reviewers only read. They file a bead for each finding, tagged
 | --- | --- |
 | `src/` (tests in `test/`) | the Worker: router, routes, backends, Durable Objects, wire codecs |
 | `cli/` | the `cloister` command, the only part that ships to an operator's machine |
-| `manifest/` | the capnp schemas: `cloister.capnp` (the gateway's declaration) and `cluster.capnp` (cluster.toml) |
+| `manifest/` | the capnp schemas: `cluster.capnp` (cluster.toml) and `cloister.capnp` (the gateway's declaration, made of its types) |
 | `lint/` | the rails `task lint` runs |
 | `gen/` | code generators and build steps |
 | `dev/` | local launchers, smoke tests, git hooks |

@@ -103,10 +103,7 @@ function toRouteVaultProxyService(
 
   // ── credentialBinding: a secret of the service's own ─────────────
   // The vault sends what the binding holds to the upstream (ADR-0058, amended
-  // 2026-12-29). A secret the gateway reads for itself goes nowhere, and an
-  // audit passthrough carries the caller's own credential, so nothing would
-  // read a binding beside it.
-  const injection = toRouteInjection(cfg.injection, name);
+  // 2026-12-29). A secret the gateway reads for itself goes nowhere.
   if (typeof (cfg.credentialBinding ?? "") !== "string") {
     throw new TypeError(`manifest: vaultProxyService "${name}".credentialBinding must be a string; got ${JSON.stringify(cfg.credentialBinding)}`);
   }
@@ -116,16 +113,10 @@ function toRouteVaultProxyService(
         `and the vault sends a service's credential to its upstream: name a binding of the service's own`,
     );
   }
-  if ((cfg.credentialBinding ?? "") !== "" && injection.kind === "passthrough") {
-    throw new TypeError(
-      `manifest: vaultProxyService "${name}".credentialBinding names ${JSON.stringify(cfg.credentialBinding)}, and its injection is ` +
-        `passthrough, which carries the caller's own credential, so nothing would read it: leave one of the two out`,
-    );
-  }
 
   // ── defaultAllowedSubs: capnp omits default-empty pointer fields ──
   // (Copilot #5). `undefined` is the common shape, not [].
-  return { ...cfg, defaultAllowedSubs: [...(cfg.defaultAllowedSubs ?? [])], injection };
+  return { ...cfg, defaultAllowedSubs: [...(cfg.defaultAllowedSubs ?? [])], injection: toRouteInjection(cfg.injection, name) };
 }
 
 /**
@@ -142,7 +133,6 @@ function toRouteInjection(
 ): RouteVaultProxyService["injection"] {
   if ("authorizationBearer" in inj) return { kind: "authorizationBearer" };
   if ("authorizationBasic" in inj)  return { kind: "authorizationBasic" };
-  if ("passthrough" in inj)         return { kind: "passthrough" };
   if ("headerNamed" in inj) {
     const n = inj.headerNamed?.name;
     if (typeof n !== "string" || n === "") {

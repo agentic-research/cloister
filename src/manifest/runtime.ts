@@ -72,7 +72,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // ADR-0015 Phase 2 / cloister-a35fdb: the gateway-level
     // `supportedProtocolVersions` controls what cloister advertises in
     // `server/discover` and accepts on the `MCP-Protocol-Version`
-    // header. Omitted ⇒ runtime default (legacy + sessionless).
+    // header. Empty ⇒ the sessionless revision alone.
     return new McpEdgeRoute(backends, manifest, manifest.supportedProtocolVersions, k.mcp.attests);
   }
   if ("serviceBindingProxy" in k) {

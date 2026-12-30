@@ -3,9 +3,9 @@
 // cluster-types.ts — TypeScript mirror of `manifest/cluster.capnp`
 // (ADR-0009 Phase 1 / cloister-be0607).
 //
-// Same pattern as `src/manifest/types.ts` (which mirrors
-// `manifest/cloister.capnp`). The types are written by hand because they
-// carry the schema's comments, which its generated projection,
+// Same pattern as `src/manifest/types.ts` (which mirrors the gateway's
+// declaration). The types are written by hand because they carry the
+// schema's comments, which its generated projection,
 // `src/generated/cluster.zod.ts`, does not (ley-line-open-d554a0).
 // `lint/test/type-duplication.test.mjs` holds their field names to the
 // projection's, and `src/manifest/bundle-drift-guard.ts` their types.
@@ -52,8 +52,7 @@ export interface Cluster {
   /**
    * Route declarations `cloister cluster generate` writes into the
    * gateway's declaration, gateway/gateway.json (ADR-0090; routes moved
-   * into cluster.toml in Phase 2 of ADR-0031, cloister-345ad1). Mirrors
-   * the Route + per-kind-spec shape from `manifest/cloister.capnp`. Empty
+   * into cluster.toml in Phase 2 of ADR-0031, cloister-345ad1). Empty
    * array = no routes declared in cluster.toml.
    */
   routes:   readonly Route[];
@@ -61,8 +60,6 @@ export interface Cluster {
    * Operator-authored Gateway-level surface (metadata + actor + policy +
    * vault proxy services) `cloister cluster generate` writes into
    * gateway/gateway.json (Phase 4a of ADR-0031, cloister-c919d7; ADR-0090).
-   * Mirrors the `Gateway` struct from `manifest/cloister.capnp` (same
-   * self-contained-schema rationale as `routes` above).
    *
    * A value that sets none of those (what a cluster.toml with no
    * [gateway] gives) takes the renderer's default identity and policy;
@@ -711,11 +708,9 @@ export interface StoragePolicy {
 
 // ── Routes (Phase 2 of "cloister.capnp as build artifact" arc) ────────────
 //
-// Mirror of `manifest/cluster.capnp:Route` + per-kind specs. Same shape
-// (modulo any post-Phase-2 schema additions) as `src/manifest/types.ts`'s
-// `Route` so `cloister cluster generate` can write these declarations into
-// the gateway's declaration (gateway/gateway.json, ADR-0090) without
-// per-variant translation.
+// Mirror of `manifest/cluster.capnp:Route` + per-kind specs, which the
+// gateway's declaration is made of too (gateway/gateway.json, ADR-0090): what
+// `cloister cluster generate` writes there is these rows as they are.
 //
 // Per cloister-345ad1 / ADR-0031.
 
@@ -891,19 +886,17 @@ export interface McpToolSpec {
 // ── Gateway-level surface (Phase 4a of "cloister.capnp as build artifact" arc) ─
 //
 // Mirror of `manifest/cluster.capnp:Gateway` + `Actor` + `InterlacePolicy` +
-// `GatewayMetadata`. Same shape as `manifest/cloister.capnp`'s Gateway
-// struct (`cloister cluster generate` projects from this into the
-// `Cloister.Gateway` value in gateway/gateway.json). Mirroring (instead of
-// importing) the cloister.capnp shape keeps cluster.capnp self-contained —
-// consumers depend on one schema file, not two.
+// `GatewayMetadata`. `cloister cluster generate` projects from this into the
+// `Cloister.Gateway` value in gateway/gateway.json, which is made of the same
+// types.
 //
 // Per cloister-c919d7 / ADR-0031 Phase 4a.
 
 /**
  * Operator-authored Gateway-level fields. A value whose metadata, actor,
- * policy and vaultProxyServices set nothing (every string `""`, every list
- * `[]`, every bool `false`, every uint `0`) means "use the renderer's
- * default identity and policy" — preserved as a back-compat fall-through
+ * policy and vaultProxyServices set nothing (each field is the schema's
+ * default) means "use the renderer's default identity and policy" —
+ * preserved as a back-compat fall-through
  * for pre-Phase-4a `cluster.toml` files. harnessTargets and skills are not
  * the gateway's, and do not count.
  */
