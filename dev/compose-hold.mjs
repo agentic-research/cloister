@@ -8,11 +8,11 @@
 // Every other test of this stops at the YAML. This one runs it:
 //
 //   1. test/e2e/compose-hold/cluster.toml is emitted as a compose file
-//   2. the compose of the engine it is given, docker or podman, starts it
+//   2. `docker compose up` starts it
 //   3. for every connection to a socket, EVERY other container tries to
 //      connect
 //
-// (and, first, compose parses every compose file the repository commits)
+// (and, first, docker parses every compose file the repository commits)
 //
 // and each attempt must come out the way `cloister cluster graph` says:
 //
@@ -30,13 +30,6 @@
 //     else has a route: by its name, at its addresses, or through the host
 //     at the published port (ADR-0075 §6). What it dials itself reaches it,
 //     since a network joins its two ends both ways, as the graph says
-//   - a container the graph says is kept from hosts outside the cluster has
-//     no route to one's address and finds none for its name, and any other
-//     reaches one: a bundle that declares that it calls them, and one whose
-//     port is published (ADR-0078 §10). The host outside is the registry the
-//     images came from
-//   - under Docker a container that is kept in still reaches what the
-//     engine's host serves on every address, as the graph says
 //   - each container is given the command, entrypoint, environment and
 //     labels the file says, as compose reads it (compose-file.mjs), with the
 //     fixture's `$` values among them: compose interpolates every value, and
@@ -46,13 +39,10 @@
 // file that mounts everything everywhere, and `capability` would be a word.
 // So the run fails if it observed no refusal, or no named bundle getting in.
 //
-// Needs the engine, and the compose it runs. Run from the repository root:
-// `task smoke:compose-hold`, or `task smoke:compose-hold -- podman`.
-// KEEP_CLUSTER=1 leaves the containers up.
+// Needs docker with the compose plugin. Run from the repository root:
+// `task smoke:compose-hold`. KEEP_CLUSTER=1 leaves the containers up.
 
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { lookup } from "node:dns/promises";
-import { once } from "node:events";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -67,9 +57,7 @@ import { bundleServices, connectionSocketExposure, socketPlan } from "../cli/lib
 import { normalizeConnections } from "../cli/lib/cluster/connections.mjs";
 import { placedEnvRows } from "../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
-import { engineAsked } from "./container-engine.mjs";
 
-const { bin: ENGINE, args: COMPOSE } = engineAsked();
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const INPUT = join(ROOT, "test/e2e/compose-hold/cluster.toml");
 const say = (line) => console.log(`compose-hold: ${line}`);
@@ -84,8 +72,7 @@ writeFileSync(file, emitCompose(declared));
 say(`wrote ${file}`);
 console.log(renderGraph(graph));
 
-const engine = (...args) => execFileSync(ENGINE, args, { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });
-const compose = (...args) => engine(...COMPOSE, "-f", file, ...args);
+const compose = (...args) => execFileSync("docker", ["compose", "-f", file, ...args], { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });
 // A service's one container, by the name compose gave it within the file's
 // project: the file names none (ADR-0078 §7).
 function containerOf(service) {
@@ -94,78 +81,58 @@ function containerOf(service) {
   return ids[0];
 }
 
-/** What `script`, in Python, prints when it is run inside `service`'s container. */
-function inside(service, script, ...args) {
-  const run = spawnSync(ENGINE, [...COMPOSE, "-f", file, "exec", "-T", service, "python3", "-c", script, ...args], { encoding: "utf8" });
-  if (run.status !== 0) throw new Error(`could not run the attempt inside "${service}": ${run.stderr.trim() || `exit ${run.status}`}`);
-  return run.stdout.trim();
-}
-
 // One line of Python, run inside a container: connect, read the greeting, and
 // print either what came back or the NAME of the error. The name is the
 // evidence: FileNotFoundError means the path is not in this container at all.
 const TRY = 'import socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.settimeout(5)\ntry:\n    s.connect(sys.argv[1])\n    print("connected:" + s.recv(16).decode())\nexcept OSError as e:\n    print("refused:" + type(e).__name__)\n';
-const attempt = (service, socketPath) => inside(service, TRY, socketPath);
+function attempt(service, socketPath) {
+  const run = spawnSync("docker", ["compose", "-f", file, "exec", "-T", service, "python3", "-c", TRY, socketPath], { encoding: "utf8" });
+  if (run.status !== 0) throw new Error(`could not run the attempt inside "${service}": ${run.stderr.trim() || `exit ${run.status}`}`);
+  return run.stdout.trim();
+}
 
 // Every compose file this repository commits is one the emitter wrote. Have
-// compose itself parse each: a mount line or a volume it cannot read fails
+// docker itself parse each: a mount line or a volume it cannot read fails
 // here, not on someone's `compose up`.
 const committed = execFileSync("git", ["-C", ROOT, "ls-files", "--", "cluster.compose.yaml", "recipes/*/cluster.compose.yaml"], { encoding: "utf8" }).split("\n").filter(Boolean);
 if (committed.length < 2) fail(`expected this repository's compose file and its recipes', found ${committed.length}`);
 for (const path of committed) {
-  const parsed = spawnSync(ENGINE, [...COMPOSE, "-f", join(ROOT, path), "config", "--quiet"], { encoding: "utf8" });
-  if (parsed.status === 0) say(`ok    compose parses     ${path}`);
-  else fail(`${ENGINE}'s compose cannot read ${path}: ${parsed.stderr.trim()}`);
+  const parsed = spawnSync("docker", ["compose", "-f", join(ROOT, path), "config", "--quiet"], { encoding: "utf8" });
+  if (parsed.status === 0) say(`ok    docker parses      ${path}`);
+  else fail(`docker cannot read ${path}: ${parsed.stderr.trim()}`);
 }
 
 // The same over HTTP: fetch a URL from inside a container.
 const GET = 'import sys,urllib.request\ntry:\n    print("http:%d" % urllib.request.urlopen(sys.argv[1], timeout=3).status)\nexcept Exception as e:\n    r = getattr(e, "reason", e)\n    print("refused:" + type(r).__name__)\n';
-const fetchFrom = (service, url) => inside(service, GET, url);
-/** The engine's record of `service`'s container. */
-const containerRecord = (service) => JSON.parse(engine("container", "inspect", containerOf(service)))[0];
-/**
- * The host, as `service`'s container sees it: the engine's own address on
- * each network the container is on. An internal network gives a container no
- * default route to read it from. Podman writes a network's record its own way.
- */
-function hostAddresses(service) {
-  return Object.keys(containerRecord(service).NetworkSettings.Networks).map((name) => {
-    const [network] = JSON.parse(engine("network", "inspect", name));
-    const address = network.subnets?.[0]?.gateway ?? network.IPAM?.Config?.[0]?.Gateway;
-    if (!address) throw new Error(`${ENGINE} gives no address of its own on network "${name}"`);
-    return address;
-  });
+function fetchFrom(service, url) {
+  const run = spawnSync("docker", ["compose", "-f", file, "exec", "-T", service, "python3", "-c", GET, url], { encoding: "utf8" });
+  if (run.status !== 0) throw new Error(`could not run the fetch inside "${service}": ${run.stderr.trim() || `exit ${run.status}`}`);
+  return run.stdout.trim();
 }
-// A host outside the cluster: a connection to one's address, and a look-up of
-// its name.
-const LEAVE = 'import errno,socket,sys\nname,address=sys.argv[1:]\ns=socket.socket()\ns.settimeout(5)\ntry:\n    s.connect((address,443))\n    at="connected"\nexcept OSError as e:\n    at=errno.errorcode.get(e.errno,type(e).__name__)\ntry:\n    socket.getaddrinfo(name,443)\n    by="found"\nexcept socket.gaierror:\n    by="not found"\nprint(at+", "+by)\n';
-/** What the engine's host serves on every address, for a container that asks for it: a process of its own, since each attempt blocks this one. */
-async function serveOnHost() {
-  const child = spawn(process.execPath, ["-e", 'const s = require("node:http").createServer((_, r) => r.end("host")).listen(0, "0.0.0.0", () => console.log(s.address().port))'], { stdio: ["ignore", "pipe", "inherit"] });
-  const [printed] = await once(child.stdout, "data", { signal: AbortSignal.timeout(10_000) });
-  return { child, port: Number(String(printed)) };
+// The host, as a container sees it: its default route's gateway.
+const GATEWAY = 'import socket,struct\nfor l in open("/proc/net/route").read().splitlines()[1:]:\n    f = l.split()\n    if f[1] == "00000000":\n        print(socket.inet_ntoa(struct.pack("<L", int(f[2], 16))))\n        break\n';
+function gatewayOf(service) {
+  const run = spawnSync("docker", ["compose", "-f", file, "exec", "-T", service, "python3", "-c", GATEWAY], { encoding: "utf8" });
+  const gateway = run.stdout.trim();
+  if (run.status !== 0 || !gateway) throw new Error(`could not read the default gateway inside "${service}"`);
+  return gateway;
 }
 
 // The emitter writes `pull_policy: never`, so the images are fetched here:
 // the ones the file runs, as the emitter decided each (ADR-0083 §1), listed
 // by compose. A Worker inside another bundle's workerd has no service: it
 // runs in its host's image (ADR-0089 §3).
-const images = new Set(compose("config", "--images").split("\n").filter(Boolean));
-for (const image of images) {
+for (const image of new Set(compose("config", "--images").split("\n").filter(Boolean))) {
   say(`pulling ${image}`);
-  execFileSync(ENGINE, ["pull", "--quiet", image], { stdio: "inherit" });
+  execFileSync("docker", ["pull", "--quiet", image], { stdio: "inherit" });
 }
 
-const host = await serveOnHost();
 let refusals = 0;
 let namedEntries = 0;
 let declaredOk = 0;
 let published = 0;
 let unpublished = 0;
 let bothWays = 0;
-let keptIn = 0;
-let calledOut = 0;
-let notKept = 0;
 try {
   compose("up", "--detach", "--wait");
   const services = compose("config", "--services").split("\n").filter(Boolean).sort();
@@ -189,7 +156,7 @@ try {
   let dollars = 0;
   for (const service of running) {
     const spec = meant[service];
-    const { Config: given } = containerRecord(service);
+    const [{ Config: given }] = JSON.parse(execFileSync("docker", ["container", "inspect", containerOf(service)], { encoding: "utf8" }));
     const problems = [];
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     if (spec.command && !same(given.Cmd, spec.command)) problems.push(`its command is ${JSON.stringify(given.Cmd)}, not ${JSON.stringify(spec.command)}`);
@@ -263,14 +230,14 @@ try {
   // container at all.
   const nets = networkPlan(cluster, view.env);
   const serviceMap = bundleServices(cluster, view.env);
-  const hostsOf = new Map(services.map((service) => [service, hostAddresses(service)]));
   const carried = nets.edges.filter((e) => e.kind === "network");
   for (const target of new Set(carried.map((e) => e.service))) {
     const edges = carried.filter((e) => e.service === target);
     const port = edges[0].port;
     const allowed = new Set(edges.flatMap((e) => e.dialers));
     const dialled = new Set(carried.filter((e) => e.dialers.includes(target)).map((e) => e.service));
-    const ips = Object.values(containerRecord(target).NetworkSettings.Networks).map((n) => n.IPAddress).filter(Boolean);
+    const addresses = JSON.parse(execFileSync("docker", ["container", "inspect", "--format", "{{json .NetworkSettings.Networks}}", containerOf(target)], { encoding: "utf8" }));
+    const ips = Object.values(addresses).map((n) => n.IPAddress).filter(Boolean);
     if (ips.length === 0) throw new Error(`"${target}" has no address to try`);
 
     const deadline = Date.now() + 30_000;
@@ -310,49 +277,12 @@ try {
           else fail(`"${service}" has no connection to "${target}" and got "${got}" ${how}`);
         }
       }
-      for (const address of hostsOf.get(service)) {
-        const viaHost = fetchFrom(service, `http://${address}:${hostPort}/`);
-        if (viaHost.startsWith("refused:")) say(`ok    not via the host   ${service} → ${address}:${hostPort}: ${viaHost}`);
-        else fail(`"${service}" reached the published port through the host's address ${address}: ${viaHost}`);
-      }
+      const gateway = gatewayOf(service);
+      const viaHost = fetchFrom(service, `http://${gateway}:${hostPort}/`);
+      if (viaHost.startsWith("refused:")) say(`ok    not via the host   ${service} → ${gateway}:${hostPort}: ${viaHost}`);
+      else fail(`"${service}" reached the published port through the host's address ${gateway}: ${viaHost}`);
     }
   }
-  // ── Hosts outside the cluster ────────────────────────────────────────────
-  // Each container tries one, and comes out the way the graph says. It is the
-  // registry the images came from, which this run has already reached. What is
-  // kept in is kept by having no route, so the attempt ends at once, by that
-  // error and no other. A container that gets out may need another try.
-  const registry = [...images][0].split("/")[0];
-  const { address: outsideAddress } = await lookup(registry, { family: 4 });
-  for (const row of graph.outside) {
-    for (const service of serviceMap.get(row.bundle)) {
-      const kept = row.strength === "capability";
-      if (kept) keptIn += 1;
-      else if (row.declared) calledOut += 1;
-      else notKept += 1;
-      const want = kept ? "ENETUNREACH, not found" : "connected, found";
-      const deadline = Date.now() + 30_000;
-      let got = inside(service, LEAVE, registry, outsideAddress);
-      while (!kept && got !== want && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 1000));
-        got = inside(service, LEAVE, registry, outsideAddress);
-      }
-      const line = `${service} → ${registry} at ${outsideAddress}: ${got}`;
-      if (got !== want) { fail(`${line}, and "${want}" is what the graph says of "${row.bundle}": ${row.why}`); continue; }
-      say(`ok    ${(kept ? "kept in" : row.declared ? "calls out" : "not kept, as said").padEnd(18)} ${line}`);
-      if (!kept) continue;
-      // The host is on each of its networks. Docker lets a container there
-      // reach what the host serves on every address, and podman does not.
-      for (const address of hostsOf.get(service)) {
-        const answer = fetchFrom(service, `http://${address}:${host.port}/`);
-        if (ENGINE === "docker" ? answer === "http:200" : answer.startsWith("refused:")) say(`ok    the host, as said  ${service} → ${address}:${host.port}: ${answer}`);
-        else fail(`under ${ENGINE}, "${service}" asked for what the host serves on every address, at ${address}, and got "${answer}"`);
-      }
-    }
-  }
-  if (keptIn === 0) fail("the graph says of no bundle of the fixture that it is kept from hosts outside the cluster, so none was tried");
-  if (calledOut === 0) fail("no bundle of the fixture declares that it calls hosts outside the cluster, so none was tried");
-  if (notKept === 0) fail("the graph says of no bundle that declares no way out that it is not kept from one, so none was tried");
   // A connection's env row is the address: read the variable INSIDE the
   // container and fetch what it holds.
   let bound = 0;
@@ -365,7 +295,8 @@ try {
     for (const [service, row] of serviceMap.get(b.name).flatMap((name) => placedEnvRows(b).map((r) => [name, r]))) {
       if (!row.connection) continue;
       bound += 1;
-      const value = inside(service, `import os\nprint(os.environ.get(${JSON.stringify(row.name)}, ""))`);
+      const run = spawnSync("docker", ["compose", "-f", file, "exec", "-T", service, "python3", "-c", `import os\nprint(os.environ.get(${JSON.stringify(row.name)}, ""))`], { encoding: "utf8" });
+      const value = run.stdout.trim();
       const edge = connectionEdgeOf(b.name, row.connection, nets);
       const want = edge.address + (row.path ?? "");
       if (value !== want) { fail(`${service}'s ${row.name} is "${value}", and the connection's address is "${want}"`); continue; }
@@ -402,11 +333,7 @@ try {
   fail(error.message);
   try { console.error(compose("ps", "--all")); console.error(compose("logs", "--tail", "40")); } catch { /* lint-allow-silent: diagnostics for a failure already reported */ }
 } finally {
-  host.child.kill();
-  if (process.env.KEEP_CLUSTER === "1") say(`left up: ${[ENGINE, ...COMPOSE].join(" ")} -f ${file} down -v`);
+  if (process.env.KEEP_CLUSTER === "1") say(`left up: docker compose -f ${file} down -v`);
   else compose("down", "--volumes", "--timeout", "1");
 }
-if (process.exitCode !== 1) {
-  say(`passed: ${declaredOk} declared, ${refusals} refused, ${namedEntries} open as the graph states; of hosts outside, ` +
-    `${keptIn} kept in, ${calledOut} calling out and ${notKept} not kept`);
-}
+if (process.exitCode !== 1) say(`passed: ${declaredOk} declared, ${refusals} refused, ${namedEntries} open as the graph states`);

@@ -382,8 +382,6 @@ type ExternalBundle struct {
 	Limits BundleLimits `json:"limits"`
 	// The name of the state the bundle keeps across runs. Every placement gives it at /data or refuses the bundle. Empty means it keeps none.
 	State string `json:"state"`
-	// The hosts outside the cluster the bundle calls: 'any'. Empty means it calls none, and a placement that can hold it to that does.
-	Outside string `json:"outside"`
 }
 
 // Retired: a bundle declares what it needs, not what it may touch (ADR-0078 §9).

@@ -19,17 +19,6 @@
 // What this does NOT settle, and the graph says so: a network joins its two
 // ends BOTH ways, so the target can reach its caller's ports as well.
 //
-// Such a network is internal: the engine gives a container on it no route out
-// of the cluster, and looks up no name outside for it (ADR-0078 §10). A bundle
-// that declares it calls hosts outside is on one more network, its own, which
-// has a way out. So is one whose port is published on the host, since Docker
-// publishes no port from an internal network, and that one leaves by it
-// undeclared: the graph says so.
-//
-// An internal network has a name no open one was given. Compose finds a
-// network by its name, and more than one version of it keeps an open one whose
-// file now says it is internal, and says nothing (ADR-0078 §10).
-//
 // A bundle's container has a network namespace of its own, which no other
 // bundle's is in. Where its program serves a port on loopback alone, the
 // container that holds the namespace, and is on the networks, is a relay's,
@@ -46,7 +35,6 @@ import {
 import { dnsLabelProblem } from "./names.mjs";
 import { bundleServices, connectionDial } from "./socket-dirs.mjs";
 import { dialerOf } from "./hosts.mjs";
-import { callsOutside } from "./outside.mjs";
 
 /** The host address every published port is bound to. */
 export const PUBLISH_ADDRESS = "127.0.0.1";
@@ -135,13 +123,12 @@ function connectionEdge(c, env, cluster, bundles, services) {
  *
  * @param {object} cluster a parsed cluster
  * @returns {{
- *   networks: Array<{name: string, internal: boolean, members: string[], for: string}>,
+ *   networks: Array<{name: string, members: string[], for: string}>,
  *   edges: Array<object>,
  *   relays: Map<string, Array<{service: string, name: string, port: number, program: number}>>,
  * }}
  *   `networks` is in name order, and `members` are the services attached to
- *   each. One that is not `internal` has a way out of the cluster. `relays`
- *   maps a service to the relays that present its loopback-only
+ *   each. `relays` maps a service to the relays that present its loopback-only
  *   ports (`relayedPorts`), each a service of its own named for the bundle's
  *   and the port, with a dot, which no bundle's name holds. The first holds
  *   the network namespace the others and the bundle's own container join, so
@@ -174,39 +161,28 @@ export function networkPlan(cluster, env = COMPOSE_ENV) {
     }
   }
 
-  // A pair's network is named by its two ends. No service a connection reaches
-  // has a dot in its name (`connectionEdge`), so no two pairs have one name.
+  // Readable names, unique per pair: "a-b" + "c" and "a" + "b-c" would
+  // otherwise both be "edge-a-b-c".
+  const taken = new Map();
   const networks = [];
-  for (const pair of pairs.values()) {
-    pair.name = `between.${pair.from}.${pair.to}`;
-    networks.push({ name: pair.name, internal: true, members: [pair.from, pair.to].map(attached), for: `${pair.from} → ${pair.to}` });
+  for (const key of [...pairs.keys()].sort()) {
+    const pair = pairs.get(key);
+    const base = `edge-${pair.from}-${pair.to}`;
+    const n = (taken.get(base) ?? 0) + 1;
+    taken.set(base, n);
+    pair.name = n === 1 ? base : `${base}-${n}`;
+    networks.push({ name: pair.name, members: [pair.from, pair.to].map(attached), for: `${pair.from} → ${pair.to}` });
   }
   for (const edge of edges) {
     if (edge.kind === "network") edge.networks = edge.dialers.map((dialer) => pairs.get(pairOf(dialer, edge)).name);
   }
 
-  // A way out is a network of the service's own, so that two services that
-  // have one do not reach each other by it.
-  for (const [name, own] of services) {
-    const bundle = bundles.get(name);
-    const calls = callsOutside(bundle);
-    if (!calls && edgePortsOf(bundle, env).length === 0) continue;
-    for (const service of own) {
-      networks.push({
-        name: `${calls ? "outside" : "published"}.${service}`,
-        internal: false,
-        members: [attached(service)],
-        for: calls ? `${service} → hosts outside the cluster` : `${service}'s port, published on the host`,
-      });
-    }
-  }
-
-  // A service on no network still needs one, or compose puts it on `default`
-  // with every other such service.
+  // A service on no connection's network still needs one, or compose puts it
+  // on `default` with every other such service.
   const members = new Set(networks.flatMap((n) => n.members));
   for (const service of [...services.values()].flat()) {
     if (members.has(attached(service))) continue;
-    networks.push({ name: `alone.${service}`, internal: true, members: [attached(service)], for: `${service} alone` });
+    networks.push({ name: `solo-${service}`, members: [attached(service)], for: `${service} alone` });
   }
   networks.sort((a, b) => (a.name < b.name ? -1 : 1));
   return { env, networks, edges, relays };
@@ -220,11 +196,6 @@ export function attachedAs(service, plan) {
 /** The networks one service is attached to, in name order. */
 export function networksFor(service, plan) {
   return plan.networks.filter((n) => n.members.includes(service)).map((n) => n.name);
-}
-
-/** The network a service leaves the cluster by, or null where each it is on is internal (ADR-0078 §10). */
-export function wayOutOf(service, plan) {
-  return plan.networks.find((n) => !n.internal && n.members.includes(attachedAs(service, plan)))?.name ?? null;
 }
 
 /**

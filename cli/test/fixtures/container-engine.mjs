@@ -4,7 +4,8 @@
 // `cloister cluster down` under compose: it answers the commands they give
 // docker, podman or nerdctl, from the images, containers and networks a test
 // names, and stops and removes a container, or removes a network, as they do.
-// It answers for compose too, which `up` asks for each service's hash.
+// It answers for compose too, which `up` asks whether it reads the run's files,
+// and for each service's hash.
 // dev/compose-up-images.mjs and dev/compose-serves.mjs run both against a real
 // one.
 
@@ -20,8 +21,9 @@ const serviceOf = (row) => row.Config.Labels["com.docker.compose.service"];
  * containers it has. `hashes` is what its compose says of
  * the services of the run's files, by name: by default each container is of
  * the files as they are, and null is a compose that has no such command.
+ * `unread` is why its compose does not read the files, when it does not.
  */
-export function engine({ images = {}, pulls = {}, containers = [], networks = [], hashes = Object.fromEntries(containers.map((row) => [serviceOf(row), row.Config.Labels[CONFIG_HASH]])) } = {}) {
+export function engine({ images = {}, pulls = {}, containers = [], networks = [], unread = null, hashes = Object.fromEntries(containers.map((row) => [serviceOf(row), row.Config.Labels[CONFIG_HASH]])) } = {}) {
   const held = new Map(Object.entries(images));
   const rows = structuredClone(containers);
   const nets = new Set(networks);
@@ -56,13 +58,18 @@ export function engine({ images = {}, pulls = {}, containers = [], networks = []
     if (args.at(-3) === "config" && args.at(-2) === "--hash") {
       return hashes === null ? no("unknown flag: --hash") : ok(Object.entries(hashes).map(([service, hash]) => `${service} ${hash}\n`).join(""));
     }
+    if (args.at(-1) === "config") return unread === null ? ok("each value it reads") : no(unread);
+    if (args[0] === "stop") {
+      const failed = args.slice(1).filter((id) => {
+        const row = rows.find((one) => one.Id === id);
+        if (row === undefined || row.unstoppable) return true;
+        Object.assign(row.State, { Status: "exited", Running: false, ExitCode: 137 });
+        return false;
+      });
+      return failed.length === 0 ? ok() : no(failed.map((id) => `Error response from daemon: cannot stop container: ${id}`).join("\n"));
+    }
     const id = args.at(-1);
     const row = rows.find((one) => one.Id === id);
-    if (args[0] === "stop") {
-      if (row === undefined || row.unstoppable) return no(`Error response from daemon: cannot stop container: ${id}`);
-      Object.assign(row.State, { Status: "exited", Running: false, ExitCode: 137 });
-      return ok(id);
-    }
     if (args[0] === "logs" && args[1] === "--tail") return ok(...(row?.said ?? []));
     if (args[0] === "rm" && args[1] === "--volumes") {
       // None removes a container that runs, and podman none another has joined.
@@ -84,7 +91,7 @@ export function engine({ images = {}, pulls = {}, containers = [], networks = []
  * namespace it joined, else it is on `networks`, and `state` what is otherwise
  * so of its State. `said` is what it wrote, to its stdout and to its stderr.
  */
-export const container = (service, { labels = {}, joins, networks = ["shop_between.router.tool"], state = {}, ...more } = {}) => ({
+export const container = (service, { labels = {}, joins, networks = ["shop_edge-router-tool"], state = {}, ...more } = {}) => ({
   Id: `c-${service}`,
   Config: { Labels: { "com.docker.compose.project": "shop", "com.docker.compose.service": service, [CONFIG_HASH]: `made-${service}`, "cloister.bundle": service.split(".")[0], ...labels } },
   State: { Status: "running", Running: true, OOMKilled: false, ExitCode: 0, Error: "", StartedAt: "2026-12-27T12:00:00Z", ...state },

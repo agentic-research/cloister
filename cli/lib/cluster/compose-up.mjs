@@ -42,7 +42,10 @@
 // Before it starts compose, it clears what the last run left: a container that
 // does not run is removed, and compose makes a new one (`clearLastRun`,
 // ADR-0078 §8). So is one that runs in the network namespace of a container
-// compose is about to replace (ADR-0091 §3).
+// compose is about to replace (ADR-0091 §3), and one that runs on a network the
+// file no longer names, which goes too (ADR-0071). Compose has read the run's
+// files by then: what it refuses, such as a secret it is not given, it refuses
+// while the last run is as it was.
 //
 // A bundle given the operator's workspace runs as the workspace's owner, whom
 // `up` gives compose by CLOISTER_WORKSPACE_USER where the operator has not
@@ -60,7 +63,7 @@ import { StopRequested, listenForStop, runInGroup, stopHeard } from "../child-pr
 import { isSha256Digest, parseImageRef } from "../oci-artifact.mjs";
 import { signalStatus } from "../stop-signals.mjs";
 import { readYaml } from "../yaml-text.mjs";
-import { SERVICE_LABEL, clearLastRun, jsonOf, labelsOf, projectContainers, removeUndeclared, removeUndeclaredNetworks, said } from "./compose-containers.mjs";
+import { SERVICE_LABEL, clearLastRun, jsonOf, labelsOf, projectContainers, removeNetworks, removeUndeclared, said, undeclaredNetworks } from "./compose-containers.mjs";
 import { ComposeMap, composeText, literalText, quoted, readCompose, withoutSecrets } from "./compose-file.mjs";
 import { generatedCompose } from "./emit-compose.mjs";
 import { clusterNameProblem } from "./names.mjs";
@@ -110,16 +113,17 @@ function imageId(raw) {
  * collect what it writes. It runs without blocking, so `up` hears a stop
  * while a pull takes minutes, and `stop` ends it (../child-processes.mjs). A
  * program that cannot be started, or that a signal ended, is a failed result.
+ * With `stdout: "ignore"` what it answers is dropped, unread.
  *
  * @param {string} bin
  * @param {string[]} args
- * @param {{stop?: AbortSignal, cwd?: string, env?: Record<string, string | undefined>}} [options]
+ * @param {{stop?: AbortSignal, cwd?: string, env?: Record<string, string | undefined>, stdout?: "capture" | "ignore"}} [options]
  * @returns {Promise<{status: number | null, stdout: string, stderr: string, error: Error | null}>}
  * @throws the stop's reason when `stop` is aborted, once the command has ended
  */
-export async function engineExec(bin, args, { stop, cwd, env } = {}) {
+export async function engineExec(bin, args, { stop, cwd, env, stdout = "capture" } = {}) {
   try {
-    const r = await runInGroup(bin, args, { spawn: nodeSpawn, cwd, env, stdout: "capture", stderr: "capture", stop });
+    const r = await runInGroup(bin, args, { spawn: nodeSpawn, cwd, env, stdout, stderr: "capture", stop });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr, error: r.signal ? new Error(`ended by ${r.signal}`) : null };
   } catch (error) {
     stop?.throwIfAborted();
@@ -457,16 +461,16 @@ async function workspaceRun(text, { root, config, info }) {
  *
  * @param {{root: string, file: string, compose: string[], detach: boolean, locked?: boolean}} run
  * @param {{log?: (line: string) => void, errLog?: (line: string) => void,
- *          exec?: (bin: string, args: string[], options?: {stop?: AbortSignal, cwd?: string, env?: Record<string, string | undefined>}) => any,
+ *          exec?: (bin: string, args: string[], options?: {stop?: AbortSignal, cwd?: string, env?: Record<string, string | undefined>, stdout?: "capture" | "ignore"}) => any,
  *          spawn?: Function, env?: Record<string, string | undefined>, tmpdir?: string,
  *          signals?: {on: Function, off: Function},
  *          stdout?: {on: Function, off: Function, write: (text: string) => unknown},
  *          stderr?: {on: Function, off: Function, write: (text: string) => unknown}}} [deps]
  * @returns {Promise<number>} 1 when the compose file is not what cluster.toml
  *   renders, a locked image has no digest, an image cannot be resolved, no
- *   user can be chosen for a bundle given the workspace, what the last run left
- *   cannot be cleared, or the cluster could not be stopped, was killed, or was
- *   no longer waited for;
+ *   user can be chosen for a bundle given the workspace, compose does not read
+ *   the run's files, what the last run left cannot be cleared, or the cluster
+ *   could not be stopped, was killed, or was no longer waited for;
  *   after a stop, the stop's status (128 plus the signal's number, 141 for
  *   output nobody reads, 1 for an error stream that cannot be written);
  *   otherwise compose's status, or 128 plus the number of the signal that
@@ -527,7 +531,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
     killing && !killDone ? shown("kill") : null,
   ].filter(Boolean).join(" and ") || "nothing";
   const mayRun = () => `the cluster may still be running: \`${shown("ps")}\` shows what runs`;
-  const removing = "removing the tags and networks an earlier run used. A third signal stops that";
+  const removing = "removing the tags an earlier run used. A third signal stops that";
   /** What ending each of `up`'s own commands early means. */
   const endedAs = { stop: "as the cluster is killed", kill: "as up no longer waits for it" };
 
@@ -669,7 +673,9 @@ export async function composeUp({ root, file, compose, detach, locked = false },
 
     const exec = deps.exec ?? engineExec;
     const query = (/** @type {string} */ bin, /** @type {string[]} */ args, more = {}) => exec(bin, args, { stop: engineStop.signal, ...more });
-    let previous, resolved, failures, workspace, override, rows;
+    let previous, resolved, failures, workspace, override;
+    /** The user of the bundles given the workspace, for compose to read. */
+    let as = {};
     const asked = { exec: query, engine, project, command: /** @type {const} */ ("up"), log };
     try {
       workspace = await workspaceRun(text, {
@@ -686,16 +692,27 @@ export async function composeUp({ root, file, compose, detach, locked = false },
         runDir = mkdtempSync(join(deps.tmpdir ?? tmpdir(), "cloister-up-"));
         override = join(runDir, "images.compose.yaml");
         writeFileSync(override, runOverride(resolved), { mode: 0o600 });
-        const last = await projectContainers(asked);
+        as = workspace?.user === undefined ? {} : { [WORKSPACE_USER_VARIABLE]: workspace.user };
+        /** Ask compose of the files it is started with. */
+        const ofFiles = (/** @type {string[]} */ args, more) => query(compose[0], [...compose.slice(1), ...ofCluster, "-f", override, ...args], { cwd: root, ...more });
+        // Given the run's environment, secrets included, it answers with each
+        // value it reads, so its answer is dropped: it reads the files, or says
+        // why it does not.
+        const read = await ofFiles(["config"], { env: { ...env, ...as }, stdout: "ignore" });
+        const last = read.status === 0 ? await projectContainers(asked) : { refusal: `compose does not read the compose file${said(read)}` };
         if ("refusal" in last) {
           failures = [last.refusal];
         } else {
           previous = previousRecords(last.rows);
+          let rows;
           ({ rows, failures } = await removeUndeclared(last.rows, named.services, asked));
-          // Asked of the files compose is started with. Its answer holds no
-          // value of theirs, and it is given no secret all the same.
-          const askCompose = (/** @type {string[]} */ args) => query(compose[0], [...compose.slice(1), ...ofCluster, "-f", override, ...args], { cwd: root, env: quiet.env });
-          if (failures.length === 0) failures = await clearLastRun(rows, services, { ...asked, compose: askCompose });
+          if (failures.length === 0) {
+            const going = await undeclaredNetworks(rows, named.networks, asked);
+            // This answer holds no value of the files', and compose is given no
+            // secret for it all the same.
+            failures = await clearLastRun(rows, services, going, { ...asked, compose: (/** @type {string[]} */ args) => ofFiles(args, { env: quiet.env }) });
+            if (failures.length === 0) await removeNetworks(going, asked);
+          }
         }
       }
     } catch (error) {
@@ -715,7 +732,6 @@ export async function composeUp({ root, file, compose, detach, locked = false },
       log("cloister cluster up: images, resolved now (ADR-0083 §4):");
       for (const line of describeRun(resolved, previous)) log(line);
       if (workspace) log(`cloister cluster up: ${workspace.says} (ADR-0078 §3)`);
-      const as = workspace?.user === undefined ? {} : { [WORKSPACE_USER_VARIABLE]: workspace.user };
       log(`cloister cluster up: ${[...Object.entries(as).map(([name, value]) => `${name}=${value}`), ...compose, ...upArgs].join(" ")}`);
 
       // Started, and the phase moved on, with no wait between: a stop is
@@ -786,12 +802,6 @@ export async function composeUp({ root, file, compose, detach, locked = false },
       }
       if (r.status === 0) log(`cloister cluster up: removed ${tag}, which an earlier build ran under`);
       else log(`cloister cluster up: kept ${tag}${said(r)}`);
-    }
-    try {
-      await removeUndeclaredNetworks(rows, named.networks, asked);
-    } catch (error) {
-      if (!engineStop.signal.aborted) throw error;
-      errLog("cloister cluster up: stopped removing the networks cluster.compose.yaml no longer names; the next `up` or `down` removes them");
     }
     return status;
   } finally {

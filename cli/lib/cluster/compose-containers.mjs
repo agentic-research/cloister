@@ -18,7 +18,9 @@
 // relay its bundle no longer needs. Compose leaves that one running, under the
 // name its bundle has on the cluster's networks. `up` and `down` remove it, and
 // each network the file no longer names (`removeUndeclared`,
-// `removeUndeclaredNetworks`, ADR-0071).
+// `undeclaredNetworks`, ADR-0071). `up` does so before compose makes the
+// networks the file names now, since an engine has addresses for so many at a
+// time, and so stops each container on one first (`runningOn`).
 
 import { asciiText } from "../printed-text.mjs";
 import { signalStatus } from "../stop-signals.mjs";
@@ -76,6 +78,8 @@ export async function projectContainers({ exec, engine, project }) {
 
 /** The id of the container whose network namespace this one joined, or null when it joined none. */
 const joinedId = (row) => /^container:(.*)$/.exec(row.HostConfig?.NetworkMode ?? "")?.[1] ?? null;
+/** The networks a container is on. Of one that joined another's namespace podman gives the other's, and docker none. */
+const networksOf = (row) => Object.keys(row.NetworkSettings?.Networks ?? {});
 
 /**
  * When the engine started a container, in nanoseconds, or null where it does
@@ -218,27 +222,55 @@ export async function removeUndeclared(rows, services, { exec, engine, project, 
 }
 
 /**
- * Remove each network compose made for the cluster's project that the file
- * no longer names. One that a container an operator added is on is left, though
- * that container has ended: docker would remove it, and does not start a
- * container again whose network is gone. The engine keeps any other that is in
- * use, and `up` or `down` says so.
+ * The networks compose made for the cluster's project that the file no longer
+ * names, by the names the engine has them by. One that a container an operator
+ * added is on is not among them, though that container has ended: docker would
+ * remove it, and does not start a container again whose network is gone. Where
+ * the engine does not say, `up` or `down` says so, and there are none.
  *
  * @param {object[]} rows the project's containers (projectContainers)
- * @param {string[]} networks the file's, by the names the engine has them by
+ * @param {string[]} networks the file's, by the same names
  * @param {{exec: Function, engine: string, project: string, command: "up" | "down", log: (line: string) => void}} run
+ * @returns {Promise<string[]>}
  */
-export async function removeUndeclaredNetworks(rows, networks, { exec, engine, project, command, log }) {
+export async function undeclaredNetworks(rows, networks, { exec, engine, project, command, log }) {
   const listed = await exec(engine, ["network", "ls", "--filter", `label=${PROJECT_LABEL}=${project}`, "--format", "{{.Name}}"]);
   if (listed.status !== 0) {
     log(`cloister cluster ${command}: the engine does not say which networks ${project} has${said(listed)}`);
-    return;
+    return [];
   }
-  const left = new Set([...networks, ...rows.filter((row) => !isCloisters(row)).flatMap((row) => Object.keys(row.NetworkSettings?.Networks ?? {}))]);
-  for (const network of listed.stdout.split(/\s+/).filter((name) => name !== "" && !left.has(name)).sort()) {
+  const stay = new Set([...networks, ...rows.filter((row) => !isCloisters(row)).flatMap(networksOf)]);
+  return listed.stdout.split(/\s+/).filter((name) => name !== "" && !stay.has(name)).sort();
+}
+
+/**
+ * Remove networks the file no longer names (undeclaredNetworks). The engine
+ * keeps one that is in use, and `up` or `down` says so.
+ *
+ * @param {string[]} networks
+ * @param {{exec: Function, engine: string, command: "up" | "down", log: (line: string) => void}} run
+ */
+export async function removeNetworks(networks, { exec, engine, command, log }) {
+  for (const network of networks) {
     const removed = await exec(engine, ["network", "rm", network]);
     log(`cloister cluster ${command}: ${removed.status === 0 ? "removed" : "kept"} network ${network}, which cluster.compose.yaml no longer names${removed.status === 0 ? "" : said(removed)}`);
   }
+}
+
+/**
+ * The containers of cloister's that run on one of `networks`, each by a
+ * network namespace of its own or by the one it joined.
+ *
+ * @param {object[]} rows the project's containers (projectContainers)
+ * @param {string[]} networks
+ * @returns {Array<{id: string, service: string}>}
+ */
+export function runningOn(rows, networks) {
+  const byId = new Map(rows.map((row) => [row.Id, row]));
+  const on = (/** @type {object | undefined} */ row) => row !== undefined && networksOf(row).some((network) => networks.includes(network));
+  return rows
+    .filter((row) => row.State.Running && isCloisters(row) && (on(row) || on(byId.get(joinedId(row)))))
+    .map((row) => ({ id: row.Id, service: labelsOf(row)[SERVICE_LABEL] }));
 }
 
 /**
@@ -263,32 +295,39 @@ export function endedRuns(rows, services) {
 
 /**
  * Leave compose nothing of the last run but what still serves: stop each
- * container left behind (leftBehind), and remove each that does not run
- * (endedRuns), with its anonymous volumes. What the engine knows of a
- * container goes with it, so `up` says how each ended, and prints the end of
- * the log of one that failed. Compose is asked only of a cluster in which one
- * container runs in the network namespace of another.
+ * container left behind (leftBehind), and each on one of the networks that go
+ * (runningOn), which compose makes anew all the same, since its networks are
+ * not what they were. Then remove each that does not run (endedRuns), with its
+ * anonymous volumes. What the engine knows of a container goes with it, so `up`
+ * says how each ended, and prints the end of the log of one that failed.
+ * Compose is asked only of a cluster in which one container runs in the network
+ * namespace of another.
  *
  * @param {object[]} rows the project's containers (projectContainers)
  * @param {Array<{service: string}>} services the file's
+ * @param {string[]} networks the ones that go (undeclaredNetworks)
  * @param {{exec: Function, compose: (args: string[]) => Promise<{status: number, stdout: string}>, engine: string, project: string, log: (line: string) => void}} run
  * @returns {Promise<string[]>} why nothing may start: empty when it may
  */
-export async function clearLastRun(rows, services, { exec, compose, engine, project, log }) {
-  const left = leftBehind(rows, rows.some(runsInAnothers) ? await serviceHashes(compose) : null);
-  for (const { id, service, why } of left) {
-    log(`cloister cluster up: stopping ${service}: ${why} (ADR-0091 §3)`);
-    const failure = await stopContainer(id, service, { exec, engine });
-    if (failure !== null) return [failure];
-  }
-  // What was just stopped has ended since the rows were read.
-  const now = left.length === 0 ? { rows } : await projectContainers({ exec, engine, project });
+export async function clearLastRun(rows, services, networks, { exec, compose, engine, project, log }) {
+  const moved = runningOn(rows, networks);
+  const behind = leftBehind(rows, rows.some(runsInAnothers) ? await serviceHashes(compose) : null)
+    .filter(({ id }) => !moved.some((one) => one.id === id));
+  if (moved.length > 0) log(`cloister cluster up: stopping what runs on a network cluster.compose.yaml no longer names (ADR-0071): ${moved.map(({ service }) => service).join(", ")}`);
+  for (const { service, why } of behind) log(`cloister cluster up: stopping ${service}: ${why} (ADR-0091 §3)`);
+  const stopping = [...moved, ...behind];
+  // The engine is asked once for them all, and then what became of each.
+  const stopped = stopping.length === 0 ? null : await exec(engine, ["stop", ...stopping.map(({ id }) => id)]);
+  const now = stopped === null ? { rows } : await projectContainers({ exec, engine, project });
   if ("refusal" in now) return [now.refusal];
+  const isStopping = (/** @type {string} */ id) => stopping.some((one) => one.id === id);
+  const running = now.rows.filter((row) => row.State.Running && isStopping(row.Id));
+  if (running.length > 0) return [`${running.map((row) => labelsOf(row)[SERVICE_LABEL]).join(", ")} could not be stopped${said(stopped)}`];
   const ended = endedRuns(now.rows, services);
   if (ended.length > 0) log("cloister cluster up: removing each container that does not run, and what it wrote outside a declared state, for compose to make a new one (ADR-0078 §8):");
   for (const { id, service, how, failed } of ended) {
     log(`  ${service}: ${how}`);
-    if (failed && !left.some((stopped) => stopped.id === id)) await printLastLines(id, { exec, engine, log });
+    if (failed && !isStopping(id)) await printLastLines(id, { exec, engine, log });
     const failure = await removeContainer(id, service, { exec, engine });
     if (failure !== null) return [failure];
   }
