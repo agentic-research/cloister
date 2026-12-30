@@ -25,7 +25,9 @@
 //      §4, amended 2026-12-09): the file names the variable and holds no
 //      value, `up` without it is refused by compose and starts nothing, the
 //      container is given the value from the shell or from the .env file
-//      beside the compose file, and `down` takes the cluster down without it;
+//      beside the compose file, and `down` takes the cluster down without it.
+//      A later `up` without it leaves the container as it was, though
+//      cluster.toml no longer declares its bundle;
 //   9. two clusters on one engine whose bundles share a name both run, each in
 //      its own project (ADR-0078 §7): a second cluster, whose one bundle is
 //      named app as the first's is, starts beside the first, and its `down`
@@ -42,15 +44,18 @@
 //      (ADR-0091 §3): the two run and share the new relay's, though podman
 //      removes no container whose network namespace another has joined. An `up`
 //      with nothing rebuilt leaves both as they were;
-//  12. what cluster.toml no longer declares goes (ADR-0071). Once a bundle has
-//      been given another name, `up` removes the container it ran in, and then
-//      starts the new one at the same port of the host's. It removes a relay
-//      its bundle no longer needs, so that the bundle's name is one address,
-//      and the networks they were on. It keeps the state, and leaves an
-//      operator's own container of the cluster's project, and its network, as
-//      they were. So does `down --destroy`, after a `generate` that no `up`
-//      followed, though it removes the state of the bundles that are declared:
-//      the operator's container has ended by then, and starts again;
+//  12. what cluster.toml no longer declares goes (ADR-0071). Once a connection
+//      has been taken out, `up` removes the network of its two ends before it
+//      starts compose, a relay's among them, and leaves the other bundles as
+//      they were. Once a bundle has been given another name, `up` removes the
+//      container it ran in, and then starts the new one at the same port of
+//      the host's. It removes a relay its bundle no longer needs, so that the
+//      bundle's name is one address, and the networks they were on. It keeps
+//      the state, and leaves an operator's own container of the cluster's
+//      project, and its network, as they were. So does `down --destroy`, after
+//      a `generate` that no `up` followed, though it removes the state of the
+//      bundles that are declared: the operator's container has ended by then,
+//      and starts again;
 //  13. a cluster may be named what the engine's compose runs a project under,
 //      and nothing else (ADR-0078 §7). Compose is given each of some names on
 //      its command line, where it refuses one it does not take, and in a file,
@@ -301,16 +306,19 @@ try {
   check(unchanged?.up && unchanged.id === app?.id, "and leaves the running containers alone");
 
   // 8: the gateway's host reads a secret from compose's environment.
-  writeFileSync(join(secrets, "cluster.toml"), [
-    "[metadata]", `name = "${SECRETS_PROJECT}"`, 'version = "0.1.0"', "",
-    "[[bundles]]", 'name = "gw"', 'kind = "external"', 'tier = "hypervisor"', 'hypervisorRationale = "runs the gateway"', 'workerdServiceName = "cloister"', "",
-    // The local build sleeps; its args are the image's own, as the gateway's host declares none.
-    "[bundles.external]", `image = "${LOCAL}"`, 'state = "gw-data"', "",
-    "[[bundles.external.env]]", 'name = "RECEIPT_SIGNING_KEY"', `secret = "${SECRET_VARIABLE}"`, "",
-    "[[bundles.ports]]", 'name = "mcp"', "port = 8787", 'appProtocol = "art.http"', "",
-  ].join("\n"));
-  r = inSecrets({}, "generate");
-  check(r.status === 0, `generate writes the gateway's host reading a secret (exit ${r.status})`);
+  const declareSecret = (host) => {
+    writeFileSync(join(secrets, "cluster.toml"), [
+      "[metadata]", `name = "${SECRETS_PROJECT}"`, 'version = "0.1.0"', "",
+      "[[bundles]]", `name = "${host}"`, 'kind = "external"', 'tier = "hypervisor"', 'hypervisorRationale = "runs the gateway"', 'workerdServiceName = "cloister"', "",
+      // The local build sleeps; its args are the image's own, as the gateway's host declares none.
+      "[bundles.external]", `image = "${LOCAL}"`, 'state = "gw-data"', "",
+      "[[bundles.external.env]]", 'name = "RECEIPT_SIGNING_KEY"', `secret = "${SECRET_VARIABLE}"`, "",
+      "[[bundles.ports]]", 'name = "mcp"', "port = 8787", 'appProtocol = "art.http"', "",
+    ].join("\n"));
+    const generated = inSecrets({}, "generate");
+    check(generated.status === 0, `generate writes the gateway's host, ${host}, reading a secret (exit ${generated.status})`);
+  };
+  declareSecret("gw");
   const environment = parseYaml(readFileSync(join(secrets, "cluster.compose.yaml"), "utf8")).services?.gw?.environment ?? [];
   check(environment.some((entry) => entry.startsWith(`RECEIPT_SIGNING_KEY=\${${SECRET_VARIABLE}:?`)), "the compose file names the variable that holds the secret");
   r = inSecrets({}, "up", "-d");
@@ -330,6 +338,12 @@ try {
   r = inSecrets({}, "up", "-d");
   check(r.status === 0 && gwEnv().includes("RECEIPT_SIGNING_KEY=from-the-dotenv-file"), `or from the .env file beside the compose file (exit ${r.status})`);
   rmSync(join(secrets, ".env"));
+  const keyed = running("gw", SECRETS_PROJECT);
+  declareSecret("door");
+  r = inSecrets({}, "up", "-d");
+  const keyless = running("gw", SECRETS_PROJECT);
+  check(r.status !== 0 && r.stderr.includes(`required variable ${SECRET_VARIABLE} is missing a value`) && keyless?.up && keyless.id === keyed?.id,
+    `up without the variable leaves gw as it was, though its bundle is now door (exit ${r.status})`);
   r = inSecrets({}, "down", "--destroy");
   check(r.status === 0 && r.stdout.includes("compose is given no secret to take the cluster down"), `down takes it down without the variable (exit ${r.status})`);
   check(projectContainers(SECRETS_PROJECT).length === 0, "and nothing of it is left running");
@@ -405,11 +419,11 @@ try {
   check(r.status === 0 && kept.relay?.up && kept.tool?.up && kept.relay.id === remade.relay?.id && kept.tool.id === remade.tool?.id,
     `and an up with nothing rebuilt leaves both as they were (exit ${r.status})`);
 
-  // 12: tool's port needs no relay once it is not `loopbackOnly`, and the
-  // bundle named `other`, which publishes a port of the host's, is renamed,
-  // and then leaves.
+  // 12: caller's connection to tool is taken out and declared again, tool's
+  // port needs no relay once it is not `loopbackOnly`, and the bundle named
+  // `other`, which publishes a port of the host's, is renamed, and then leaves.
   const hostPort = await freePort();
-  const declareLeaving = ({ loopbackOnly, other }) => {
+  const declareLeaving = ({ loopbackOnly, other, connected = true }) => {
     writeFileSync(join(leaves, "cluster.toml"), [
       "[metadata]", `name = "${LEAVES_PROJECT}"`, 'version = "0.1.0"', "",
       "[[bundles]]", 'name = "gw"', 'kind = "external"', 'tier = "hypervisor"', 'hypervisorRationale = "runs the gateway"', 'workerdServiceName = "cloister"', "",
@@ -417,7 +431,7 @@ try {
       "[[bundles.ports]]", 'name = "mcp"', "port = 8787", 'appProtocol = "art.http"', "",
       "[[bundles]]", 'name = "caller"', 'kind = "external"', 'tier = "cluster"', "",
       "[bundles.external]", `image = "${PINNED}"`, `args = ${JSON.stringify(["python3", "-c", SLEEP])}`, "",
-      "[[bundles.external.env]]", 'name = "TOOL"', 'connection = "tool-edge"', "",
+      ...(connected ? ["[[bundles.external.env]]", 'name = "TOOL"', 'connection = "tool-edge"', ""] : []),
       "[[bundles]]", 'name = "tool"', 'kind = "external"', 'tier = "cluster"', "",
       "[bundles.external]", `image = "${PINNED}"`, `args = ${JSON.stringify(["python3", "-c", SERVE, "${CLOISTER_HOST_http}", "${CLOISTER_PORT_http}"])}`, "",
       "[[bundles.ports]]", 'name = "http"', "port = 8080", 'appProtocol = "art.http"', 'expose = "cluster"', ...(loopbackOnly ? ["loopbackOnly = true"] : []), "",
@@ -426,8 +440,10 @@ try {
         "[bundles.external]", `image = "${PINNED}"`, `args = ${JSON.stringify(["python3", "-c", SLEEP])}`, 'state = "other-data"', "",
         "[[bundles.ports]]", 'name = "web"', `port = ${hostPort}`, 'appProtocol = "art.http"', 'expose = "edge"', "",
       ]),
-      "[[connections]]", 'name = "tool-edge"', 'from = "caller"', 'appProtocol = "art.http"', "",
-      "[[connections.targets]]", 'env = "compose"', 'bundle = "tool"', 'port = "http"', "",
+      ...(connected ? [
+        "[[connections]]", 'name = "tool-edge"', 'from = "caller"', 'appProtocol = "art.http"', "",
+        "[[connections.targets]]", 'env = "compose"', 'bundle = "tool"', 'port = "http"', "",
+      ] : []),
     ].join("\n"));
     const generated = inLeaves("generate");
     if (generated.status !== 0) throw new Error(`cluster generate failed:\n${generated.stdout}${generated.stderr}`);
@@ -448,6 +464,24 @@ try {
   }));
   engine(...RUNTIME.args, "-p", LEAVES_PROJECT, "-f", join(leaves, "debug.yaml"), "up", "-d");
   const debug = running("debug", LEAVES_PROJECT);
+
+  const [joined, alone] = [["caller", "tool", "tool.http"], ["before", "gw"]];
+  const idsOf = (names) => names.map((service) => running(service, LEAVES_PROJECT)).map((one) => (one?.up ? one.id : null));
+  const [joinedWere, aloneWere, networksWere] = [idsOf(joined), idsOf(alone), namedNetworks()];
+  declareLeaving({ loopbackOnly: true, other: "before", connected: false });
+  const goes = networksWere.filter((network) => !namedNetworks().includes(network));
+  r = inLeaves("up", "-d");
+  const saidUp = r.stdout.split("\n");
+  const lineOf = (text) => saidUp.findIndex((line) => line.startsWith(`cloister cluster up: ${text}`));
+  const started = saidUp.findIndex((line) => line.endsWith(" up -d"));
+  check(r.status === 0 && goes.length === 1 && lineOf(`removed network ${goes[0]},`) !== -1 && lineOf(`removed network ${goes[0]},`) < started,
+    `once caller's connection to tool is taken out, up removes their network before it starts compose (exit ${r.status}, ${goes})`);
+  const stopping = "stopping what runs on a network cluster.compose.yaml no longer names (ADR-0071): ";
+  const stopped = saidUp[lineOf(stopping)]?.split(stopping)[1].split(", ").sort();
+  check(`${stopped}` === `${joined}`, `and first stops what ran on it, the relay and tool in its namespace among them (${stopped})`);
+  const [joinedAre, aloneAre] = [idsOf(joined), idsOf(alone)];
+  check(joinedAre.every((id, i) => id !== null && id !== joinedWere[i]) && `${aloneAre}` === `${aloneWere}`, `which run anew, and the others as they were (${JSON.stringify({ joinedWere, joinedAre, aloneWere, aloneAre })})`);
+  check(`${projectNetworks(LEAVES_PROJECT)}` === `${namedNetworks().sort()}`, `on the networks the file names, and no other is left (${projectNetworks(LEAVES_PROJECT)})`);
 
   declareLeaving({ loopbackOnly: false, other: "after" });
   r = inLeaves("up", "-d");

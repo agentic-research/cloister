@@ -532,8 +532,8 @@ makes a database under `/tmp` at each start and removes none.
 before it starts compose, and compose makes a new one from the image. A declared
 state is in a volume, or a directory of the host's, and is kept. A container
 that runs is left as it is. (*Amended 2026-12-30:* one of a service the file no
-longer names is removed though it runs,
-[ADR-0071](0071-who-owns-a-running-workload.md).)
+longer names is removed though it runs, and so is one on a network the file no
+longer names, [ADR-0071](0071-who-owns-a-running-workload.md).)
 
 | Placement | What a bundle's next run starts from |
 |---|---|

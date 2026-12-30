@@ -13,7 +13,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { signalStatus } from "../stop-signals.mjs";
-import { projectContainers, removeUndeclared, removeUndeclaredNetworks } from "./compose-containers.mjs";
+import { projectContainers, removeNetworks, removeUndeclared, undeclaredNetworks } from "./compose-containers.mjs";
 import { withoutSecrets } from "./compose-file.mjs";
 import { composeArgs, composeNames, engineExec, engineFor } from "./compose-up.mjs";
 
@@ -72,6 +72,6 @@ export async function composeDown({ root, file, compose, destroy }, { log, errLo
     // A compose that a signal ended is reported as a shell reports it.
     child.on("close", (code, signal) => resolve(code ?? (signal ? signalStatus(signal) : 1)));
   });
-  if (rows !== null) await removeUndeclaredNetworks(rows, networks, asked);
+  if (rows !== null) await removeNetworks(await undeclaredNetworks(rows, networks, asked), asked);
   return status === 0 && failures.length > 0 ? 1 : status;
 }

@@ -155,9 +155,12 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   amended 2026-12-30). Compose leaves the container of a service its file no
   longer names, so `cluster up` and `cluster down` remove each that carries
   `cloister.bundle`, and each network the file no longer names
-  (`removeUndeclared` and `removeUndeclaredNetworks`,
+  (`removeUndeclared` and `undeclaredNetworks`,
   `cli/lib/cluster/compose-containers.mjs`). What has no such label, or was made
-  with `compose run`, is its operator's.
+  with `compose run`, is its operator's. `up` does so before it starts compose,
+  since an engine has addresses for so many networks at a time, and has compose
+  read the run's files before that. So a new check that can refuse a run goes
+  before the last run is touched.
 - **A cluster's project under compose is its name** (ADR-0078 §7). Compose reads
   `COMPOSE_PROJECT_NAME` before the name the file gives, so each compose command
   about a cluster begins with `composeArgs`
