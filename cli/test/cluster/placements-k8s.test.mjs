@@ -31,7 +31,7 @@ import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
 import { planFromToml } from "../fixtures/launch-plan.mjs";
 import { parseImageRef } from "../../lib/oci-artifact.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
-import { bundleIn, editToml, editYaml, named, objectIn } from "../fixtures/parsed.mjs";
+import { bundleIn, callerRulesIn, editToml, editYaml, named, objectIn } from "../fixtures/parsed.mjs";
 
 const ADMITS = tableAdmits({
   "linux/arm64": { admitted: ["linux/arm64", "linux/arm64/v8"], overlapping: ["linux/arm64", "linux/arm64/v8"] },
@@ -213,7 +213,7 @@ test("cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objec
     apiVersion: "networking.k8s.io/v1",
     kind: "NetworkPolicy",
     metadata: { name: "cloister-default-deny-ingress", namespace: ns, labels: writtenFor(ns) },
-    spec: { podSelector: {}, policyTypes: ["Ingress"] },
+    spec: { podSelector: {}, policyTypes: ["Ingress"], ingress: [{ from: [{ podSelector: {} }] }] },
   });
   const calls = (ns, ...reached) => ({
     apiVersion: "networking.k8s.io/v1",
@@ -245,7 +245,7 @@ test("cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objec
             from: [
               {
                 namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "orders" } },
-                podSelector: { matchLabels: { app: "orders" } },
+                podSelector: {},
               },
             ],
             ports: [{ protocol: "TCP", port: 3306 }],
@@ -255,8 +255,8 @@ test("cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objec
     },
     calls("dolt"),
   ]);
-  // Nothing connects TO orders, so its namespace admits no caller. The policy on
-  // them is written all the same, in place of the one an earlier run wrote.
+  // Nothing connects TO orders, so its namespace admits its own pods alone. The
+  // policy on its callers is written all the same, in place of an earlier run's.
   assert.deepEqual(docs(byPath["orders/20-networkpolicy.yaml"]), [
     deny("orders"),
     {
@@ -490,7 +490,7 @@ test("bridgedEdges reports the connection, ends and host port", async () => {
 });
 
 test("an all-kubernetes fixture has no bridged edge, and every rule on a caller names it", async () => {
-  const rules = (await emit()).filter((f) => f.path.endsWith("/20-networkpolicy.yaml")).flatMap((f) => docs(f.content)).flatMap((p) => p.spec.ingress ?? []);
+  const rules = (await emit()).filter((f) => f.path.endsWith("/20-networkpolicy.yaml")).flatMap((f) => callerRulesIn(f.content));
   assert.deepEqual(rules.map(({ from }) => from?.length), [1]);
   const cluster = await parseTomlToCluster(DEMO_TOML);
   assert.deepEqual(

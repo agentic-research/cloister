@@ -7,8 +7,8 @@ opens, which of them may call which, and where each runs. The `cloister`
 command then does three things with it:
 
 - It writes the files each place reads to run them: a Docker Compose file,
-  Kubernetes manifests with a `NetworkPolicy` for each declared call, and a
-  launch plan for each microVM.
+  Kubernetes manifests with `NetworkPolicies` that admit each declared call, and
+  a launch plan for each microVM.
 - It checks what you already deploy against the file: a Terraform plan,
   wrangler configs, or the Kubernetes manifests you render.
 - It runs a coding agent (Claude Code or Codex) that the kernel confines to
@@ -136,12 +136,12 @@ cloister cluster k8s --env local --out ./out
 
 For each bundle placed `kubernetes`, cloister checks the manifest you rendered
 against the ports you declared, copies it unchanged, and writes a namespace
-with three `NetworkPolicy` objects. One refuses every caller, one admits the
-callers your connections declare, and one holds the bundle's own pods to calling
-what its connections name, unless it declares `outside = "any"`. Each keeps its
-name whatever you declare, so once you have taken a connection out of
-`cluster.toml`, applying the directory again refuses it. It reads rendered YAML,
-not Helm charts.
+with three `NetworkPolicy` objects. One refuses every caller but the bundle's own
+pods, one admits the callers your connections declare, and one holds the bundle's
+pods to calling each other and what its connections name, unless it declares
+`outside = "any"`. Each keeps its name whatever you declare, so once you have
+taken a connection out of `cluster.toml`, applying the directory again refuses
+it. It reads rendered YAML, not Helm charts.
 
 It reads the addresses each container starts with: its environment (through
 `envFrom`, `valueFrom` and `$(VAR)` references), args and command. An address

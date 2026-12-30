@@ -13,7 +13,8 @@
 //
 //   - the Namespace, unless the manifest declares it;
 //   - NetworkPolicies on what may call the bundle's pods: a default deny for
-//     that namespace, and one that admits each declared connection into it;
+//     that namespace, which admits the bundle's own pods alone, and one that
+//     admits each declared connection into it;
 //   - a NetworkPolicy on what the bundle's pods may call: what its connections
 //     name, unless it declares that it calls hosts outside the cluster
 //     (ADR-0078 §10). k8s-policies.mjs holds what each one says.
@@ -1037,14 +1038,15 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
   );
 
   /**
-   * The pods that dial edge `e`: a kubernetes bundle's by its Service selector,
-   * in its own namespace, or a knative bundle's by the label Knative puts on
-   * every pod of the Service, in the namespace its manifest states. A Worker
-   * inside a host is dialled from by its host's pods.
+   * The pods that dial edge `e`: every pod of a kubernetes bundle's namespace,
+   * which is its own, whether or not its Service selects it, or a knative
+   * bundle's by the label Knative puts on every pod of the Service, in the
+   * namespace its manifest states. A Worker inside a host is dialled from by
+   * its host's pods.
    */
   const podsDialling = (e) => {
     const own = inspected.get(e.dialer);
-    if (own) return { namespace: own.name, labels: own.selector };
+    if (own) return { namespace: own.name, labels: {} };
     const { service, namespace } = checked.find((k) => k.bundle === e.dialer);
     if (namespace === "") {
       throw new Error(
