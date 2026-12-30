@@ -11,7 +11,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -20,7 +20,7 @@ import {
   StopRequested, endWith, endedWithin, listenForStop, runInGroup, stopGroup, stopSignalHeard,
 } from "../lib/child-processes.mjs";
 import { CORE_DUMP_SIGNALS, STOP_SIGNALS, signalStatus } from "../lib/stop-signals.mjs";
-import { eventually, stillRuns } from "./fixtures/stand-ins.mjs";
+import { eventually, stillRuns, writtenObject } from "./fixtures/stand-ins.mjs";
 
 const MODULE = pathToFileURL(join(import.meta.dirname, "../lib/child-processes.mjs")).href;
 
@@ -50,10 +50,8 @@ function groupWithGrandchild(t, seen, { ignoreTerm = false } = {}) {
   const child = spawn(process.execPath, ["-e", program], { stdio: "ignore", detached: true });
   t.after(() => {
     if (child.exitCode === null && child.signalCode === null) process.kill(-child.pid, "SIGKILL");
-    if (existsSync(seen)) {
-      const { grandchild } = JSON.parse(readFileSync(seen, "utf8"));
-      if (stillRuns(grandchild)) process.kill(grandchild, "SIGKILL");
-    }
+    const said = writtenObject(seen);
+    if (said !== null && stillRuns(said.grandchild)) process.kill(said.grandchild, "SIGKILL");
   });
   return child;
 }
@@ -74,8 +72,7 @@ test("signalStatus is the status a shell gives a process the signal ended", () =
 test("stopGroup ends a process group, the processes its leader started with it", async (t) => {
   const seen = join(scratch(t), "seen.json");
   const child = groupWithGrandchild(t, seen);
-  await eventually(() => existsSync(seen), () => "the group did not start", 30_000);
-  const { grandchild } = JSON.parse(readFileSync(seen, "utf8"));
+  const { grandchild } = await eventually(() => writtenObject(seen), () => "the group did not start", 30_000);
   assert.equal(stillRuns(grandchild), true);
 
   assert.equal(await stopGroup(child, { graceMs: 10_000 }), "ended");
@@ -86,8 +83,7 @@ test("stopGroup ends a process group, the processes its leader started with it",
 test("stopGroup kills a group that does not end within the grace", async (t) => {
   const seen = join(scratch(t), "seen.json");
   const child = groupWithGrandchild(t, seen, { ignoreTerm: true });
-  await eventually(() => existsSync(seen), () => "the group did not start", 30_000);
-  const { grandchild } = JSON.parse(readFileSync(seen, "utf8"));
+  const { grandchild } = await eventually(() => writtenObject(seen), () => "the group did not start", 30_000);
 
   assert.equal(await stopGroup(child, { graceMs: 500 }), "killed");
   assert.equal(child.signalCode, "SIGKILL");
@@ -197,14 +193,11 @@ test("a stop ends runInGroup's program, with every process of its group, and run
     for (const child of started) {
       if (child.exitCode === null && child.signalCode === null) process.kill(-child.pid, "SIGKILL");
     }
-    if (existsSync(seen)) {
-      const { grandchild } = JSON.parse(readFileSync(seen, "utf8"));
-      if (stillRuns(grandchild)) process.kill(grandchild, "SIGKILL");
-    }
+    const said = writtenObject(seen);
+    if (said !== null && stillRuns(said.grandchild)) process.kill(said.grandchild, "SIGKILL");
   });
   const ran = runInGroup(process.execPath, ["-e", program], { spawn: spawnRecorded, stop: stop.signal, graceMs: 10_000 });
-  await eventually(() => existsSync(seen), () => "the program did not start", 30_000);
-  const { leader, grandchild } = JSON.parse(readFileSync(seen, "utf8"));
+  const { leader, grandchild } = await eventually(() => writtenObject(seen), () => "the program did not start", 30_000);
   assert.equal(started[0].pid, leader);
 
   const reason = new StopRequested("SIGTERM");
