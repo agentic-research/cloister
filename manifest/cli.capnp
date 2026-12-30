@@ -82,20 +82,12 @@ struct StrengthCounts $Traits.doc("How many edges have each strength.") {
   capability @2 :UInt32;
 }
 
-struct GraphOutside $Traits.doc("Whether one bundle leaves the cluster, and what keeps one that does not declare it from doing so (ADR-0078 §10).") {
-  bundle   @0 :Text     $Traits.doc("The bundle, one placed in env.");
-  declared @1 :Text     $Traits.doc("The hosts outside the cluster it declares it calls: \"any\", or empty for none.");
-  strength @2 :Strength $Traits.doc("What keeps it from them. none for one that declares it calls them, and for one that nothing holds.");
-  why      @3 :Text     $Traits.doc("What gives it a way out, or keeps it from one, in a sentence.");
-}
-
 struct Graph $Traits.doc("The output of `cloister cluster graph --json`.") {
   formatVersion @0 :Text                 $Traits.doc("\"MAJOR.MINOR\". Refuse a major you do not know; ignore fields you do not know.");
   env           @1 :Text                 $Traits.doc("The environment the graph is for.");
   edges         @2 :List(GraphEdge)      $Traits.doc("Every connection with a target in env.");
   elsewhere     @3 :List(GraphElsewhere) $Traits.doc("Connections with no target in env, listed rather than dropped.");
   counts        @4 :StrengthCounts       $Traits.doc("Edges by strength.");
-  outside       @5 :List(GraphOutside)   $Traits.doc("Each bundle placed in env, and whether it leaves the cluster.");
 }
 
 # ── cloister inspect --json (ADR-0073, ADR-0074) ────────────────────────────

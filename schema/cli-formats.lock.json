@@ -2,7 +2,7 @@
   "$comment": "The format version of each JSON output the cloister CLI prints, and the shape it was recorded at (ADR-0077). Written by `node gen/cli-schema.mjs --bump <Output>`; checked by `task cli:schema:check`. Do not edit by hand.",
   "outputs": {
     "Graph": {
-      "formatVersion": "1.3",
+      "formatVersion": "1.2",
       "shape": {
         "EdgeDeclaration": {
           "enum": [
@@ -24,8 +24,7 @@
             "env": "string",
             "edges": "GraphEdge[]",
             "elsewhere": "GraphElsewhere[]",
-            "counts": "StrengthCounts",
-            "outside": "GraphOutside[]"
+            "counts": "StrengthCounts"
           }
         },
         "GraphEdge": {
@@ -48,14 +47,6 @@
             "from": "string",
             "name": "string",
             "envs": "string[]"
-          }
-        },
-        "GraphOutside": {
-          "fields": {
-            "bundle": "string",
-            "declared": "string",
-            "strength": "Strength",
-            "why": "string"
           }
         },
         "ServiceRef": {

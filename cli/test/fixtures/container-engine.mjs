@@ -2,12 +2,15 @@
 //
 // A stand-in container engine for the tests of `cloister cluster up` and
 // `cloister cluster down` under compose: it answers the commands they give
-// docker, podman or nerdctl, from the images, containers and networks a test
+// docker or podman, from the images, containers and networks a test
 // names, and stops and removes a container, or removes a network, as they do.
-// It answers for compose too, which `up` asks whether it reads the run's files,
-// and for each service's hash.
+// It answers for compose too, which `up` asks what it is, whether it reads the
+// run's files, and for each service's hash.
 // dev/compose-up-images.mjs and dev/compose-serves.mjs run both against a real
 // one.
+
+/** What Docker Compose says it is, by docker or by podman. */
+export const DOCKER_COMPOSE = "Docker Compose version v5.1.3";
 
 /** Compose's label on a container: the hash of its service, as its files said it when the container was made. */
 const CONFIG_HASH = "com.docker.compose.config-hash";
@@ -21,9 +24,10 @@ const serviceOf = (row) => row.Config.Labels["com.docker.compose.service"];
  * containers it has. `hashes` is what its compose says of
  * the services of the run's files, by name: by default each container is of
  * the files as they are, and null is a compose that has no such command.
- * `unread` is why its compose does not read the files, when it does not.
+ * `unread` is why its compose does not read the files, when it does not, and
+ * `compose` what it says it is.
  */
-export function engine({ images = {}, pulls = {}, containers = [], networks = [], unread = null, hashes = Object.fromEntries(containers.map((row) => [serviceOf(row), row.Config.Labels[CONFIG_HASH]])) } = {}) {
+export function engine({ images = {}, pulls = {}, containers = [], networks = [], compose = DOCKER_COMPOSE, unread = null, hashes = Object.fromEntries(containers.map((row) => [serviceOf(row), row.Config.Labels[CONFIG_HASH]])) } = {}) {
   const held = new Map(Object.entries(images));
   const rows = structuredClone(containers);
   const nets = new Set(networks);
@@ -55,6 +59,7 @@ export function engine({ images = {}, pulls = {}, containers = [], networks = []
       return nets.delete(args[2]) ? ok(args[2]) : no(`Error response from daemon: network ${args[2]} not found`);
     }
     if (args[0] === "container" && args[1] === "inspect") return ok(JSON.stringify(args.slice(2).map((id) => rows.find((row) => row.Id === id))));
+    if (args.at(-1) === "version") return ok(`${compose}\n`);
     if (args.at(-3) === "config" && args.at(-2) === "--hash") {
       return hashes === null ? no("unknown flag: --hash") : ok(Object.entries(hashes).map(([service, hash]) => `${service} ${hash}\n`).join(""));
     }
@@ -91,7 +96,7 @@ export function engine({ images = {}, pulls = {}, containers = [], networks = []
  * namespace it joined, else it is on `networks`, and `state` what is otherwise
  * so of its State. `said` is what it wrote, to its stdout and to its stderr.
  */
-export const container = (service, { labels = {}, joins, networks = ["shop_between.router.tool"], state = {}, ...more } = {}) => ({
+export const container = (service, { labels = {}, joins, networks = ["shop_edge-router-tool"], state = {}, ...more } = {}) => ({
   Id: `c-${service}`,
   Config: { Labels: { "com.docker.compose.project": "shop", "com.docker.compose.service": service, [CONFIG_HASH]: `made-${service}`, "cloister.bundle": service.split(".")[0], ...labels } },
   State: { Status: "running", Running: true, OOMKilled: false, ExitCode: 0, Error: "", StartedAt: "2026-12-27T12:00:00Z", ...state },

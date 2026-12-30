@@ -23,9 +23,7 @@ writes it), held where a base is declared and where a credential is stored, and
 one function there writes every URL a request to an upstream is made with
 (`upstreamUrl`). Neither reads an address: where a request may go is the
 gateway's way out, which Inv 22 of `lint:bundle-isolation` holds and
-`lint/test/workerd-outbound-addresses.test.mjs` watches. A gateway has one where
-its bundle declares `outside = "any"`, as one whose vault has a service must
-(ADR-0078 §10).
+`lint/test/workerd-outbound-addresses.test.mjs` watches.
 
 **Every request to an upstream is computed in that file**, the audit
 passthrough's too: `forwardedHeaders` says which of the caller's headers it

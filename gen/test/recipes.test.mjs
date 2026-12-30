@@ -83,14 +83,13 @@ test("each input a recipe declares is one this repository's own cluster declares
 // CI calls the tools of this repository's own cluster (`compose-serves`), and
 // of a recipe's where its gateway admits a call. So what it shows of a bundle
 // holds for every recipe's of that name while the two are started alike. A
-// recipe says where its bundles are placed. Its gateway reads the connections
-// it has, and calls hosts outside the cluster only for a vault service, which
-// no recipe declares.
+// recipe says where its bundles are placed, and its gateway reads the
+// connections it has.
 test("each bundle a recipe shares with this repository's own cluster starts as it does there, and serves what it does", async () => {
   const cluster = await readCluster(join(RECIPES, ".."));
   const gateway = gatewayHost(cluster).name;
   const started = ({ name, tier, kind: { external }, ports, ...rest }) => ({
-    tier, ports, worker: rest.workerdServiceName, external: name === gateway ? { ...external, env: [], outside: "" } : external,
+    tier, ports, worker: rest.workerdServiceName, external: name === gateway ? { ...external, env: [] } : external,
   });
   const own = new Map(cluster.bundles.map((bundle) => [bundle.name, started(bundle)]));
   const read = new Set();

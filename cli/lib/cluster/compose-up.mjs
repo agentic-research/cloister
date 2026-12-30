@@ -10,8 +10,11 @@
 // address and records that address on the container. Nothing else in the
 // committed file changes, and the first file keeps the cluster root as the
 // project directory, so relative paths and `.env` mean what they meant.
-// Every compose implementation merges `-f` files, so nothing here depends on
-// one of them.
+//
+// The compose is Docker Compose, which podman and docker each run, and which CI
+// starts a cluster with. Another may read the same file and leave out what it
+// asks for, so `up` first asks the one it is given what it is
+// (`composeProblem`, ADR-0009).
 //
 // Each image, in order:
 //   1. One the compose file writes by digest (cluster.toml's own, or the
@@ -90,6 +93,32 @@ export function engineFor(compose, env = {}) {
   if (env.CONTAINER_CMD) return env.CONTAINER_CMD;
   const name = basename(compose[0]);
   return name.endsWith("-compose") ? name.slice(0, -"-compose".length) : compose[0];
+}
+
+/** What Docker Compose says it is, before its version. */
+const DOCKER_COMPOSE = "Docker Compose version ";
+
+/**
+ * Why `up` starts no cluster with the compose that `command` runs, by what it
+ * answered when it was asked its version; null for Docker Compose.
+ *
+ * What another makes of a compose file is known once a cluster has run with it,
+ * and CI runs one with Docker Compose alone. The others that were tried do not
+ * start a bundle in its relay's network namespace (ADR-0091): nerdctl's refuses
+ * the file, podman-compose 1.6.0 fails with the rest of the cluster running, and
+ * its 1.0.6 ends as if it had started everything (ADR-0009).
+ *
+ * @param {string} command
+ * @param {{status: number | null, stdout: string, stderr: string, error?: Error | null}} answered
+ * @returns {string | null}
+ */
+export function composeProblem(command, answered) {
+  if (answered.status !== 0) return `\`${command}\` does not say which compose it is${said(answered)}`;
+  const lines = answered.stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.some((line) => line.startsWith(DOCKER_COMPOSE))) return null;
+  return `\`${command}\` says it is ${JSON.stringify(lines.join(", "))}, and a cluster is started with Docker Compose: ` +
+    "another may leave out what cluster.compose.yaml asks for. Set COMPOSE_CMD to a command that runs Docker Compose, " +
+    "or, for `podman compose`, PODMAN_COMPOSE_PROVIDER to its program (ADR-0009)";
 }
 
 /**
@@ -467,10 +496,11 @@ async function workspaceRun(text, { root, config, info }) {
  *          stdout?: {on: Function, off: Function, write: (text: string) => unknown},
  *          stderr?: {on: Function, off: Function, write: (text: string) => unknown}}} [deps]
  * @returns {Promise<number>} 1 when the compose file is not what cluster.toml
- *   renders, a locked image has no digest, an image cannot be resolved, no
- *   user can be chosen for a bundle given the workspace, compose does not read
- *   the run's files, what the last run left cannot be cleared, or the cluster
- *   could not be stopped, was killed, or was no longer waited for;
+ *   renders, a locked image has no digest, the compose is not Docker Compose, an
+ *   image cannot be resolved, no user can be chosen for a bundle given the
+ *   workspace, compose does not read the run's files, what the last run left
+ *   cannot be cleared, or the cluster could not be stopped, was killed, or was
+ *   no longer waited for;
  *   after a stop, the stop's status (128 plus the signal's number, 141 for
  *   output nobody reads, 1 for an error stream that cannot be written);
  *   otherwise compose's status, or 128 plus the number of the signal that
@@ -678,13 +708,17 @@ export async function composeUp({ root, file, compose, detach, locked = false },
     let as = {};
     const asked = { exec: query, engine, project, command: /** @type {const} */ ("up"), log };
     try {
-      workspace = await workspaceRun(text, {
-        root,
-        // It is given no secret, since its answer holds each value it reads.
-        config: () => query(compose[0], [...compose.slice(1), ...ofCluster, "config"], { cwd: root, env: quiet.env }),
-        info: () => query(engine, ["info", "--format", "{{json .}}"]),
-      });
-      failures = workspace !== null && "refusal" in workspace ? [workspace.refusal] : [];
+      const problem = composeProblem(compose.join(" "), await query(compose[0], [...compose.slice(1), "version"], { cwd: root, env: quiet.env }));
+      failures = problem === null ? [] : [problem];
+      if (failures.length === 0) {
+        workspace = await workspaceRun(text, {
+          root,
+          // It is given no secret, since its answer holds each value it reads.
+          config: () => query(compose[0], [...compose.slice(1), ...ofCluster, "config"], { cwd: root, env: quiet.env }),
+          info: () => query(engine, ["info", "--format", "{{json .}}"]),
+        });
+        if (workspace !== null && "refusal" in workspace) failures = [workspace.refusal];
+      }
       if (failures.length === 0) {
         ({ resolved, failures } = await resolveRunImages(services, { exec: query, engine }));
       }

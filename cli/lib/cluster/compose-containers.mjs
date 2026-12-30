@@ -28,7 +28,7 @@ import { STATE_PATH } from "./state.mjs";
 
 /** Cloister's label on each container its compose file makes: the bundle that runs in it, or whose port it presents. */
 export const BUNDLE_LABEL = "cloister.bundle";
-/** Compose's own labels, which every implementation here writes: a container's project, and its service. */
+/** The labels compose writes on each container it makes: its project, and its service. */
 const PROJECT_LABEL = "com.docker.compose.project";
 export const SERVICE_LABEL = "com.docker.compose.service";
 /** Compose's own label on a container `compose run` made: it is its operator's, not its service's. */
@@ -46,7 +46,7 @@ export const labelsOf = (row) => row?.Config?.Labels ?? {};
 
 /** The engine's last words, for a refusal: its stderr, trimmed to a line or two. */
 export function said(result) {
-  const text = String(result.stderr || result.error?.message || "").trim().split("\n").slice(-2).join(" ");
+  const text = String(result.stderr || result.error?.message || "").split("\n").map((line) => line.trim()).filter(Boolean).slice(-2).join(" ");
   return text === "" ? "" : ` (${text})`;
 }
 

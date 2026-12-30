@@ -1,7 +1,6 @@
 /**
- * The text of a cluster's compose file, `cluster.compose.yaml`, which docker,
- * nerdctl and podman each read, from a parsed cluster. Tenancy-aware per
- * ADR-0030 §A1 + §A5 (cloister-0ecb6c).
+ * The text of a cluster's compose file, `cluster.compose.yaml`, from a parsed
+ * cluster. Tenancy-aware per ADR-0030 §A1 + §A5 (cloister-0ecb6c).
  *
  * `cloister cluster generate` (generate.mjs) is what writes the file: it
  * parses cluster.toml, reads the pins of the cluster.lock.toml beside it, and
@@ -20,11 +19,9 @@
  *     service for each `tenantDispatch` row that reaches it
  *     (`tenantInstances`, connections.mjs; ADR-0034).
  *
- * Targets the OCI compose spec — no docker-specific directives. Works
- * with:
- *   nerdctl compose up    (containerd directly)
- *   podman compose up     (daemonless)
- *   docker compose up     (Docker Desktop / colima / docker)
+ * Targets the Compose specification — no docker-specific directives. `cloister
+ * cluster up` has Docker Compose run it, by podman or docker, and no other
+ * compose (ADR-0009).
  */
 
 import { existsSync } from "node:fs";
@@ -278,11 +275,7 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   if (volumes.size > 0) root.set("volumes", volumes, { spaceBefore: true });
   if (netPlan.networks.length > 0) {
     const networks = new ComposeMap();
-    for (const n of netPlan.networks) {
-      const network = new ComposeMap().note(n.for).set("driver", "bridge");
-      if (n.internal) network.set("internal", true);
-      networks.set(n.name, network);
-    }
+    for (const n of netPlan.networks) networks.set(n.name, new ComposeMap().note(n.for).set("driver", "bridge"));
     root.set("networks", networks, { spaceBefore: true });
   }
 
@@ -395,12 +388,10 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
   if (start.command.length > 0) svc.set("entrypoint", start.command.map(quoted));
   if (start.args.length > 0) svc.set("command", [...start.args, ...flags].map(quoted));
 
-  // A container is on the networks of its own connections, and on one of its
-  // own with a way out if it calls hosts outside the cluster or its port is
-  // published (ADR-0078 §10). It is on no others. The first relay of a bundle
-  // with a port its program serves on loopback alone holds the namespace the
-  // others and the bundle's own container join, and is on those networks under
-  // the bundle's name (ADR-0091).
+  // A container is on the networks of its own connections and no others. The
+  // first relay of a bundle with a port its program serves on loopback alone
+  // holds the namespace the others and the bundle's own container join, and
+  // is on those networks under the bundle's name (ADR-0091).
   const holder = attachedAs(serviceName, netPlan);
   const relays = (netPlan.relays.get(serviceName) ?? []).map((relay) => [relay.service, relayService(relay, b.name, relayImage(b, relay))]);
   for (const [name, service] of [[serviceName, svc], ...relays]) {

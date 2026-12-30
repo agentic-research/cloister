@@ -125,7 +125,7 @@ test("detectRuntime: the store `cluster up` starts from, by its own rule", (t) =
   assert.equal(detectRuntime(env), "podman");
   assert.equal(detectRuntime(env), engineFor(resolveComposeCmd({ env }), env));
   assert.equal(detectRuntime({ ...env, COMPOSE_CMD: "docker compose" }), "docker");
-  assert.equal(detectRuntime({ ...env, CONTAINER_CMD: "nerdctl" }), "nerdctl");
+  assert.equal(detectRuntime({ ...env, CONTAINER_CMD: "another-engine" }), "another-engine");
   assert.equal(detectRuntime({}), null);
 });
 

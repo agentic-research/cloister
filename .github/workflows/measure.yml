@@ -5,27 +5,17 @@ on:
 permissions:
   contents: read
 jobs:
-  podman-compose:
-    strategy:
-      fail-fast: false
-      matrix:
-        version: ['1.6.0', '1.0.6']
+  composes:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-        with:
-          ref: main
-          path: old
-
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-
       - name: Install pnpm (the version package.json pins)
         uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
@@ -33,33 +23,178 @@ jobs:
           node-version-file: false
           cache: true
           save-cache: false
-
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
         with:
           version: 3.55.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Install Node dependencies
-        run: task deps:node && (cd old && task deps:node)
+        run: task deps:node
+      - name: The small cluster
+        run: |
+          mkdir -p /tmp/shop
+          cat > /tmp/shop/cluster.toml <<'TOML'
+          [metadata]
+          name = "shop"
+          version = "0.1.0"
 
-      - name: podman-compose
-        env:
-          VERSION: ${{ matrix.version }}
+          [[bundles]]
+          kind = "external"
+          name = "tool"
+          tier = "cluster"
+
+          [bundles.external]
+          args = [ "httpd", "-f", "-p", "8080" ]
+          image = "shop-tool:1"
+
+          [[bundles.ports]]
+          appProtocol = "art.http"
+          expose = "cluster"
+          name = "http"
+          port = 8080
+
+          [[bundles]]
+          kind = "external"
+          name = "caller"
+          tier = "cluster"
+
+          [bundles.external]
+          args = [ "sleep", "600" ]
+          image = "shop-tool:1"
+
+          [[bundles.external.env]]
+          connection = "tool"
+          name = "TOOL_URL"
+
+          [[bundles]]
+          kind = "external"
+          name = "web"
+          tier = "cluster"
+
+          [bundles.external]
+          args = [ "httpd", "-f", "-p", "8081" ]
+          image = "shop-tool:1"
+
+          [[bundles.ports]]
+          appProtocol = "art.http"
+          expose = "edge"
+          name = "http"
+          port = 8081
+
+          [[connections]]
+          appProtocol = "art.http"
+          from = "caller"
+          name = "tool"
+
+          [[connections.targets]]
+          bundle = "tool"
+          env = "compose"
+          port = "http"
+          TOML
+      - name: cluster up, given each compose
         run: |
-          systemctl --user start podman.socket || true
-          python3 -m venv /tmp/pc && /tmp/pc/bin/pip install -q "podman-compose==$VERSION"
-          echo "PODMAN_COMPOSE_PROVIDER=/tmp/pc/bin/podman-compose" >> "$GITHUB_ENV"
-          /tmp/pc/bin/podman-compose version
-      - name: The images check
+          set +e
+          X=/tmp/shop; C="node $GITHUB_WORKSPACE/bin/cloister.mjs cluster"
+          podman pull -q docker.io/library/busybox; podman tag docker.io/library/busybox shop-tool:1
+          $C generate --dir $X
+          python3 -m venv /tmp/pc160 && /tmp/pc160/bin/pip install -q podman-compose==1.6.0
+          python3 -m venv /tmp/pc106 && /tmp/pc106/bin/pip install -q podman-compose==1.0.6
+          try() {
+            echo "== $1"; shift
+            env "$@" timeout 200 $C up --detach --dir $X > /tmp/out.txt 2> /tmp/err.txt; echo "ended $?"
+            sed 's/^/  out: /' /tmp/out.txt | cut -c1-420; sed 's/^/  err: /' /tmp/err.txt | cut -c1-520
+            echo "  containers: $(podman ps -a --format '{{.Names}} {{.State}}' | tr '\n' ',')"
+            echo "  networks: $(podman network ls --format '{{.Name}}' | tr '\n' ',')"
+          }
+          try "podman, whose compose is podman-compose 1.6.0" PODMAN_COMPOSE_PROVIDER=/tmp/pc160/bin/podman-compose
+          try "podman, whose compose is podman-compose 1.0.6" PODMAN_COMPOSE_PROVIDER=/tmp/pc106/bin/podman-compose
+          try "podman-compose by itself" COMPOSE_CMD=/tmp/pc160/bin/podman-compose
+          try "a program that is not there" COMPOSE_CMD=/tmp/none/docker-compose
+          try "docker, of a command it has not" COMPOSE_CMD="docker nocompose"
+          systemctl --user stop podman.socket podman.service
+          try "podman, whose socket is not started" A=1
+          systemctl --user start podman.socket
+          try "podman, with Docker Compose" A=1
+          $C down --destroy --dir $X; echo "down ended $?"
+          try "PODMAN_COMPOSE_PROVIDER names Docker Compose" PODMAN_COMPOSE_PROVIDER=/usr/libexec/docker/cli-plugins/docker-compose
+          env PODMAN_COMPOSE_PROVIDER=/tmp/pc160/bin/podman-compose $C down --destroy --dir $X; echo "down by podman-compose ended $?"
+          echo "  containers: $(podman ps -a --format '{{.Names}} {{.State}}' | tr '\n' ',')  networks: $(podman network ls --format '{{.Name}}' | tr '\n' ',')"
+      - name: cluster up, given nerdctl
         run: |
-          cd old; status=0; timeout 420 node dev/compose-up-images.mjs podman > /tmp/images.log 2>&1 || status=$?; echo "ended $status"
-          grep -E "^compose-up-images: " /tmp/images.log | cut -c1-330
-      - name: The first failure of the images check, whole
+          set +e
+          mkdir -p /tmp/nerdctl; cd /tmp/nerdctl
+          gh release download --repo containerd/nerdctl --pattern 'nerdctl-full-*-linux-amd64.tar.gz' --pattern SHA256SUMS
+          grep "$(ls nerdctl-full-*)" SHA256SUMS | sha256sum -c -
+          sudo tar -C /usr/local -xzf nerdctl-full-*-linux-amd64.tar.gz
+          sudo systemctl daemon-reload; sudo systemctl start buildkit
+          cd "$GITHUB_WORKSPACE"; X=/tmp/shop; C="node $GITHUB_WORKSPACE/bin/cloister.mjs cluster"
+          echo "== nerdctl, as root"
+          sudo env "PATH=$PATH" COMPOSE_CMD="nerdctl compose" $C up --detach --dir $X > /tmp/out.txt 2> /tmp/err.txt; echo "ended $?"
+          sed 's/^/  out: /' /tmp/out.txt | cut -c1-420; sed 's/^/  err: /' /tmp/err.txt | cut -c1-520
+          echo "== nerdctl, as the user"
+          env COMPOSE_CMD="nerdctl compose" $C up --detach --dir $X > /tmp/out.txt 2> /tmp/err.txt; echo "ended $?"
+          sed 's/^/  out: /' /tmp/out.txt | cut -c1-420; sed 's/^/  err: /' /tmp/err.txt | cut -c1-520
+  distributions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: What each distribution's build says it is
         run: |
-          grep -n -m1 -A40 "compose-up-images: FAIL" /tmp/images.log | cut -c1-300 || true
-      - name: compose-hold
+          set +e
+          ask='say() { echo "-- $*"; "$@" > /tmp/o 2> /tmp/e; echo "ended $?"; sed "s/^/  out: /" /tmp/o | head -5; sed "s/^/  err: /" /tmp/e | cut -c1-300 | head -6; }; say podman compose version; say docker compose version; say docker-compose version; say docker-compose --version; ls -l /usr/libexec/docker/cli-plugins /usr/lib/docker/cli-plugins 2>/dev/null'
+          run() { echo "══════ $1: $2"; docker run --rm --privileged "$1" sh -c "($2) > /tmp/i.log 2>&1; echo install ended \$?; tail -2 /tmp/i.log; $ask"; }
+          export DEBIAN_FRONTEND=noninteractive
+          run ubuntu:24.04 "apt-get update -q; apt-get install -y -q podman docker-compose-v2"
+          run ubuntu:26.04 "apt-get update -q; apt-get install -y -q podman docker-compose-v2"
+          run debian:13 "apt-get update -q; apt-get install -y -q podman docker-compose"
+          run fedora:latest "dnf install -y -q podman docker-compose"
+          run fedora:latest "dnf install -y -q podman podman-compose"
+          run ubuntu:24.04 "apt-get update -q; apt-get install -y -q podman podman-compose"
+          run ubuntu:24.04 "apt-get update -q; apt-get install -y -q podman"
+          true
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: A named volume, copied out
         run: |
-          status=0; timeout 420 node dev/compose-hold.mjs podman > /tmp/hold.log 2>&1 || status=$?; echo "ended $status"
-          grep -cE "^compose-hold: ok " /tmp/hold.log || true
-          grep -E "^compose-hold: (FAIL|passed)" /tmp/hold.log | cut -c1-330 | head -60; echo ...; tail -40 /tmp/hold.log | cut -c1-300
+          set +e
+          mkdir -p /tmp/img && cd /tmp/img
+          cat > Dockerfile <<'D'
+          FROM docker.io/library/busybox
+          RUN mkdir /data && chown 65532:65532 /data && chmod 755 /data
+          USER 65532:65532
+          D
+          cat > c.yaml <<'YAML'
+          name: art-default
+          services:
+            router:
+              image: kept:1
+              command: ["sh", "-c", "mkdir -p /data/x && echo kept > /data/x/one.sqlite && chmod 600 /data/x/one.sqlite && sleep 600"]
+              volumes: ["cloister-do:/data"]
+          volumes:
+            cloister-do: {}
+          YAML
+          for E in docker podman; do
+            echo "══════ $E"
+            [ $E = podman ] && systemctl --user start podman.socket
+            $E build -q -t kept:1 . ; $E compose -f c.yaml up -d 2>&1 | tail -2; sleep 2; $E compose -f c.yaml down 2>&1 | tail -2
+            $E volume ls --format '{{.Name}}'
+            echo "inspect: $($E volume inspect art-default_cloister-do | head -c 600)"
+            M=$($E volume inspect -f '{{.Mountpoint}}' art-default_cloister-do); echo "mountpoint: $M ($?)"
+            mkdir -p /tmp/backup-$E
+            cp -a "$M" /tmp/backup-$E/; echo "cp -a as $(id -un) ended $?"; find /tmp/backup-$E | head
+            rm -rf /tmp/backup-$E; mkdir -p /tmp/backup-$E
+            if [ $E = docker ]; then sudo cp -a "$M" /tmp/backup-$E/; echo "sudo cp -a ended $?"; sudo find /tmp/backup-$E -printf '%p %u:%g %m\n'
+            else podman unshare cp -a "$M" /tmp/backup-$E/; echo "podman unshare cp -a ended $?"; podman unshare find /tmp/backup-$E -printf '%p %u:%g %m\n'; fi
+            # Copied through a container that is made and never started.
+            $E compose -f c.yaml create 2>&1 | tail -1
+            I=$($E ps -a -q --filter label=com.docker.compose.project=art-default | head -1); mkdir -p /tmp/by-$E
+            $E cp "$I:/data" /tmp/by-$E/; echo "$E cp ended $?"; find /tmp/by-$E -printf '%p %u:%g %m\n'
+            $E compose -f c.yaml down --volumes 2>&1 | tail -1
+          done
+          true

@@ -105,8 +105,7 @@ export const cluster: Cluster = {
             "cpu": "",
             "memory": ""
           },
-          "state": "cloister-do",
-          "outside": "any"
+          "state": "cloister-do"
         }
       }
     },
@@ -158,8 +157,7 @@ export const cluster: Cluster = {
             "cpu": "",
             "memory": ""
           },
-          "state": "",
-          "outside": "any"
+          "state": ""
         }
       }
     },
@@ -240,8 +238,7 @@ export const cluster: Cluster = {
             "cpu": "",
             "memory": ""
           },
-          "state": "",
-          "outside": ""
+          "state": ""
         }
       }
     },
@@ -316,8 +313,7 @@ export const cluster: Cluster = {
             "cpu": "",
             "memory": ""
           },
-          "state": "",
-          "outside": ""
+          "state": ""
         }
       }
     },
@@ -379,8 +375,7 @@ export const cluster: Cluster = {
             "cpu": "",
             "memory": ""
           },
-          "state": "",
-          "outside": ""
+          "state": ""
         }
       }
     }

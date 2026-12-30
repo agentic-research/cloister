@@ -404,8 +404,9 @@ export const COMMANDS = [
       "guest platform (`runtime import --bundle`).\n\n" +
       "Without --env:\n" +
       "Runs the cluster cluster.toml declares in --dir (default: the current " +
-      "directory), from its `cluster.compose.yaml`, using nerdctl, podman or " +
-      "docker — whichever is present, or COMPOSE_CMD if set. The cluster's project " +
+      "directory), from its `cluster.compose.yaml`, with Docker Compose, which podman " +
+      "runs, or docker where there is no podman, or the command COMPOSE_CMD gives. " +
+      "Another compose is refused, by what it says it is (ADR-0009). The cluster's project " +
       "is its name in cluster.toml, whatever COMPOSE_PROJECT_NAME says. The file must be " +
       "what `cloister cluster generate` would write now, from cluster.toml, " +
       "cluster.lock.toml and this machine's CLOISTER_DO_BIND; one written before " +
@@ -569,7 +570,7 @@ export const COMMANDS = [
     name: "cluster graph",
     standalone: true,
     usage: "cloister cluster graph [--env <name>] [--dir <path>] [--json]",
-    summary: "Show every declared edge, what leaves the cluster, and what holds each",
+    summary: "Show every declared edge, what carries it, and what holds it",
     detail:
       "Reads cluster.toml and prints one graph: every [[connections]] row that has a target " +
       "in --env. For each edge it says what carries it where it " +
@@ -586,11 +587,8 @@ export const COMMANDS = [
       "from the tiers of its two ends: a wire runs from the hypervisor tier to the " +
       "cluster tier, a peer joins two bundles of one tier, and an upward edge runs from " +
       "the cluster tier to the hypervisor tier (ADR-0075 §9, §10). A " +
-      "connection with no target in --env is listed, not dropped. After the edges comes " +
-      "each bundle that --env places, and whether it leaves the cluster: one that declares " +
-      "outside in [bundles.external] is given a way out, and any other is shown with the " +
-      "strength of what keeps it from one (ADR-0078 §10). Nothing is written or started. " +
-      "ADR-0075.",
+      "connection with no target in --env is listed, not dropped. Nothing is written or " +
+      "started. ADR-0075.",
     flags: [
       { flag: "--env", value: "<name>", default: "local", summary: "environment whose connection targets and placements are read" },
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory holding cluster.toml" },

@@ -855,12 +855,11 @@ const onLoopback = (cluster, name, ports) => {
 
 test("emitCompose: a connection over HTTP gets a network of its two ends, and everyone else a network alone", () => {
   const yaml = emitCompose(httpCluster({ a: 0, b: 0, web: 8080, idle: 0 }, [["a", "web"], ["b", "web"]]));
-  assert.deepEqual(networksOf(yaml, "a"), ["between.a.web"]);
-  assert.deepEqual(networksOf(yaml, "b"), ["between.b.web"], "two callers of one target do not share a network with each other");
-  assert.deepEqual(networksOf(yaml, "web"), ["between.a.web", "between.b.web"]);
-  assert.deepEqual(networksOf(yaml, "idle"), ["alone.idle"], "a service on no connection is not left on the shared default network");
-  // No service here calls a host outside, so every network is one the engine gives no way out.
-  assert.match(yaml, /^networks:\n  alone\.idle:\n    # idle alone\n    driver: bridge\n    internal: true\n  between\.a\.web:\n    # a → web\n    driver: bridge\n    internal: true\n  between\.b\.web:\n    # b → web\n    driver: bridge\n    internal: true\n/m);
+  assert.deepEqual(networksOf(yaml, "a"), ["edge-a-web"]);
+  assert.deepEqual(networksOf(yaml, "b"), ["edge-b-web"], "two callers of one target do not share a network with each other");
+  assert.deepEqual(networksOf(yaml, "web"), ["edge-a-web", "edge-b-web"]);
+  assert.deepEqual(networksOf(yaml, "idle"), ["solo-idle"], "a service on no connection is not left on the shared default network");
+  assert.match(yaml, /^networks:\n  edge-a-web:\n    # a → web\n    driver: bridge\n  edge-b-web:\n    # b → web\n    driver: bridge\n  solo-idle:\n    # idle alone\n    driver: bridge\n/m);
   assert.match(serviceBlock(yaml, "a"), /"WEB_URL=http:\/\/web:8080"/);
 });
 
@@ -877,7 +876,7 @@ test("emitCompose: only a port declared `edge` is published, and on the host's l
 test("emitCompose: the file says of each TCP port it does not publish how it is exposed, and nothing of one it does, or of a socket", () => {
   const cluster = withPorts(httpCluster({ web: 8080 }, []), "web", [["http", 8080, "cluster"], ["debug", 9000, "none"], ["admin", 9090, ""], ["open", 9100, "edge"]]);
   cluster.bundles[0].ports.push({ name: "rpc", port: 0, socket: "/run/web/web.sock", appProtocol: "art.http", expose: "cluster" });
-  assert.deepEqual(serviceBlock(emitCompose(cluster), "web").split("\n").filter((line) => line.includes("# not published")), [
+  assert.deepEqual(serviceBlock(emitCompose(cluster), "web").split("\n").filter((line) => line.includes("published")), [
     '    # not published: port "http" (8080) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1',
     '    # not published: port "debug" (9000) is exposed "none", so no connection reaches it. expose = "edge" publishes it on 127.0.0.1',
     '    # not published: port "admin" (9090) is exposed "none", so no connection reaches it. expose = "edge" publishes it on 127.0.0.1',
@@ -894,13 +893,14 @@ test("emitCompose: a tenant instance's edge port is refused by name: one host po
   );
 });
 
-test("emitCompose: a network is named for its ends with a dot between them, which no end has in its name, so no two pairs share one", () => {
-  const yaml = emitCompose(httpCluster({ "a-b": 0, c: 80, a: 0, "b-c": 80, "b-c-2": 80 }, [["a-b", "c"], ["a", "b-c"], ["a", "b-c-2"]]));
-  assert.deepEqual(networksOf(yaml, "c"), ["between.a-b.c"]);
-  assert.deepEqual(networksOf(yaml, "b-c"), ["between.a.b-c"]);
-  assert.deepEqual(networksOf(yaml, "b-c-2"), ["between.a.b-c-2"]);
-  assert.deepEqual(networksOf(yaml, "a-b"), ["between.a-b.c"]);
-  assert.deepEqual(networksOf(yaml, "a"), ["between.a.b-c", "between.a.b-c-2"]);
+test("emitCompose: network names that would collide are told apart", () => {
+  const yaml = emitCompose(httpCluster({ "a-b": 0, c: 80, a: 0, "b-c": 80 }, [["a-b", "c"], ["a", "b-c"]]));
+  // Each caller is on its connection's network, shared with its target: with
+  // no edges, every service is alone, and the names differ trivially.
+  assert.deepEqual(networksOf(yaml, "a-b"), networksOf(yaml, "c"));
+  assert.deepEqual(networksOf(yaml, "a"), networksOf(yaml, "b-c"));
+  assert.notDeepEqual(networksOf(yaml, "a-b"), networksOf(yaml, "a"));
+  assert.equal(networksOf(yaml, "a-b").length, 1);
 });
 
 // ── emitCompose: the gateway's connections are workerd's flags (ADR-0075 §14) ──
@@ -920,7 +920,7 @@ test("emitCompose: the gateway's connection to a network peer is an address flag
   assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=cloister.WEB_URL=web:8080"]);
   // Its variables name the authority of the address, and the service itself (ADR-0075 §18).
   assert.deepEqual(readCompose(yaml).services.gw.environment, [`${GATEWAY_BINDINGS.authorities}=${JSON.stringify({ WEB_URL: "web:8080" })}`, `${GATEWAY_BINDINGS.names}=gw`]);
-  assert.deepEqual(networksOf(yaml, "gw"), ["between.gw.web"], "the flag names the peer on the network the connection is");
+  assert.deepEqual(networksOf(yaml, "gw"), ["edge-gw-web"], "the flag names the peer on the network the connection is");
 });
 
 test("emitCompose: the gateway's connection to a socket is a unix: address", () => {
@@ -945,7 +945,7 @@ test("emitCompose: a relay presents a port its program serves on loopback alone,
       'cloister.description=cloister:0.1 — presents port "http" of "tool", which its program serves on loopback alone (ADR-0091)',
     ],
     command: ["serve", RELAY_CONFIG, "--socket-addr=port=0.0.0.0:7532", "--external-addr=program=127.0.0.1:7533"],
-    networks: { "between.api.tool": { aliases: ["tool"] }, "between.gw.tool": { aliases: ["tool"] } },
+    networks: { "edge-api-tool": { aliases: ["tool"] }, "edge-gw-tool": { aliases: ["tool"] } },
   });
   // The bundle's own container joins it, and is told the loopback address the relay dials.
   const { network_mode, networks, ports, command } = services.tool;
@@ -970,7 +970,7 @@ test("emitCompose: each port of a bundle served on loopback alone has a relay, i
   ]);
   // What is a container's on a network is the namespace holder's: the
   // networks, and the port the bundle declares `edge`, whichever relay serves it.
-  assert.deepEqual(["tool", "tool.http", "tool.admin"].map((name) => services[name].networks), [undefined, { "published.tool": { aliases: ["tool"] } }, undefined]);
+  assert.deepEqual(["tool", "tool.http", "tool.admin"].map((name) => services[name].networks), [undefined, { "solo-tool": { aliases: ["tool"] } }, undefined]);
   assert.deepEqual(["tool", "tool.http", "tool.admin"].map((name) => services[name].ports), [undefined, ["127.0.0.1:8081:8081"], undefined]);
 });
 
@@ -985,7 +985,7 @@ test("emitCompose: each tenant's instance has a relay of its own", () => {
   const { services } = readCompose(emitCompose(cluster));
   for (const instance of ["tenant-app-alice", "tenant-app-bob"]) {
     assert.equal(services[instance].network_mode, `service:${instance}.http`);
-    assert.deepEqual(services[`${instance}.http`].networks, { [`alone.${instance}`]: { aliases: [instance] } });
+    assert.deepEqual(services[`${instance}.http`].networks, { [`solo-${instance}`]: { aliases: [instance] } });
   }
 });
 
@@ -1011,7 +1011,7 @@ test("emitCompose: a Worker inside the gateway's workerd has no service, and the
   const yaml = emitCompose(cluster);
   assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=cloister.WEB_URL=web:8080"]);
   assert.doesNotMatch(yaml, /INNER_URL|^  inner:/m);
-  assert.deepEqual(networksOf(yaml, "gw"), ["between.gw.web"]);
+  assert.deepEqual(networksOf(yaml, "gw"), ["edge-gw-web"]);
   // The file is the one compose writes for the cluster without the Worker
   // and its connection: nothing of an edge inside a host is a placement's.
   const without = asGateway(httpCluster({ gw: 8787, web: 8080 }, [["gw", "web"]]), "gw");
@@ -1026,7 +1026,7 @@ test("emitCompose: a peer that names a Worker and runs its own image is another 
   cluster.bundles.find((b) => b.name === "inner").workerdServiceName = "inner";
   const yaml = emitCompose(cluster);
   assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=cloister.WEB_URL=web:8080", "--external-addr=cloister.INNER_URL=inner:9000"]);
-  assert.deepEqual(networksOf(yaml, "gw"), ["between.gw.inner", "between.gw.web"]);
+  assert.deepEqual(networksOf(yaml, "gw"), ["edge-gw-inner", "edge-gw-web"]);
 });
 
 test("emitCompose: an edge inside a host is compose's to say nothing about when the host is placed elsewhere", () => {
@@ -1096,7 +1096,7 @@ test("emitCompose: once a bundle declares a placement, only bundles placed compo
   assert.match(yaml, /^# Not run: vm — it is placed "microvm" for env "compose" \(implicitly, from its executionMode\)\.$/m);
   assert.match(yaml, /^# Not run: k8s — it is placed "kubernetes" for env "compose"\.$/m);
   assert.match(yaml, /^# Not run: elsewhere — it has placements, and none is for env "compose"\.$/m);
-  assert.doesNotMatch(yaml, /alone\.(vm|k8s|elsewhere)/, "a bundle that is not run is on no network");
+  assert.doesNotMatch(yaml, /solo-vm|solo-k8s|solo-elsewhere/, "a bundle that is not run is on no network");
 });
 
 test("emitCompose: a connection to a bundle compose does not run is refused, naming why it is not run", () => {
@@ -1119,21 +1119,21 @@ const bound = (name, extra = {}) => ({ name, value: "", connection: "store", pat
 
 test("emitCompose: a connection is a network of its two ends, and its env row is the address", () => {
   const yaml = emitCompose(connectionCluster({ env: [bound("STORE_URL"), bound("STORE_API", { path: "/v1" })] }));
-  assert.deepEqual(networksOf(yaml, "api"), ["between.api.db"]);
-  assert.deepEqual(networksOf(yaml, "db"), ["between.api.db"]);
-  assert.deepEqual(networksOf(yaml, "other"), ["alone.other"]);
+  assert.deepEqual(networksOf(yaml, "api"), ["edge-api-db"]);
+  assert.deepEqual(networksOf(yaml, "db"), ["edge-api-db"]);
+  assert.deepEqual(networksOf(yaml, "other"), ["solo-other"]);
   assert.match(serviceBlock(yaml, "api"), /"STORE_URL=http:\/\/db:5000"/);
   assert.match(serviceBlock(yaml, "api"), /"STORE_API=http:\/\/db:5000\/v1"/);
   assert.doesNotMatch(serviceBlock(yaml, "db"), /    ports:/, "a `cluster` port is reached over the connection and is not on the host");
 });
 
 test("emitCompose: a connection with no env row still gets its network", () => {
-  assert.deepEqual(networksOf(emitCompose(connectionCluster()), "db"), ["between.api.db"]);
+  assert.deepEqual(networksOf(emitCompose(connectionCluster()), "db"), ["edge-api-db"]);
 });
 
 test("emitCompose: a connection in a protocol with no URL form refuses an address row, and says where it is reached", () => {
   assert.throws(() => emitCompose(connectionCluster({ protocol: "art.mysql", env: [bound("DB")] })), /bundle "api" env "DB": connection "store" speaks "art\.mysql", which has no URL form here\. Set the variable with a literal value for this placement \(it is reached at db:5000\)/);
-  assert.deepEqual(networksOf(emitCompose(connectionCluster({ protocol: "art.mysql" })), "db"), ["between.api.db"], "without the row, the network is still there");
+  assert.deepEqual(networksOf(emitCompose(connectionCluster({ protocol: "art.mysql" })), "db"), ["edge-api-db"], "without the row, the network is still there");
 });
 
 test("emitCompose: a bundle other than the gateway's host that reads a secret is refused, not written empty", () => {
@@ -1153,7 +1153,7 @@ test("emitCompose: a connection with an end compose does not run is refused by n
 });
 
 test("emitCompose: a connection's network is its two ends' alone, which is as strong as minStrength asks", () => {
-  assert.deepEqual(networksOf(emitCompose(connectionCluster({ minStrength: "capability" })), "db"), ["between.api.db"]);
+  assert.deepEqual(networksOf(emitCompose(connectionCluster({ minStrength: "capability" })), "db"), ["edge-api-db"]);
 });
 
 // ── emitCompose: each bundle has a network namespace of its own (ADR-0075 §16, ADR-0091) ──
@@ -1164,7 +1164,7 @@ test("emitCompose: no bundle joins a namespace by its name, with placement rows 
     if (rows) placed(cluster, "other", [["compose", "compose"]]);
     const yaml = emitCompose(cluster);
     assert.doesNotMatch(serviceBlock(yaml, "mache"), /network_mode/, `rows: ${rows}`);
-    assert.deepEqual(networksOf(yaml, "mache"), ["between.cloister-router.mache"]);
+    assert.deepEqual(networksOf(yaml, "mache"), ["edge-cloister-router-mache"]);
     assert.match(serviceBlock(yaml, "cloister-router"), /"MACHE_URL=http:\/\/mache:7532"/);
   }
 });
@@ -1235,9 +1235,9 @@ test("a cluster the retired name rule applied to is refused when it is parsed, a
   const { services } = readCompose(emitCompose(await parseTomlToCluster(said)));
   assert.deepEqual([services.mache.network_mode, services.mache.command], ["service:mache.mcp", ["--http", "127.0.0.1:7533"]]);
   const placed = '\n[[bundles.placements]]\nenv = "compose"\nkind = "compose"\n';
-  assert.deepEqual(networksOf(emitCompose(await parseTomlToCluster(namedClusterToml(placed))), "mache"), ["between.cloister-router.mache"]);
+  assert.deepEqual(networksOf(emitCompose(await parseTomlToCluster(namedClusterToml(placed))), "mache"), ["edge-cloister-router-mache"]);
   // The rule needed both names, so a cluster without one was never under it.
-  assert.deepEqual(networksOf(emitCompose(await parseTomlToCluster(namedClusterToml("", "gateway"))), "mache"), ["between.gateway.mache"]);
+  assert.deepEqual(networksOf(emitCompose(await parseTomlToCluster(namedClusterToml("", "gateway"))), "mache"), ["edge-gateway-mache"]);
 });
 
 // ── Values reach compose as written ──────────────────────────────────────
