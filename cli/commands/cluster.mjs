@@ -34,6 +34,7 @@ import { FlagsError, parseFlags } from "../lib/flags.mjs";
 
 /** The `cluster` subcommands, each parsed from its declaration in cli/surface.mjs. */
 export const DECLARED_PARSE = Object.freeze(["generate", "resolve", "up", "down", "k8s", "lower", "graph"]);
+import { signalStatus } from "../lib/stop-signals.mjs";
 import { helpFor } from "../help.mjs";
 
 export class ClusterUsageError extends Error {}
@@ -323,6 +324,9 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
   return { bridged, files: files.map((f) => f.path), run: run.map((f) => f.path), applies, checked, ...found, notes };
 }
 
+/** What `down` sets each variable the compose file requires to: compose reads it, and nothing uses it. */
+export const NOT_READ_BY_DOWN = "not read by cloister cluster down";
+
 /** What a refusal ends the command with: 2 when it was called wrongly, else 1. */
 async function refusalStatus(error) {
   const { NoClusterError } = await import("../lib/cluster/cluster-directory.mjs");
@@ -541,9 +545,42 @@ export async function main(argv, deps = {}) {
     );
   }
 
-  const { composeDown } = await import("../lib/cluster/compose-down.mjs");
-  return await composeDown(
-    { root, file, compose, destroy: args.destroy },
-    { log, errLog, spawn: spawnImpl, env: deps.env ?? process.env, ...(deps.exec ? { exec: deps.exec } : {}) },
-  );
+  // Compose reads the whole file before it takes anything down, and refuses
+  // while a variable the file requires is unset or empty: the variable of a
+  // secret the gateway's host reads (emit-compose.mjs, ADR-0074 §4). Taking
+  // the cluster down starts nothing, so compose is given no secret for it:
+  // each such variable is set to a text that says so, and what compose builds
+  // from the file does not depend on it (`requiredVariables`).
+  let required, env, ofCluster;
+  try {
+    const { withoutSecrets } = await import("../lib/cluster/compose-file.mjs");
+    const { composeArgs, composeProject } = await import("../lib/cluster/compose-up.mjs");
+    const text = readFileSync(file, "utf8");
+    ({ env, required } = withoutSecrets(text, deps.env ?? process.env, NOT_READ_BY_DOWN));
+    ofCluster = composeArgs(composeProject(text), file);
+  } catch (error) {
+    errLog(`cloister cluster ${args.sub}: ${error.message}`);
+    return 1;
+  }
+
+  // Volumes survive by default: a `down` that silently destroyed DO SQLite
+  // state would be an unrecoverable action behind a routine-looking verb.
+  const downArgs = [...ofCluster, "down", ...(args.destroy ? ["-v"] : [])];
+
+  log(`cloister cluster ${args.sub}: ${compose.join(" ")} ${downArgs.join(" ")}`);
+  if (args.sub === "down" && !args.destroy) {
+    log("  (volumes preserved — pass --destroy to remove them too)");
+  }
+  if (required.length > 0) {
+    log(`  (compose is given no secret to take the cluster down: ${required.join(", ")} set to ${JSON.stringify(NOT_READ_BY_DOWN)})`);
+  }
+
+  return await new Promise((res) => {
+    const child = spawnImpl(compose[0], [...compose.slice(1), ...downArgs], {
+      cwd: root, stdio: "inherit", env,
+    });
+    child.on("error", (e) => { errLog(`cloister cluster: ${e.message}`); res(1); });
+    // A compose that a signal ended is reported as a shell reports it.
+    child.on("close", (code, signal) => res(code ?? (signal ? signalStatus(signal) : 1)));
+  });
 }

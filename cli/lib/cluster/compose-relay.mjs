@@ -15,7 +15,6 @@
 // networks under the bundle's name. The bundle's container joins it, so a
 // program that ends and is started again is reached as before.
 
-import { BUNDLE_LABEL } from "./compose-containers.mjs";
 import { ComposeMap, quoted } from "./compose-file.mjs";
 import { EVERY_ADDRESS, LOOPBACK } from "./connections.mjs";
 import { GATEWAY_IMPORT_PATH } from "./gateway-host.mjs";
@@ -40,7 +39,7 @@ export function relayService({ name, port, program }, bundle, image) {
     .set("image", image)
     .set("pull_policy", "never")
     .set("labels", [
-      quoted(`${BUNDLE_LABEL}=${bundle}`),
+      quoted(`cloister.bundle=${bundle}`),
       quoted(`cloister.relay=${name}`),
       quoted(`cloister.description=${image} — presents port "${name}" of "${bundle}", which its program serves on loopback alone (ADR-0091)`),
     ])

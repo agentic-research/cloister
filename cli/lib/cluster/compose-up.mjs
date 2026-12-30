@@ -60,10 +60,9 @@ import { StopRequested, listenForStop, runInGroup, stopHeard } from "../child-pr
 import { isSha256Digest, parseImageRef } from "../oci-artifact.mjs";
 import { signalStatus } from "../stop-signals.mjs";
 import { readYaml } from "../yaml-text.mjs";
-import { SERVICE_LABEL, clearLastRun, jsonOf, labelsOf, projectContainers, removeUndeclared, removeUndeclaredNetworks, said } from "./compose-containers.mjs";
+import { SERVICE_LABEL, clearLastRun, jsonOf, labelsOf, projectContainers, said } from "./compose-containers.mjs";
 import { ComposeMap, composeText, literalText, quoted, readCompose, withoutSecrets } from "./compose-file.mjs";
 import { generatedCompose } from "./emit-compose.mjs";
-import { clusterNameProblem } from "./names.mjs";
 import { readResolvedCluster } from "./cluster-lock.mjs";
 import { ociPins } from "../oci-artifact.mjs";
 import { stateName } from "./state.mjs";
@@ -146,25 +145,11 @@ export async function inspectImage(exec, engine, ref) {
   return { held: { id }, said: "" };
 }
 
-/**
- * What cluster.compose.yaml names, as compose reads it: the project, the
- * services, and the networks by the names the engine has them by, which
- * compose makes of the project's and the file's.
- *
- * The project is null for a file that names none, and for one whose name
- * compose would run another project for (`clusterNameProblem`), as a file
- * written before cluster.toml was held to that may have.
- *
- * @returns {{project: string | null, services: string[], networks: string[]}}
- */
-export function composeNames(text) {
-  const { name, services, networks } = readYaml(text) ?? {};
-  const project = typeof name === "string" && clusterNameProblem(name) === null ? name : null;
-  return {
-    project,
-    services: Object.keys(services ?? {}),
-    networks: Object.keys(networks ?? {}).map((network) => `${project}_${network}`),
-  };
+/** The project cluster.compose.yaml names, as compose reads it, or null for a file that names none. */
+export function composeProject(text) {
+  const { name } = readYaml(text) ?? {};
+  const project = typeof name === "string" ? literalText(name) : "";
+  return project === "" ? null : project;
 }
 
 /**
@@ -174,7 +159,7 @@ export function composeNames(text) {
  * file, before the one the file gives. A cluster's project is its name, and
  * the containers cloister reads are that project's (ADR-0078 §7).
  *
- * @param {string | null} project the file's (composeNames)
+ * @param {string | null} project the file's (composeProject)
  * @param {string} file
  */
 export const composeArgs = (project, file) => [...(project === null ? [] : ["-p", project]), "-f", file];
@@ -183,9 +168,8 @@ export const composeArgs = (project, file) => [...(project === null ? [] : ["-p"
  * The services cluster.compose.yaml starts, with each one's image, and its
  * project name, as compose reads them.
  *
- * Only those are read, and the file writes no variable in either: an image is
- * held to that (`literalText`), and a cluster's name holds no `$`
- * (`clusterNameProblem`). A variable the file requires holds a secret of the
+ * Only those are read, and the file writes no variable in either
+ * (`literalText`). A variable the file requires holds a secret of the
  * gateway's host, in its environment (emit-compose.mjs), and compose, which
  * reads the environment it runs in and the `.env` file beside it, refuses to
  * start the service without it.
@@ -198,7 +182,7 @@ export function composeServices(text) {
     .map(([service, spec]) => ({ service, image: typeof spec?.image === "string" ? literalText(spec.image) : "" }))
     .filter(({ image }) => image !== "")
     .sort((a, b) => (a.service < b.service ? -1 : a.service > b.service ? 1 : 0));
-  return { project: composeNames(text).project, services };
+  return { project: composeProject(text), services };
 }
 
 /** An image by its digest alone, for asking the engine about it: `name@sha256:…`. */
@@ -321,14 +305,20 @@ export function describeRun(resolved, previous) {
 }
 
 /**
- * The tags local builds ran under in the last run that no service runs under
- * now. Each is removed once no container of the cluster uses it; the image
+ * The tags earlier local builds ran under that no service runs under now. Each
+ * is removed once compose has replaced the containers that used it; the image
  * goes with it when nothing else names it, as `docker image prune` would.
  */
 export function staleTags(resolved, previous) {
   const current = new Set(resolved.map((r) => r.run));
-  const ranUnder = [...previous.values()].filter(({ image, by }) => by === "id" && image !== "").map(({ image, digest }) => contentTag(image, digest));
-  return [...new Set(ranUnder)].filter((tag) => !current.has(tag)).sort();
+  const stale = new Set();
+  for (const r of resolved) {
+    const before = previous.get(r.service);
+    if (!before || before.by !== "id" || before.digest === r.digest || !before.image) continue;
+    const tag = contentTag(before.image, before.digest);
+    if (!current.has(tag)) stale.add(tag);
+  }
+  return [...stale].sort();
 }
 
 /**
@@ -527,7 +517,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
     killing && !killDone ? shown("kill") : null,
   ].filter(Boolean).join(" and ") || "nothing";
   const mayRun = () => `the cluster may still be running: \`${shown("ps")}\` shows what runs`;
-  const removing = "removing the tags and networks an earlier run used. A third signal stops that";
+  const removing = "removing the tags an earlier build ran under. A third signal stops that";
   /** What ending each of `up`'s own commands early means. */
   const endedAs = { stop: "as the cluster is killed", kill: "as up no longer waits for it" };
 
@@ -610,7 +600,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
         stopCluster(why);
       } else {
         // Compose has ended, and its status is the run's: what is left is
-        // removing what an earlier run used.
+        // removing the tags an earlier build ran under.
         errLog(`cloister cluster up: ${why}: compose has ended; ${removing}`);
       }
     },
@@ -648,7 +638,6 @@ export async function composeUp({ root, file, compose, detach, locked = false },
     }
     const text = readFileSync(file, "utf8");
     const { project, services } = composeServices(text);
-    const named = composeNames(text);
     ofCluster = composeArgs(project, file);
     if (locked) {
       const problems = lockedProblems(services);
@@ -669,8 +658,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
 
     const exec = deps.exec ?? engineExec;
     const query = (/** @type {string} */ bin, /** @type {string[]} */ args, more = {}) => exec(bin, args, { stop: engineStop.signal, ...more });
-    let previous, resolved, failures, workspace, override, rows;
-    const asked = { exec: query, engine, project, command: /** @type {const} */ ("up"), log };
+    let previous, resolved, failures, workspace, override;
     try {
       workspace = await workspaceRun(text, {
         root,
@@ -686,16 +674,15 @@ export async function composeUp({ root, file, compose, detach, locked = false },
         runDir = mkdtempSync(join(deps.tmpdir ?? tmpdir(), "cloister-up-"));
         override = join(runDir, "images.compose.yaml");
         writeFileSync(override, runOverride(resolved), { mode: 0o600 });
-        const last = await projectContainers(asked);
+        const last = await projectContainers({ exec: query, engine, project });
         if ("refusal" in last) {
           failures = [last.refusal];
         } else {
           previous = previousRecords(last.rows);
-          ({ rows, failures } = await removeUndeclared(last.rows, named.services, asked));
           // Asked of the files compose is started with. Its answer holds no
           // value of theirs, and it is given no secret all the same.
-          const askCompose = (/** @type {string[]} */ args) => query(compose[0], [...compose.slice(1), ...ofCluster, "-f", override, ...args], { cwd: root, env: quiet.env });
-          if (failures.length === 0) failures = await clearLastRun(rows, services, { ...asked, compose: askCompose });
+          const asked = (/** @type {string[]} */ args) => query(compose[0], [...compose.slice(1), ...ofCluster, "-f", override, ...args], { cwd: root, env: quiet.env });
+          failures = await clearLastRun(last.rows, services, { exec: query, compose: asked, engine, project, log });
         }
       }
     } catch (error) {
@@ -786,12 +773,6 @@ export async function composeUp({ root, file, compose, detach, locked = false },
       }
       if (r.status === 0) log(`cloister cluster up: removed ${tag}, which an earlier build ran under`);
       else log(`cloister cluster up: kept ${tag}${said(r)}`);
-    }
-    try {
-      await removeUndeclaredNetworks(rows, named.networks, asked);
-    } catch (error) {
-      if (!engineStop.signal.aborted) throw error;
-      errLog("cloister cluster up: stopped removing the networks cluster.compose.yaml no longer names; the next `up` or `down` removes them");
     }
     return status;
   } finally {

@@ -20,7 +20,6 @@ import { posix } from "node:path";
 
 import { validateAppProtocol } from "../app-protocol.mjs";
 import { BINDING_PROTOCOLS, dialerOf, envRowsOf, hostNameIn, hostNameOf, hostOf, hostedPortProblem, insideHostHold, leavingHostHold, placedConnections } from "./hosts.mjs";
-import { dnsLabelProblem } from "./names.mjs";
 
 /** `expose` values. "" is accepted and means "none". */
 export const EXPOSE_VALUES = Object.freeze(["none", "cluster", "edge"]);
@@ -440,6 +439,23 @@ function assertPlacements(b) {
           `(the bundle declares ${JSON.stringify(b.executionMode)}) — the two must agree`,
       );
     }
+    // `cluster k8s` writes each of these a directory named after the bundle,
+    // `cluster lower` names its workload after it, and a kubernetes one runs
+    // in a namespace of that name, which Kubernetes holds to a DNS label. A
+    // bundle that holds a channel end is held to one already (assertEndName).
+    // One that holds none, a job that dials nothing declared, was held to
+    // nothing: a name with a "/" in it was written as a path, out of the
+    // directory the command was given.
+    if (MANIFEST_KINDS.includes(p.kind)) {
+      const nameProblem = dnsLabelProblem(b.name);
+      if (nameProblem) {
+        throw new Error(
+          `${where}: \`cluster k8s\` writes a "${p.kind}" placement to a directory named after the bundle, and ` +
+            `\`cluster lower\` names its workload after the bundle${p.kind === "kubernetes" ? ", in a namespace of that name" : ""}, ` +
+            `so the bundle's name must be a DNS label, but it ${nameProblem}`,
+        );
+      }
+    }
     if (CONSTRUCTED_KINDS.includes(p.kind) && (p.name ?? "") !== "") {
       throw new Error(
         `${where}: kind "${p.kind}" is constructed by cloister and named after the bundle; it takes no \`name\` ` +
@@ -713,6 +729,42 @@ function portNameProblem(name) {
 }
 
 /**
+ * A bundle that holds a channel end — an exposed port, an outbound
+ * connection, or a connection target — names a socket file, and (once
+ * forwarded placements exist) a Kubernetes namespace. So its name must be an
+ * RFC 1123 DNS label: a-z, 0-9 and hyphen, 1-63 chars, alphanumeric at both
+ * ends. Lowercase-only also rules out two bundles whose socket paths differ
+ * only in case colliding on a case-insensitive filesystem (macOS by default).
+ * Char scan, no regex (cloister-6f06cc).
+ */
+export function dnsLabelProblem(name) {
+  if (typeof name !== "string" || name === "") return "is empty";
+  if (name.length > 63) return `is ${name.length} characters (at most 63)`;
+  for (const ch of name) {
+    const ok = (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9") || ch === "-";
+    if (!ok) return `contains ${JSON.stringify(ch)} (allowed: a-z, 0-9, hyphen)`;
+  }
+  if (name.startsWith("-") || name.endsWith("-")) return "starts or ends with a hyphen";
+  return null;
+}
+
+/**
+ * Why `name` is not a DNS-1035 label, or null. That is the rule Kubernetes
+ * holds a Service's name to when it is created (`ValidateServiceName`,
+ * pkg/apis/core/validation in Kubernetes 1.37, which is `IsDNS1035Label`,
+ * k8s.io/apimachinery pkg/util/validation at v0.37.3): a DNS-1123 label
+ * (`dnsLabelProblem`) whose first character is a letter. A cluster with
+ * KEP-5311's `RelaxedServiceNameValidation` gate on takes any DNS-1123 label,
+ * and a Service cloister writes is held to the rule every cluster takes.
+ */
+export function serviceNameProblem(name) {
+  const problem = dnsLabelProblem(name);
+  if (problem) return problem;
+  const first = name[0];
+  return first >= "a" && first <= "z" ? null : `starts with ${JSON.stringify(first)}, not a letter`;
+}
+
+/**
  * Why bundle `b` cannot hold the end of a connection in `env`, or null if
  * it can.
  *
@@ -791,22 +843,41 @@ function assertSocketCarried(b, p) {
   }
 }
 
+/** A bundle that holds a channel end is named with a DNS label. */
+function assertEndName(b, role) {
+  const nameProblem = dnsLabelProblem(b.name);
+  if (nameProblem) {
+    throw new Error(
+      `bundle "${b.name}" ${role}, so its name must be a DNS label — it names a socket ` +
+        `file and a namespace, and lowercase-only keeps two names from colliding on a ` +
+        `case-insensitive filesystem — but it ${nameProblem}`,
+    );
+  }
+}
+
 /** Bundle `b` can hold the end of a connection in `env`, or the file is refused. */
 function assertEndpoint(b, role, env) {
   const problem = endpointProblem(b, env);
   if (problem) throw new Error(`bundle "${b.name}" ${role} but ${problem}`);
+  assertEndName(b, role);
 }
 
 /**
  * The bundle whose process dials connection `c` in `env`, held as an end
  * there: the bundle that declares it, or that bundle's host when it is a
- * Worker inside one (`dialerOf`, ADR-0089 §4). Throws by name.
+ * Worker inside one (`dialerOf`, ADR-0089 §4). The Worker still names the
+ * edge, so its name is held as an end's is. Throws by name.
  */
 function assertDialer(c, byName, env) {
   const from = byName.get(c.from);
   const dialer = hostOf(from, byName);
   const role = `is the from of connection "${c.name}"`;
-  assertEndpoint(dialer, dialer === from ? role : `runs the Worker "${c.from}", which ${role},`, env);
+  if (dialer === from) {
+    assertEndpoint(from, role, env);
+  } else {
+    assertEndName(from, role);
+    assertEndpoint(dialer, `runs the Worker "${c.from}", which ${role},`, env);
+  }
   return dialer;
 }
 
@@ -1181,7 +1252,10 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       // on any bundle. An exposed port is a channel end, which every
       // placement kind lowers or checks. A hosted Worker's is reached through
       // a binding instead.
-      if (isExposed(p) && !hosted && isSocketPort(p)) assertSocketCarried(b, p);
+      if (isExposed(p) && !hosted) {
+        assertEndName(b, `exposes port "${p.name}"`);
+        if (isSocketPort(p)) assertSocketCarried(b, p);
+      }
     }
   }
   // One host port publishes one bundle port, in each environment cluster.toml

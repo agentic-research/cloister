@@ -1632,7 +1632,7 @@ test("routes: all void variants emit + parse correctly", async () => {
   for (const variant of voidVariants) {
     const tomlIn = `
 [metadata]
-name    = "routes-void"
+name    = "routes-void-${variant}"
 version = "0.0.1"
 
 [[bundles]]

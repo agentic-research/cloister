@@ -508,6 +508,18 @@ test("a §6 grant written by hand is refused by cluster:toml and by runtime plan
   await assert.rejects(plan(toml, "orders"), pattern);
 });
 
+// ── Bundle names that hold a channel end are DNS labels (S3) ─────────────
+
+for (const [bad, why] of [["Orders", /contains "O"/], ["orders_svc", /contains "_"/], ["-orders", /starts or ends with a hyphen/]]) {
+  test(`a channel-endpoint bundle named ${JSON.stringify(bad)} is refused, saying why`, async () => {
+    const toml = fixtureToml().replaceAll('"orders"', () => JSON.stringify(bad));
+    await assert.rejects(
+      parseTomlToCluster(toml),
+      new RegExp(`bundle "${bad.replace("-", "\\-")}" exposes port "grpc", so its name must be a DNS label[\\s\\S]*case-insensitive filesystem[\\s\\S]*${why.source}`),
+    );
+  });
+}
+
 // ── Duplicate edges (N2) ─────────────────────────────────────────────────
 
 test("two connections reaching the same (bundle, port) in one env are a duplicate edge", async () => {

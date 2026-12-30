@@ -5,54 +5,21 @@ on:
 permissions:
   contents: read
 jobs:
-  images:
+  hyphen:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
-    strategy:
-      fail-fast: false
-      matrix:
-        engine: [docker, podman]
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22'
-
-      - name: Install pnpm (the version package.json pins)
-        # As in the lint job, which saves the store this one restores.
-        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        with:
-          install: false
-          node-version-file: false
-          cache: true
-          save-cache: false
-
-      - name: Install Task
-        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
-        with:
-          # One exact release, the same in every job and in the install image
-          # (lint/test/task-pin.test.mjs). Without it the action installs the
-          # newest 3.x, and CI changes Task with no commit to show for it.
-          version: 3.55.0
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Install Node dependencies
-        run: task deps:node
-
-      - name: podman compose before its socket is started
-        if: matrix.engine == 'podman'
+      - name: What podman compose does with a name that starts with a hyphen
         run: |
-          systemctl --user is-active podman.socket || true
-          printf 'services:\n  a:\n    image: busybox\n' > /tmp/c.yaml
-          podman compose -f /tmp/c.yaml ps || echo "podman compose without its socket ended $?"
-      - name: The engine
-        run: |
-          if [ "${{ matrix.engine }}" = podman ]; then systemctl --user start podman.socket; fi
-      - name: What answers
-        run: |
-          ${{ matrix.engine }} version
-          ${{ matrix.engine }} compose version
-      - name: cluster up on a real engine
-        run: task smoke:compose-up-images -- ${{ matrix.engine }}
+          systemctl --user start podman.socket
+          podman version --format '{{.Client.Version}}' || true
+          mkdir -p /tmp/w && cd /tmp/w
+          for name in -shop -h -x _shop Shop; do
+            printf 'name: "%s"\nservices:\n  app:\n    image: app\n' "$name" > named.yaml
+            for how in "-p $name" "-p=$name" "--project-name=$name" ""; do
+              status=0; podman compose $how -f named.yaml config > out.txt 2> err.txt || status=$?
+              echo "== [$how] exit $status"
+              head -c 300 out.txt | head -5 | sed 's/^/  out: /'
+              grep -v "Executing external" err.txt | head -c 300 | head -3 | sed 's/^/  err: /'
+            done
+          done

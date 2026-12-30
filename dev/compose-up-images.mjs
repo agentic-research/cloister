@@ -41,20 +41,7 @@
 //      been rebuilt, and with it the bundle in its network namespace
 //      (ADR-0091 §3): the two run and share the new relay's, though podman
 //      removes no container whose network namespace another has joined. An `up`
-//      with nothing rebuilt leaves both as they were;
-//  12. what cluster.toml no longer declares goes (ADR-0071). Once a bundle has
-//      been given another name, `up` removes the container it ran in, and then
-//      starts the new one at the same port of the host's. It removes a relay
-//      its bundle no longer needs, so that the bundle's name is one address,
-//      and the networks they were on. It keeps the state, and leaves an
-//      operator's own container of the cluster's project, and its network, as
-//      they were. So does `down --destroy`, after a `generate` that no `up`
-//      followed, though it removes the state of the bundles that are declared:
-//      the operator's container has ended by then, and starts again;
-//  13. a cluster may be named what the engine's compose runs a project under,
-//      and nothing else (ADR-0078 §7). Compose is given each of some names on
-//      its command line, where it refuses one it does not take, and in a file,
-//      where it changes that one: it takes those cluster.toml may give.
+//      with nothing rebuilt leaves both as they were.
 //
 // Each `cloister cluster` command runs with COMPOSE_PROJECT_NAME set to a name
 // no cluster here has. Compose reads it before the name a file gives, and a
@@ -67,14 +54,12 @@
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
 import { COMPOSE_RUNTIMES } from "../cli/commands/cluster.mjs";
-import { clusterNameProblem } from "../cli/lib/cluster/names.mjs";
 import { pythonImage } from "./python-image.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -87,8 +72,6 @@ const BASE = await pythonImage();
 const PINNED = BASE.replace("@", ":3@");
 // Sleeps until stopped, and stops at once on SIGTERM, so a recreate takes no grace period.
 const SLEEP = "import signal, sys, time; signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); time.sleep(10**9)";
-// Answers HTTP at the host and port it is given, and stops as SLEEP does.
-const SERVE = "import http.server, signal, sys; signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); http.server.HTTPServer((sys.argv[1], int(sys.argv[2])), http.server.SimpleHTTPRequestHandler).serve_forever()";
 const LOCAL = "cloister-up-e2e:dev";
 const ABSENT = "cloister-up-e2e-absent:dev";
 const PROJECT = "up-images";
@@ -106,9 +89,6 @@ const check = (ok, line) => {
 
 const work = mkdtempSync(join(tmpdir(), "cloister-up-images-"));
 const env = { ...process.env, COMPOSE_CMD: [RUNTIME.bin, ...RUNTIME.args].join(" "), COMPOSE_PROJECT_NAME: "up-another" };
-/** Runs `cloister cluster` on the cluster in `dir`. */
-const on = (dir) => (...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", dir], { encoding: "utf8", env }));
-const cluster = on(work);
 // Scenario 8's cluster, in a directory and project of its own, so its `down` is its own.
 const secrets = mkdtempSync(join(tmpdir(), "cloister-up-secrets-"));
 const SECRETS_PROJECT = "up-secrets";
@@ -117,21 +97,18 @@ const { [SECRET_VARIABLE]: _unset, ...withoutSecret } = env;
 // The cluster of scenarios 9 and 10, likewise.
 const stops = mkdtempSync(join(tmpdir(), "cloister-up-stops-"));
 const STOPS_PROJECT = "up-stops";
-const inStops = on(stops);
-// And those of scenarios 11 and 12.
+const inStops = (...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", stops], { encoding: "utf8", env }));
+// And scenario 11's.
 const relays = mkdtempSync(join(tmpdir(), "cloister-up-relays-"));
 const RELAYS_PROJECT = "up-relays";
-const inRelays = on(relays);
-const leaves = mkdtempSync(join(tmpdir(), "cloister-up-leaves-"));
-const LEAVES_PROJECT = "up-leaves";
-const inLeaves = on(leaves);
+const inRelays = (...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", relays], { encoding: "utf8", env }));
 const inSecrets = (extra, ...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", secrets], { encoding: "utf8", env: { ...withoutSecret, ...extra } }));
 const projectContainers = (project) => engine("ps", "-a", "-q", "--filter", `label=com.docker.compose.project=${project}`).split("\n").filter(Boolean);
-const projectNetworks = (project) => engine("network", "ls", "--filter", `label=com.docker.compose.project=${project}`, "--format", "{{.Name}}").split("\n").filter(Boolean).sort();
 const engine = (...args) => execFileSync(ENGINE, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const tryEngine = (...args) => spawnSync(ENGINE, args, { encoding: "utf8" });
 /** An image ID as docker writes it. Podman writes the hex alone. */
 const imageId = (id) => (id.startsWith("sha256:") ? id : `sha256:${id}`);
+const cluster = (...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", work], { encoding: "utf8", env }));
 const short = (digest) => digest.slice(0, "sha256:".length + 12);
 
 /** Build LOCAL, which sleeps whatever command it is given, as the gateway's image runs workerd. */
@@ -200,7 +177,7 @@ async function stopUp(signal, { group }) {
   }
 }
 
-/** The service's one container, running or not: its ID, its image ID, its labels, its network mode, its networks and whether it runs. */
+/** The service's one container, running or not: its ID, its image ID, its labels, its network mode and whether it runs. */
 function running(service, project = PROJECT) {
   const ids = engine("ps", "-a", "-q", "--filter", `label=com.docker.compose.project=${project}`, "--filter", `label=com.docker.compose.service=${service}`)
     .split("\n").filter(Boolean);
@@ -209,25 +186,8 @@ function running(service, project = PROJECT) {
     return null;
   }
   const [row] = JSON.parse(engine("container", "inspect", ids[0]));
-  return {
-    id: row.Id, image: imageId(row.Image), labels: row.Config.Labels ?? {}, network: row.HostConfig?.NetworkMode,
-    networks: Object.keys(row.NetworkSettings?.Networks ?? {}), up: row.State?.Running === true,
-  };
+  return { id: row.Id, image: imageId(row.Image), labels: row.Config.Labels ?? {}, network: row.HostConfig?.NetworkMode, up: row.State?.Running === true };
 }
-
-/** The services the project has a container of, running or not, by name. */
-const services = (project) => {
-  const ids = projectContainers(project);
-  return ids.length === 0 ? [] : JSON.parse(engine("container", "inspect", ...ids)).map((row) => row.Config.Labels["com.docker.compose.service"]).sort();
-};
-
-/** A port of the host's loopback that nothing listens on. */
-const freePort = () => new Promise((found, refused) => {
-  const server = createServer().once("error", refused).listen(0, "127.0.0.1", () => {
-    const { port } = server.address();
-    server.close(() => found(port));
-  });
-});
 
 try {
   engine("pull", "--quiet", BASE);
@@ -403,97 +363,11 @@ try {
   const kept = pair();
   check(r.status === 0 && kept.relay?.up && kept.tool?.up && kept.relay.id === remade.relay?.id && kept.tool.id === remade.tool?.id,
     `and an up with nothing rebuilt leaves both as they were (exit ${r.status})`);
-
-  // 12: tool's port needs no relay once it is not `loopbackOnly`, and the
-  // bundle named `other`, which publishes a port of the host's, is renamed,
-  // and then leaves.
-  const hostPort = await freePort();
-  const declareLeaving = ({ loopbackOnly, other }) => {
-    writeFileSync(join(leaves, "cluster.toml"), [
-      "[metadata]", `name = "${LEAVES_PROJECT}"`, 'version = "0.1.0"', "",
-      "[[bundles]]", 'name = "gw"', 'kind = "external"', 'tier = "hypervisor"', 'hypervisorRationale = "runs the gateway"', 'workerdServiceName = "cloister"', "",
-      "[bundles.external]", `image = "${LOCAL}"`, 'state = "gw-data"', "",
-      "[[bundles.ports]]", 'name = "mcp"', "port = 8787", 'appProtocol = "art.http"', "",
-      "[[bundles]]", 'name = "caller"', 'kind = "external"', 'tier = "cluster"', "",
-      "[bundles.external]", `image = "${PINNED}"`, `args = ${JSON.stringify(["python3", "-c", SLEEP])}`, "",
-      "[[bundles.external.env]]", 'name = "TOOL"', 'connection = "tool-edge"', "",
-      "[[bundles]]", 'name = "tool"', 'kind = "external"', 'tier = "cluster"', "",
-      "[bundles.external]", `image = "${PINNED}"`, `args = ${JSON.stringify(["python3", "-c", SERVE, "${CLOISTER_HOST_http}", "${CLOISTER_PORT_http}"])}`, "",
-      "[[bundles.ports]]", 'name = "http"', "port = 8080", 'appProtocol = "art.http"', 'expose = "cluster"', ...(loopbackOnly ? ["loopbackOnly = true"] : []), "",
-      ...(other === null ? [] : [
-        "[[bundles]]", `name = "${other}"`, 'kind = "external"', 'tier = "cluster"', "",
-        "[bundles.external]", `image = "${PINNED}"`, `args = ${JSON.stringify(["python3", "-c", SLEEP])}`, 'state = "other-data"', "",
-        "[[bundles.ports]]", 'name = "web"', `port = ${hostPort}`, 'appProtocol = "art.http"', 'expose = "edge"', "",
-      ]),
-      "[[connections]]", 'name = "tool-edge"', 'from = "caller"', 'appProtocol = "art.http"', "",
-      "[[connections.targets]]", 'env = "compose"', 'bundle = "tool"', 'port = "http"', "",
-    ].join("\n"));
-    const generated = inLeaves("generate");
-    if (generated.status !== 0) throw new Error(`cluster generate failed:\n${generated.stdout}${generated.stderr}`);
-  };
-  /** The networks the generated file names, as compose names each on the engine. */
-  const namedNetworks = () => Object.keys(parseYaml(readFileSync(join(leaves, "cluster.compose.yaml"), "utf8")).networks).map((name) => `${LEAVES_PROJECT}_${name}`);
-
-  declareLeaving({ loopbackOnly: true, other: "before" });
-  r = inLeaves("up", "-d");
-  const leaver = running("before", LEAVES_PROJECT);
-  check(r.status === 0 && `${services(LEAVES_PROJECT)}` === "before,caller,gw,tool,tool.http", `up starts a cluster with a relay and a published port (exit ${r.status}, ${services(LEAVES_PROJECT)})`);
-  // An operator's own service, in the cluster's project and on a network of
-  // the cluster's that goes.
-  const theirs = leaver?.networks[0];
-  writeFileSync(join(leaves, "debug.yaml"), JSON.stringify({
-    services: { debug: { image: PINNED, command: ["python3", "-c", SLEEP], networks: ["of-the-cluster"] } },
-    networks: { "of-the-cluster": { external: true, name: theirs } },
-  }));
-  engine(...RUNTIME.args, "-p", LEAVES_PROJECT, "-f", join(leaves, "debug.yaml"), "up", "-d");
-  const debug = running("debug", LEAVES_PROJECT);
-
-  declareLeaving({ loopbackOnly: false, other: "after" });
-  r = inLeaves("up", "-d");
-  check(r.status === 0 && running("after", LEAVES_PROJECT)?.up, `up starts a bundle under another name, at the port of the host's its container had (exit ${r.status})`);
-  check(`${services(LEAVES_PROJECT)}` === "after,caller,debug,gw,tool", `and leaves no container of a service the file no longer names (${services(LEAVES_PROJECT)})`);
-  for (const line of [`  before: running; its state stays, in the volume ${LEAVES_PROJECT}_other-data`, "  tool: running, in the network namespace of tool.http", "  tool.http: running"]) {
-    check(r.stdout.split("\n").includes(line), `and says so: ${line.trim()}`);
-  }
-  const debugNow = running("debug", LEAVES_PROJECT);
-  check(debugNow?.up && debugNow.id === debug?.id, "an operator's own container runs as it was");
-  check(`${projectNetworks(LEAVES_PROJECT)}` === `${[...namedNetworks(), theirs].sort()}`, `the networks left are those the file names, and the one it is on (${projectNetworks(LEAVES_PROJECT)})`);
-  const asked = tryEngine("exec", running("caller", LEAVES_PROJECT)?.id ?? "", "python3", "-c", [
-    "import socket, time, urllib.request",
-    "for _ in range(60):",
-    "    try: status = urllib.request.urlopen('http://tool:8080/', timeout=3).status; break",
-    "    except OSError as error: status = error; time.sleep(0.5)",
-    "print(len({address[4][0] for address in socket.getaddrinfo('tool', 8080)}), status)",
-  ].join("\n"));
-  check(asked.stdout.trim() === "1 200", `and tool answers its caller, at one address (${`${asked.stdout}${asked.stderr}`.trim()})`);
-
-  declareLeaving({ loopbackOnly: false, other: null });
-  if (debug) engine("stop", debug.id);
-  r = inLeaves("down", "--destroy");
-  check(r.status === 0 && `${services(LEAVES_PROJECT)}` === "debug", `down leaves no container of the cluster's, one the file no longer names among them (exit ${r.status}, ${services(LEAVES_PROJECT)})`);
-  check(`${projectNetworks(LEAVES_PROJECT)}` === theirs, `nor a network but the one the operator's is on (${projectNetworks(LEAVES_PROJECT)})`);
-  const statesLeft = ["gw-data", "other-data"].filter((state) => tryEngine("volume", "inspect", `${LEAVES_PROJECT}_${state}`).status === 0);
-  check(`${statesLeft}` === "other-data" && r.stdout.includes(`  after: running; its state stays, in the volume ${LEAVES_PROJECT}_other-data`), `and keeps the state of the bundle that has left, says where, and removes gw's, which --destroy asks (${statesLeft} kept)`);
-  const again = tryEngine("start", debug?.id ?? "");
-  check(again.status === 0 && running("debug", LEAVES_PROJECT)?.up, `and the operator's container, which had ended, starts again (exit ${again.status}${again.stderr.trim() === "" ? "" : `, ${again.stderr.trim()}`})`);
-
-  // 13: which names the engine's compose takes for a project.
-  const { COMPOSE_PROJECT_NAME: _another, ...unnamed } = env;
-  const named = join(work, "named.yaml");
-  const read = (...args) => spawnSync(RUNTIME.bin, [...RUNTIME.args, ...args, "-f", named, "config"], { encoding: "utf8", env: unnamed });
-  for (const name of ["shop", "my_shop", "my-shop", "shop-", "shop_", "0shop", "x".repeat(70), "Shop", "my shop", "a.b", "caf\u00e9", "-shop", "_shop"]) {
-    writeFileSync(named, `name: ${JSON.stringify(name)}\nservices:\n  app:\n    image: app\n`);
-    const [given, written] = [read("-p", name), read()];
-    const as = written.status === 0 ? parseYaml(written.stdout).name : null;
-    const may = clusterNameProblem(name) === null;
-    check((given.status === 0) === may && (as === name) === may,
-      `a cluster may ${may ? "" : "not "}be named ${JSON.stringify(name)}: compose ${given.status === 0 ? "takes" : "refuses"} it, and reads it from a file as ${JSON.stringify(as)}`);
-  }
 } catch (error) {
   fail(error.message);
 } finally {
   if (process.env.KEEP_CLUSTER === "1") {
-    say(`left up: ${work}, ${secrets}, ${stops}, ${relays} and ${leaves}`);
+    say(`left up: ${work}, ${secrets}, ${stops} and ${relays}`);
   } else {
     cluster("down");
     if (projectContainers(SECRETS_PROJECT).length > 0) inSecrets({}, "down", "--destroy");
@@ -502,12 +376,6 @@ try {
     rmSync(stops, { recursive: true, force: true });
     if (projectContainers(RELAYS_PROJECT).length > 0) inRelays("down", "--destroy");
     rmSync(relays, { recursive: true, force: true });
-    if (projectContainers(LEAVES_PROJECT).length > 0) {
-      tryEngine(...RUNTIME.args, "-p", LEAVES_PROJECT, "-f", join(leaves, "debug.yaml"), "down");
-      inLeaves("down", "--destroy");
-      tryEngine("volume", "rm", `${LEAVES_PROJECT}_other-data`);
-    }
-    rmSync(leaves, { recursive: true, force: true });
     for (const row of tryEngine("image", "ls", "--format", "{{.Repository}}:{{.Tag}}", LOCAL.split(":")[0]).stdout.split("\n").filter(Boolean)) {
       tryEngine("image", "rm", row);
     }
@@ -516,4 +384,4 @@ try {
 }
 
 if (failed) process.exit(1);
-say("PASS: cluster up starts only what cluster.toml renders (ADR-0087), runs each image by the content address it resolved when it started it (ADR-0083 §4), gives the gateway's host a secret from compose's environment alone (ADR-0074 §4), runs two clusters whose bundles share a name side by side, each under a name compose takes as it is written (ADR-0078 §7), stops what it started on every request to stop, and leaves nothing running that cluster.toml no longer declares (ADR-0071)");
+say("PASS: cluster up starts only what cluster.toml renders (ADR-0087), runs each image by the content address it resolved when it started it (ADR-0083 §4), gives the gateway's host a secret from compose's environment alone (ADR-0074 §4), runs two clusters whose bundles share a name side by side (ADR-0078 §7), and stops what it started on every request to stop (ADR-0071)");

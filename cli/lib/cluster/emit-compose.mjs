@@ -36,7 +36,6 @@ import { hostNameOf, inputHosts, placedEnvRows } from "./hosts.mjs";
 import { hostStart } from "./worker-connections.mjs";
 import { bindPath, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
 import { WORKSPACE_PATH, WORKSPACE_USER_VARIABLE, WORKSPACE_VARIABLE, workspaceAccess } from "./workspace.mjs";
-import { BUNDLE_LABEL } from "./compose-containers.mjs";
 import { ComposeMap, Interpolation, Required, composeText, joined, quoted } from "./compose-file.mjs";
 import { STATE_PATH } from "./state.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_MOUNT, gatewayHost } from "./gateway-host.mjs";
@@ -350,7 +349,7 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
   // A description is free text, and compose interpolates a label as it does
   // every value: compose-file.mjs writes each as it reads (cloister-cb735c).
   const labels = [
-    quoted(`${BUNDLE_LABEL}=${b.name}`),
+    quoted(`cloister.bundle=${b.name}`),
     quoted(`cloister.tier=${b.tier}`),
     quoted(`cloister.description=${image} — ${b.description}`),
   ];

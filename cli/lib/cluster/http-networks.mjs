@@ -30,9 +30,8 @@
 // network it is on, so the emitter publishes on 127.0.0.1 only.
 
 import {
-  COMPOSE_ENV, URL_SCHEMES, checkableBundle, connectionTenant, isServiceTarget, normalizeConnections, portsFor, relayedPorts,
+  COMPOSE_ENV, URL_SCHEMES, checkableBundle, connectionTenant, dnsLabelProblem, isServiceTarget, normalizeConnections, portsFor, relayedPorts,
 } from "./connections.mjs";
-import { dnsLabelProblem } from "./names.mjs";
 import { bundleServices, connectionDial } from "./socket-dirs.mjs";
 import { dialerOf } from "./hosts.mjs";
 
@@ -106,8 +105,8 @@ function connectionEdge(c, env, cluster, bundles, services) {
   const addressed = connectionTenant(c, env, cluster, bundles);
   if (addressed !== null && "unaddressed" in addressed) return { ...base, port, address: "", kind: "unaddressed", reason: addressed.unaddressed };
   const service = addressed === null ? target.bundle : `${target.bundle}-${addressed.tenant}`;
-  // A bundle is named with a DNS label (`assertNames`), and an instance
-  // dialled by its name is held to the same.
+  // A bundle that is a target is named with a DNS label (`dnsLabelProblem`),
+  // and an instance dialled by its name is held to the same.
   const problem = dnsLabelProblem(service);
   if (problem !== null) {
     return {
