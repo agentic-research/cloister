@@ -82,7 +82,7 @@ function makeFreshProject() {
   return root;
 }
 
-function makePnpmShim(root, shimDir) {
+function makePnpmShim(shimDir) {
   const shim = join(shimDir, "pnpm");
   mkdirSync(shimDir, { recursive: true });
   writeFileSync(shim, `#!/usr/bin/env node
@@ -239,7 +239,7 @@ test("task install bootstraps dependencies before exposing a usable CLI", async 
   // The directory a confined run is asked to work in: a repository of the
   // operator's own, which the checkout is not.
   const repo = mkdtempSync(join(tmpdir(), "cloister-install-repo-"));
-  makePnpmShim(root, shimDir);
+  makePnpmShim(shimDir);
   makeCargoShim(shimDir);
 
   try {

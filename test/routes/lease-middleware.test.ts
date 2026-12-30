@@ -325,7 +325,6 @@ const HAPPY_NOW_MS = (NOT_BEFORE + 100) * 1000;
 // within ±60s of their `ts` — passes clock-skew, fails validity.
 const NEAR_NB_HAPPY_NOW_MS = SAMPLE_NEAR_NB_TS_MS;            // inside cert validity
 const NEAR_NB_PAST_NOW_MS  = (NOT_BEFORE - 5) * 1000;          // 5s before not_before, 10s skew
-const NEAR_NA_HAPPY_NOW_MS = SAMPLE_NEAR_NA_TS_MS;            // inside cert validity
 const NEAR_NA_FUTURE_NOW_MS = (NOT_AFTER + 5)  * 1000;         // 5s past not_after, 10s skew
 
 // Reset replay-defense + counter state between tests. The fixture's

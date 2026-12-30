@@ -62,7 +62,7 @@ for (const name of DEMOS) {
       assert.ok(pin.oci, pin.why);
       assert.equal(pin.oci.ref, bundle.external.image, `${bundle.name}'s row is keyed by its declared image`);
       assert.ok(isSha256Digest(pin.oci.digest), `${bundle.name} is pinned by sha256`);
-      const arm = rootfsRows(pin, bundle.name).find((r) => r.platform === ARM);
+      const arm = rootfsRows(pin).find((r) => r.platform === ARM);
       assert.ok(arm, `${bundle.name} has a ${ARM} row`);
       assert.equal(arm.image, pin.oci.digest, `${bundle.name}'s row was imported from the pin`);
       const plan = await planFromToml(toml, lock, {
@@ -86,7 +86,7 @@ test("the orders image is the same build in both demos", async () => {
     return lockedPin(lock, "orders", cluster);
   }));
   assert.equal(a.oci.digest, b.oci.digest);
-  assert.deepEqual(rootfsRows(a, "orders"), rootfsRows(b, "orders"));
+  assert.deepEqual(rootfsRows(a), rootfsRows(b));
 });
 
 test("the published dolt pin is the digest build.sh pulls and k8s/dolt.yaml runs", async () => {
