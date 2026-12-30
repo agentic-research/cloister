@@ -1551,7 +1551,7 @@ failure modes with fixes.
 **If you're operating it** —
 [`docs/deployment/cluster-in-a-pod.md`](docs/deployment/cluster-in-a-pod.md)
 covers the deployment targets: `task cluster:dev` on your own machine,
-compose (nerdctl, podman or docker) and Kubernetes;
+compose (podman or docker) and Kubernetes;
 [`docs/security/threat-model.md`](docs/security/threat-model.md) is
 what this surface defends against and where the open gaps are; the
 [`docs/perf/`](docs/perf/) docs have measured per-step latency on

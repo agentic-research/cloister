@@ -152,10 +152,10 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   (`clearLastRun`, `cli/lib/cluster/compose-containers.mjs`). What a bundle
   needs from one run to the next is its `state`, never a file it left behind.
 - **What cluster.toml no longer declares does not go on running** (ADR-0071,
-  amended 2026-12-30). Compose leaves the container of a service its file no
-  longer names, so `cluster up` and `cluster down` remove each that carries
-  `cloister.bundle`, and each network the file no longer names
-  (`removeUndeclared` and `undeclaredNetworks`,
+  amended 2026-12-30), nor does what another compose than Docker Compose made of
+  the file (ADR-0009). Docker Compose leaves both, so `cluster up` and `cluster
+  down` remove each such container that carries `cloister.bundle`, and each such
+  network (`removeStrays` and `strayNetworks`,
   `cli/lib/cluster/compose-containers.mjs`). What has no such label, or was made
   with `compose run`, is its operator's. `up` does so before it starts compose,
   since an engine has addresses for so many networks at a time, and has compose

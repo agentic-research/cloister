@@ -125,7 +125,7 @@ test("detectRuntime: the store `cluster up` starts from, by its own rule", (t) =
   assert.equal(detectRuntime(env), "podman");
   assert.equal(detectRuntime(env), engineFor(resolveComposeCmd({ env }), env));
   assert.equal(detectRuntime({ ...env, COMPOSE_CMD: "docker compose" }), "docker");
-  assert.equal(detectRuntime({ ...env, CONTAINER_CMD: "nerdctl" }), "nerdctl");
+  assert.equal(detectRuntime({ ...env, CONTAINER_CMD: "another-engine" }), "another-engine");
   assert.equal(detectRuntime({}), null);
 });
 
@@ -269,6 +269,13 @@ test("--yes materializes the exact digest-pinned reference", () => {
       readFileSync(fixture.log, "utf8"),
       `pull ghcr.io/art/tool@${D("a")}\n`,
     );
+  });
+});
+
+test("a machine with neither engine `cluster up` drives is told which were looked for", () => {
+  withPullFixture({ pinned: true }, (fixture) => {
+    const r = spawnSync(process.execPath, [CLOISTER, "artifacts", "pull", "--yes", "--dir", fixture.dir], { encoding: "utf8", env: { PATH: fixture.dir } });
+    assert.deepEqual([r.status, r.stderr], [2, "cloister artifacts pull: no container runtime found (tried podman, docker; set CONTAINER_CMD to override)\n"]);
   });
 });
 

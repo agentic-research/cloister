@@ -17,9 +17,9 @@ which is generated from `cluster.toml`; this doc focuses on the deployment
 commands that launch them.
 
 `task cluster:toml` generates `cluster.compose.yaml` from
-`cluster.toml` (OCI compose spec, no docker-specific directives). `task cluster:up` invokes whatever compose-capable
-runtime you have (`nerdctl`, `podman`, or `docker compose`) — it
-auto-detects, you don't pick.
+`cluster.toml` (the Compose specification, no docker-specific directives).
+`task cluster:up` starts it with podman, or with docker where there is no
+podman, each through Docker Compose.
 
 ## Three deployment targets
 
@@ -80,20 +80,25 @@ exits, the launcher tears the whole cluster down — those are the
 load-bearing pieces and a partial cluster is more confusing than a
 dead one.
 
-### Linux self-host — containerd via nerdctl/podman/docker
+### Linux self-host — podman or docker
 
 ```sh
 task cluster:toml  # → cluster.compose.yaml
-task cluster:up    # runs `nerdctl compose up` (or podman/docker)
+task cluster:up    # runs `podman compose up`, or `docker compose up`
 ```
 
-The compose file is OCI-spec; works with **containerd directly** (no
-docker daemon required), podman (daemonless), or docker if you have
-it. The auto-detector tries them in that order.
+`task cluster:up` drives podman where `PATH` holds it, and else docker. To choose
+docker on a machine that has both, give it the command: `COMPOSE_CMD="docker
+compose" task cluster:up`.
 
-`podman compose` runs a compose program it finds on the machine. Docker's
-Compose is one, and it calls podman through podman's socket, so start that
-first: `systemctl --user start podman.socket`.
+Either runs the cluster through Docker Compose, which is what CI starts one with.
+Another compose is refused before anything starts, by what it says it is, and a
+cluster it started is replaced by the next `task cluster:up`, which keeps its
+state ([ADR-0009](../adr/0009-compute-substrate-portability.md)).
+
+`podman compose` runs a compose program it finds on the machine, and
+`PODMAN_COMPOSE_PROVIDER` names another. Docker Compose calls podman through
+podman's socket, so start that first: `systemctl --user start podman.socket`.
 
 ### Kubernetes and Knative
 
@@ -432,18 +437,15 @@ The timing constants security rests on are held by `task lint:timing`
 nonce at least twice the lease's skew bound, and the gateway's maximum CA
 bundle age is notme's.
 
-### SIGTERM behavior
+### When a cluster stops
 
-Workerd handles `SIGTERM` (and `SIGINT`) by:
+`task cluster:down` has compose send each container `SIGTERM`, all of them at
+once, but for a relay, which is stopped after the bundle that runs in its network
+namespace. Compose kills a container that has not ended 10 seconds later.
 
-1. Stopping accept on the listening socket — no new requests admitted.
-2. Draining in-flight requests up to a deadline (default ~30s).
-3. Flushing DO storage. Each Durable Object commits any pending writes
-   to its SQLite file before exit; the volume mount survives.
-
-`task cluster:down` sends `SIGTERM` to each container in stop-order
-(reverse of `compose up` order). cloister-router stops last so
-sibling bundles don't lose connectivity mid-shutdown.
+On `SIGTERM` workerd takes no new connection, answers the requests it has, and
+ends. A request that takes longer than those 10 seconds is cut off. A write
+workerd has answered for is in the store by then, and the store is on the volume.
 
 ### Persistence smoke test (manual)
 
@@ -487,12 +489,20 @@ the volume is the persistence boundary.
 
 ### Backup strategy
 
-`nerdctl volume inspect art-default_cloister-do` (or `podman volume
-inspect`) shows the host path. The SQLite files are workerd-managed; they're safe to
-copy when no writes are in flight. For online backup:
+The gateway's store is the volume `art-default_cloister-do`. Its SQLite files are
+workerd-managed; they're safe to copy when no writes are in flight. So:
 
-1. `task cluster:down` (graceful drain) → SIGTERM → workerd flushes
-2. `cp -a $(nerdctl volume inspect -f '{{.Mountpoint}}' art-default_cloister-do) /backup/`
+1. `task cluster:down`, so that nothing writes
+2. Copy the directory the engine keeps the volume in. Its files are the
+   container's user's, so copy them as one who may read them:
+
+   ```sh
+   # podman
+   podman unshare cp -a "$(podman volume inspect -f '{{.Mountpoint}}' art-default_cloister-do)" /backup/
+   # docker
+   sudo cp -a "$(docker volume inspect -f '{{.Mountpoint}}' art-default_cloister-do)" /backup/
+   ```
+
 3. `task cluster:up` to resume
 
 Online (no-downtime) checkpoint isn't supported today — workerd doesn't
@@ -501,19 +511,19 @@ need it operationally.
 
 ## Troubleshooting
 
-### "no compose-capable runtime found"
+### "no compose-capable runtime found", or a compose that is refused
 
-Install one:
+`task cluster:up` found neither podman nor docker, or found one whose compose is
+not Docker Compose. Install both of what it needs, an engine and Docker Compose:
 
 ```sh
-# Mac
-brew install nerdctl          # or: brew install podman
-
-# Linux (debian)
-apt install nerdctl           # or: apt install podman
+sudo apt install podman docker-compose-v2   # Ubuntu
+sudo apt install podman docker-compose      # Debian
+sudo dnf install podman docker-compose      # Fedora
 ```
 
-You do NOT need to install docker. `task cluster:up` auto-detects.
+On a Mac, install Docker Desktop, or Podman with Docker Compose. You do not need
+docker where you have podman.
 
 ### Bundle can't reach another bundle's UDS
 
@@ -521,8 +531,8 @@ Check the volume mounts. Compose names each service's container within the
 cluster's project, and lists them:
 
 ```sh
-nerdctl compose -f cluster.compose.yaml ps
-nerdctl inspect <container> | grep -A2 Mounts
+docker compose -f cluster.compose.yaml ps    # or: podman compose
+docker inspect <container> | grep -A2 Mounts # or: podman inspect
 ```
 
 Each should show the socket directories it binds in or has a connection

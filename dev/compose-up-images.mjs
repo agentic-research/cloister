@@ -60,7 +60,12 @@
 //      and nothing else (ADR-0078 §7). Compose is given each of some names on
 //      its command line, where it refuses one it does not take, and in a file,
 //      where it changes that one. Either way it runs a project of that very
-//      name just where cluster.toml may give it.
+//      name just where cluster.toml may give it;
+//  14. a cluster that another compose than Docker Compose started (ADR-0009) is
+//      taken down by `down`, and replaced by `up`, which keeps its state. The
+//      check makes by hand what podman-compose makes of the file: containers
+//      with the labels Docker Compose writes of the project and the service,
+//      and not its hash of the service, on networks with the project's alone.
 //
 // Each `cloister cluster` command runs with COMPOSE_PROJECT_NAME set to a name
 // no cluster here has. Compose reads it before the name a file gives, and a
@@ -120,7 +125,7 @@ const secrets = mkdtempSync(join(tmpdir(), "cloister-up-secrets-"));
 const SECRETS_PROJECT = "up-secrets";
 const SECRET_VARIABLE = "UP_SECRETS_RECEIPT_KEY";
 const { [SECRET_VARIABLE]: _unset, ...withoutSecret } = env;
-// The cluster of scenarios 9 and 10, likewise.
+// The cluster of scenarios 9, 10 and 14, likewise.
 const stops = mkdtempSync(join(tmpdir(), "cloister-up-stops-"));
 const STOPS_PROJECT = "up-stops";
 const inStops = on(stops);
@@ -353,7 +358,7 @@ try {
   writeFileSync(join(stops, "cluster.toml"), [
     "[metadata]", `name = "${STOPS_PROJECT}"`, 'version = "0.1.0"', "",
     "[[bundles]]", 'name = "app"', 'kind = "external"', 'tier = "cluster"', "",
-    "[bundles.external]", `image = "${PINNED}"`, `args = ${JSON.stringify(["python3", "-c", SLEEP])}`, "",
+    "[bundles.external]", `image = "${PINNED}"`, `args = ${JSON.stringify(["python3", "-c", SLEEP])}`, 'state = "app-data"', "",
   ].join("\n"));
   r = inStops("generate");
   check(r.status === 0, `generate writes a second cluster, whose bundle is named app too (exit ${r.status})`);
@@ -449,7 +454,7 @@ try {
     if (generated.status !== 0) throw new Error(`cluster generate failed:\n${generated.stdout}${generated.stderr}`);
   };
   /** The networks the generated file names, as compose names each on the engine. */
-  const namedNetworks = () => Object.keys(parseYaml(readFileSync(join(leaves, "cluster.compose.yaml"), "utf8")).networks).map((name) => `${LEAVES_PROJECT}_${name}`);
+  const namedNetworks = (dir = leaves, of = LEAVES_PROJECT) => Object.keys(parseYaml(readFileSync(join(dir, "cluster.compose.yaml"), "utf8")).networks).map((name) => `${of}_${name}`);
 
   declareLeaving({ loopbackOnly: true, other: "before" });
   r = inLeaves("up", "-d");
@@ -530,6 +535,29 @@ try {
     check((given === name) === may && (written === name) === may,
       `a cluster may ${may ? "" : "not "}be named ${JSON.stringify(name)}: given it with -p, compose runs ${said(given)}, and in a file, ${said(written)}`);
   }
+
+  // 14: the second cluster, as podman-compose 1.0.6 and 1.6.0 start it.
+  const [ofProject, state] = [["--label", `com.docker.compose.project=${STOPS_PROJECT}`], `${STOPS_PROJECT}_app-data`];
+  const [network] = namedNetworks(stops, STOPS_PROJECT);
+  const byAnother = () => {
+    engine("network", "create", ...ofProject, network);
+    return engine("run", "-d", ...ofProject, "--label", "com.docker.compose.service=app", "--label", "cloister.bundle=app", "--network", network, "-v", `${state}:/data`, PINNED, "python3", "-c", SLEEP);
+  };
+  const inApp = (id, script) => tryEngine("exec", id ?? "", "python3", "-c", script).stdout.trim();
+  inApp(byAnother(), "open('/data/kept', 'w').write('kept')");
+  r = inStops("down");
+  check(r.status === 0 && projectContainers(STOPS_PROJECT).length === 0 && projectNetworks(STOPS_PROJECT).length === 0,
+    `down takes down what another compose started, its network with it (exit ${r.status}, ${projectNetworks(STOPS_PROJECT)})`);
+  const its = byAnother();
+  r = inStops("up", "-d");
+  const replaced = running("app", STOPS_PROJECT);
+  check(r.status === 0 && replaced?.up && replaced.id !== its && `${replaced.networks}` === network, `and up replaces it, on a network of the same name (exit ${r.status}, ${replaced?.networks})`);
+  for (const line of [`  app: running; its state stays, in the volume ${state}`, `cloister cluster up: removed network ${network}, which another compose than Docker Compose made`]) {
+    check(r.stdout.split("\n").includes(line), `and says so: ${line.trim()}`);
+  }
+  check(inApp(replaced?.id, "print(open('/data/kept').read())") === "kept", "and keeps its state");
+  r = inStops("down", "--destroy");
+  check(r.status === 0 && projectContainers(STOPS_PROJECT).length === 0 && tryEngine("volume", "inspect", state).status !== 0, `which down --destroy removes (exit ${r.status})`);
 } catch (error) {
   fail(error.message);
 } finally {
@@ -540,6 +568,7 @@ try {
     if (projectContainers(SECRETS_PROJECT).length > 0) inSecrets({}, "down", "--destroy");
     rmSync(secrets, { recursive: true, force: true });
     if (projectContainers(STOPS_PROJECT).length > 0) inStops("down");
+    tryEngine("volume", "rm", `${STOPS_PROJECT}_app-data`);
     rmSync(stops, { recursive: true, force: true });
     if (projectContainers(RELAYS_PROJECT).length > 0) inRelays("down", "--destroy");
     rmSync(relays, { recursive: true, force: true });
@@ -557,4 +586,4 @@ try {
 }
 
 if (failed) process.exit(1);
-say("PASS: cluster up starts only what cluster.toml renders (ADR-0087), runs each image by the content address it resolved when it started it (ADR-0083 §4), gives the gateway's host a secret from compose's environment alone (ADR-0074 §4), runs two clusters whose bundles share a name side by side, each under a name compose takes as it is written (ADR-0078 §7), stops what it started on every request to stop, and leaves nothing running that cluster.toml no longer declares (ADR-0071)");
+say("PASS: cluster up starts only what cluster.toml renders (ADR-0087), runs each image by the content address it resolved when it started it (ADR-0083 §4), gives the gateway's host a secret from compose's environment alone (ADR-0074 §4), runs two clusters whose bundles share a name side by side, each under a name compose takes as it is written (ADR-0078 §7), stops what it started on every request to stop, and leaves nothing running that cluster.toml no longer declares (ADR-0071) or another compose made (ADR-0009)");

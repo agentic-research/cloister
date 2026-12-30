@@ -25,7 +25,7 @@
 //   identifier          — registry default/latest (WARN)
 //
 // Runtime: $CONTAINER_CMD, else the engine `cluster up`'s compose runtime
-// drives (nerdctl, podman or docker, whichever it finds first, or COMPOSE_CMD's),
+// drives (podman, or docker where there is no podman, or COMPOSE_CMD's),
 // so what is pulled here is in the store `cluster up` starts from (ADR-0083 §4).
 //
 // Images: each input's pins, and each operator image the lock pins in
@@ -61,7 +61,7 @@ import { clusterFiles } from "../lib/cluster/cluster-directory.mjs";
 import { readResolvedCluster } from "../lib/cluster/cluster-lock.mjs";
 import { needsLock } from "../lib/cluster/resolve-inputs.mjs";
 import { engineFor } from "../lib/cluster/compose-up.mjs";
-import { ClusterUsageError, resolveComposeCmd } from "./cluster.mjs";
+import { COMPOSE_RUNTIMES, ClusterUsageError, resolveComposeCmd } from "./cluster.mjs";
 import { createOutputContext } from "../lib/output.mjs";
 import {
   isAffirmative,
@@ -295,7 +295,7 @@ export async function main(argv, io = {}) {
   const cmd = detectRuntime(env);
   if (!cmd) {
     error(
-      "cloister artifacts pull: no container runtime found (need docker, nerdctl, or podman; " +
+      `cloister artifacts pull: no container runtime found (tried ${COMPOSE_RUNTIMES.map(({ bin }) => bin).join(", ")}; ` +
       "set CONTAINER_CMD to override)",
     );
     return 2;

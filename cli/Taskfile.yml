@@ -48,7 +48,7 @@ tasks:
       - node bin/cloister.mjs artifacts pull --dir . {{.CLI_ARGS}}
 
   cluster:up:
-    desc: "Run the cluster locally via nerdctl/podman/docker compose. Generates first (`cluster:toml`), then delegates to `cloister cluster up` — the SAME verb a scaffolded cluster uses, so this repo's cluster and one you own behave identically, and up refuses a compose file cluster.toml no longer renders. Runtime detection and COMPOSE_CMD live in the CLI, not here."
+    desc: "Run the cluster locally via podman or docker compose. Generates first (`cluster:toml`), then delegates to `cloister cluster up` — the SAME verb a scaffolded cluster uses, so this repo's cluster and one you own behave identically, and up refuses a compose file cluster.toml no longer renders. Runtime detection and COMPOSE_CMD live in the CLI, not here."
     deps: [cluster:toml]
     cmds:
       - node bin/cloister.mjs cluster up --dir . {{.CLI_ARGS}}

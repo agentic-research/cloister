@@ -38,19 +38,19 @@ import { helpFor } from "../help.mjs";
 
 export class ClusterUsageError extends Error {}
 
-/** Compose runtimes, in the order cloister's Taskfile has always tried them. */
+/**
+ * The engines `cluster up` starts a cluster with, in the order it looks for
+ * them, and how each runs compose. CI starts one with each (ADR-0009).
+ */
 export const COMPOSE_RUNTIMES = Object.freeze([
-  { bin: "nerdctl", args: ["compose"] },
   { bin: "podman", args: ["compose"] },
   { bin: "docker", args: ["compose"] },
 ]);
 
 /**
- * Pick a compose runtime, the first of COMPOSE_RUNTIMES that `env`'s PATH
- * holds, or explain what to install.
- *
- * `COMPOSE_CMD` overrides — the same env var the Taskfile honours, so an
- * operator's existing muscle memory keeps working.
+ * The command that runs compose here: `COMPOSE_CMD`, when it is set, else that
+ * of the first of COMPOSE_RUNTIMES that `env`'s PATH holds. Which compose the
+ * command runs, `cluster up` asks it (`composeProblem`, compose-up.mjs).
  *
  * @param {{env?: Record<string,string|undefined>}} [deps]
  */
@@ -62,7 +62,7 @@ export function resolveComposeCmd(deps = {}) {
   }
   throw new ClusterUsageError(
     `no compose-capable runtime found (tried ${COMPOSE_RUNTIMES.map((r) => r.bin).join(", ")}). ` +
-    `Install one, or set COMPOSE_CMD to the command that runs compose here.`,
+    `Install one, with Docker Compose, or set COMPOSE_CMD to the command that runs Docker Compose here.`,
   );
 }
 
