@@ -33,6 +33,12 @@ The schema generator is not built from these pins.
 (`cloister-9170d0`), and `lint:upstream-pins` holds that release to the crates'
 version.
 
+The files cloister keeps of its tree, its specs' vectors for one, are of that
+release too. [`gen/ley-line-open.sha256`](../gen/ley-line-open.sha256) lists
+each at its digest, and `gen/vendor-llo-spec.mjs`, which `task llo:bump` runs,
+writes them all. Don't edit one. A vector a release adds is kept, or left out
+with a reason, in that script's table.
+
 ## The wasm modules the Worker imports
 
 `cloister dev wasm` puts both in place:

@@ -3,7 +3,7 @@
 //
 // ONE upstream, ONE version — across every channel that states it.
 //
-// cloister consumes ley-line-open through SIX independent channels, and each
+// cloister consumes ley-line-open through FIVE independent channels, and each
 // used to carry its own version string:
 //
 //   1. each input of a tracked            server.json @ git SHA + version
@@ -13,14 +13,12 @@
 //   3. schema-bridge.lock.json            generator binaries @ release tag
 //   4. that input's row in the lockfile   image, DERIVED from (1), and held to it
 //      by whatever reads the lock (cli/lib/cluster/cluster-lock.mjs) — not checked here
-//   5. test/wire/fixtures/llo-net-vectors.json  leyline-net/v1 vectors @ release tag
-//   6. test/fixtures/llo-*-v1/VECTORS.sha256    spec fixtures @ release tag, one per spec
+//   5. gen/ley-line-open.sha256           each file kept of its tree @ release tag + commit
 //
-// (5) and (6) are vendored by gen/vendor-llo-spec.mjs, but each records its
-// release as committed text like the others, and a bump can skip the script.
-// So they are checked with (1)–(3). (6) is one channel per vendored spec: the
-// confinement schema and the execution vectors each sat at an older release
-// than every other channel claimed, and nothing reported it.
+// gen/vendor-llo-spec.mjs writes (5), as committed text like the others, and a
+// bump can skip the script. So it is checked with (1)–(3): the confinement
+// schema and the execution vectors each sat at an older release than every
+// other channel claimed, and nothing reported it.
 //
 // Channel 4 is already derived, which is why it never drifts. The other three
 // are hand-stated, and on 2026-07-29 they read 0.11.3, 0.12.0 and 0.12.1
@@ -58,18 +56,18 @@
 // in exactly the same way, and a reader diffing manifests sees a version that
 // misdescribes the code.
 
-import { LLO_SPECS, vendoredFrom } from "../gen/vendor-llo-spec.mjs";
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join, relative, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import TOML from "smol-toml";
 
 import { githubRefToHttpsUrl, readRef } from "../cli/lib/cluster/resolve-inputs.mjs";
+import { LOCK_FILE, readLock } from "../cli/lib/runtime/llo-release.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { LLO_LIST, vendoredFrom } from "../gen/vendor-llo-spec.mjs";
 import { clusterTomls } from "./dev-escape.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const VECTORS_REL = "test/wire/fixtures/llo-net-vectors.json";
 const RS = join(ROOT, "rs");
 // tools/ holds standalone crates that are NOT rs/ workspace members, so neither
 // `cargo check --workspace` nor an rs/-only walk sees them. tools/harness-sandbox
@@ -243,36 +241,6 @@ export function lockProblems(pins, rev, { root = ROOT, roots = CARGO_ROOTS } = {
   return problems;
 }
 
-/**
- * THE canonical list of channels that hand-state an ley-line-open version.
- *
- * Exported so `gen/llo-bump.mjs` writes exactly the set this rail reads.
- * A bump script with its own list is the failure this tree names elsewhere —
- * "a field list that mirrors the schema is a bug waiting to happen" — except
- * worse, because the two lists would be a CHECKER and a WRITER: adding a fifth
- * channel would leave the writer silently skipping it and the checker correctly
- * failing every bump afterwards, with the fix looking like "the rail is broken".
- *
- * Returns descriptors, not values. Each names a file and the shape of the edit;
- * the rail reads them to compare, the bump reads them to write. Neither owns
- * the other's format knowledge.
- *
- * @returns {{kind: "cargo"|"cargo-lock"|"input"|"generator"|"vectors"|"spec-fixture", file: string, detail?: string}[]}
- */
-export function upstreamChannels() {
-  const out = [];
-  const pins = collectLloPins();
-  for (const pin of pins) {
-    out.push({ kind: "cargo", file: pin.file, detail: pin.name });
-  }
-  for (const ws of lloWorkspaces(pins)) out.push({ kind: "cargo-lock", file: ws.lock, detail: ws.crates.join(", ") });
-  for (const pin of collectInputPins()) out.push({ kind: "input", file: pin.file, detail: pin.name });
-  for (const c of readGeneratorVersion()) out.push({ kind: "generator", file: "schema-bridge.lock.json", detail: c.name });
-  for (const c of readVectorsVersion()) out.push({ kind: "vectors", file: VECTORS_REL, detail: c.name });
-  for (const c of readSpecFixtureVersions()) out.push({ kind: "spec-fixture", file: c.file, detail: c.name });
-  return out;
-}
-
 function fail(msg) {
   process.stderr.write(`lint:upstream-pins: ${msg}\n`);
   process.exit(1);
@@ -281,9 +249,8 @@ function fail(msg) {
 /**
  * Why the channels do not all state one release of ley-line-open, or null when
  * they do: `pins`, each Cargo git dependency (`collectLloPins`); `inputs`, each
- * cluster directory's input (`collectInputPins`); and `others`, the version
- * every other channel states (`readGeneratorVersion`, `readVectorsVersion`,
- * `readSpecFixtureVersions`).
+ * cluster directory's input (`collectInputPins`); and `others`, the channels
+ * that are one file each (`fileChannels`).
  *
  * @returns {string | null}
  */
@@ -346,11 +313,22 @@ export function pinProblem({ pins, inputs, others }) {
     );
   }
 
-  const inputsApart = inputProblems(inputs, revs[0]);
-  if (inputsApart.length) {
+  // Non-vacuity again: with no input read, the comparisons below leave one kind
+  // of channel out and pass.
+  if (inputs.length === 0) {
     return (
-      `an input reads another server.json of ley-line-open's than the release the crates are pinned to:\n` +
-      inputsApart.map((p) => `  ${p}`).join("\n") +
+      "no tracked cluster.toml has an input that reads a server.json of ley-line-open's. " +
+      "Either one is written in a way this lint does not read, or the last one is gone " +
+      "and this check goes with it."
+    );
+  }
+
+  const channels = [...inputs, ...others];
+  const apart = channelProblems(channels, revs[0]);
+  if (apart.length) {
+    return (
+      `a channel names another commit of ley-line-open's than the crates are pinned to, or no release:\n` +
+      apart.map((p) => `  ${p}`).join("\n") +
       `\nMove every channel together: \`task llo:bump\` does.`
     );
   }
@@ -361,35 +339,18 @@ export function pinProblem({ pins, inputs, others }) {
   // leyline-fs pin left behind in a second manifest, and it would not have
   // caught the three-way 0.11.3 / 0.12.0 / 0.12.1 drift, because each channel
   // was internally consistent while disagreeing with the others.
-  const cargoVersion = versions[0];
-  const channels = [
-    { name: "Cargo git deps (rs/**/Cargo.toml)", version: cargoVersion },
-    ...inputs.map((pin) => ({ name: pin.name, version: normalize(pin.version) })),
-    ...others,
-  ];
-
-  // Non-vacuity: a channel whose file a reader does not find, or cannot read,
-  // is left out of the comparison below, so each is counted: the generator, the
-  // wire vectors and one per spec. The inputs are counted apart from them, for
-  // a cluster directory more would stand in for a channel nobody read.
-  const expected = 2 + LLO_SPECS.length;
-  if (inputs.length === 0 || others.length < expected) {
-    return (
-      `${inputs.length} input(s) and ${others.length} of the ${expected} other channels were readable ` +
-      `(${channels.map((c) => c.name).join(", ")}). The cross-channel comparison ` +
-      `would pass over a set that leaves one out. Either a channel moved, or ` +
-      `this lint's readers need updating.`
-    );
-  }
-
-  const distinct = [...new Set(channels.map((c) => c.version))];
+  const stated = [
+    { name: "Cargo git deps (rs/**/Cargo.toml)", version: versions[0] },
+    ...channels,
+  ].map((channel) => ({ name: channel.name, version: normalize(channel.version) }));
+  const distinct = [...new Set(stated.map((c) => c.version))];
   if (distinct.length > 1) {
     return (
       `ley-line-open is stated at ${distinct.length} different versions across ` +
       `channels. Each channel can be internally consistent and still disagree ` +
       `with the others — that is exactly how 0.11.3 / 0.12.0 / 0.12.1 shipped ` +
       `together, with nothing reporting it:\n` +
-      channels.map((c) => `  ${c.version.padEnd(10)} ${c.name}`).join("\n") +
+      stated.map((c) => `  ${c.version.padEnd(10)} ${c.name}`).join("\n") +
       `\nBump every channel together, or derive the ones that can be derived.`
     );
   }
@@ -399,11 +360,12 @@ export function pinProblem({ pins, inputs, others }) {
 function main() {
   let pins;
   let inputs;
+  let others;
   let problem;
-  const others = [...readGeneratorVersion(), ...readVectorsVersion(), ...readSpecFixtureVersions()];
   try {
     pins = collectLloPins();
     inputs = collectInputPins();
+    others = fileChannels();
     problem = pinProblem({ pins, inputs, others });
   } catch (error) {
     fail(error.message);
@@ -470,64 +432,36 @@ export function collectInputPins(root = ROOT) {
 }
 
 /**
- * What is wrong with the inputs, given the one commit every crate is pinned to:
- * each reads the server.json of that commit, named whole, so no branch or tag
- * can move under it, and says which release that is. That the release is every
- * other channel's is the comparison of the channels.
+ * What is wrong with the channels beside the crates, given the one commit every
+ * crate is pinned to: one that names a commit names that one, whole, so no
+ * branch or tag can move under it, and each says which release it is of. That
+ * the release is every other channel's is the comparison of the channels.
+ *
+ * @param {{name: string, rev?: string, version: string}[]} channels
+ * @param {string} rev
+ * @returns {string[]}
  */
-export function inputProblems(inputs, rev) {
-  return inputs.flatMap((pin) => [
-    ...(pin.rev === rev ? [] : [`${pin.name} reads it at ${pin.rev}, and the crates are pinned to ${rev}`]),
-    ...(pin.version === "" ? [`${pin.name} states no version`] : []),
+export function channelProblems(channels, rev) {
+  return channels.flatMap((channel) => [
+    ...(channel.rev === undefined || channel.rev === rev ? [] : [`${channel.name} names ${channel.rev}, and the crates are pinned to ${rev}`]),
+    ...(channel.version === "" ? [`${channel.name} states no version`] : []),
   ]);
 }
 
-/** Channel 3 — the digest-pinned schema-bridge generator binaries. */
-export function readGeneratorVersion() {
-  const p = resolve(ROOT, "schema-bridge.lock.json");
-  if (!existsSync(p)) return [];
-  try {
-    const v = JSON.parse(readFileSync(p, "utf8")).version;
-    return typeof v === "string" && v ? [{ name: "schema-bridge.lock.json", version: normalize(v) }] : [];
-  } catch {
-    // lint-allow-silent: a lock no parser reads is fetch-schema-bridge's error to report.
-    return [];
-  }
-}
-
 /**
- * Channel 5 — LLO's leyline-net/v1 wire vectors, vendored by
- * gen/vendor-llo-net-vectors.mjs (via gen/vendor-llo-spec.mjs). A bump that left them behind would test
- * cloister's codecs against the previous release's wire while every other
- * channel claimed the new one.
+ * The channels that are one file each: 3, the release whose generators and
+ * other assets the lock pins by digest, and 5, the release and commit of every
+ * file kept of ley-line-open's.
+ *
+ * @returns {{name: string, rev?: string, version: string}[]}
  */
-export function readVectorsVersion() {
-  const p = resolve(ROOT, VECTORS_REL);
-  if (!existsSync(p)) return [];
-  try {
-    const v = JSON.parse(readFileSync(p, "utf8")).version;
-    return typeof v === "string" && v ? [{ name: `leyline-net vectors (${VECTORS_REL})`, version: normalize(v) }] : [];
-  } catch {
-    // lint-allow-silent: the vectors test owns an unreadable fixture.
-    return [];
-  }
-}
-
-/**
- * Channel 6 — each spec fixture directory gen/vendor-llo-spec.mjs writes, by
- * the release its VECTORS.sha256 is headed with. A directory with no header
- * yields no channel, and the floor above then fails by count.
- */
-export function readSpecFixtureVersions() {
-  const out = [];
-  for (const { spec, into } of LLO_SPECS) {
-    const file = `${into}/VECTORS.sha256`;
-    const p = resolve(ROOT, file);
-    if (!existsSync(p)) continue;
-    const from = vendoredFrom(readFileSync(p, "utf8"));
-    if (from) out.push({ name: `${spec} fixtures (${file})`, file, version: normalize(from.tag) });
-  }
-  return out;
+export function fileChannels() {
+  const from = vendoredFrom(readFileSync(join(ROOT, LLO_LIST), "utf8"));
+  if (from === null) throw new Error(`${LLO_LIST} does not say which release its files are of`);
+  return [
+    { name: LOCK_FILE, version: readLock(ROOT).version ?? "" },
+    { name: LLO_LIST, rev: from.commit, version: from.tag },
+  ];
 }
 
 /**

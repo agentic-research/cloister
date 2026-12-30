@@ -21,9 +21,8 @@ import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import {
-  collectInputPins, collectLloPins, inputProblems, lloWorkspaces, lockProblems, pinProblem, upstreamChannels,
+  channelProblems, collectInputPins, collectLloPins, fileChannels, lloWorkspaces, lockProblems, pinProblem,
 } from "../upstream-pins.mjs";
-import { LLO_SPECS } from "../../gen/vendor-llo-spec.mjs";
 import { repository } from "./fixtures/repository.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -102,30 +101,28 @@ test("the shipped tree states ONE ley-line-open version across every hand-stated
     .filter((input) => input.ref.includes("agentic-research/ley-line-open"));
   assert.deepEqual(inputs.map((input) => input.file), ["cluster.toml", "recipes/rosary-dev/cluster.toml"]);
   assert.deepEqual(collectInputPins().map((pin) => pin.file), inputs.map((input) => input.file), "the rail reads each");
-  assert.deepEqual(upstreamChannels().filter((channel) => channel.kind === "input").map((channel) => channel.file), inputs.map((input) => input.file), "and the bump writes each");
-  assert.deepEqual(inputProblems(collectInputPins(), collectLloPins()[0].rev), []);
+  assert.deepEqual(channelProblems(collectInputPins(), collectLloPins()[0].rev), []);
 
   const gen = JSON.parse(readFileSync(resolve(ROOT, "schema-bridge.lock.json"), "utf8")).version;
   assert.ok(gen, "schema-bridge.lock.json must declare a version");
 
-  const vectors = JSON.parse(readFileSync(resolve(ROOT, "test/wire/fixtures/llo-net-vectors.json"), "utf8")).version;
-  assert.ok(vectors, "the vendored leyline-net vectors must declare a version");
-
-  // Each vendored spec fixture's release: the first line of its VECTORS.sha256
-  // is `# ley-line-open <tag> <commit> <spec path>`.
-  const fixtures = ["llo-confinement-v1", "llo-execution-v1", "llo-credential-isolation-v1"].map((dir) => {
-    const first = readFileSync(resolve(ROOT, `test/fixtures/${dir}/VECTORS.sha256`), "utf8").split("\n")[0].split(" ");
-    assert.equal(first[1], "ley-line-open", `${dir}/VECTORS.sha256 is headed by the release it was vendored from`);
-    return first[2];
-  });
+  // The release and commit of every file kept of its tree: the first line of
+  // the list is `# ley-line-open <tag> <commit>`.
+  const [, name, kept, commit] = readFileSync(resolve(ROOT, "gen/ley-line-open.sha256"), "utf8").split("\n")[0].split(" ");
+  assert.equal(name, "ley-line-open", "the list of the files kept is headed by their release");
+  assert.equal(commit, collectLloPins()[0].rev, "and by the commit the crates are pinned to");
+  assert.deepEqual(fileChannels(), [
+    { name: "schema-bridge.lock.json", version: gen },
+    { name: "gen/ley-line-open.sha256", rev: commit, version: kept },
+  ], "the rail reads each");
 
   // ADR-0041: the `v` prefix is a per-repo convention, not a mandate, so a
   // Cargo semver field and a release tag legitimately differ by it.
   const strip = (v) => String(v).replace(/^v/, "");
   assert.deepEqual(
-    [...new Set([strip(cargo[0]), ...inputs.map((input) => strip(input.version)), strip(gen), strip(vectors), ...fixtures.map(strip)])].length,
+    [...new Set([strip(cargo[0]), ...inputs.map((input) => strip(input.version)), strip(gen), strip(kept)])].length,
     1,
-    `channels disagree — cargo=${cargo[0]} inputs=${inputs.map((input) => input.version)} generator=${gen} vectors=${vectors} fixtures=${fixtures}`,
+    `channels disagree — cargo=${cargo[0]} inputs=${inputs.map((input) => input.version)} generator=${gen} files=${kept}`,
   );
 });
 
@@ -228,8 +225,8 @@ test("an input is found in every tracked cluster.toml by what its ref names, wha
     ["[inputs.code] (recipes/one/cluster.toml)", "main", ""],
     ["[inputs.raw] (recipes/two/cluster.toml)", commit, "v0.32.0"],
   ]);
-  assert.deepEqual(inputProblems(pins, commit), [
-    `[inputs.code] (recipes/one/cluster.toml) reads it at main, and the crates are pinned to ${commit}`,
+  assert.deepEqual(channelProblems(pins, commit), [
+    `[inputs.code] (recipes/one/cluster.toml) names main, and the crates are pinned to ${commit}`,
     "[inputs.code] (recipes/one/cluster.toml) states no version",
   ]);
 });
@@ -238,7 +235,7 @@ test("the channels are held to one release: each kind that states another, or th
   const [commit, moved] = ["a".repeat(40), "b".repeat(40)];
   const pins = ["leyline-core", "leyline-fs", "leyline-sign"].map((name) => ({ file: "rs/Cargo.toml", name, rev: commit, version: "0.32.0" }));
   const inputs = ["cluster.toml", "recipes/one/cluster.toml"].map((file) => ({ name: `[inputs.llo] (${file})`, file, input: "llo", rev: commit, version: "0.32.0" }));
-  const others = [...Array(2 + LLO_SPECS.length).keys()].map((n) => ({ name: `channel ${n}`, version: "0.32.0" }));
+  const others = [{ name: "the generators", version: "v0.32.0" }, { name: "the files", rev: commit, version: "v0.32.0" }];
   const whole = { pins, inputs, others };
   const last = (rows, change) => [...rows.slice(0, -1), { ...rows.at(-1), ...change }];
   assert.equal(pinProblem(whole), null);
@@ -249,11 +246,12 @@ test("the channels are held to one release: each kind that states another, or th
     [{ pins: last(pins, { rev: "v0.32.0" }) }, /^every ley-line-open git dependency must pin a full 40-hex commit as its rev:\n {2}rs\/Cargo\.toml: leyline-sign rev=v0\.32\.0$/],
     [{ pins: last(pins, { rev: moved }) }, /^ley-line-open is pinned at 2 different revs\./],
     [{ pins: last(pins, { version: "0.33.0" }) }, /^ley-line-open pins share a rev but declare 2 different versions/],
-    [{ inputs: last(inputs, { rev: moved }) }, /^an input reads another server\.json .*\n {2}\[inputs\.llo\] \(recipes\/one\/cluster\.toml\) reads it at b{40}, and the crates are pinned to a{40}\n/],
+    [{ inputs: last(inputs, { rev: moved }) }, /^a channel names another commit .*\n {2}\[inputs\.llo\] \(recipes\/one\/cluster\.toml\) names b{40}, and the crates are pinned to a{40}\n/],
     [{ inputs: last(inputs, { version: "v0.33.0" }) }, /^ley-line-open is stated at 2 different versions across channels\.[^]*\n {2}0\.33\.0 +\[inputs\.llo\] \(recipes\/one\/cluster\.toml\)/],
-    [{ inputs: [] }, /^0 input\(s\) and \d+ of the \d+ other channels were readable/],
-    [{ others: last(others, { version: "0.33.0" }) }, /^ley-line-open is stated at 2 different versions across channels\./],
-    [{ others: others.slice(1) }, new RegExp(`^2 input\\(s\\) and ${others.length - 1} of the ${others.length} other channels were readable`)],
+    [{ inputs: [] }, /^no tracked cluster\.toml has an input that reads a server\.json of ley-line-open's\./],
+    [{ others: last(others, { rev: moved }) }, /^a channel names another commit .*\n {2}the files names b{40}, and the crates are pinned to a{40}\n/],
+    [{ others: last(others, { version: "v0.33.0" }) }, /^ley-line-open is stated at 2 different versions across channels\.[^]*\n {2}0\.33\.0 +the files\n/],
+    [{ others: others.map((channel) => ({ ...channel, version: "" })) }, /^a channel names another commit .*, or no release:\n {2}the generators states no version\n {2}the files states no version\n/],
   ]) {
     assert.match(pinProblem({ ...whole, ...change }) ?? "taken", said);
   }

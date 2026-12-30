@@ -21,11 +21,9 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createHash } from "node:crypto";
 
 import { ARTIFACTS, goldenBytes } from "../artifact-registry.mjs";
 import { validate, UnsupportedSchemaError } from "../../cli/lib/runtime/json-schema-subset.mjs";
-import { parseVectors, pinnedTag, vendoredFrom } from "../../gen/vendor-llo-spec.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (p) => readFileSync(resolve(ROOT, p), "utf8");
@@ -144,31 +142,4 @@ test("the validator rejects the documents that actually shipped broken", () => {
   };
   assert.notDeepEqual(validate(withRelativePaths, schema), [],
     "cloister-bd6399's bare relative paths must be refused by §2");
-});
-
-test("the vendored schema matches its pinned digest", () => {
-  // The vendored copy is the thing every check above trusts. Pinning it means a
-  // silent edit to the local copy — which would weaken every artifact check at
-  // once — fails here instead of passing everywhere.
-  const rows = parseVectors(read("test/fixtures/llo-confinement-v1/VECTORS.sha256"));
-  const pin = rows.find((r) => r.path === "confinement.schema.json");
-  assert.ok(pin, "VECTORS.sha256 lists confinement.schema.json");
-  const actual = createHash("sha256").update(readFileSync(
-    resolve(ROOT, "test/fixtures/llo-confinement-v1/confinement.schema.json"))).digest("hex");
-  assert.equal(actual, pin.sha256, "vendored schema does not match VECTORS.sha256");
-});
-
-test("the vendored schema says it is the pinned release's", () => {
-  // gen/vendor-llo-spec.mjs writes it from git at the pinned release's commit
-  // and heads VECTORS.sha256 with that release. Here, without an LLO checkout,
-  // the header is held to the pin, so a bump that did not re-vendor fails.
-  // Whether the bytes ARE that release's is checked against LLO itself, by the
-  // CI job that clones it at the tag and runs `vendor-llo-spec.mjs --check`.
-  //
-  // This replaces a test that compared by tag only when an LLO checkout sat
-  // beside cloister. CI never had one, so it never ran there, and the copy it
-  // guarded was v0.21.1's schema while cloister pinned v0.30.0.
-  const from = vendoredFrom(read("test/fixtures/llo-confinement-v1/VECTORS.sha256"));
-  assert.ok(from, "VECTORS.sha256 is headed by the release it was vendored from");
-  assert.equal(from.tag, pinnedTag());
 });

@@ -34,17 +34,17 @@ tasks:
       - node gen/cluster-ts.mjs --check
 
   llo:bump:
-    desc: "Move EVERY ley-line-open channel from one input — a release tag (cloister-464216). Usage: task llo:bump -- v0.16.0 [--dry-run] [--skip-revendor]. Derives the channel list from lint:upstream-pins rather than a second copy, so adding a channel updates checker and writer together. Refuses to write unless the tag resolves to a commit (`^{}` — a tag-object sha is a valid git object and an invalid cargo rev) AND a published release carries every generator binary (a tag can exist while the release does not; bumping there points schema-bridge.lock.json at 404s while git-resolved channels succeed — half-bumped and green). Re-vendors the generated execution/v1 artifact too, which callLloJson checks each request and reply against, so a stale one checks them against the previous contract, and the leyline-net/v1 wire vectors the codecs are tested against."
+    desc: "Move EVERY ley-line-open channel from one input — a release tag (cloister-464216). Usage: task llo:bump -- v0.16.0 [--dry-run]. Takes what it moves from lint:upstream-pins rather than a second copy, so adding a channel updates checker and writer together, and writes every file cloister keeps of the release (`llo:vendor`). Refuses to write unless the tag resolves to a commit (`^{}` — a tag-object sha is a valid git object and an invalid cargo rev), a published release carries every generator binary (a tag can exist while the release does not; bumping there points schema-bridge.lock.json at 404s while git-resolved channels succeed — half-bumped and green), AND each vector the release lists is one gen/vendor-llo-spec.mjs keeps or leaves out."
     cmds:
       - node gen/llo-bump.mjs {{.CLI_ARGS | default "--help"}}
 
   llo:vendor:
-    desc: "Re-vendor every ley-line-open spec file cloister tests against (confinement/v1 schema, execution/v1, credential-isolation/v1 and leyline-net/v1 vectors) from git at the release schema-bridge.lock.json pins, checked against LLO's own VECTORS.sha256 where it lists a file. Usage: task llo:vendor -- <ley-line-open checkout>. `task llo:bump` does this itself."
+    desc: "Write every file cloister keeps of ley-line-open's, from git at the release schema-bridge.lock.json pins: the specs' schemas and vectors, MCP's schema, the annotations of manifest/, and the execution contract its generator writes. gen/ley-line-open.sha256 lists them. Usage: task llo:vendor -- <ley-line-open checkout>. `task llo:bump` does this itself."
     cmds:
       - node gen/vendor-llo-spec.mjs {{.CLI_ARGS}}
 
   llo:vendor:check:
-    desc: "Fail unless every vendored ley-line-open spec file is the pinned release's. Usage: task llo:vendor:check -- <ley-line-open checkout>. CI's llo-checked job runs it against a fresh clone at the pinned tag, so it never skips for want of a checkout."
+    desc: "Fail unless every file cloister keeps of ley-line-open's is the pinned release's. Usage: task llo:vendor:check -- <ley-line-open checkout>. CI's llo-checked job runs it against a fresh clone at the pinned tag, so it never skips for want of a checkout."
     cmds:
       - node gen/vendor-llo-spec.mjs --check {{.CLI_ARGS}}
 
