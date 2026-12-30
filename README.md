@@ -144,9 +144,9 @@ taken a connection out of `cluster.toml`, applying the directory again refuses
 it. It reads rendered YAML, not Helm charts.
 
 The policies that select a pod add up, so a `NetworkPolicy` in your manifest is
-read too, and one that admits a caller you have not declared is refused. A
-caller that is no bundle, such as an ingress controller, reaches a port with
-`expose = "edge"`, and your manifest says which callers those are.
+read too, and one that admits a caller or a call you have not declared is
+refused. A caller that is no bundle, such as an ingress controller, reaches a
+port with `expose = "edge"`, and your manifest says which callers those are.
 
 `cluster k8s` reads the addresses each container starts with: its environment
 (through `envFrom`, `valueFrom` and `$(VAR)` references), args and command. An

@@ -1321,21 +1321,19 @@ test("with no namespace stated, a reference resolves in its own manifest and in 
   assert.deepEqual(stated.unread.map((u) => [u.kind, u.name, u.namespace]), [["ConfigMap", "urls", undefined]]);
 });
 
-test("a workload that states its own namespace reads from that one, not from the one its manifest is applied in", async () => {
-  const job = `apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: migrate\n  namespace: jobs\nspec:\n  template:\n    spec:\n      restartPolicy: Never\n      containers:\n        - name: migrate\n          image: example.com/migrate:1\n          env:\n            - name: RECONCILER_URL\n              ${FROM_URLS[1]}\n`;
-  // workqueue's Service states no namespace, so its directory is applied in
-  // none, and each object is created in the one it states. "platform" holds a
-  // ConfigMap of that name, with a port no connection reaches. The Job's pod
-  // is not in that namespace, so it is not what the Job reads: nothing is
-  // refused, and the reference is unread.
-  const workqueue = (...docs) => [urlsMap("http://reconciler.platform.svc:8080"), ...docs, job].reduce(withDoc, ksvc("workqueue", { namespace: "" }));
-  const apart = await lowerKn(knToml(), { "workqueue.yaml": workqueue(), "reconciler.yaml": ksvc("reconciler") });
-  assert.deepEqual(apart.unread, [{ bundle: "workqueue", container: "migrate", where: "env RECONCILER_URL", kind: "ConfigMap", name: "urls", variable: "RECONCILER_URL", key: "reconciler", namespace: "jobs" }]);
-  assert.deepEqual(apart.references, []);
-  // One of that name in the Job's own namespace is the one it reads.
-  const together = await lowerKn(knToml(), { "workqueue.yaml": workqueue(urlsMap("http://reconciler.platform.svc", "jobs")), "reconciler.yaml": ksvc("reconciler") });
-  assert.deepEqual(together.unread, []);
-  assert.deepEqual(together.references.map((r) => [r.bundle, r.container, r.to, r.connections]), [["workqueue", "migrate", "reconciler", ["reconcile"]]]);
+test("a knative bundle runs its Knative Service alone: any other workload in its manifest is refused, and an object that runs no pod is not", async () => {
+  const beside = (doc) => lowerKn(knToml(), { ...KN_MANIFESTS, "workqueue.yaml": withDoc(ksvc("workqueue"), doc) });
+  const others = WORKLOADS.filter((w) => !(w.group === "serving.knative.dev" && w.kind === "Service"));
+  // Knative's own kinds that run pods, as `kubectl explain` gives where each holds its containers (v1.24.0).
+  assert.deepEqual(others.filter((w) => w.group === "serving.knative.dev").map((w) => [w.kind, w.path.join(".")]), [["Configuration", "spec.template.spec"], ["Revision", "spec"]]);
+  for (const { group, kind, path } of others) {
+    const pod = path.reduceRight((inner, key) => ({ [key]: inner }), { containers: [{ name: "app", image: "example.com/app:1" }] });
+    await assert.rejects(beside(JSON.stringify({ apiVersion: group ? `${group}/v1` : "v1", kind, metadata: { name: "beside" }, ...pod })), new Error(
+      `bundle "workqueue" manifest workqueue.yaml: ${kind} "beside" runs pods, and those of a bundle placed "knative" are its Knative Service's alone: no policy would hold what others call, and ` +
+        'no bundle would admit them (ADR-0070 §4). Make it a bundle of its own, placed "kubernetes", in a manifest that the placement of "workqueue" does not name, and declare what it calls',
+    ), kind);
+  }
+  await beside(urlsMap("http://reconciler.platform.svc"));
 });
 
 test("a ConfigMap two manifests define differently is not read, and both are named", async () => {

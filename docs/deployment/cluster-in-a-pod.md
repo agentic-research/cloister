@@ -124,19 +124,59 @@ applies anything. The
 [CLI reference](../reference/cli.md#cloister-cluster-k8s) says what
 `cluster k8s` checks and refuses.
 
-A bundle placed `kubernetes` is every pod its manifest runs, a Job or a
-second Deployment too. One placed `knative` is its Knative Service's pods. A
-bundle's pods may call the pods its connections reach, and port 53 of any
-address, where names are looked up. Those of a `kubernetes` bundle may call
-each other too, on any port. A bundle that calls anything else says so,
-`outside = "any"` under its `[bundles.external]`: a host outside the
-cluster, a node, the cluster's own API server, a cloud's metadata server, or
-a Service whose endpoints are no pods of its namespace, such as one of type
-`ExternalName`. If your cluster adds a sidecar to each pod, the policy holds
-that too. Admit what it calls by a NetworkPolicy of your own, in a file the
-placement row lists in `extraManifests`. A policy holds only where the
-cluster's network enforces it: kind's does from 0.32
+A bundle placed `kubernetes` is every pod its manifest runs, a Job or a second
+Deployment too. One placed `knative` is its Knative Service's pods, so `cluster
+k8s` refuses another workload in its manifest: make that a bundle of its own,
+placed `kubernetes`. A bundle's pods may call the pods its connections reach,
+and port 53 of any address, where names are looked up. Those of a `kubernetes`
+bundle may call each other too, on any port. A bundle that calls anything else
+says so, `outside = "any"` under its `[bundles.external]`: a host outside the
+cluster, a node, the cluster's own API server, a cloud's metadata server, or a
+Service whose endpoints are no pods of its namespace, such as one of type
+`ExternalName`. A policy holds only where the cluster's network enforces it:
+kind's does from 0.32
 ([ADR-0070](../adr/0070-placements-and-channel-strength.md) §4).
+
+If your cluster adds a sidecar to each pod, the policy holds that too, so
+declare what the sidecar calls. A mesh's control plane is a Service cloister
+does not place, and a connection reaches one by its name, namespace and port:
+
+```toml
+[[connections]]
+from = "orders"
+name = "mesh"
+appProtocol = "art.tcp"
+
+[[connections.targets]]
+env = "prod"
+kubernetesService = { name = "mesh-control", namespace = "mesh", port = 15012 }
+```
+
+No value in your manifest names what a sidecar calls, so `cluster k8s` prints
+that connection as `unknown`, and a strict run (`--fail-on unknown`) refuses it.
+A NetworkPolicy of yours that names the connection's namespace says that it is
+used. Put one in the manifest, or in a file the placement row lists in
+`extraManifests`:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mesh
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mesh
+```
+
+`cluster k8s` refuses such a policy where it lets the bundle's pods call what
+`cluster.toml` does not declare. Where a bundle declares `outside = "any"`, one
+can narrow what it calls. It then says all of it, so name what the bundle's
+connections reach there too, and port 53.
 
 Who calls a `kubernetes` bundle is declared too. Its own pods and the callers
 your connections name reach it, and `cluster k8s` refuses a NetworkPolicy in its

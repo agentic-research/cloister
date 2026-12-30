@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// cli/lib/cluster/manifest-policies.mjs — who a kubernetes bundle's own manifest
-// lets call its pods (ADR-0070 §3, amendment of 2026-12-30).
+// cli/lib/cluster/manifest-policies.mjs — what the NetworkPolicies of a bundle's
+// own manifest admit: who may call its pods, and what they may call (ADR-0070 §3
+// and §4, amendments of 2026-12-30).
 //
-// The NetworkPolicies that select a pod add up: the pod takes each call that any
-// of them admits. So one in an operator's manifest may admit a caller that those
-// `cluster k8s` writes refuse, and it is held to cluster.toml as the rest of the
-// manifest is. A rule may admit:
+// The policies that select a pod add up: it takes each call that any of them
+// admits, and may make each. So one in an operator's manifest may admit a call
+// that those `cluster k8s` writes refuse, and it is held to cluster.toml as the
+// rest of the manifest is. A rule on who may call a kubernetes bundle may admit:
 //
 //   - the bundle's own pods;
 //   - the pods of a bundle that declares a connection into this one, at the port
@@ -15,6 +16,11 @@
 //     with `expose = "edge"`, or one a microvm bundle dials through a node port.
 //     Who calls there is the manifest's to say, and every edge into such a port
 //     is "none" (`strengthsIn`, connections.mjs).
+//
+// A rule on what a bundle's pods may call may admit what the policy this command
+// writes does (`mayCall`, k8s-policies.mjs), and nothing else. No policy of
+// cloister's holds a bundle that declares `outside = "any"`, so what those in its
+// manifest let it call is its operator's to say.
 //
 // What is read is the NetworkPolicy of the API group networking.k8s.io, in the
 // bundle's manifest. A policy applied apart from it, and one of another kind,
@@ -151,7 +157,7 @@ export function refuseWritten(files, { bundle, kind }) {
  * @returns {Array<{port: string, policy: string, source: string}>} each caller besides the declared ones that a
  *   policy admits, in words, with the port of `open` it reaches
  */
-export function holdPolicies(files, { bundle, env, selector, callers, open }) {
+export function holdCallers(files, { bundle, env, selector, callers, open }) {
   const objects = files.flatMap((f) => f.objects);
   const templates = podTemplates(objects);
   const answering = servicePods(objects, selector);
@@ -183,6 +189,61 @@ export function holdPolicies(files, { bundle, env, selector, callers, open }) {
     }
   }
   return admitted;
+}
+
+/** Whether `peer` names pods, of any namespace, and no address. */
+const namesPods = (peer) => isRecord(peer) && [peer.namespaceSelector, peer.podSelector].some(isRecord);
+
+/** Whether a rule's `entry` is port 53 alone, where names are looked up. */
+const isForNames = (entry) =>
+  ["UDP", "TCP"].includes(protocolOf(entry)) && ownMember(entry, "port") === 53 && (ownMember(entry, "endPort") ?? 53) === 53;
+
+/** Each peer with each entry of ports that a policy of `files` lets the pods call, of a template that gives them `labels`. */
+const callsIn = (files, labels) => policiesIn(files)
+  .filter(({ obj }) => maySelect(obj.spec?.podSelector, labels))
+  .flatMap(({ obj, label }) => list(obj.spec?.egress).flatMap((rule) =>
+    orEvery(rule?.to).flatMap((peer) => orEvery(rule?.ports).map((entry) => ({ label, policy: nameOf(obj), peer, entry })))));
+
+/**
+ * Hold what the policies of `files` let a bundle's pods call to what cluster.toml
+ * declares, or refuse one by name.
+ *
+ * @param {Array<{label: string, objects: Array<object>}>} files a manifest applied in the pods' namespace
+ * @param {string} bundle its name
+ * @param {object} labels those its own manifest gives its pods, or {} for every pod of a namespace that is its own
+ * @param {Parameters<typeof import("./k8s-policies.mjs").mayCall>[1]} at what its pods may call, as `mayCall` is given it
+ */
+export function holdCalls(files, bundle, labels, { namespace, pods, reached, throughKnative }) {
+  const declared = Object.keys(pods).length === 0 ? [namespace, ...reached] : reached;
+  for (const { label, policy, peer, entry } of callsIn(files, labels)) {
+    const named = podsNamed(peer, namespace);
+    if (isForNames(entry) || (throughKnative ? namesPods(peer) : named?.every((some) => declared.includes(some.namespace)))) continue;
+    throw new Error(
+      `${label}: NetworkPolicy ${policy} lets "${bundle}" call ${peer === undefined ? "every address" : JSON.stringify(peer)} at ` +
+        `${portWords(entry)}, and cluster.toml says what "${bundle}" calls. The policies that select a pod add up, so the one this ` +
+        `command writes would not refuse that call (ADR-0070 §4). ` +
+        (named
+          ? `Declare a connection from "${bundle}" to what it calls there, a bundle or a Service (kubernetesService), and this command writes the rule. `
+          : namesPods(peer)
+            ? `Name the namespace by its label ${NAMESPACE_NAME}, and declare a connection from "${bundle}" to what it calls there. `
+            : `A rule that names no pods admits hosts outside the cluster: name the pods it calls, or declare outside = "any" under the [bundles.external] of "${bundle}". `) +
+        `Or take the rule out`,
+    );
+  }
+}
+
+/**
+ * Each namespace that a policy of a bundle's manifest lets its pods call by name,
+ * with the policy that does, once.
+ *
+ * @param {Array<{label: string, objects: Array<object>}>} files the bundle's manifest
+ * @param {object} labels those it gives the bundle's pods
+ * @param {string} own the pods' namespace
+ * @returns {Array<{policy: string, namespace: string}>}
+ */
+export function namespacesCalled(files, labels, own) {
+  const named = callsIn(files, labels).flatMap(({ policy, peer }) => (podsNamed(peer, own) ?? []).map(({ namespace }) => ({ policy, namespace })));
+  return [...new Map(named.map((one) => [JSON.stringify(one), one])).values()];
 }
 
 /**

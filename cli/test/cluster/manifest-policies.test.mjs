@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Who a kubernetes bundle's own manifest lets call its pods (ADR-0070 §3,
-// amendment of 2026-12-30). A rule of a NetworkPolicy there is taken exactly when
-// cluster.toml declares each call it admits. A port with `expose = "edge"` is
-// reached by the callers the manifest names, and every edge into it is "none"
+// Who a kubernetes bundle's own manifest lets call its pods, and what a bundle's
+// lets them call (ADR-0070 §3 and §4, amendments of 2026-12-30). A rule of a
+// NetworkPolicy there is taken exactly when cluster.toml declares each call it
+// admits. A port with `expose = "edge"` is reached by the callers the manifest
+// names, and every edge into it is "none"
 // (cli/lib/cluster/manifest-policies.mjs, and `strengthsIn` in
 // cli/lib/cluster/connections.mjs).
 //
@@ -13,8 +14,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
-import { edgeNotes, holdPolicies } from "../../lib/cluster/manifest-policies.mjs";
-import { ENV, HTTP, KNATIVE_POD, OUTSIDE, applied, bundle, declared, entryOpens, goesThrough, guest, lowered, peerNames, selects, to } from "../fixtures/kubernetes-cluster.mjs";
+import { addressNotes } from "../../lib/cluster/emit-k8s.mjs";
+import { mayCall } from "../../lib/cluster/k8s-policies.mjs";
+import { edgeNotes, holdCalls, holdCallers } from "../../lib/cluster/manifest-policies.mjs";
+import { ANY_HOST } from "../../lib/cluster/outside.mjs";
+import { CLUSTER, ENV, HTTP, KNATIVE_POD, OUTSIDE, applied, bundle, declared, entryOpens, goesThrough, guest, lowered, peerNames, selects, to, toService } from "../fixtures/kubernetes-cluster.mjs";
 import { editYaml, headerOf, named, objectIn, objectsIn } from "../fixtures/parsed.mjs";
 
 const NAMESPACE_NAME = "kubernetes.io/metadata.name";
@@ -37,7 +41,7 @@ const deployment = (name) => ({
 });
 /** Who is declared to reach web, and where: every pod of orders and of billing, and those of the Knative Service queue. */
 const DIALS = [["orders", {}, "admin"], ["billing", {}, "admin"], ["billing", {}, "side"], ["platform", { [KNATIVE_POD]: "queue" }, "admin"]];
-const held = (podSelector, rule, at) => holdPolicies(
+const held = (podSelector, rule, at) => holdCallers(
   [{ label: "web.yaml", objects: [deployment("web"), deployment("worker"), { ...policy("theirs"), spec: { podSelector, policyTypes: ["Ingress"], ingress: [rule] } }] }],
   {
     bundle: "web", env: ENV, selector: { app: "web" },
@@ -51,43 +55,47 @@ const isDeclared = (caller, port, protocol) =>
   (protocol === "TCP" && (port === PODS.web.http ||
     DIALS.some(([namespace, labels, dialled]) => port === PODS.web[dialled] && caller?.namespace === namespace && selects({ matchLabels: labels }, caller.labels))));
 
-test("a rule is taken exactly when cluster.toml declares each call it admits, whichever way it names the callers and the ports", () => {
-  const namespaces = [
-    {},
-    ...["web", "orders", "billing", "platform", "elsewhere"].map((name) => inNamespace(name).namespaceSelector),
-    ...[["orders", "billing"], ["web", "orders"], ["orders", "elsewhere"], ["billing", "platform"]].map((names) => ({ matchExpressions: [oneOf(NAMESPACE_NAME, ...names)] })),
-    { matchLabels: { [NAMESPACE_NAME]: "orders", team: "shop" } },
-    { matchLabels: { [NAMESPACE_NAME]: "orders" }, matchExpressions: [oneOf(NAMESPACE_NAME, "orders", "elsewhere")] },
-    // No namespace has both names.
-    { matchLabels: { [NAMESPACE_NAME]: "elsewhere" }, matchExpressions: [oneOf(NAMESPACE_NAME, "orders")] },
-    { matchLabels: { team: "shop" } },
-    { matchExpressions: [{ key: NAMESPACE_NAME, operator: "Exists" }] },
-  ];
-  const pods = [
-    {}, { matchLabels: { app: "a" } }, { matchLabels: { [KNATIVE_POD]: "queue" } }, { matchLabels: { [KNATIVE_POD]: "other" } }, { matchLabels: { [KNATIVE_POD]: "queue", app: "a" } },
-    { matchExpressions: [oneOf(KNATIVE_POD, "queue")] }, { matchExpressions: [oneOf(KNATIVE_POD, "queue", "other")] }, { matchExpressions: [{ key: KNATIVE_POD, operator: "Exists" }] },
-  ];
-  const peers = [
-    undefined, { ipBlock: { cidr: "203.0.113.0/24" } }, ...pods.map((podSelector) => ({ podSelector })),
-    ...namespaces.flatMap((namespaceSelector) => [{ namespaceSelector }, ...pods.map((podSelector) => ({ namespaceSelector, podSelector }))]),
-  ];
-  const entries = [
-    undefined, ...[8080, 9090, 7070, "http", "admin", "side"].map((port) => ({ port })), ...[8080, 8081, 9090].map((endPort) => ({ port: 8080, endPort })), { port: 9090, endPort: 9090 },
-    { protocol: "TCP" }, { protocol: "TCP", port: 8080 }, { protocol: "UDP" }, { protocol: "UDP", port: 9090 }, { protocol: "SCTP", port: 8080 },
-  ];
-  const selectors = [{}, { matchLabels: { app: "web" } }, { matchLabels: { app: "worker" } }, { matchExpressions: [oneOf("app", "web", "worker")] }, { matchExpressions: [oneOf("app", "web")] }];
+/** What a rule may name namespaces by, and pods, and the peers that these make. */
+const NAMESPACES = [
+  {},
+  ...["web", "orders", "billing", "platform", "elsewhere"].map((name) => inNamespace(name).namespaceSelector),
+  ...[["orders", "billing"], ["web", "orders"], ["orders", "elsewhere"], ["billing", "platform"]].map((names) => ({ matchExpressions: [oneOf(NAMESPACE_NAME, ...names)] })),
+  { matchLabels: { [NAMESPACE_NAME]: "orders", team: "shop" } },
+  { matchLabels: { [NAMESPACE_NAME]: "orders" }, matchExpressions: [oneOf(NAMESPACE_NAME, "orders", "elsewhere")] },
+  // No namespace has both names.
+  { matchLabels: { [NAMESPACE_NAME]: "elsewhere" }, matchExpressions: [oneOf(NAMESPACE_NAME, "orders")] },
+  { matchLabels: { team: "shop" } },
+  { matchExpressions: [{ key: NAMESPACE_NAME, operator: "Exists" }] },
+];
+const PODS_NAMED = [
+  {}, { matchLabels: { app: "a" } }, { matchLabels: { [KNATIVE_POD]: "queue" } }, { matchLabels: { [KNATIVE_POD]: "other" } }, { matchLabels: { [KNATIVE_POD]: "queue", app: "a" } },
+  { matchExpressions: [oneOf(KNATIVE_POD, "queue")] }, { matchExpressions: [oneOf(KNATIVE_POD, "queue", "other")] }, { matchExpressions: [{ key: KNATIVE_POD, operator: "Exists" }] },
+];
+const PEERS = [
+  undefined, { ipBlock: { cidr: "203.0.113.0/24" } }, ...PODS_NAMED.map((podSelector) => ({ podSelector })),
+  ...NAMESPACES.flatMap((namespaceSelector) => [{ namespaceSelector }, ...PODS_NAMED.map((podSelector) => ({ namespaceSelector, podSelector }))]),
+];
 
-  // Every caller those peers may tell apart, and every port those entries may.
-  const callers = [OUTSIDE, ...["web", "orders", "billing", "platform", "elsewhere"].flatMap((namespace) => [{}, { team: "shop" }].flatMap((namespaceLabels) =>
-    [{}, { app: "a" }, { [KNATIVE_POD]: "queue" }, { [KNATIVE_POD]: "other" }, { [KNATIVE_POD]: "queue", app: "a" }].map((labels) => ({ namespace, namespaceLabels, labels }))))];
+/** What a rule may name ports by. */
+const ENTRIES = [
+  undefined, ...[8080, 9090, 7070, "http", "admin", "side"].map((port) => ({ port })), ...[8080, 8081, 9090].map((endPort) => ({ port: 8080, endPort })), { port: 9090, endPort: 9090 },
+  { protocol: "TCP" }, { protocol: "TCP", port: 8080 }, { protocol: "UDP" }, { protocol: "UDP", port: 9090 }, { protocol: "SCTP", port: 8080 },
+];
+const SELECTORS = [{}, { matchLabels: { app: "web" } }, { matchLabels: { app: "worker" } }, { matchExpressions: [oneOf("app", "web", "worker")] }, { matchExpressions: [oneOf("app", "web")] }];
+/** Every pod those peers may tell apart, and an address that is no pod's. */
+const CALLERS = [OUTSIDE, ...["web", "orders", "billing", "platform", "elsewhere"].flatMap((namespace) => [{}, { team: "shop" }].flatMap((namespaceLabels) =>
+  [{}, { app: "a" }, { [KNATIVE_POD]: "queue" }, { [KNATIVE_POD]: "other" }, { [KNATIVE_POD]: "queue", app: "a" }].map((labels) => ({ namespace, namespaceLabels, labels }))))];
+
+test("a rule is taken exactly when cluster.toml declares each call it admits, whichever way it names the callers and the ports", () => {
+  // Every port those entries may tell apart.
   const calls = Object.entries(PODS).flatMap(([name, ports]) => [8080, 8081, 9090, 7070, 7071, 7072, 5000].flatMap((port) => ["TCP", "UDP", "SCTP"].map((protocol) => ({ pod: { labels: { app: name }, ports }, port, protocol }))));
-  const from = new Map(peers.map((peer) => [peer, callers.filter((caller) => peer === undefined || peerNames(peer, "web", caller))]));
+  const from = new Map(PEERS.map((peer) => [peer, CALLERS.filter((caller) => peer === undefined || peerNames(peer, "web", caller))]));
 
   const seen = { taken: 0, refused: 0 };
   const wrong = [];
-  for (const podSelector of selectors) for (const entry of entries) {
+  for (const podSelector of SELECTORS) for (const entry of ENTRIES) {
     const opened = calls.filter(({ pod, port, protocol }) => selects(podSelector, pod.labels) && (entry === undefined || entryOpens(entry, pod, port, protocol)));
-    for (const peer of peers) for (const at of [PODS.web, { http: "http", admin: "admin", side: "side" }]) {
+    for (const peer of PEERS) for (const at of [PODS.web, { http: "http", admin: "admin", side: "side" }]) {
       const undeclared = from.get(peer).some((caller) => opened.some(({ port, protocol }) => !isDeclared(caller, port, protocol)));
       let taken = true;
       try {
@@ -108,7 +116,7 @@ test("a rule is taken exactly when cluster.toml declares each call it admits, wh
 test("each peer and each port of a rule is read, each rule of a policy, and each policy", () => {
   const [orders, elsewhere] = [inNamespace("orders"), inNamespace("elsewhere")];
   const good = { from: [orders], ports: [{ port: 9090 }] };
-  const run = (...policies) => holdPolicies([{ label: "web.yaml", objects: [deployment("web")] }, ...policies.map((p) => ({ label: `${p.metadata.name}.yaml`, objects: [p] }))], {
+  const run = (...policies) => holdCallers([{ label: "web.yaml", objects: [deployment("web")] }, ...policies.map((p) => ({ label: `${p.metadata.name}.yaml`, objects: [p] }))], {
     bundle: "web", env: ENV, selector: { app: "web" }, callers: [{ source: { namespace: "orders", labels: {} }, port: 9090 }], open: [],
   });
   // One that isolates a pod and admits nobody adds nothing, whichever way that is written.
@@ -128,7 +136,7 @@ test("a port's name is each number a container gives it, in the pods a policy ma
     apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "d" },
     spec: { template: { metadata: { labels }, spec: { initContainers: [{ name: "i", ports: init }], containers: [{ name: "c", ports }] } } },
   });
-  const run = (at, entry, ...workloads) => holdPolicies([{ label: "web.yaml", objects: [...workloads, policy("p", { ports: [entry] })] }],
+  const run = (at, entry, ...workloads) => holdCallers([{ label: "web.yaml", objects: [...workloads, policy("p", { ports: [entry] })] }],
     { bundle: "web", env: ENV, selector: { app: "web", tier: "front" }, callers: [], open: [{ name: "http", at }] }).length;
   const front = { app: "web", tier: "front" };
   const http = { name: "http", containerPort: 8080 };
@@ -265,6 +273,185 @@ test("a port a microvm bundle dials admits every source already, so no note is m
   assert.deepEqual(objectsIn(both.lowered).map((o) => o.metadata.name), ["web", "web", "web-edge"]);
   assert.deepEqual(both.edgePorts.map(({ port, admitted }) => [port, admitted.map((a) => a.source)]), [["http", ["every source"]]]);
   assert.match(headerOf(both.lowered).join("\n"), /an Ingress or an\nHTTPRoute, or the type NodePort or LoadBalancer on the Service\.$/);
+});
+
+// ── what a bundle's pods may call ─────────────────────────────────────────
+
+/** A NetworkPolicy of an operator's on what the pods `podSelector` selects may call. */
+const calling = (name, podSelector, ...egress) => ({ ...policy(name), spec: { podSelector, policyTypes: ["Egress"], egress } });
+
+test("a rule on what a bundle's pods may call is taken exactly when the policy written for the bundle admits each call it does", () => {
+  const ports = { http: 8080, admin: 9090, side: 7070 };
+  const others = CALLERS.map((pod) => (pod === OUTSIDE ? pod : { ...pod, ports }));
+  const calls = others.flatMap((other) => [53, 54, 8080, 8081, 9090, 7070, 5000].flatMap((port) => ["TCP", "UDP", "SCTP"].map((protocol) => ({ other, port, protocol }))));
+  const entries = [...ENTRIES, { port: 53 }, { protocol: "UDP", port: 53 }, { protocol: "SCTP", port: 53 }, { port: 53, endPort: 53 }, { port: 53, endPort: 54 }];
+  // A port's name is one that a pod gives it. What a rule admits by one at an address is not known, so there it counts as every port.
+  const opens = (entry, { other, port, protocol }) =>
+    entry === undefined || (other === OUTSIDE && typeof entry.port === "string") || entryOpens(entry, other, port, protocol);
+  const rules = PEERS.flatMap((peer) => entries.map((entry) => ({
+    rule: { ...(peer && { to: [peer] }), ...(entry && { ports: [entry] }) },
+    admits: calls.filter((call) => (peer === undefined || peerNames(peer, "web", call.other)) && opens(entry, call)),
+  })));
+  const service = { [KNATIVE_POD]: "web" };
+  const some = [{}, { app: "a" }, { app: "b" }, { tier: "x" }, service, { [KNATIVE_POD]: "other" }];
+  // A kubernetes bundle's pods are any in its namespace. A knative one's have what its template gives them, and what a controller adds.
+  const kinds = [[{}, {}, some], [service, { ...service, app: "a" }, [{ ...service, app: "a" }, { ...service, app: "a", tier: "x" }]]];
+  const seen = { taken: 0, refused: 0 };
+  const wrong = [];
+  for (const [pods, labels, own] of kinds) for (const reached of [[], ["orders"], ["billing", "orders"]]) for (const throughKnative of [false, true]) {
+    const at = { namespace: "web", pods, reached, throughKnative };
+    const written = mayCall({ cluster: CLUSTER, env: ENV, bundle: "web" }, at);
+    const declares = new Set(calls.filter(({ other, port, protocol }) => goesThrough([written], { namespace: "web", labels: own[0] }, other, port, protocol)));
+    for (const podSelector of [...some.map((matchLabels) => ({ matchLabels })), { matchExpressions: [oneOf("app", "a", "b")] }]) {
+      const selected = own.some((of) => selects(podSelector, of));
+      for (const { rule, admits } of rules) {
+        let taken = true;
+        try {
+          holdCalls([{ label: "web.yaml", objects: [calling("theirs", podSelector, rule)] }], "web", labels, at);
+        } catch (error) {
+          assert.match(error.message, /and cluster\.toml says what "web" calls/);
+          taken = false;
+        }
+        seen[taken ? "taken" : "refused"] += 1;
+        if (taken === (selected && admits.some((call) => !declares.has(call)))) wrong.push({ taken, at, podSelector, rule });
+      }
+    }
+  }
+  assert.deepEqual(wrong.slice(0, 5), []);
+  assert.ok(seen.taken > 10_000 && seen.refused > 10_000, JSON.stringify(seen));
+});
+
+const READER = bundle("reader", "kubernetes", { outside: ANY_HOST });
+const HOST = { ...bundle("web", "kubernetes", { args: ["serve", "/etc/workerd/config.capnp"] }), tier: "hypervisor", hypervisorRationale: "a fixture", workerdServiceName: "web" };
+const INNER = { name: "inner", kind: "workerd", tier: "cluster", workerdServiceName: "inner-worker", workerd: { host: "web" } };
+const STORE = [HOST, bundle("orders"), bundle("queue", "knative"), bundle("cart", "knative"), READER];
+const CONNECTED = [to("web", "orders"), toService("web", "ledger", "ops"), to("orders", "queue"), to("queue", "orders")];
+const adding = (...policies) => (docs) => { docs.push(...policies); };
+const store = (edit, connections = CONNECTED) => applied(STORE, connections, edit);
+
+test("a refusal names the policy, whom it lets the pods call and where, and what to declare", async () => {
+  const says = (who, call) => `bundle "${who}" manifest ${who}.yaml: NetworkPolicy "theirs" lets "${who}" call ${call}, and cluster.toml says what "${who}" calls. ` +
+    "The policies that select a pod add up, so the one this command writes would not refuse that call (ADR-0070 §4). ";
+  for (const who of ["web", "queue"]) {
+    const refuses = (rule, call, declare) => assert.rejects(store({ [who]: adding(calling("theirs", {}, rule)) }), new Error(`${says(who, call)}${declare}. Or take the rule out`));
+    await refuses({ to: [inNamespace("istio-system")], ports: [{ port: 15012 }] }, '{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"istio-system"}}} at TCP port 15012',
+      `Declare a connection from "${who}" to what it calls there, a bundle or a Service (kubernetesService), and this command writes the rule`);
+    await refuses({ to: [{ namespaceSelector: { matchLabels: { team: "shop" } } }] }, '{"namespaceSelector":{"matchLabels":{"team":"shop"}}} at every port',
+      `Name the namespace by its label kubernetes.io/metadata.name, and declare a connection from "${who}" to what it calls there`);
+    const outside = `A rule that names no pods admits hosts outside the cluster: name the pods it calls, or declare outside = "any" under the [bundles.external] of "${who}"`;
+    await refuses({ ports: [{ port: 443 }] }, "every address at TCP port 443", outside);
+    await refuses({ to: [{ ipBlock: { cidr: "169.254.169.254/32" } }] }, '{"ipBlock":{"cidr":"169.254.169.254/32"}} at every port', outside);
+  }
+});
+
+test("each peer and each port of a rule on calls is read, each rule of a policy, and each policy that may select a pod", async () => {
+  const good = { to: [inNamespace("orders")], ports: [{ port: 8080 }] };
+  const elsewhere = inNamespace("elsewhere");
+  for (const [what, ...policies] of [
+    ["the second peer", calling("p", {}, { ...good, to: [...good.to, elsewhere] })],
+    ["the second port", calling("p", {}, { ports: [{ port: 53 }, { port: 443 }] })],
+    ["the second rule", calling("p", {}, good, { ...good, to: [elsewhere] })],
+    ["the second policy", calling("good", {}, good), calling("p", {}, { to: [elsewhere] })],
+    // A controller may make a pod with any label, and every pod of the namespace is the bundle's.
+    ["a policy that selects no pod the manifest states", calling("p", { matchLabels: { app: "elsewhere" } }, { to: [elsewhere] })],
+  ]) await assert.rejects(store({ web: adding(...policies) }), /NetworkPolicy "p" lets "web" call /, what);
+  await store({ web: adding(calling("p", {}, good, { ports: [{ port: 53 }, { protocol: "UDP", port: 53 }] })) });
+});
+
+test("a policy of a manifest may let the pods call what the bundle's connections reach, and no more", async () => {
+  /** Whether a policy that lets bundle `who` call what `rule` names is taken. */
+  const takes = async (who, rule, connections) => {
+    try {
+      await store({ [who]: adding(calling("theirs", {}, rule)) }, connections);
+      return true;
+    } catch (error) {
+      assert.match(error.message, new RegExp(`NetworkPolicy "theirs" lets "${who}" call `));
+      return false;
+    }
+  };
+  const [orders, ops, own] = ["orders", "ops", "web"].map((name) => ({ to: [inNamespace(name)] }));
+  const anyPod = { to: [{ namespaceSelector: {} }] };
+  const without = (name) => CONNECTED.filter((c) => c.name !== name);
+  assert.deepEqual(await Promise.all([
+    // Another bundle, and a Service cloister does not place, each by its namespace.
+    takes("web", orders), takes("web", orders, without("orders")), takes("web", ops), takes("web", ops, without("ledger")),
+    // A kubernetes bundle's own pods, which are each other's peers, and a knative one's, which are not.
+    takes("web", own), takes("web", { to: [{ podSelector: {} }] }), takes("queue", { to: [{ podSelector: {} }] }),
+    // Any pod, where a connection reaches a Knative Service.
+    takes("orders", anyPod), takes("orders", anyPod, without("queue")), takes("web", anyPod),
+  ]), [true, false, true, false, true, true, false, true, false, false]);
+});
+
+test("a bundle that declares outside = \"any\" calls what its manifest's policies say, and everything where they say nothing", async () => {
+  const reaches = async (edit) => {
+    const { policies, theirs, pods } = await store(edit, [...CONNECTED, to("reader", "orders")]);
+    const all = [...policies, ...theirs.map((p) => ({ ...p, metadata: { namespace: "reader", ...p.metadata } }))];
+    return [OUTSIDE, pods.orders].map((other) => goesThrough(all, pods.reader, other, 8080));
+  };
+  assert.deepEqual(await reaches({}), [true, true]);
+  // A policy of the operator's then says all that the pods call, the bundle's connections too.
+  const cidr = { to: [{ ipBlock: { cidr: "203.0.113.0/24" } }] };
+  assert.deepEqual(await reaches({ reader: adding(calling("theirs", {}, cidr)) }), [true, false]);
+  assert.deepEqual(await reaches({ reader: adding(calling("theirs", {}, cidr, { to: [inNamespace("orders")] })) }), [true, true]);
+});
+
+test("a policy in the manifest of another knative bundle in the namespace is held to what each bundle it may select declares", async () => {
+  /** queue and cart in one namespace, and a policy in cart's manifest that selects `podSelector`. */
+  const beside = (podSelector, { of = "shop", labels = {} } = {}) => store({
+    queue: (docs) => {
+      const service = objectIn(docs, "Service", "queue");
+      service.metadata.namespace = "shop";
+      service.spec.template.metadata = { labels };
+    },
+    cart: (docs) => {
+      objectIn(docs, "Service", "cart").metadata.namespace = of;
+      docs.push(calling("theirs", podSelector, { to: [inNamespace("orders")] }));
+    },
+  }, [...CONNECTED.filter((c) => c.from !== "queue"), to("cart", "orders")]);
+  const says = /^Error: bundle "cart" manifest cart\.yaml: NetworkPolicy "theirs" lets "queue" call /;
+  // cart declares that call, and queue does not.
+  await assert.rejects(beside({}), says);
+  await assert.rejects(beside({ matchLabels: { [KNATIVE_POD]: "queue" } }), says);
+  await beside({ matchLabels: { [KNATIVE_POD]: "cart" } });
+  // A label that queue's template gives another value selects none of its pods. One it does not give, a controller may.
+  await beside({ matchLabels: { app: "cart" } }, { labels: { app: "queue" } });
+  await assert.rejects(beside({ matchLabels: { app: "cart" } }), says);
+  await beside({}, { of: "elsewhere" });
+});
+
+test("a policy that names the namespace a connection reaches says that the bundle uses it, as a value does", async () => {
+  /** What is said of each connection, with `policies` in bundle `who`'s manifest and no value that names one. */
+  const saidWith = async (who, connections, ...policies) => {
+    const { cluster, manifests } = await declared([...STORE, INNER], connections);
+    manifests[who] = editYaml(manifests[who], (docs) => { docs.push(...policies); });
+    return addressNotes(lowered({ cluster, manifests })).map(({ kind, text }) => [kind, text]);
+  };
+  const notesOf = (connections, ...policies) => saidWith("web", connections, ...policies);
+  const mesh = toService("web", "istiod", "istio-system");
+  const unknown = (edge) => ["unknown", `connection ${edge}: no env, args or command value names it`];
+  const [ISTIOD, ORDERS] = ['"istiod" from "web" to Service "istiod" in namespace "istio-system", port 8080', '"orders" from "web" to "orders"'].map(unknown);
+  assert.deepEqual(await notesOf([mesh, to("web", "orders")]), [ORDERS, ISTIOD]);
+  // Once for a policy, however many of its rules name the namespace. A rule that names none says nothing of a connection.
+  const sidecar = calling("sidecar", {}, { to: [inNamespace("istio-system")], ports: [{ port: 15012 }] }, { to: [inNamespace("istio-system"), { podSelector: {} }] }, { ports: [{ port: 53 }] });
+  assert.deepEqual(await notesOf([mesh, to("web", "orders")], sidecar), [["evidenced", '"web" NetworkPolicy "sidecar" names namespace "istio-system": connection "istiod"'], ORDERS]);
+  // Each connection that reaches the namespace, and each namespace that a policy names.
+  const both = calling("both", {}, { to: [inNamespace("orders"), inNamespace("istio-system")] });
+  assert.deepEqual(await notesOf([mesh, toService("web", "traces", "istio-system"), to("web", "orders")], both), [
+    ["evidenced", '"web" NetworkPolicy "both" names namespace "orders": connection "orders"'],
+    ["evidenced", '"web" NetworkPolicy "both" names namespace "istio-system": connection "istiod", connection "traces"'],
+  ]);
+  // A Worker's connection is its host's pods' to call. Another bundle's is not, though both have one name.
+  assert.deepEqual(await notesOf([to("inner", "orders"), to("cart", "orders"), mesh, toService("cart", "istiod", "istio-system")], both), [
+    ["evidenced", '"web" NetworkPolicy "both" names namespace "orders": connection "orders", which the Worker "inner" inside "web" declares'],
+    ["evidenced", '"web" NetworkPolicy "both" names namespace "istio-system": connection "istiod"'],
+    unknown('"orders" from "cart" to "orders"'), unknown('"istiod" from "cart" to Service "istiod" in namespace "istio-system", port 8080'),
+  ]);
+  // A knative bundle's says so too.
+  assert.deepEqual(await saidWith("queue", [to("queue", "orders")], calling("one", {}, { to: [inNamespace("orders")] })), [
+    ["evidenced", '"queue" NetworkPolicy "one" names namespace "orders": connection "orders"'],
+  ]);
+  // Knative's ingress answers for a Knative Service, from a namespace of its own.
+  assert.deepEqual(await notesOf([to("web", "queue")], calling("one", {}, { to: [inNamespace("queue")] })), [unknown('"queue" from "web" to "queue"')]);
 });
 
 // ── the strength of an edge into such a port ──────────────────────────────
