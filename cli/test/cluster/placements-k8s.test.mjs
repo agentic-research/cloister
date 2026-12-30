@@ -20,8 +20,9 @@ import { parseAllDocuments } from "yaml";
 
 import { parseTomlToCluster, checkableBundle } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { ADDRESS_FAIL_ON, ADDRESS_FAIL_ON_RETIRED, addressNotes, bridgedEdges, inspectManifest, KNATIVE_WIRES, lowerK8s, nodePortReader, parseManifest, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
+import { ADDRESS_FAIL_ON, ADDRESS_FAIL_ON_RETIRED, addressNotes, bridgedEdges, inspectManifest, KNATIVE_WIRES, lowerK8s, nodePortReader, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
 import { addressesIn, clusterService, containerStrings, nodeNetworking, WORKLOADS } from "../../lib/cluster/manifest-addresses.mjs";
+import { manifestObjects } from "../../lib/cluster/manifest-objects.mjs";
 import { BLESSED_LABELS } from "../../lib/app-protocol.mjs";
 import { assertPortsAndConnections, meetStrength, strengthOf } from "../../lib/cluster/connections.mjs";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
@@ -343,13 +344,13 @@ const manifestRefusals = [
     /bundle "dolt" must declare exactly one core v1 Service \(found 0\)/],
   ["an object with no apiVersion",
     (m) => `${m}---\nkind: ConfigMap\nmetadata:\n  name: settings\n`,
-    /every document must be a Kubernetes object with an apiVersion and a kind/],
+    /every document, and every item of a list, must be a Kubernetes object with an apiVersion and a kind/],
   ["a Service with no selector",
     (m) => doltServiceIn(m, (service) => { delete service.spec.selector; }),
     /Service "dolt" has no spec.selector/],
   ["unparseable YAML",
     (m) => `${m}\n  : : [\n`,
-    /bundle "dolt" manifest dolt.yaml: YAML parse error/],
+    /bundle "dolt" manifest dolt.yaml: line [0-9]+, column [0-9]+: YAML parse error/],
 ];
 
 for (const [label, edit, pattern] of manifestRefusals) {
@@ -427,7 +428,7 @@ function bridgedToml() {
 const bridgedManifests = { ...MANIFESTS, "dolt.yaml": NODEPORT_DOLT };
 
 function svcObjects(servicePatch) {
-  return parseManifest(
+  return manifestObjects(
     `apiVersion: v1\nkind: Service\nmetadata:\n  name: dolt\nspec:\n${servicePatch}`,
     "fixture",
   );
@@ -436,7 +437,7 @@ const DOLT_BUNDLE = { name: "dolt", ports: [] };
 const publish = (objects, port = "mysql") => publishedHostPort(DOLT_BUNDLE, [{ path: "dolt.yaml", label: "dolt.yaml", objects }], port);
 
 test("publishedHostPort reads the nodePort of the named Service port", () => {
-  assert.equal(publish(parseManifest(NODEPORT_DOLT, "x")), 30306);
+  assert.equal(publish(manifestObjects(NODEPORT_DOLT, "x")), 30306);
   const lb = svcObjects("  type: LoadBalancer\n  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n      nodePort: 31000\n");
   assert.equal(publish(lb), 31000);
 });
@@ -625,7 +626,7 @@ function doltPod({ pod = {}, port = {} }, base = MANIFESTS["dolt.yaml"]) {
 const HOST_NETWORK = /bundle "dolt" manifest dolt\.yaml: Deployment "dolt" sets hostNetwork true, so its pods "use the host's network namespace" \(PodSpec, core\/v1\)\. What they send comes from their node, which NetworkPolicy always admits \("the pod's local node": NetworkPolicySpec\.ingress, networking\/v1\), so they reach every pod on that node, whatever was declared, and what they serve is on the node's addresses, outside the cluster's network\. No edge into a pod on that node would be held at "policy" \(ADR-0070 §3\)\. Remove hostNetwork from bundle "dolt"'s manifest/;
 
 test("nodeNetworking reads hostNetwork and every container's hostPort, in each workload kind it knows", () => {
-  const objects = parseManifest(
+  const objects = manifestObjects(
     [
       "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\nspec:\n  hostNetwork: true\n  containers:\n    - name: a\n",
       "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: c\nspec:\n  jobTemplate:\n    spec:\n      template:\n        spec:\n" +
@@ -660,7 +661,7 @@ test("cluster k8s refuses a pod on its node's network, in a bundle a microvm bun
 });
 
 test("cluster k8s refuses a pod on its node's network in a bundle that exposes nothing", () => {
-  const job = parseManifest("apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: once\nspec:\n  template:\n    spec:\n      hostNetwork: true\n      containers:\n        - name: once\n", "x");
+  const job = manifestObjects("apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: once\nspec:\n  template:\n    spec:\n      hostNetwork: true\n      containers:\n        - name: once\n", "x");
   assert.throws(
     () => inspectManifest({ name: "once", ports: [] }, [{ path: "once.yaml", label: "bundle \"once\" manifest once.yaml", objects: job }]),
     /bundle "once" manifest once\.yaml: Job "once" sets hostNetwork true.*Remove hostNetwork from bundle "once"'s manifest/s,
@@ -1320,21 +1321,19 @@ test("with no namespace stated, a reference resolves in its own manifest and in 
   assert.deepEqual(stated.unread.map((u) => [u.kind, u.name, u.namespace]), [["ConfigMap", "urls", undefined]]);
 });
 
-test("a workload that states its own namespace reads from that one, not from the one its manifest is applied in", async () => {
-  const job = `apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: migrate\n  namespace: jobs\nspec:\n  template:\n    spec:\n      restartPolicy: Never\n      containers:\n        - name: migrate\n          image: example.com/migrate:1\n          env:\n            - name: RECONCILER_URL\n              ${FROM_URLS[1]}\n`;
-  // workqueue's Service states no namespace, so its directory is applied in
-  // none, and each object is created in the one it states. "platform" holds a
-  // ConfigMap of that name, with a port no connection reaches. The Job's pod
-  // is not in that namespace, so it is not what the Job reads: nothing is
-  // refused, and the reference is unread.
-  const workqueue = (...docs) => [urlsMap("http://reconciler.platform.svc:8080"), ...docs, job].reduce(withDoc, ksvc("workqueue", { namespace: "" }));
-  const apart = await lowerKn(knToml(), { "workqueue.yaml": workqueue(), "reconciler.yaml": ksvc("reconciler") });
-  assert.deepEqual(apart.unread, [{ bundle: "workqueue", container: "migrate", where: "env RECONCILER_URL", kind: "ConfigMap", name: "urls", variable: "RECONCILER_URL", key: "reconciler", namespace: "jobs" }]);
-  assert.deepEqual(apart.references, []);
-  // One of that name in the Job's own namespace is the one it reads.
-  const together = await lowerKn(knToml(), { "workqueue.yaml": workqueue(urlsMap("http://reconciler.platform.svc", "jobs")), "reconciler.yaml": ksvc("reconciler") });
-  assert.deepEqual(together.unread, []);
-  assert.deepEqual(together.references.map((r) => [r.bundle, r.container, r.to, r.connections]), [["workqueue", "migrate", "reconciler", ["reconcile"]]]);
+test("a knative bundle runs its Knative Service alone: any other workload in its manifest is refused, and an object that runs no pod is not", async () => {
+  const beside = (doc) => lowerKn(knToml(), { ...KN_MANIFESTS, "workqueue.yaml": withDoc(ksvc("workqueue"), doc) });
+  const others = WORKLOADS.filter((w) => !(w.group === "serving.knative.dev" && w.kind === "Service"));
+  // Knative's own kinds that run pods, as `kubectl explain` gives where each holds its containers (v1.24.0).
+  assert.deepEqual(others.filter((w) => w.group === "serving.knative.dev").map((w) => [w.kind, w.path.join(".")]), [["Configuration", "spec.template.spec"], ["Revision", "spec"]]);
+  for (const { group, kind, path } of others) {
+    const pod = path.reduceRight((inner, key) => ({ [key]: inner }), { containers: [{ name: "app", image: "example.com/app:1" }] });
+    await assert.rejects(beside(JSON.stringify({ apiVersion: group ? `${group}/v1` : "v1", kind, metadata: { name: "beside" }, ...pod })), new Error(
+      `bundle "workqueue" manifest workqueue.yaml: ${kind} "beside" runs pods, and those of a bundle placed "knative" are its Knative Service's alone: no policy would hold what others call, and ` +
+        'no bundle would admit them (ADR-0070 §4). Make it a bundle of its own, placed "kubernetes", in a manifest that the placement of "workqueue" does not name, and declare what it calls',
+    ), kind);
+  }
+  await beside(urlsMap("http://reconciler.platform.svc"));
 });
 
 test("a ConfigMap two manifests define differently is not read, and both are named", async () => {

@@ -26,8 +26,9 @@
 // cluster.toml says it is reached from there (`refusePublished`,
 // `refuseNodeNetwork`), and no pod runs on its node's network
 // (`refuseNodeNetwork`). It holds only while no other policy admits more, so the
-// NetworkPolicies in the manifest are held to cluster.toml too
-// (`holdPolicies`, manifest-policies.mjs). Every edge into a port with
+// NetworkPolicies in the manifest are held to cluster.toml too, and so are those
+// on what the pods may call (`holdPolicies` and `holdCalls`,
+// manifest-policies.mjs). Every edge into a port with
 // `expose = "edge"`, and into a bundle a microvm bundle dials, is "none"
 // (`strengthsIn`, ADR-0070 §3, amendments of 2026-12-08 and 2026-12-30).
 //
@@ -42,10 +43,10 @@
 //
 // A `knative` placement is CHECKED here (ADR-0070 §2–3, issue #311). Its
 // strength is "none": the declared port and appProtocol are held to the
-// Knative Service, and no policy is written on what may call it. Its manifest
-// is copied, the Namespace its Service names is written when the manifest does
-// not declare it, and so is the policy on what its pods may call. So every
-// bundle has a directory to apply.
+// Knative Service, and no policy is written on what may call it. Its manifest,
+// which runs that Service and no other workload, is copied, the Namespace its
+// Service names is written when the manifest does not declare it, and so is the
+// policy on what its pods may call. So every bundle has a directory to apply.
 //
 // How the directories are run is written beside them, by k8s-run.mjs: the
 // script that applies each one, the script that lists the bundles left on the
@@ -53,16 +54,16 @@
 
 import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { parseAllDocuments } from "yaml";
 
 import { isRecord } from "../../../src/wire/json-object.ts";
 import { yamlStreamText } from "../yaml-text.mjs";
 
 import {
-  addressesIn, clusterService, configSources, containerImages, containerStrings, isObject, nodeNetworking, portNumbers, servicePods,
+  addressesIn, clusterService, configSources, containerImages, containerStrings, isObject, nodeNetworking, podTemplates, portNumbers, servicePods,
 } from "./manifest-addresses.mjs";
 import { MANAGED_BY, POLICY_FILE, admits, assertLabelled, callsAny, defaultDeny, knativePods, mayCall } from "./k8s-policies.mjs";
-import { holdPolicies, refuseWritten } from "./manifest-policies.mjs";
+import { manifestObjects } from "./manifest-objects.mjs";
+import { holdCalls, holdPolicies, namespacesCalled, refuseWritten } from "./manifest-policies.mjs";
 import { callsOutside } from "./outside.mjs";
 import { imageRefProblem, parseImageRef } from "../oci-artifact.mjs";
 import {
@@ -125,37 +126,6 @@ export const KNATIVE_WIRES = Object.freeze({
   "art.mysql": [],
 });
 
-/** Parse a multi-document YAML manifest into plain objects, failing by name. */
-export function parseManifest(text, label) {
-  const docs = parseAllDocuments(text);
-  const objects = [];
-  for (const doc of docs) {
-    if (doc.errors.length > 0) {
-      throw new Error(`${label}: YAML parse error: ${doc.errors[0].message}`);
-    }
-    const obj = doc.toJS();
-    if (obj === null || obj === undefined) continue; // empty document
-    collect(obj, objects, label);
-  }
-  return objects;
-}
-
-/** `kubectl get <kind> -o yaml` wraps what it finds in one of these. */
-const LIST = Object.freeze({ group: "", kind: "List" });
-
-/** Add `obj` to `objects`, or the objects it wraps when it is a core `v1` List. */
-function collect(obj, objects, label) {
-  if (!isRecord(obj) || typeof obj.kind !== "string" || typeof obj.apiVersion !== "string") {
-    throw new Error(`${label}: every document must be a Kubernetes object with an apiVersion and a kind`);
-  }
-  if (!isObject(obj, LIST)) {
-    objects.push(obj);
-    return;
-  }
-  if (!Array.isArray(obj.items)) throw new Error(`${label}: a List with no items`);
-  for (const item of obj.items) collect(item, objects, label);
-}
-
 /**
  * Read and parse each file of a bundle's manifest, and return them in the
  * order they are applied.
@@ -183,7 +153,7 @@ function readFiles(bundleName, paths, readManifest) {
     } catch (error) {
       throw new Error(`${label} cannot be read: ${error.message}`, { cause: error });
     }
-    return { path, label, text, objects: parseManifest(text, label) };
+    return { path, label, text, objects: manifestObjects(text, label) };
   });
   const declares = (file) => file.objects.some((obj) => isObject(obj, NAMESPACE));
   return [...files.filter(declares), ...files.filter((file) => !declares(file))];
@@ -597,6 +567,16 @@ export function inspectKnative(bundle, files) {
   // The other Knative Services in a shared file are other bundles: their
   // containers are not this bundle's, so their strings are not read as its own.
   const own = files.map((f) => ({ ...f, objects: f.objects.filter((obj) => obj === svc || !isObject(obj, KNATIVE_SERVICE)) }));
+  // The bundle is its Service's pods: its policy selects them alone, since their
+  // namespace may hold what is no bundle's (`mayCall`, k8s-policies.mjs).
+  for (const f of own) for (const obj of f.objects) {
+    if (obj === svc || podTemplates([obj]).length === 0) continue;
+    throw new Error(
+      `${f.label}: ${obj.kind} ${JSON.stringify(obj.metadata?.name ?? "<unnamed>")} runs pods, and those of a bundle placed "knative" are its ` +
+        `Knative Service's alone: no policy would hold what others call, and no bundle would admit them (ADR-0070 §4). Make it a bundle ` +
+        `of its own, placed "kubernetes", in a manifest that the placement of "${bundle.name}" does not name, and declare what it calls`,
+    );
+  }
   refuseNodeNetwork(own, bundle.name, { mayPublish: () => true });
   return { service: name, namespace, wire, port: KNATIVE_PORT, files: own };
 }
@@ -1071,7 +1051,7 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
     name: b.name, service: info.service, namespace: info.namespace, ports: b.ports,
     files: ownFiles.get(b.name) ?? manifests.get(b.name),
   });
-  const { references, unreferenced, unread } = checkAddresses(
+  const found = checkAddresses(
     [...placed.map((b) => node(b, inspected.get(b.name))), ...knative.map((b) => ({ ...node(b, checked.find((k) => k.bundle === b.name)), knative: true }))],
     edges,
     serviceEdges,
@@ -1120,20 +1100,44 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
   /** What the policies in bundle `b`'s directory are written for. */
   const writtenFor = (b) => ({ cluster, env, bundle: b.name });
 
+  /** Which pods are a bundle's: `pods` selects them in `namespace`, and `labels` are what each has, none where it is every pod there. */
+  const podsOf = (b) => {
+    if (inspected.has(b.name)) return { namespace: b.name, pods: {}, labels: {} };
+    const { service, namespace } = checked.find((k) => k.bundle === b.name);
+    const pods = knativePods(service);
+    return { namespace, pods, labels: { ...podTemplates([serviceOf(b.name)])[0]?.labels, ...pods } };
+  };
+
   /**
-   * The policy on what bundle `b`'s pods may call, `at` saying which pods and
-   * where. A kubernetes bundle's namespace is its name.
+   * The policy on what bundle `b`'s pods may call, once those of the manifests
+   * applied in their namespace are held to the same. A kubernetes bundle's holds
+   * its own alone, and a knative one's may hold another knative bundle's.
    */
-  const callsOf = (b, at) => {
+  const callsOf = (b) => {
+    const { labels, ...at } = podsOf(b);
     if (callsOutside(b)) return callsAny(writtenFor(b), at.namespace);
     const called = edges.filter((e) => e.dialer === b.name).map((e) => e.to);
     const services = serviceEdges.filter((e) => e.dialer === b.name).map((e) => e.service.namespace);
-    return mayCall(writtenFor(b), {
-      ...at,
-      reached: [...new Set([...called, ...services])].sort(),
-      throughKnative: checked.some((k) => called.includes(k.bundle)),
-    });
+    const may = { ...at, reached: [...new Set([...called, ...services])].sort(), throughKnative: checked.some((k) => called.includes(k.bundle)) };
+    for (const other of [b.name, ...checked.filter((k) => k.bundle !== b.name && k.namespace === at.namespace).map((k) => k.bundle)]) {
+      holdCalls(manifests.get(other), b.name, labels, may);
+    }
+    return mayCall(writtenFor(b), may);
   };
+
+  // A policy of a bundle's own manifest that lets its pods call a namespace by name
+  // says that one of its connections is used, as a container's value does. It is
+  // how a manifest says it of what the cluster adds to a pod, such as a sidecar.
+  const named = [...placed, ...knative].flatMap((b) => {
+    const { labels, namespace: own } = podsOf(b);
+    const reaching = (namespace) => [
+      ...edges.filter((e) => e.dialer === b.name && e.to === namespace && inspected.has(e.to)),
+      ...serviceEdges.filter((e) => e.dialer === b.name && e.service.namespace === namespace),
+    ];
+    return namespacesCalled(manifests.get(b.name), labels, own)
+      .flatMap(({ policy, namespace }) => referencesOf({ bundle: b.name, policy, namespace }, reaching(namespace)));
+  });
+  const isNamed = (c) => named.some((r) => (r.worker ?? r.bundle) === c.from && r.connections.includes(c.name));
 
   const files = [];
   // Each file of a bundle's manifest, copied unchanged under a name that
@@ -1150,7 +1154,7 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
     }
     files.push(...copies(b), {
       path: `${b.name}/${POLICY_FILE}`,
-      content: yamlDocs([defaultDeny(writtenFor(b)), admits(writtenFor(b), info.selector, callersOf(info)), callsOf(b, { namespace: b.name, pods: {} })]),
+      content: yamlDocs([defaultDeny(writtenFor(b)), admits(writtenFor(b), info.selector, callersOf(info)), callsOf(b)]),
     });
   }
   // A knative bundle gets the same directory: its manifest, copied unchanged,
@@ -1166,7 +1170,7 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
     }
     files.push(...copies(b), {
       path: `${b.name}/${POLICY_FILE}`,
-      content: yamlDocs([callsOf(b, { namespace: info.namespace, pods: knativePods(info.service) })]),
+      content: yamlDocs([callsOf(b)]),
     });
   }
   // Where each written directory is applied: a kubernetes bundle in the
@@ -1179,7 +1183,10 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
   // Each file's container images, for `--locked` (ADR-0083 §5).
   const images = [...manifests].flatMap(([bundle, own]) => own.map((f) => ({ bundle, path: f.path, images: containerImages(f.objects) })));
   const published = placed.flatMap((b) => inspected.get(b.name).nodePorts.map((p) => ({ bundle: b.name, ...p })));
-  return { files, applies, checked, references, unreferenced, unread, edgePorts, published, images };
+  return {
+    files, applies, checked, references: [...found.references, ...named], unreferenced: found.unreferenced.filter((c) => !isNamed(c)),
+    unread: found.unread, edgePorts, published, images,
+  };
 }
 
 /**
@@ -1206,10 +1213,11 @@ export const ADDRESS_FAIL_ON_RETIRED = Object.freeze({
  * printed first:
  *
  *   evidenced   a value names a declared connection's target: a bundle, or a
- *               Service cloister does not place
+ *               Service cloister does not place. Or a policy of the bundle's
+ *               manifest names its namespace
  *   unknown     what could not be read: a reference to a ConfigMap or Secret
  *               that resolved to nothing, or to definitions that differ, and
- *               a declared connection no value names
+ *               a declared connection that nothing in the manifest names
  *   declared    a variable that reads the secret cluster.toml says it
  *               reads, which no manifest read here defines. A real secret is
  *               not kept in a file, so this is where such a reference ends,
@@ -1233,7 +1241,9 @@ export const ADDRESS_FAIL_ON_RETIRED = Object.freeze({
 export function addressNotes({ references, unread, unreferenced }) {
   const notes = [];
   for (const r of references) {
-    const from = `"${r.bundle}" container ${JSON.stringify(r.container)} ${r.where} names ${r.address}`;
+    const from = r.policy === undefined
+      ? `"${r.bundle}" container ${JSON.stringify(r.container)} ${r.where} names ${r.address}`
+      : `"${r.bundle}" NetworkPolicy ${r.policy} names namespace "${r.namespace}"`;
     notes.push({
       kind: "evidenced",
       text: `${from}: ${r.connections.map((c) => `connection "${c}"`).join(", ")}${r.worker ? `, which the Worker "${r.worker}" inside "${r.bundle}" declares` : ""}`,

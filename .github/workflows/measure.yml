@@ -3,13 +3,10 @@ name: measure
   push:
     branches:
     - claude/measure-default-cluster
-concurrency:
-  group: measure
-  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
-  calls:
+  check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -29,65 +26,58 @@ jobs:
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
       run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: Tools
+    - name: the kind check
       run: |
-        kind version
-        kubectl version --client
-        docker version --format '{{.Server.Version}}'
-    - name: What the operator's policy lets a pod call
+        SECONDS=0
+        task smoke:lowered-kind
+        echo "took $SECONDS s"
+  knative:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: the Knative check
       run: |
-        set +e
-        mkdir -p /tmp/w/shop && cat > /tmp/w/shop/cluster.toml <<'TOML'
-        [metadata]
-        name = "shop"
-        version = "0.0.1"
-
-        [[bundles]]
-        name = "web"
-        kind = "external"
-        tier = "cluster"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        entryPoint = "/agnhost"
-        args = ["netexec", "--http-port=8080", "--udp-port=-1"]
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "kubernetes"
-        manifest = "web.yaml"
-        TOML
-        CTX=kind-cloister
-        k() { kubectl --context "$CTX" "$@"; }
-        kind create cluster --name cloister --wait 120s 2>&1 | tail -1
-        docker run -d --name outside --network kind --entrypoint /agnhost registry.k8s.io/e2e-test-images/agnhost:2.53 netexec --http-port=8080 --udp-port=-1 > /dev/null
-        outside=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' outside)
-        api=$(k get endpoints kubernetes -o jsonpath='{.subsets[0].addresses[0].ip}:{.subsets[0].ports[0].port}' 2>/dev/null)
-        node bin/cloister.mjs cluster lower --dir /tmp/w/shop --env local
-        write() { rm -rf /tmp/w/k8s; node bin/cloister.mjs cluster k8s --dir /tmp/w/shop --env local --out /tmp/w/k8s > /tmp/w/k8s.log 2>&1; echo "RESULT cluster k8s, $1: status $?"; grep -v "^  " /tmp/w/k8s.log | cut -c1-300; }
-        try() {
-          for target in "$outside:8080" "$api"; do
-            said=$(k exec -n web deployment/web -- /agnhost connect --timeout=3s "$target" 2>&1); status=$?
-            echo "RESULT $1: web to $([ "$target" = "$api" ] && echo "the API server" || echo "a host outside"): ${said:-connected} (status $status)" | tr '\n' ' '; echo
-          done
-        }
-        write "as lowered"; sh /tmp/w/k8s/apply.sh --context "$CTX" > /tmp/w/apply.log 2>&1 || cat /tmp/w/apply.log
-        k rollout status -n web deployment/web --timeout=120s | tail -1
-        try "just after the pod started"
-        sleep 5
-        try "with the policies this command writes"
-        cat >> /tmp/w/shop/web.yaml <<'YAML'
-        ---
-        apiVersion: networking.k8s.io/v1
-        kind: NetworkPolicy
-        metadata: { name: anywhere }
-        spec: { podSelector: {}, policyTypes: [Egress], egress: [{}] }
-        YAML
-        write "with a policy of the operator's in the manifest"; sh /tmp/w/k8s/apply.sh --context "$CTX" > /tmp/w/apply.log 2>&1 || cat /tmp/w/apply.log
-        sleep 3
-        try "with one of the operator's beside them"
-        k delete networkpolicy -n web anywhere
-        sleep 3
-        try "once the operator's is deleted"
-        node bin/cloister.mjs cluster graph --dir /tmp/w/shop --env local
-        k get networkpolicies -n web
+        SECONDS=0
+        task smoke:lowered-knative
+        echo "took $SECONDS s"
+  drafted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: the drafted check
+      run: |
+        SECONDS=0
+        task smoke:lowered-drafted
+        echo "took $SECONDS s"

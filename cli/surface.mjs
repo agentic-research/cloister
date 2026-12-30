@@ -510,17 +510,21 @@ export const COMMANDS = [
       "where names are looked up. A bundle that calls anything else, a host outside the cluster or the " +
       "cluster's own API server, declares outside = \"any\" (ADR-0078 §10), and that policy " +
       "then holds none of its pods. The policies that select a pod add up, so each NetworkPolicy " +
-      "in a kubernetes bundle's manifest is read too: one that admits a caller cluster.toml does " +
-      "not declare is refused. Who calls a port with expose = \"edge\" is the manifest's to say. " +
+      "in a manifest is read too: one that admits a caller of a kubernetes bundle that cluster.toml does " +
+      "not declare is refused, and so is one that lets a bundle's pods call what it does not declare, " +
+      "unless the bundle declares outside = \"any\". Who calls a port with expose = \"edge\" is the manifest's to say. " +
       "Each caller its policies admit there is printed, and every edge into that port has " +
       "strength \"none\" (ADR-0070 §3). A manifest is the file " +
       "the placement row names and each file the row lists in extraManifests: they " +
       "are read as one manifest, and each is copied unchanged under a name that " +
       "keeps the order they are applied in, which is a file that declares a " +
-      "Namespace, then the listed files as written, then the manifest. For each bundle " +
+      "Namespace, then the listed files as written, then the manifest. Each is read as " +
+      "kubectl reads it: a document with items is a list, << merges, and yes and no are " +
+      "booleans. What cannot be read alike is refused, by its line (ADR-0070 §2). For each bundle " +
       "placed \"knative\", checks its Knative Service, copies its manifest unchanged and adds " +
       "the Namespace the Service names when the manifest does not declare it, and the " +
-      "NetworkPolicy on what its pods may call. No policy says who may call it. " +
+      "NetworkPolicy on what its pods may call. No policy says who may call it. Its pods are its " +
+      "Knative Service's alone, so another workload in its manifest is refused. " +
       "Each printed apply line names the namespace: the " +
       "bundle's own for kubernetes, the Service's for knative. So each object in a knative " +
       "bundle's manifest states that namespace or none, since kubectl refuses one that states " +
@@ -574,7 +578,8 @@ export const COMMANDS = [
       "any host, in a URL, a DSN or a bare host:port; values are never " +
       "printed. What the check cannot read is printed as a note that starts with " +
       "its kind: a ConfigMap or Secret reference that resolves to nothing, a " +
-      "declared connection that no value names, or a port with expose = \"edge\" at which the " +
+      "declared connection that neither a value nor a NetworkPolicy of the manifest names, or a port " +
+      "with expose = \"edge\" at which the " +
       "manifest admits only the declared callers (unknown). --fail-on refuses the " +
       "kinds it names, before anything is written. ADR-0069 §1, ADR-0070 §2-4. With --locked, a container whose image has no digest, " +
       "or that runs its bundle's image by another digest, is refused before anything is written. " +

@@ -23,7 +23,7 @@
 on Kubernetes or Knative calls. Write `outside = "any"` under
 `[bundles.external]` for one that calls a host outside the cluster, its API
 server, a node or a cloud's metadata server. Declare a connection for each other
-Service it calls. If your cluster adds a sidecar to pods, admit what that calls
-by a NetworkPolicy of your own. A pod that is running is held too, once its
-bundle's directory is applied. A local kind cluster holds all of this from kind
-0.32: an older one lets a pod call the node it runs on.
+Service it calls, and for each that a sidecar calls which your cluster adds to
+its pods. A pod that is running is held too, once its bundle's directory is
+applied. A local kind cluster holds all of this from kind 0.32: an older one lets
+a pod call the node it runs on.
