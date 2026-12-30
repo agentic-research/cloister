@@ -3,7 +3,9 @@
 // What kubectl 1.37.4 read of each manifest here, on 2026-12-30. Each was given
 // to `kubectl create --dry-run=client --validate=false -o json`, which prints
 // the objects it has read. A manifest that kubectl refuses is not here: nothing
-// is applied of one, so it does not matter what else reads it as.
+// is applied of one, so it does not matter what else reads it as. Nor is one that
+// it reads as it happens: of a mapping with the keys `yes` and "true", which are
+// one key in JSON, it gave the one's value and then the other's.
 //
 // cli/test/cluster/manifest-objects.test.mjs holds `cluster k8s`'s reading to
 // this, and dev/kubectl-reads.mjs asks the kubectl CI runs again.
@@ -39,6 +41,19 @@ const VALUES = [
   ["!!omap [a: 1]", [{ "a": 1 }]], ["!!seq [1]", [1]], ["!!map {a: 1}", { "a": 1 }], ["1 2", "1 2"], ["0x", "0x"],
   ["0b", "0b"], ["0o", "0o"], ["+", "+"], ["0xg", "0xg"], ["1e", "1e"], ["0.", 0], ["0_", 0], ["1,000", "1,000"],
   ["\"\\x41\"", "A"], ["a #b", "a"], ["a#b", "a#b"], ["'it''s'", "it's"], ["&x 5", 5],
+  // Numbers at the edges of what Go reads as one.
+  ["-0644", -420], ["+0644", 420], ["-0o17", -15], ["0_644", 420], ["0b2", "0b2"], ["0o8", "0o8"],
+  ["0123456789", 123456789], ["0xFFFFFFFFFFFFFFFF", 0xffffffffffffffff], ["0x10000000000000000", "0x10000000000000000"],
+  ["-0x8000000000000000", -0x8000000000000000], ["-0x8000000000000001", "-0x8000000000000001"],
+  ["01777777777777777777777", 0o1777777777777777777777], ["02000000000000000000000", 2e21], ["1e-400", 0],
+  ["12e03", 12000], ["1.10", 1.1], ["1.0.0", "1.0.0"], ["1-2", "1-2"], [".e3", ".e3"], ["1.5_0", 1.5], ["1._5", 1.5],
+  ["+_5", 5], ["-._5", -0.5], [".5_0", 0.5], ["._5", "._5"], [".5__0", ".5__0"], [".5_", ".5_"],
+  // Texts over several lines, and what a list or a mapping written on one may hold.
+  ["|-\n  a\n  b\n", "a\nb"], ["|+\n  a\n", "a\n\n"], ["|2\n    a\n   b", "  a\n b\n"], ["|\n  a  \n  \tb", "a  \n\tb\n"],
+  [">-\n  a\n  b\n\n  c", "a b\nc"], [">\n  a\n    b\n  c", "a\n  b\nc\n"], ["a\n\n  b", "a\nb"], ["'a\n\n  b'", "a\nb"],
+  ["\"a\n  b\"", "a b"], ["\"a\\\n  b\"", "ab"], ["\"\\t\\0\\e\\u00e9\\U0001F600\"", "\t\u0000\u001b\u00e9\u{1f600}"],
+  ["\"\\N\\_\\L\\P\"", "\u0085\u00a0\u2028\u2029"], ["[a, b, ]", ["a", "b"]], ["{a: 1, }", { a: 1 }], ["[a: 1, b]", [{ a: 1 }, "b"]],
+  ["{a}", { a: null }], ["\n  - - a\n    - b\n  - c: 1\n    d: 2", [["a", "b"], { c: 1, d: 2 }]],
 ];
 
 /** A mapping's key as a manifest writes it, and what kubectl read. */
@@ -47,6 +62,7 @@ const KEYS = [
   ["010", "8"], ["1.0", "1"], ["1.50", "1.5"], ["1e3", "1000"], ["-0", "0"], ["\"<<\"", "<<"], ["'yes'", "yes"],
   ["!!str yes", "yes"], ["2001-12-14", "2001-12-14"], ["1:20", "1:20"], [".inf", ".inf"], ["1_000", "1000"],
   ["9007199254740993", "9007199254740993"], ["18446744073709551616", "1.8446744e+19"], ["=", "="],
+  ["? a\n  ", "a"], ["&k a", "a"], ["0644", "420"], ["0x_1F", "31"], ["-5", "-5"],
 ];
 
 const BASE = `${HEAD}probe:\n  one: &one {a: 1, b: 2}\n  two: &two {b: 3, c: 4}\n`;
@@ -75,14 +91,14 @@ const MANIFESTS = [
   ["a merge in a flow mapping", `${BASE}  three: {<<: *one, b: 9}\n`, [["ConfigMap", "probe", { one: ONE, two: TWO, three: { a: 1, b: 9 } }]]],
   ["a merge in a list's mapping", `${HEAD}probe:\n  - &one {a: 1}\n  - <<: *one\n    b: 2\n`, [["ConfigMap", "probe", [{ a: 1 }, { a: 1, b: 2 }]]]],
   ["a merge at the top", `${HEAD}one: &one {probe: 5}\n<<: *one\n`, [["ConfigMap", "probe", 5]]],
-  ["a merge of a key that is a boolean", `${HEAD}probe:\n  one: &one {yes: 1}\n  two:\n    <<: *one\n    "true": 2\n`, [["ConfigMap", "probe", { one: { true: 1 }, two: { true: 2 } }]]],
+  ["a merge of a key that is a boolean", `${HEAD}probe:\n  one: &one {yes: 1}\n  two:\n    <<: *one\n    on: 2\n`, [["ConfigMap", "probe", { one: { true: 1 }, two: { true: 2 } }]]],
   ["a merge key in quotes", `${BASE}  three:\n    "<<": *one\n`, [["ConfigMap", "probe", { one: ONE, two: TWO, three: { "<<": ONE } }]]],
   ["a merge key with its tag", `${BASE}  three:\n    !!merge <<: *one\n`, [["ConfigMap", "probe", { one: ONE, two: TWO, three: ONE }]]],
   ["an alias", `${HEAD}probe:\n  one: &one {a: 1}\n  two: *one\n`, [["ConfigMap", "probe", { one: { a: 1 }, two: { a: 1 } }]]],
   ["an anchor given twice", `${HEAD}probe:\n  one: &x 1\n  two: &x 2\n  three: *x\n`, [["ConfigMap", "probe", { one: 1, two: 2, three: 2 }]]],
   ["an alias for a key", `${HEAD}probe:\n  one: &x yes\n  *x : 2\n`, [["ConfigMap", "probe", { one: true, true: 2 }]]],
   ["a key written twice", `${HEAD}probe:\n  a: 1\n  a: 2\n`, [["ConfigMap", "probe", { a: 2 }]]],
-  ["one key written two ways", `${HEAD}probe:\n  yes: 1\n  "true": 2\n`, [["ConfigMap", "probe", { true: 2 }]]],
+  ["a number for a key, written two ways", `${HEAD}probe:\n  8080: 1\n  0x1F90: 2\n`, [["ConfigMap", "probe", { 8080: 2 }]]],
   ["two documents", `${HEAD}probe: 1\n---\n${SECOND}probe: 2\n`, [["ConfigMap", "probe", 1], ["ConfigMap", "second", 2]]],
   ["a document of comments", `# nothing\n---\n${HEAD}probe: 1\n---\n# nothing\n`, [["ConfigMap", "probe", 1]]],
   ["a document that is null", `null\n---\n${HEAD}probe: 1\n`, [["ConfigMap", "probe", 1]]],

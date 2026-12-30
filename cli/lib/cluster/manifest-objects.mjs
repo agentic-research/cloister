@@ -70,6 +70,8 @@ const CORE_TAG = "tag:yaml.org,2002:";
 function documentValue(doc, at) {
   /** Each list and mapping that has been read, by its node: an alias gives it again. */
   const read = new Map();
+  /** The keys of each mapping that has been read, by that mapping, for a merge of it. */
+  const keysOf = new Map();
 
   const named = (node) => {
     if (!isAlias(node)) return node;
@@ -86,41 +88,50 @@ function documentValue(doc, at) {
     return node.type === Scalar.PLAIN && node.tag === undefined ? plainValue(node.value) : node.value;
   }
 
-  /** A mapping's key, as the text that JSON has for one. */
-  function keyText(node) {
+  /** A mapping's key: text, a whole number or a boolean. */
+  function keyValue(node) {
     const key = isScalar(node) ? scalar(node) : undefined;
-    if (typeof key === "string" || typeof key === "boolean" || (Number.isSafeInteger(key) && wholeNumber(node.value.replaceAll("_", "")) !== null)) return String(key);
+    if (typeof key === "string" || typeof key === "boolean" || (Number.isSafeInteger(key) && wholeNumber(node.value.replaceAll("_", "")) !== null)) return key;
     throw new Error(`${at(node)}a key is read here where it is text, a whole number or a boolean. Write this one in quotes`);
   }
 
-  /** What `<<` merges into the mapping it is in: of several mappings that give one key, the first. */
+  /** The keys that `<<` merges into the mapping it is in: of several mappings that give one, the first's comes last. */
   function merged(node) {
     const from = named(node);
     const sources = (isSeq(from) ? from.items : [from]).map(named);
     if (!sources.every(isMap)) throw new Error(`${at(from)}"<<" merges a mapping, or a list of them`);
-    return new Map(sources.reverse().flatMap((source) => Object.entries(value(source))));
+    return sources.reverse().flatMap((source) => [...keysOf.get(value(source))]);
   }
 
   function mapping(node) {
-    const entries = new Map();
-    const written = new Set();
+    /** What each key gives, by the text that JSON has for it, with the key's type and whether it is written here. */
+    const keys = new Map();
+    const give = (key, name, given) => {
+      const before = keys.get(name);
+      const text = JSON.stringify(name);
+      if (before !== undefined && before.type !== given.type) {
+        throw new Error(`${at(key)}the keys ${text} and ${name} are one to JSON, and kubectl takes either. Write one of them`);
+      }
+      if (before?.written) {
+        throw new Error(`${at(key)}${given.written ? `the key ${text} is written twice` : `"<<" merges a value for ${text}, which is written before it. kubectl takes the merged one, and YAML the written one. Write "<<" first`}`);
+      }
+      keys.set(name, given);
+    };
+    let merges = false;
     for (const pair of node.items) {
       const key = named(pair.key);
       if (isScalar(key) && key.type === Scalar.PLAIN && key.tag === undefined && key.value === "<<") {
-        for (const [name, given] of merged(pair.value)) {
-          if (written.has(name)) {
-            throw new Error(`${at(key)}"<<" merges a value for ${JSON.stringify(name)}, which is written before it. kubectl takes the merged one, and YAML the written one. Write "<<" first`);
-          }
-          entries.set(name, given);
-        }
-        continue;
+        if (merges) throw new Error(`${at(key)}"<<" is written twice. Write it once, with a list of what it merges`);
+        merges = true;
+        for (const [name, given] of merged(pair.value)) give(key, name, { ...given, written: false });
+      } else {
+        const own = keyValue(key);
+        give(key, String(own), { value: value(pair.value), type: typeof own, written: true });
       }
-      const name = keyText(key);
-      if (written.has(name)) throw new Error(`${at(key)}the key ${JSON.stringify(name)} is written twice`);
-      written.add(name);
-      entries.set(name, value(pair.value));
     }
-    return Object.fromEntries(entries);
+    const found = Object.fromEntries([...keys].map(([name, given]) => [name, given.value]));
+    keysOf.set(found, keys);
+    return found;
   }
 
   function value(given) {
@@ -185,7 +196,7 @@ export function manifestObjects(text, label) {
       const code = other.codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
       throw new Error(`the text holds U+${code}, which breaks a line for kubectl and for no reader of YAML 1.2. Write it as "\\u${code}", in double quotes`);
     }
-    const docs = parseAllDocuments(text, { schema: "failsafe", resolveKnownTags: false, lineCounter: lines });
+    const docs = parseAllDocuments(text, { schema: "failsafe", resolveKnownTags: false, uniqueKeys: false, lineCounter: lines });
     for (const [i, doc] of docs.entries()) {
       // The rest of the parser's message is the manifest's own text, which may be a Secret's.
       if (doc.errors.length > 0) throw new Error(`YAML parse error: ${doc.errors[0].message.split("\n")[0].replace(/:$/, "")}`);
