@@ -106,9 +106,11 @@ export const COPIED = [
     //     test/routes/credential-isolation-conformance.test.ts;
     //   - path parsing in test/routes/vault-proxy-path-vectors.test.ts;
     //   - reserved headers in test/routes/vault-proxy-reserved-headers.test.ts;
-    //   - credential leaks in test/routes/receipt-guard.test.ts.
-    // The bytes a request's signature covers, malformed envelopes, the receipt
-    // commitment and the error bodies do not yet (ADR-0082, Consequences).
+    //   - credential leaks in test/routes/receipt-guard.test.ts;
+    //   - the bytes a request's signature covers in
+    //     test/wire/lease-envelope.test.ts.
+    // Malformed envelopes, the error bodies and the receipt commitment do not
+    // yet (ADR-0082, Consequences).
     from: `${SPECS}/credential-isolation/v1`,
     into: "test/fixtures/llo-credential-isolation-v1",
     files: [
