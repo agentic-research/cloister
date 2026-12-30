@@ -284,7 +284,7 @@ test("up clears what the last run left once each image is known, and before it s
   assert.deepEqual([imageless.code, imageless.asked, imageless.said.at(-1)], [1, ["image inspect"], "cloister cluster up: nothing was started"]);
 });
 
-test("up removes each container the file names no more before it starts compose, and each network once compose has ended; it starts nothing when it cannot (ADR-0071)", async (t) => {
+test("up removes each container the file no longer names before it starts compose, and each network once compose has ended; it starts nothing when it cannot (ADR-0071)", async (t) => {
   const root = await clusterDir();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = join(root, "cluster.compose.yaml");
@@ -323,7 +323,7 @@ test("up removes each container the file names no more before it starts compose,
   assert.deepEqual(logs.filter((line) => /idle/.test(line)), [
     "  idle: running",
     `cloister cluster up: removed idle:sha256-${hex("b")}, which an earlier build ran under`,
-    "cloister cluster up: removed network shop_edge-router-idle, which cluster.compose.yaml names no more",
+    "cloister cluster up: removed network shop_edge-router-idle, which cluster.compose.yaml no longer names",
   ]);
 
   const kept = await run({ unstoppable: true });
@@ -1061,7 +1061,7 @@ test("a third signal while the run's files are removed stops the removal, naming
     assert.deepEqual(errors.slice(1), [
       "cloister cluster up: SIGTERM again: removing the tags and networks an earlier run used. A third signal stops that",
       `cloister cluster up: kept cloister:sha256-${hex("a")}, which an earlier build ran under`,
-      "cloister cluster up: stopped removing the networks cluster.compose.yaml names no more; the next `up` or `down` removes them",
+      "cloister cluster up: stopped removing the networks cluster.compose.yaml no longer names; the next `up` or `down` removes them",
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });

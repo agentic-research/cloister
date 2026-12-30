@@ -56,34 +56,24 @@ jobs:
           ${{ matrix.engine }} compose version
       - name: cluster up on a real engine
         run: task smoke:compose-up-images -- ${{ matrix.engine }}
-      - name: the same over the code before
+      - name: the code before, as a patch
         run: |
           cat > /tmp/before.patch <<'PATCH'
           diff --git b/cli/commands/cluster.mjs a/cli/commands/cluster.mjs
           index 005100a..08df501 100644
           --- b/cli/commands/cluster.mjs
           +++ a/cli/commands/cluster.mjs
-          @@ -34,6 +34,7 @@ import { FlagsError, parseFlags } from "../lib/flags.mjs";
-           
-           /** The `cluster` subcommands, each parsed from its declaration in cli/surface.mjs. */
+          @@ -36,2 +36,3 @@ import { FlagsError, parseFlags } from "../lib/flags.mjs";
            export const DECLARED_PARSE = Object.freeze(["generate", "resolve", "up", "down", "k8s", "lower", "graph"]);
           +import { signalStatus } from "../lib/stop-signals.mjs";
            import { helpFor } from "../help.mjs";
-           
-           export class ClusterUsageError extends Error {}
-          @@ -323,6 +324,9 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
-             return { bridged, files: files.map((f) => f.path), run: run.map((f) => f.path), applies, checked, ...found, notes };
-           }
+          @@ -325,2 +326,5 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
            
           +/** What `down` sets each variable the compose file requires to: compose reads it, and nothing uses it. */
           +export const NOT_READ_BY_DOWN = "not read by cloister cluster down";
           +
            /** What a refusal ends the command with: 2 when it was called wrongly, else 1. */
-           async function refusalStatus(error) {
-             const { NoClusterError } = await import("../lib/cluster/cluster-directory.mjs");
-          @@ -541,9 +545,42 @@ export async function main(argv, deps = {}) {
-               );
-             }
+          @@ -543,7 +547,40 @@ export async function main(argv, deps = {}) {
            
           -  const { composeDown } = await import("../lib/cluster/compose-down.mjs");
           -  return await composeDown(
@@ -130,44 +120,34 @@ jobs:
           +  });
            }
           diff --git b/cli/lib/cluster/compose-containers.mjs a/cli/lib/cluster/compose-containers.mjs
-          index a47c358..e5dc44d 100644
+          index f8c1fff..e5dc44d 100644
           --- b/cli/lib/cluster/compose-containers.mjs
           +++ a/cli/lib/cluster/compose-containers.mjs
-          @@ -1,8 +1,8 @@
-           // SPDX-License-Identifier: AGPL-3.0-or-later
-           //
+          @@ -3,4 +3,4 @@
            // cli/lib/cluster/compose-containers.mjs — what the last run of a compose
           -// cluster left, and what `cloister cluster up` and `cloister cluster down`
           -// clear of it.
           +// cluster left, and what `cloister cluster up` clears of it before it starts
           +// compose.
            //
-           // A run starts from its bundle's image and the state its bundle declares, on
-           // every placement (ADR-0078 §4, §8). Compose starts a container that has ended
-          @@ -13,19 +13,11 @@
-           //
-           // A container that runs is left running, but for one in a network namespace
+          @@ -15,8 +15,3 @@
            // its bundle no longer has, or will not have once compose has made the
           -// container that holds it anew (`leftBehind`, ADR-0091 §3), and for one of a
-          -// service the file names no more: of a bundle that has left cluster.toml, or a
-          -// relay its bundle needs no longer. Compose leaves that one running, under the
+          -// service the file no longer names: of a bundle that has left cluster.toml, or a
+          -// relay its bundle no longer needs. Compose leaves that one running, under the
           -// name its bundle has on the cluster's networks. `up` and `down` remove it, and
-          -// each network the file names no more (`removeUndeclared`,
+          -// each network the file no longer names (`removeUndeclared`,
           -// `removeUndeclaredNetworks`, ADR-0071).
           +// container that holds it anew (`leftBehind`, ADR-0091 §3).
            
-           import { asciiText } from "../printed-text.mjs";
+          @@ -24,6 +19,3 @@ import { asciiText } from "../printed-text.mjs";
            import { signalStatus } from "../stop-signals.mjs";
           -import { STATE_PATH } from "./state.mjs";
            
           -/** Cloister's label on each container its compose file makes: the bundle that runs in it, or whose port it presents. */
           -export const BUNDLE_LABEL = "cloister.bundle";
            /** Compose's own labels, which every implementation here writes: a container's project, and its service. */
-           const PROJECT_LABEL = "com.docker.compose.project";
-           export const SERVICE_LABEL = "com.docker.compose.service";
-          @@ -88,12 +80,8 @@ function startedAt({ State: { StartedAt } }) {
-           
-           /** Whether an operator made a container themselves, with `compose run`: it is theirs to stop, and to remove. */
+          @@ -90,8 +82,4 @@ function startedAt({ State: { StartedAt } }) {
            const isOneOff = (row) => labelsOf(row)[ONE_OFF_LABEL] === "True";
           -/** Whether a compose file of cloister's made a container. One an operator added to the cluster's project carries no label of cloister's. */
           -const isCloisters = (row) => labelsOf(row)[BUNDLE_LABEL] !== undefined && !isOneOff(row);
@@ -178,11 +158,7 @@ jobs:
           +/** Whether a service's container runs in the network namespace of another. */
           +const runsInAnothers = (row) => row.State.Running && joinedId(row) !== null && !isOneOff(row);
            
-           /**
-            * The hash compose gives each service as the run's files say it, by the
-          @@ -122,9 +110,10 @@ async function serviceHashes(compose) {
-            * Where the container that holds the namespace is not what the run's files say,
-            * compose is about to replace it, and podman removes no container whose
+          @@ -124,5 +112,6 @@ async function serviceHashes(compose) {
             * namespace another has joined: `compose up` stops the one that holds it, and
           - * fails. So the one that joined goes first, on every engine alike.
           + * fails. So the one that joined goes first, on every engine alike. One of a
@@ -191,16 +167,12 @@ jobs:
           - * One an operator added to the cluster's project is not among them.
           + * One an operator made with `compose run` is not among them.
             *
-            * @param {object[]} rows the project's containers (projectContainers)
-            * @param {Map<string, string> | null} hashes each service's, as the run's files say it (serviceHashes)
-          @@ -143,110 +132,17 @@ export function leftBehind(rows, hashes) {
-               if (first === null || then === null || first === then) return left(`the engine does not say whether ${name} was started after it`);
-               if (first > then) return left(`${name} was started after it`);
+          @@ -145,3 +134,3 @@ export function leftBehind(rows, hashes) {
                if (hashes === null) return left(`compose does not say whether ${name} is what this run starts`);
           -    return hashes.get(holder) === labelsOf(joined)[CONFIG_HASH_LABEL] ? [] : left(`${name} is not what this run starts, and is replaced`);
           +    return !hashes.has(holder) || hashes.get(holder) === labelsOf(joined)[CONFIG_HASH_LABEL] ? [] : left(`${name} is not what this run starts, and is replaced`);
              });
-           }
+          @@ -149,102 +138,9 @@ export function leftBehind(rows, hashes) {
            
           -/** How a container that does not run ended, and whether it failed. */
           -function ending({ State: { Status, ExitCode, OOMKilled, Error: error } }) {
@@ -238,7 +210,7 @@ jobs:
           -
           -/**
           - * Stop and remove each container a compose file of cloister's made for this
-          - * cluster whose service the file names no more, and first each that joined the
+          - * cluster whose service the file no longer names, and first each that joined the
           - * network namespace of one. One of those the file still names, compose makes
           - * anew.
           - *
@@ -255,7 +227,7 @@ jobs:
           -export async function removeUndeclared(rows, services, { exec, engine, project, command, log }) {
           -  const undeclared = new Map(rows.filter((row) => isCloisters(row) && !services.includes(labelsOf(row)[SERVICE_LABEL])).map((row) => [row.Id, row]));
           -  const going = rows.filter((row) => undeclared.has(row.Id) || (undeclared.has(joinedId(row)) && isCloisters(row))).sort(joinedFirst);
-          -  if (going.length > 0) log(`cloister cluster ${command}: removing each container of a service cluster.compose.yaml names no more, and what it wrote outside a declared state (ADR-0071):`);
+          -  if (going.length > 0) log(`cloister cluster ${command}: removing each container of a service cluster.compose.yaml no longer names, and what it wrote outside a declared state (ADR-0071):`);
           -  const failures = [];
           -  const gone = new Set();
           -  for (const row of going) {
@@ -274,7 +246,7 @@ jobs:
           -
           -/**
           - * Remove each network compose made for the cluster's project that the file
-          - * names no more. One that a container an operator added is on is left, though
+          - * no longer names. One that a container an operator added is on is left, though
           - * that container has ended: docker removes a network no running container is
           - * on. The engine keeps any other that is in use, and `up` or `down` says so.
           - *
@@ -291,7 +263,7 @@ jobs:
           -  const left = new Set([...networks, ...rows.filter((row) => !isCloisters(row)).flatMap((row) => Object.keys(row.NetworkSettings?.Networks ?? {}))]);
           -  for (const network of listed.stdout.split(/\s+/).filter((name) => name !== "" && !left.has(name)).sort()) {
           -    const removed = await exec(engine, ["network", "rm", network]);
-          -    log(`cloister cluster ${command}: ${removed.status === 0 ? "removed" : "kept"} network ${network}, which cluster.compose.yaml names no more${removed.status === 0 ? "" : said(removed)}`);
+          -    log(`cloister cluster ${command}: ${removed.status === 0 ? "removed" : "kept"} network ${network}, which cluster.compose.yaml no longer names${removed.status === 0 ? "" : said(removed)}`);
           -  }
           -}
           -
@@ -308,11 +280,7 @@ jobs:
           + * Neither a container of a service the file does not name, which compose says
           + * it leaves, nor one an operator made with `compose run` is among them.
             *
-            * @param {object[]} rows the project's containers (projectContainers)
-            * @param {Array<{service: string}>} services the file's
-          @@ -256,8 +152,16 @@ export function endedRuns(rows, services) {
-             const named = new Set(services.map(({ service }) => service));
-             return rows
+          @@ -258,4 +154,12 @@ export function endedRuns(rows, services) {
                .filter((row) => !row.State.Running && named.has(labelsOf(row)[SERVICE_LABEL]) && !isOneOff(row))
           -    .sort(joinedFirst)
           -    .map((row) => ({ id: row.Id, service: labelsOf(row)[SERVICE_LABEL], ...ending(row) }));
@@ -327,22 +295,14 @@ jobs:
           +      };
           +    });
            }
-           
-           /**
-          @@ -277,8 +181,8 @@ export async function clearLastRun(rows, services, { exec, compose, engine, proj
-             const left = leftBehind(rows, rows.some(runsInAnothers) ? await serviceHashes(compose) : null);
-             for (const { id, service, why } of left) {
+          @@ -279,4 +183,4 @@ export async function clearLastRun(rows, services, { exec, compose, engine, proj
                log(`cloister cluster up: stopping ${service}: ${why} (ADR-0091 §3)`);
           -    const failure = await stopContainer(id, service, { exec, engine });
           -    if (failure !== null) return [failure];
           +    const stopped = await exec(engine, ["stop", id]);
           +    if (stopped.status !== 0) return [`${service} could not be stopped${said(stopped)}`];
              }
-             // What was just stopped has ended since the rows were read.
-             const now = left.length === 0 ? { rows } : await projectContainers({ exec, engine, project });
-          @@ -287,9 +191,12 @@ export async function clearLastRun(rows, services, { exec, compose, engine, proj
-             if (ended.length > 0) log("cloister cluster up: removing each container that does not run, and what it wrote outside a declared state, for compose to make a new one (ADR-0078 §8):");
-             for (const { id, service, how, failed } of ended) {
+          @@ -289,5 +193,8 @@ export async function clearLastRun(rows, services, { exec, compose, engine, proj
                log(`  ${service}: ${how}`);
           -    if (failed && !left.some((stopped) => stopped.id === id)) await printLastLines(id, { exec, engine, log });
           -    const failure = await removeContainer(id, service, { exec, engine });
@@ -354,14 +314,12 @@ jobs:
           +    const removed = await exec(engine, ["rm", "--volumes", id]);
           +    if (removed.status !== 0) return [`${service}'s container could not be removed${said(removed)}`];
              }
-             return [];
-           }
           diff --git b/cli/lib/cluster/compose-down.mjs a/cli/lib/cluster/compose-down.mjs
           deleted file mode 100644
-          index 4ba90d2..0000000
+          index e5683f1..0000000
           --- b/cli/lib/cluster/compose-down.mjs
           +++ /dev/null
-          @@ -1,78 +0,0 @@
+          @@ -1,77 +0,0 @@
           -// SPDX-License-Identifier: AGPL-3.0-or-later
           -//
           -// cli/lib/cluster/compose-down.mjs — `cloister cluster down`: take down what
@@ -369,9 +327,9 @@ jobs:
           -//
           -// Compose takes down what its file names. A bundle that has left cluster.toml
           -// is not in the file generated since, so compose would leave its container
-          -// running, and the networks it is on. `down` removes what the file names no
-          -// more itself, as `up` does (compose-containers.mjs, ADR-0071): the containers
-          -// before compose is run, and the networks after it.
+          -// running, and the networks it is on. `down` removes those itself, as `up`
+          -// does (compose-containers.mjs, ADR-0071): the containers before compose is
+          -// run, and the networks after it.
           -
           -import { spawn as nodeSpawn } from "node:child_process";
           -import { readFileSync } from "node:fs";
@@ -396,16 +354,15 @@ jobs:
           - * variable is set to a text that says so, and what compose builds from the
           - * file does not depend on it (`requiredVariables`).
           - *
-          - * What the file names no more is not looked for where the file names no
-          - * project, as none cloister writes does (ADR-0078 §7): compose chooses the
-          - * project then. A container that cannot be removed does not keep compose from
-          - * taking down the rest.
+          - * A container that cannot be removed does not keep compose from taking down
+          - * the rest. Of a file that names no project the engine is asked nothing:
+          - * compose chooses that project, and cloister writes no such file (ADR-0078 §7).
           - *
           - * @param {{root: string, file: string, compose: string[], destroy: boolean}} cluster
           - * @param {{log: (line: string) => void, errLog: (line: string) => void, env: Record<string, string | undefined>, spawn?: Function, exec?: Function}} deps
           - * @returns {Promise<number>} compose's status, 128 plus the number of the
           - *   signal that ended it, or 1 when compose was not run, or took its part down
-          - *   and a container of a service the file names no more is left
+          - *   and a container of a service the file no longer names is left
           - */
           -export async function composeDown({ root, file, compose, destroy }, { log, errLog, env, spawn = nodeSpawn, exec = engineExec }) {
           -  let quiet, named;
@@ -444,39 +401,25 @@ jobs:
           index fcd6124..4632c92 100644
           --- b/cli/lib/cluster/compose-relay.mjs
           +++ a/cli/lib/cluster/compose-relay.mjs
-          @@ -15,7 +15,6 @@
-           // networks under the bundle's name. The bundle's container joins it, so a
-           // program that ends and is started again is reached as before.
+          @@ -17,3 +17,2 @@
            
           -import { BUNDLE_LABEL } from "./compose-containers.mjs";
            import { ComposeMap, quoted } from "./compose-file.mjs";
-           import { EVERY_ADDRESS, LOOPBACK } from "./connections.mjs";
-           import { GATEWAY_IMPORT_PATH } from "./gateway-host.mjs";
-          @@ -40,7 +39,7 @@ export function relayService({ name, port, program }, bundle, image) {
-               .set("image", image)
-               .set("pull_policy", "never")
+          @@ -42,3 +41,3 @@ export function relayService({ name, port, program }, bundle, image) {
                .set("labels", [
           -      quoted(`${BUNDLE_LABEL}=${bundle}`),
           +      quoted(`cloister.bundle=${bundle}`),
                  quoted(`cloister.relay=${name}`),
-                 quoted(`cloister.description=${image} — presents port "${name}" of "${bundle}", which its program serves on loopback alone (ADR-0091)`),
-               ])
           diff --git b/cli/lib/cluster/compose-up.mjs a/cli/lib/cluster/compose-up.mjs
-          index 86861c2..6090c96 100644
+          index add11d2..6090c96 100644
           --- b/cli/lib/cluster/compose-up.mjs
           +++ a/cli/lib/cluster/compose-up.mjs
-          @@ -60,7 +60,7 @@ import { StopRequested, listenForStop, runInGroup, stopHeard } from "../child-pr
-           import { isSha256Digest, parseImageRef } from "../oci-artifact.mjs";
-           import { signalStatus } from "../stop-signals.mjs";
+          @@ -62,3 +62,3 @@ import { signalStatus } from "../stop-signals.mjs";
            import { readYaml } from "../yaml-text.mjs";
           -import { SERVICE_LABEL, clearLastRun, jsonOf, labelsOf, projectContainers, removeUndeclared, removeUndeclaredNetworks, said } from "./compose-containers.mjs";
           +import { SERVICE_LABEL, clearLastRun, jsonOf, labelsOf, projectContainers, said } from "./compose-containers.mjs";
            import { ComposeMap, composeText, literalText, quoted, readCompose, withoutSecrets } from "./compose-file.mjs";
-           import { generatedCompose } from "./emit-compose.mjs";
-           import { readResolvedCluster } from "./cluster-lock.mjs";
-          @@ -145,21 +145,11 @@ export async function inspectImage(exec, engine, ref) {
-             return { held: { id }, said: "" };
-           }
+          @@ -147,17 +147,7 @@ export async function inspectImage(exec, engine, ref) {
            
           -/**
           - * What cluster.compose.yaml names, as compose reads it: the project, null for
@@ -498,37 +441,24 @@ jobs:
           -  };
           +  return project === "" ? null : project;
            }
-           
-           /**
-          @@ -169,7 +159,7 @@ export function composeNames(text) {
-            * file, before the one the file gives. A cluster's project is its name, and
-            * the containers cloister reads are that project's (ADR-0078 §7).
+          @@ -171,3 +161,3 @@ export function composeNames(text) {
             *
           - * @param {string | null} project the file's (composeNames)
           + * @param {string | null} project the file's (composeProject)
             * @param {string} file
-            */
-           export const composeArgs = (project, file) => [...(project === null ? [] : ["-p", project]), "-f", file];
-          @@ -192,7 +182,7 @@ export function composeServices(text) {
-               .map(([service, spec]) => ({ service, image: typeof spec?.image === "string" ? literalText(spec.image) : "" }))
-               .filter(({ image }) => image !== "")
+          @@ -194,3 +184,3 @@ export function composeServices(text) {
                .sort((a, b) => (a.service < b.service ? -1 : a.service > b.service ? 1 : 0));
           -  return { project: composeNames(text).project, services };
           +  return { project: composeProject(text), services };
            }
-           
-           /** An image by its digest alone, for asking the engine about it: `name@sha256:…`. */
-          @@ -315,14 +305,20 @@ export function describeRun(resolved, previous) {
-           }
-           
+          @@ -317,4 +307,4 @@ export function describeRun(resolved, previous) {
            /**
           - * The tags local builds ran under in the last run that no service runs under
           - * now. Each is removed once no container of the cluster uses it; the image
           + * The tags earlier local builds ran under that no service runs under now. Each
           + * is removed once compose has replaced the containers that used it; the image
             * goes with it when nothing else names it, as `docker image prune` would.
-            */
-           export function staleTags(resolved, previous) {
+          @@ -323,4 +313,10 @@ export function staleTags(resolved, previous) {
              const current = new Set(resolved.map((r) => r.run));
           -  const ranUnder = [...previous.values()].filter(({ image, by }) => by === "id" && image !== "").map(({ image, digest }) => contentTag(image, digest));
           -  return [...new Set(ranUnder)].filter((tag) => !current.has(tag)).sort();
@@ -541,53 +471,32 @@ jobs:
           +  }
           +  return [...stale].sort();
            }
-           
-           /**
-          @@ -521,7 +517,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
-               killing && !killDone ? shown("kill") : null,
-             ].filter(Boolean).join(" and ") || "nothing";
+          @@ -523,3 +519,3 @@ export async function composeUp({ root, file, compose, detach, locked = false },
              const mayRun = () => `the cluster may still be running: \`${shown("ps")}\` shows what runs`;
           -  const removing = "removing the tags and networks an earlier run used. A third signal stops that";
           +  const removing = "removing the tags an earlier build ran under. A third signal stops that";
              /** What ending each of `up`'s own commands early means. */
-             const endedAs = { stop: "as the cluster is killed", kill: "as up no longer waits for it" };
-           
-          @@ -604,7 +600,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
-                   stopCluster(why);
-                 } else {
+          @@ -606,3 +602,3 @@ export async function composeUp({ root, file, compose, detach, locked = false },
                    // Compose has ended, and its status is the run's: what is left is
           -        // removing what an earlier run used.
           +        // removing the tags an earlier build ran under.
                    errLog(`cloister cluster up: ${why}: compose has ended; ${removing}`);
-                 }
-               },
-          @@ -642,7 +638,6 @@ export async function composeUp({ root, file, compose, detach, locked = false },
-               }
-               const text = readFileSync(file, "utf8");
+          @@ -644,3 +640,2 @@ export async function composeUp({ root, file, compose, detach, locked = false },
                const { project, services } = composeServices(text);
           -    const named = composeNames(text);
                ofCluster = composeArgs(project, file);
-               if (locked) {
-                 const problems = lockedProblems(services);
-          @@ -663,8 +658,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
-           
-               const exec = deps.exec ?? engineExec;
+          @@ -665,4 +660,3 @@ export async function composeUp({ root, file, compose, detach, locked = false },
                const query = (/** @type {string} */ bin, /** @type {string[]} */ args, more = {}) => exec(bin, args, { stop: engineStop.signal, ...more });
           -    let previous, resolved, failures, workspace, override, rows;
           -    const asked = { exec: query, engine, project, command: /** @type {const} */ ("up"), log };
           +    let previous, resolved, failures, workspace, override;
                try {
-                 workspace = await workspaceRun(text, {
-                   root,
-          @@ -680,16 +674,15 @@ export async function composeUp({ root, file, compose, detach, locked = false },
-                   runDir = mkdtempSync(join(deps.tmpdir ?? tmpdir(), "cloister-up-"));
-                   override = join(runDir, "images.compose.yaml");
+          @@ -682,3 +676,3 @@ export async function composeUp({ root, file, compose, detach, locked = false },
                    writeFileSync(override, runOverride(resolved), { mode: 0o600 });
           -        const last = await projectContainers(asked);
           +        const last = await projectContainers({ exec: query, engine, project });
                    if ("refusal" in last) {
-                     failures = [last.refusal];
-                   } else {
+          @@ -687,7 +681,6 @@ export async function composeUp({ root, file, compose, detach, locked = false },
                      previous = previousRecords(last.rows);
           -          ({ rows, failures } = await removeUndeclared(last.rows, named.services, asked));
                      // Asked of the files compose is started with. Its answer holds no
@@ -597,43 +506,31 @@ jobs:
           +          const asked = (/** @type {string[]} */ args) => query(compose[0], [...compose.slice(1), ...ofCluster, "-f", override, ...args], { cwd: root, env: quiet.env });
           +          failures = await clearLastRun(last.rows, services, { exec: query, compose: asked, engine, project, log });
                    }
-                 }
-               } catch (error) {
-          @@ -781,12 +774,6 @@ export async function composeUp({ root, file, compose, detach, locked = false },
-                 if (r.status === 0) log(`cloister cluster up: removed ${tag}, which an earlier build ran under`);
-                 else log(`cloister cluster up: kept ${tag}${said(r)}`);
+          @@ -783,8 +776,2 @@ export async function composeUp({ root, file, compose, detach, locked = false },
                }
           -    try {
           -      await removeUndeclaredNetworks(rows, named.networks, asked);
           -    } catch (error) {
           -      if (!engineStop.signal.aborted) throw error;
-          -      errLog("cloister cluster up: stopped removing the networks cluster.compose.yaml names no more; the next `up` or `down` removes them");
+          -      errLog("cloister cluster up: stopped removing the networks cluster.compose.yaml no longer names; the next `up` or `down` removes them");
           -    }
                return status;
-             } finally {
-               if (runDir !== null) rmSync(runDir, { recursive: true, force: true });
           diff --git b/cli/lib/cluster/emit-compose.mjs a/cli/lib/cluster/emit-compose.mjs
           index 4da9c73..ea0ec90 100644
           --- b/cli/lib/cluster/emit-compose.mjs
           +++ a/cli/lib/cluster/emit-compose.mjs
-          @@ -36,7 +36,6 @@ import { hostNameOf, inputHosts, placedEnvRows } from "./hosts.mjs";
-           import { hostStart } from "./worker-connections.mjs";
-           import { bindPath, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
+          @@ -38,3 +38,2 @@ import { bindPath, connectionSocketExposure, socketMountsFor, socketPlan } from
            import { WORKSPACE_PATH, WORKSPACE_USER_VARIABLE, WORKSPACE_VARIABLE, workspaceAccess } from "./workspace.mjs";
           -import { BUNDLE_LABEL } from "./compose-containers.mjs";
            import { ComposeMap, Interpolation, Required, composeText, joined, quoted } from "./compose-file.mjs";
-           import { STATE_PATH } from "./state.mjs";
-           import { GATEWAY_DIRECTORY, GATEWAY_MOUNT, gatewayHost } from "./gateway-host.mjs";
-          @@ -350,7 +349,7 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
-             // A description is free text, and compose interpolates a label as it does
-             // every value: compose-file.mjs writes each as it reads (cloister-cb735c).
+          @@ -352,3 +351,3 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
              const labels = [
           -    quoted(`${BUNDLE_LABEL}=${b.name}`),
           +    quoted(`cloister.bundle=${b.name}`),
                quoted(`cloister.tier=${b.tier}`),
-               quoted(`cloister.description=${image} — ${b.description}`),
-             ];
           PATCH
+      - name: and that code
+        run: |
           git apply /tmp/before.patch
           git diff --stat
           status=0

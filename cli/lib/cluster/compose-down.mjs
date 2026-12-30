@@ -5,9 +5,9 @@
 //
 // Compose takes down what its file names. A bundle that has left cluster.toml
 // is not in the file generated since, so compose would leave its container
-// running, and the networks it is on. `down` removes what the file names no
-// more itself, as `up` does (compose-containers.mjs, ADR-0071): the containers
-// before compose is run, and the networks after it.
+// running, and the networks it is on. `down` removes those itself, as `up`
+// does (compose-containers.mjs, ADR-0071): the containers before compose is
+// run, and the networks after it.
 
 import { spawn as nodeSpawn } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -32,16 +32,15 @@ export const NOT_READ_BY_DOWN = "not read by cloister cluster down";
  * variable is set to a text that says so, and what compose builds from the
  * file does not depend on it (`requiredVariables`).
  *
- * What the file names no more is not looked for where the file names no
- * project, as none cloister writes does (ADR-0078 §7): compose chooses the
- * project then. A container that cannot be removed does not keep compose from
- * taking down the rest.
+ * A container that cannot be removed does not keep compose from taking down
+ * the rest. Of a file that names no project the engine is asked nothing:
+ * compose chooses that project, and cloister writes no such file (ADR-0078 §7).
  *
  * @param {{root: string, file: string, compose: string[], destroy: boolean}} cluster
  * @param {{log: (line: string) => void, errLog: (line: string) => void, env: Record<string, string | undefined>, spawn?: Function, exec?: Function}} deps
  * @returns {Promise<number>} compose's status, 128 plus the number of the
  *   signal that ended it, or 1 when compose was not run, or took its part down
- *   and a container of a service the file names no more is left
+ *   and a container of a service the file no longer names is left
  */
 export async function composeDown({ root, file, compose, destroy }, { log, errLog, env, spawn = nodeSpawn, exec = engineExec }) {
   let quiet, named;

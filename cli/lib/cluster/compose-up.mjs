@@ -785,7 +785,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
       await removeUndeclaredNetworks(rows, named.networks, asked);
     } catch (error) {
       if (!engineStop.signal.aborted) throw error;
-      errLog("cloister cluster up: stopped removing the networks cluster.compose.yaml names no more; the next `up` or `down` removes them");
+      errLog("cloister cluster up: stopped removing the networks cluster.compose.yaml no longer names; the next `up` or `down` removes them");
     }
     return status;
   } finally {

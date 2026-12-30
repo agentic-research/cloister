@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // ADR-0078 §8: a run starts from its image and its declared state. ADR-0071:
-// what cluster.toml declares no more does not go on running. What `cloister
+// what cluster.toml no longer declares does not go on running. What `cloister
 // cluster up` and `cloister cluster down` find of a compose cluster's last run,
 // and what they clear of it, against a stand-in engine. dev/compose-serves.mjs
 // kills the containers of a real one, and dev/compose-up-images.mjs takes a
@@ -197,9 +197,9 @@ async function undeclared(containers, services, { exec = (e) => e.exec, command 
   assert.deepEqual(rows.map((row) => row.Id), e.left(), "what it says is left is");
   return { failures, asked: e.calls, said, left: e.left() };
 }
-const namedNoMore = (command) => `cloister cluster ${command}: removing each container of a service cluster.compose.yaml names no more, and what it wrote outside a declared state (ADR-0071):`;
+const noLongerNamed = (command) => `cloister cluster ${command}: removing each container of a service cluster.compose.yaml no longer names, and what it wrote outside a declared state (ADR-0071):`;
 
-test("each container of a service the file names no more is removed, one that runs once it is stopped; what the file names, and what an operator added, is left (ADR-0071)", async () => {
+test("each container of a service the file no longer names is removed, one that runs once it is stopped; what the file names, and what an operator added, is left (ADR-0071)", async () => {
   const containers = [
     container("router"),
     container("tool.http", { state: ended(0), said: ["nobody asks for this\n", ""] }),
@@ -211,21 +211,21 @@ test("each container of a service the file names no more is removed, one that ru
   assert.deepEqual(await undeclared(containers, ["router"]), {
     failures: [],
     asked: ["docker rm --volumes c-tool.http", "docker stop c-idle", "docker rm --volumes c-idle", "docker logs --tail 10 c-batch", "docker rm --volumes c-batch"],
-    said: [namedNoMore("up"), "  tool.http: exit 0", "  idle: running", "  batch: exit 1", "    | panic: \\u001b[31mno such file"],
+    said: [noLongerNamed("up"), "  tool.http: exit 0", "  idle: running", "  batch: exit 1", "    | panic: \\u001b[31mno such file"],
     left: ["c-router", "c-debug", "c-batch-run-1"],
   });
-  assert.equal((await undeclared(containers, ["router"], { command: "down" })).said[0], namedNoMore("down"));
+  assert.equal((await undeclared(containers, ["router"], { command: "down" })).said[0], noLongerNamed("down"));
   assert.deepEqual(await undeclared(containers, ["router", "tool.http", "idle", "batch"]), { failures: [], asked: [], said: [], left: containers.map((row) => row.Id) });
 });
 
-test("one that joined the network namespace of a container the file names no more is removed before it, though the file still names it, and compose makes it anew (ADR-0071)", async () => {
+test("one that joined the network namespace of a container the file no longer names is removed before it, though the file still names it, and compose makes it anew (ADR-0071)", async () => {
   // tool's port needs no relay now: tool.http held its namespace, and
   // tool.admin was the relay of a second port.
   const rows = [container("tool.http"), container("router"), container("tool", { joins: "c-tool.http", state: ended(143) }), container("tool.admin", { joins: "c-tool.http" })];
   assert.deepEqual(await undeclared(rows, ["router", "tool"]), {
     failures: [],
     asked: ["docker rm --volumes c-tool", "docker stop c-tool.admin", "docker rm --volumes c-tool.admin", "docker stop c-tool.http", "docker rm --volumes c-tool.http"],
-    said: [namedNoMore("up"), "  tool: exit 143, in the network namespace of tool.http", "  tool.admin: running", "  tool.http: running"],
+    said: [noLongerNamed("up"), "  tool: exit 143, in the network namespace of tool.http", "  tool.admin: running", "  tool.http: running"],
     left: ["c-router"],
   });
 });
@@ -235,7 +235,7 @@ test("what the engine does not stop or remove of them is said, and the rest goes
   assert.deepEqual(await undeclared([container("idle", { unstoppable: true }), container("batch")], []), {
     failures: ["idle could not be stopped (Error response from daemon: cannot stop container: c-idle)"],
     asked: ["docker stop c-idle", "docker stop c-batch", "docker rm --volumes c-batch"],
-    said: [namedNoMore("up"), "  idle: running", "  batch: running"],
+    said: [noLongerNamed("up"), "  idle: running", "  batch: running"],
     left: ["c-idle"],
   });
   const kept = await undeclared([container("idle", { state: ended(0) }), container("batch", { state: ended(0) })], [], { exec: (e) => (bin, args) => (args.at(-1) === "c-idle" ? no : e.exec(bin, args)) });
@@ -267,19 +267,19 @@ async function networksOf({ networks, named = [], containers = [], exec = (e) =>
 }
 const NETWORKS = "docker network ls --filter label=com.docker.compose.project=shop --format {{.Name}}";
 
-test("each network compose made for the project that the file names no more is removed, but one an operator's container is on; one the engine keeps is said (ADR-0071)", async () => {
+test("each network compose made for the project that the file no longer names is removed, but one an operator's container is on; one the engine keeps is said (ADR-0071)", async () => {
   const networks = ["shop_solo-idle", "shop_edge-router-tool", "shop_edge-router-idle", "shop_debug"];
   // One that has ended is on its networks still, and docker would remove them.
   const theirs = [container("debug", { labels: ADDED, networks: ["shop_debug"], state: ended(0) }), container("tool", { Id: "c-tool-run-1", labels: ONE_OFF, networks: ["shop_solo-idle"] })];
   assert.deepEqual(await networksOf({ networks, named: ["shop_edge-router-tool"], containers: theirs }), {
     asked: [NETWORKS, "docker network rm shop_edge-router-idle"],
-    said: ["cloister cluster up: removed network shop_edge-router-idle, which cluster.compose.yaml names no more"],
+    said: ["cloister cluster up: removed network shop_edge-router-idle, which cluster.compose.yaml no longer names"],
   });
   assert.deepEqual(await networksOf({ networks: networks.slice(0, 3), named: ["shop_edge-router-tool"], containers: [container("idle", { networks: ["shop_edge-router-idle"] })], command: "down" }), {
     asked: [NETWORKS, "docker network rm shop_edge-router-idle", "docker network rm shop_solo-idle"],
     said: [
-      "cloister cluster down: kept network shop_edge-router-idle, which cluster.compose.yaml names no more (Error response from daemon: network shop_edge-router-idle has active endpoints)",
-      "cloister cluster down: removed network shop_solo-idle, which cluster.compose.yaml names no more",
+      "cloister cluster down: kept network shop_edge-router-idle, which cluster.compose.yaml no longer names (Error response from daemon: network shop_edge-router-idle has active endpoints)",
+      "cloister cluster down: removed network shop_solo-idle, which cluster.compose.yaml no longer names",
     ],
   });
   assert.deepEqual(await networksOf({ networks: ["shop_edge-router-tool"], named: ["shop_edge-router-tool"] }), { asked: [NETWORKS], said: [] });

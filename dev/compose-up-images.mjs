@@ -42,13 +42,13 @@
 //      (ADR-0091 §3): the two run and share the new relay's, though podman
 //      removes no container whose network namespace another has joined. An `up`
 //      with nothing rebuilt leaves both as they were;
-//  12. what cluster.toml declares no more goes (ADR-0071): `up` removes a
-//      bundle that was given another name, before it starts the one that takes
-//      over its port of the host's, and a relay its bundle needs no longer, so
-//      that the bundle's name is one address. It removes the networks they
-//      were on, keeps the state, and leaves an operator's own container of the
-//      cluster's project, and its network, as they were. So does `down`, after
-//      a `generate` that no `up` followed.
+//  12. what cluster.toml no longer declares goes (ADR-0071). Once a bundle has
+//      been given another name, `up` removes the container it ran in, and then
+//      starts the new one at the same port of the host's. It removes a relay
+//      its bundle no longer needs, so that the bundle's name is one address,
+//      and the networks they were on. It keeps the state, and leaves an
+//      operator's own container of the cluster's project, and its network, as
+//      they were. So does `down`, after a `generate` that no `up` followed.
 //
 // Each `cloister cluster` command runs with COMPOSE_PROJECT_NAME set to a name
 // no cluster here has. Compose reads it before the name a file gives, and a
@@ -444,7 +444,7 @@ try {
   declareLeaving({ loopbackOnly: false, other: "after" });
   r = inLeaves("up", "-d");
   check(r.status === 0 && running("after", LEAVES_PROJECT)?.up, `up starts a bundle under another name, at the port of the host's its container had (exit ${r.status})`);
-  check(`${services(LEAVES_PROJECT)}` === "after,caller,debug,gw,tool", `and leaves no container of a service the file names no more (${services(LEAVES_PROJECT)})`);
+  check(`${services(LEAVES_PROJECT)}` === "after,caller,debug,gw,tool", `and leaves no container of a service the file no longer names (${services(LEAVES_PROJECT)})`);
   for (const line of [`  before: running; its state stays, in the volume ${LEAVES_PROJECT}_other-data`, "  tool: running, in the network namespace of tool.http", "  tool.http: running"]) {
     check(r.stdout.split("\n").includes(line), `and says so: ${line.trim()}`);
   }
@@ -462,7 +462,7 @@ try {
 
   declareLeaving({ loopbackOnly: false, other: null });
   r = inLeaves("down");
-  check(r.status === 0 && `${services(LEAVES_PROJECT)}` === "debug", `down leaves no container of the cluster's, one the file names no more among them (exit ${r.status}, ${services(LEAVES_PROJECT)})`);
+  check(r.status === 0 && `${services(LEAVES_PROJECT)}` === "debug", `down leaves no container of the cluster's, one the file no longer names among them (exit ${r.status}, ${services(LEAVES_PROJECT)})`);
   check(`${projectNetworks(LEAVES_PROJECT)}` === theirs, `nor a network but the one the operator's is on (${projectNetworks(LEAVES_PROJECT)})`);
   check(tryEngine("volume", "inspect", `${LEAVES_PROJECT}_other-data`).status === 0 && r.stdout.includes(`  after: running; its state stays, in the volume ${LEAVES_PROJECT}_other-data`), "and keeps the state, and says where");
 } catch (error) {
@@ -492,4 +492,4 @@ try {
 }
 
 if (failed) process.exit(1);
-say("PASS: cluster up starts only what cluster.toml renders (ADR-0087), runs each image by the content address it resolved when it started it (ADR-0083 §4), gives the gateway's host a secret from compose's environment alone (ADR-0074 §4), runs two clusters whose bundles share a name side by side (ADR-0078 §7), stops what it started on every request to stop, and leaves nothing running that cluster.toml declares no more (ADR-0071)");
+say("PASS: cluster up starts only what cluster.toml renders (ADR-0087), runs each image by the content address it resolved when it started it (ADR-0083 §4), gives the gateway's host a secret from compose's environment alone (ADR-0074 §4), runs two clusters whose bundles share a name side by side (ADR-0078 §7), stops what it started on every request to stop, and leaves nothing running that cluster.toml no longer declares (ADR-0071)");

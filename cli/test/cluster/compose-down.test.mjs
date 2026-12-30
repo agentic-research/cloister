@@ -45,7 +45,7 @@ async function down(t, { text = NAMES_ROUTER, containers = [], networks = [], st
 }
 const COMPOSE = "docker compose -p shop -f FILE down";
 
-test("down removes what the file names no more: each container before compose takes down the rest, and each network after (ADR-0071)", async (t) => {
+test("down removes what the file no longer names: each container before compose takes down the rest, and each network after (ADR-0071)", async (t) => {
   const { code, happened, logs, errors, left } = await down(t, {
     containers: [container("router", { networks: ["shop_solo-router"] }), container("idle", { networks: ["shop_solo-idle"] }), container("debug", { labels: ADDED, networks: ["shop_debug"] })],
     networks: ["shop_solo-router", "shop_solo-idle", "shop_debug"],
@@ -55,9 +55,9 @@ test("down removes what the file names no more: each container before compose ta
   // The stand-in's compose takes nothing down: what the file names is compose's.
   assert.deepEqual(left, ["c-router", "c-debug"]);
   assert.deepEqual([logs[0], logs[1], logs.at(-1)], [
-    "cloister cluster down: removing each container of a service cluster.compose.yaml names no more, and what it wrote outside a declared state (ADR-0071):",
+    "cloister cluster down: removing each container of a service cluster.compose.yaml no longer names, and what it wrote outside a declared state (ADR-0071):",
     "  idle: running",
-    "cloister cluster down: removed network shop_solo-idle, which cluster.compose.yaml names no more",
+    "cloister cluster down: removed network shop_solo-idle, which cluster.compose.yaml no longer names",
   ]);
 });
 

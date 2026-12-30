@@ -14,10 +14,10 @@
 // A container that runs is left running, but for one in a network namespace
 // its bundle no longer has, or will not have once compose has made the
 // container that holds it anew (`leftBehind`, ADR-0091 §3), and for one of a
-// service the file names no more: of a bundle that has left cluster.toml, or a
-// relay its bundle needs no longer. Compose leaves that one running, under the
+// service the file no longer names: of a bundle that has left cluster.toml, or a
+// relay its bundle no longer needs. Compose leaves that one running, under the
 // name its bundle has on the cluster's networks. `up` and `down` remove it, and
-// each network the file names no more (`removeUndeclared`,
+// each network the file no longer names (`removeUndeclared`,
 // `removeUndeclaredNetworks`, ADR-0071).
 
 import { asciiText } from "../printed-text.mjs";
@@ -183,7 +183,7 @@ function stateOf(row, project) {
 
 /**
  * Stop and remove each container a compose file of cloister's made for this
- * cluster whose service the file names no more, and first each that joined the
+ * cluster whose service the file no longer names, and first each that joined the
  * network namespace of one. One of those the file still names, compose makes
  * anew.
  *
@@ -200,7 +200,7 @@ function stateOf(row, project) {
 export async function removeUndeclared(rows, services, { exec, engine, project, command, log }) {
   const undeclared = new Map(rows.filter((row) => isCloisters(row) && !services.includes(labelsOf(row)[SERVICE_LABEL])).map((row) => [row.Id, row]));
   const going = rows.filter((row) => undeclared.has(row.Id) || (undeclared.has(joinedId(row)) && isCloisters(row))).sort(joinedFirst);
-  if (going.length > 0) log(`cloister cluster ${command}: removing each container of a service cluster.compose.yaml names no more, and what it wrote outside a declared state (ADR-0071):`);
+  if (going.length > 0) log(`cloister cluster ${command}: removing each container of a service cluster.compose.yaml no longer names, and what it wrote outside a declared state (ADR-0071):`);
   const failures = [];
   const gone = new Set();
   for (const row of going) {
@@ -219,7 +219,7 @@ export async function removeUndeclared(rows, services, { exec, engine, project, 
 
 /**
  * Remove each network compose made for the cluster's project that the file
- * names no more. One that a container an operator added is on is left, though
+ * no longer names. One that a container an operator added is on is left, though
  * that container has ended: docker removes a network no running container is
  * on. The engine keeps any other that is in use, and `up` or `down` says so.
  *
@@ -236,7 +236,7 @@ export async function removeUndeclaredNetworks(rows, networks, { exec, engine, p
   const left = new Set([...networks, ...rows.filter((row) => !isCloisters(row)).flatMap((row) => Object.keys(row.NetworkSettings?.Networks ?? {}))]);
   for (const network of listed.stdout.split(/\s+/).filter((name) => name !== "" && !left.has(name)).sort()) {
     const removed = await exec(engine, ["network", "rm", network]);
-    log(`cloister cluster ${command}: ${removed.status === 0 ? "removed" : "kept"} network ${network}, which cluster.compose.yaml names no more${removed.status === 0 ? "" : said(removed)}`);
+    log(`cloister cluster ${command}: ${removed.status === 0 ? "removed" : "kept"} network ${network}, which cluster.compose.yaml no longer names${removed.status === 0 ? "" : said(removed)}`);
   }
 }
 
