@@ -1,11 +1,6 @@
----
-title: "ADR-0027: Substrate-as-kernel: capability matchmaker (n-dimensional builder)"
-status: Accepted (2026-12-30)
-date: 2026-05-18
----
-
 # ADR-0027 — Substrate-as-kernel: capability matchmaker (n-dimensional builder)
 
+- **Status:** Proposed (2026-05-18)
 - **Tracking bead:** `cloister-1b59a2` (substrate-as-kernel framing — formalized here)
 - **Pairs with:**
   - ADR-0024 (cloister/credential-isolation/v1 — first capability spec)
@@ -318,9 +313,7 @@ what a handler will contribute until it asks).
 
 ## Status
 
-Accepted. The matchmaker (Phase 4b) is built, and `cloister cluster generate`
-runs it. The spec loader and the capability handlers (4a and 4c) are not.
-Tracked by `cloister-1b59a2`. Implementation phases roll
+Proposed. Tracked by `cloister-1b59a2`. Implementation phases roll
 into the existing `cloister-cf7a3b` arc — Phase 4a-4d are the
 matchmaker pieces, sequenced AFTER Phases 1-3 (data + resolver +
 verification) land.

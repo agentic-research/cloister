@@ -1,11 +1,6 @@
----
-title: "ADR-0039: Securing local Durable Object SQLite at rest"
-status: Accepted (2026-07-05)
-date: 2026-07-05
----
-
 # ADR-0039 — Securing local Durable Object SQLite at rest
 
+- **Status:** Accepted (2026-07-05) — macOS Phase 0/1 shipped + proven on real hardware; Linux twin + `serve:local` mount preflight are follow-up impl
 - **Tracking bead:** `cloister-ffd17b` (research + this ADR)
 - **Pairs with:**
   - ADR-0014 (Pluggable KEK source — the OS-keystore key custody this reuses)
@@ -180,7 +175,6 @@ layers (none substitutes for another):
 
 ## Status
 
-Accepted (2026-07-05). On macOS, Phases 0 and 1 shipped and were proven on real
-hardware. The Linux twin, and a check that the volume is mounted before
-`task serve:local` starts, are to follow. Phase 2 extends the threat model
-further (already seeded at §13.9.2) before code.
+Proposed (2026-07-05). Phase 0 is doable immediately (zero code). Phases
+1–3 are impl beads to file against this ADR; Phase 2 extends the threat
+model further (already seeded at §13.9.2) before code.

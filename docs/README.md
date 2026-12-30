@@ -47,9 +47,8 @@ Everything under `docs/` is one of these kinds:
 
 ## Conventions
 
-- **ADRs are append-only** — never delete or renumber. A status changes, in the
-  ADR's frontmatter alone, but the file stays. The change that first builds a
-  proposed decision marks it `Accepted`.
+- **ADRs are append-only** — never delete or renumber. Statuses change
+  (Proposed → Accepted / Deferred / Superseded) but the file stays.
 - **Threat model is the contract** — load-bearing security claims live
   there with a status, a test pointer, and a bead. If something is
   "secure," it's in `threat-model.md`. If it's not in there, it's not

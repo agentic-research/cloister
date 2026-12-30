@@ -1,6 +1,5 @@
 ---
-title: "ADR-0064: A harness credential env var belongs to an auth mode, not to a target"
-status: Accepted (2026-12-30)
+status: Proposed
 date: 2026-08-05
 amends: ADR-0040
 tracking-bead: cloister-67f767
@@ -8,6 +7,7 @@ tracking-bead: cloister-67f767
 
 # ADR-0064 — A harness credential env var belongs to an auth mode, not to a target
 
+- **Status:** Proposed (2026-08-05)
 - **Tracking bead:** `cloister-67f767`
 - **Amends:** ADR-0040 (harness control/credential/audit plane) — keeps its
   custody/audit split, gives `stripEnv` the mode-awareness that split implies.

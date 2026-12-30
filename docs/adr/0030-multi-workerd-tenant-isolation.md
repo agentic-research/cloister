@@ -1,6 +1,6 @@
 ---
 title: "ADR-0030: Multi-workerd substrate — process-level tenant isolation beyond V8 boundaries"
-status: Amended (2026-06-21); A1 to A5 are ratified, and the rest is proposed until a tenant runs in production
+status: Proposed (2026-06-21) — substrate-level direction; implementation lands incrementally, starting with vault per the cloister-f289c8 epic
 date: 2026-06-21
 tags: [substrate, isolation, multi-tenancy, workerd, vault, deployment, networking]
 threat_model: docs/security/threat-model.md

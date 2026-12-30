@@ -1708,9 +1708,9 @@ Threat model §11 row D.5. Tests: `test/routes/disclosure.test.ts`,
 - [ADR-0006](0006-derived-tool-schemas.md) — Derived tool schemas; the
   scopes in `.well-known/interlace/` are derived from the same
   manifest the dynamic-tools cache reads.
-- [ADR-0008](0008-companion-pool.md) — companion pool /
+- [ADR-0008 (proposed)](0008-companion-pool.md) — companion pool /
   load balancing; orthogonal axis.
-- [ADR-0009](0009-compute-substrate-portability.md) —
+- [ADR-0009 (proposed)](0009-compute-substrate-portability.md) —
   compute substrate portability; the `leyline-sign` WASM emit is its
   first worked example.
 - `interlace-protocol-spec.md` (Draft v0.2.0, May 2026) — the source

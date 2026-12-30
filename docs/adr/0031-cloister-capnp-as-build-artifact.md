@@ -1,11 +1,8 @@
----
-title: "ADR-0031: cloister.capnp as build artifact"
-status: Accepted (2026-06-17); Phases 2, 3 and 4a shipped that day
-date: 2026-06-17
----
-
 # ADR-0031 — cloister.capnp as build artifact
 
+- **Status:** Accepted (Phase 2 shipped 2026-06-17 via `cloister-345ad1`;
+  Phase 3 shipped 2026-06-17 via `cloister-6b572a`; Phase 4a shipped
+  2026-06-17 via `cloister-c919d7`)
 - **Tracking beads:** `cloister-345ad1` (Phase 2), `cloister-6b572a` (Phase 3),
   `cloister-c919d7` (Phase 4a)
 - **Pairs with:** ADR-0004 (capnp manifest, append-only schema

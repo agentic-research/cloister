@@ -1,11 +1,6 @@
----
-title: "ADR-0026: Tool composition model (Nix-flakes-shaped, registry-resolved, content-addressed)"
-status: Accepted (2026-12-30)
-date: 2026-05-18
----
-
 # ADR-0026 — Tool composition model (Nix-flakes-shaped, registry-resolved, content-addressed)
 
+- **Status:** Proposed (2026-05-18)
 - **Tracking bead:** `cloister-cf7a3b` (filed alongside this ADR)
 - **Pairs with:**
   - ADR-0007 (Interlace identity + receipts — provides the signing layer)
@@ -323,9 +318,7 @@ inputs (defense against accidentally shipping a path-coupled cluster).
 
 ## Status
 
-Accepted. Phase 1 is built: an input is resolved from its ref and pinned in the
-lock. Phases 2 and 3 are not: no registry is asked for a name, and no signature
-is checked. Implementation tracked by the new bead filed alongside this
+Proposed. Implementation tracked by the new bead filed alongside this
 ADR. Phases land as separate PRs; Phase 1 (input resolution, no
 registry, no signatures) is the smallest fire-shaped first step.
 

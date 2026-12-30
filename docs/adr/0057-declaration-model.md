@@ -1,6 +1,6 @@
 ---
 title: "ADR-0057: The declaration model — intent is authored once, settled everywhere"
-status: Accepted (2026-12-30)
+status: Proposed (2026-07-27)
 date: 2026-07-27
 tags: [declaration, capability-lattice, harness, composition, projection, intent, acl]
 threat_model: docs/security/threat-model.md

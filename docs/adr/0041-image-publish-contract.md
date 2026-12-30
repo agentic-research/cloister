@@ -1,11 +1,6 @@
----
-title: "ADR-0041: OCI image-publish contract: each backend repo publishes its own distroless image"
-status: Accepted (2026-12-30)
-date: 2026-07-06
----
-
 # ADR-0041 — OCI image-publish contract: each backend repo publishes its own distroless image
 
+- **Status:** Proposed (2026-07-06)
 - **Tracking bead:** `cloister-bd73a7` (this ADR + the rosary/mache/llo publish wiring it authorizes)
 - **Pairs with:**
   - ADR-0038 (Derive bundle image from `packages[].oci` — this ADR **closes** its two deferred Opens: "publish pipeline" and "digest pinning")

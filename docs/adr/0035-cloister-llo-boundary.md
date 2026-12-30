@@ -1,6 +1,6 @@
 ---
 title: "ADR-0035: cloister↔LLO boundary — bridge crates in cloister, leyline-* names in LLO"
-status: Accepted (2026-12-30), as ADR-0084 amends it
+status: Proposed (2026-06-24)
 date: 2026-06-24
 tags: [substrate, supply-chain, naming, leyline, vendored-fork]
 threat_model: docs/security/threat-model.md

@@ -1,6 +1,6 @@
 ---
 title: "ADR-0050: FS-mediation approach — content-addressed rootfs + VM isolation as the substrate, per-op FUSE as an escalation"
-status: Accepted (2026-12-30)
+status: Proposed (2026-07-17)
 date: 2026-07-17
 tags: [compute-isolation, filesystem, content-addressed, provenance, prior-art, libkrun]
 threat_model: docs/security/threat-model.md

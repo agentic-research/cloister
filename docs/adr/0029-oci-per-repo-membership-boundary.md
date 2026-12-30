@@ -1,11 +1,6 @@
----
-title: "ADR-0029: Per-repo membership boundary for the OCI registry surface"
-status: Accepted (2026-12-30)
-date: 2026-05-24
----
-
 # ADR-0029 — Per-repo membership boundary for the OCI registry surface
 
+- **Status:** Proposed (2026-05-24)
 - **Tracking bead:** `cloister-7c0a0b`
 - **Surfaced by:** Adversarial review of cloister-667ea6 (enumeration-oracle-hunter + bundle-isolation-tester, PRs #83–#87).
 - **Pairs with:** ADR-0003 (content-addressed storage — load-bearing constraint, see Context), ADR-0007 (Interlace lease auth — provides the `peerFp` attribution key), ADR-0024 (`cloister/credential-isolation/v1` capability — same threat-model precedent for constant-shape 404).

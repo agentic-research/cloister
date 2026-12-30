@@ -266,10 +266,10 @@ the integrity check, not the LB decision.
   the pool members must agree on the schema (homogeneous pool).
 - [ADR-0007](0007-interlace-substrate.md) — Interlace identity. Pool
   selection is operational; Interlace is trust. They don't compose.
-- [ADR-0010](0010-vault-and-bundle-clusters.md) — vault +
+- [ADR-0010 (proposed)](0010-vault-and-bundle-clusters.md) — vault +
   bundles + clusters. Pool selection is a hypervisor-layer
   responsibility per ADR-0011.
-- [ADR-0011](0011-hypervisor-bundle-boundary.md) — places
+- [ADR-0011 (proposed)](0011-hypervisor-bundle-boundary.md) — places
   companion pool / LB at the hypervisor layer using the three-criterion
   test.
 

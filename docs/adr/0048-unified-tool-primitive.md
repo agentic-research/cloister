@@ -1,6 +1,6 @@
 ---
 title: "ADR-0048: The unified tool primitive — cloister defines tooling (definition-inside-the-boundary)"
-status: Accepted (2026-12-30), as ADR-0062, ADR-0078 and ADR-0080 amend it
+status: Proposed (2026-07-16)
 date: 2026-07-16
 tags: [tool, capability, sandbox, provenance, substrate, mediation, generic]
 threat_model: docs/security/threat-model.md

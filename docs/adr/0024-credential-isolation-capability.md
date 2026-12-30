@@ -1,11 +1,6 @@
----
-title: "ADR-0024: `cloister/credential-isolation/v1` capability"
-status: Accepted (2026-12-30)
-date: 2026-05-17
----
-
 # ADR-0024 — `cloister/credential-isolation/v1` capability
 
+- **Status:** Draft (2026-05-17)
 - **Tracking bead:** `cloister-8f57f0`
 - **Framing:** First concrete capability under `cloister-1b59a2`
   (substrate-as-kernel — every concrete cloister subsystem becomes a
@@ -62,10 +57,6 @@ The capability publishes:
    `cloister-spec/credential-isolation/v1/` mirroring the
    `interlace-spec/0.1.0/` pattern — anyone building a second
    implementation passes the same vectors and is conformant.
-
-*Amended 2026-12-30:* the text and the vectors are ley-line-open's,
-`leyline-schema-spec/credential-isolation/v1`, and cloister keeps a copy of the
-vectors. No gateway serves the registry entry.
 
 ### Wire protocol
 

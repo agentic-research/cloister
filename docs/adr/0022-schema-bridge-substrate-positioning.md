@@ -1,11 +1,6 @@
----
-title: "ADR-0022: schema-bridge as the substrate-IDL codegen pipeline"
-status: Accepted (2026-05-18)
-date: 2026-05-18
----
-
 # ADR-0022 — schema-bridge as the substrate-IDL codegen pipeline
 
+- **Status:** Accepted (2026-05-18)
 - **Tracking bead:** `cloister-9443f0` (this ADR, dispatched as L4 of the
   `substrate-IDL` decomposition under `cloister-ae587d`)
 - **Framing:** `cloister-1b59a2` (substrate-as-kernel). This ADR is the

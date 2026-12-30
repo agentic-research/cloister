@@ -1,11 +1,6 @@
----
-title: "ADR-0043: cloister as the isolated delivery plane for skills, agents, and tools (with load-event receipts)"
-status: Proposed (2026-07-08)
-date: 2026-07-08
----
-
 # ADR-0043 — cloister as the isolated delivery plane for skills, agents, and tools (with load-event receipts)
 
+- **Status:** Proposed (2026-07-08)
 - **Tracking bead:** `cloister-2853a7` (skill/agent delivery plane)
 - **Pairs with:**
   - ADR-0040 / ADR-0042 (credential isolation + the runnable harness — this extends the *same move* from the LLM key to skills/agents/tools)

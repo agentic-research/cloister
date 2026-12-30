@@ -182,8 +182,7 @@ the wire format at any seam (public face, IPC, companion ↔ backend), touch the
 trust boundary (auth, identity, vault scoping, attestation), pick a new
 substrate target (host runtime, deployment shape), or make a decision someone
 might want to reverse later. Write it for the careful reviewer in six months who
-has forgotten everything and needs to understand why. The change that first
-builds a proposed one marks it `Accepted`.
+has forgotten everything and needs to understand why.
 
 ## Working in worktrees
 

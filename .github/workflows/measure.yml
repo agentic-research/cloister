@@ -7,9 +7,9 @@ permissions:
 env:
   IMG: mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
 jobs:
-  upgrade:
+  move:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -21,86 +21,82 @@ jobs:
             systemctl --user start podman.socket || true
             echo "DOCKER_HOST=unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock" >> "$GITHUB_ENV"
           fi
-          docker pull -q "$IMG" > /dev/null || true
           mkdir -p "$RUNNER_TEMP/c"
           for v in v2.20.3 v2.27.3 v2.30.3 v2.33.1 v2.39.4; do
             curl -sSfL -o "$RUNNER_TEMP/c/$v" "https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64" && chmod +x "$RUNNER_TEMP/c/$v" || echo "no $v"
           done
-      - name: A network that exists becomes internal
+      - name: A cluster on open networks is given internal ones of other names
         run: |
           docker pull -q "$IMG" > /dev/null || true
           mkdir -p "$RUNNER_TEMP/p"; cd "$RUNNER_TEMP/p"
-          file() {
-            cat > c.yaml <<YAML
-          name: up-$1
+          cat > look.py <<'PY'
+          import socket, sys, urllib.request
+          s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+          try: s.connect(("192.0.2.1", 9)); route = "a route out"
+          except OSError as e: route = e.strerror
+          t = socket.socket(); t.settimeout(4)
+          try: t.connect(("1.1.1.1", 443)); out = "OPEN"
+          except Exception as e: out = str(e)
+          try: name = socket.getaddrinfo("github.com", 443)[0][4][0]; name = "a name outside is looked up"
+          except Exception as e: name = str(e)
+          peers = []
+          for peer in sys.argv[1:]:
+              try: peers.append(peer + ":" + str(urllib.request.urlopen("http://" + peer + ":8000/", timeout=4).status))
+              except Exception as e: peers.append(peer + ":" + str(getattr(e, "reason", e)))
+          print(route, "|", out, "|", name, "|", " ".join(peers))
+          PY
+          cat > old.yaml <<YAML
+          name: NAME
           services:
-            a:
-              image: $IMG
-              command: ["python3", "-c", "import time; time.sleep(600)"]
-              networks: [pair]
-            b:
-              image: $IMG
-              command: ["python3", "-c", "import time; time.sleep(600)"]
-              networks: [pair]
+            gw: { image: "$IMG", command: ["python3", "-m", "http.server", "8000"], networks: ["edge-gw-tool", "edge-gw-web"], ports: ["127.0.0.1:18100:8000"] }
+            web: { image: "$IMG", command: ["python3", "-m", "http.server", "8000"], networks: ["edge-gw-web"] }
+            tool.http: { image: "$IMG", command: ["python3", "-m", "http.server", "8000"], networks: { "edge-gw-tool": { aliases: ["tool"] } } }
+            tool: { image: "$IMG", command: ["python3", "-c", "import time; time.sleep(900)"], network_mode: "service:tool.http" }
+            idle: { image: "$IMG", command: ["python3", "-c", "import time; time.sleep(900)"], networks: ["solo-idle"] }
+            calls: { image: "$IMG", command: ["python3", "-c", "import time; time.sleep(900)"], networks: ["solo-calls"] }
           networks:
-            pair:
-              driver: bridge
-          $2
+            edge-gw-web: { driver: bridge }
+            edge-gw-tool: { driver: bridge }
+            solo-idle: { driver: bridge }
+            solo-calls: { driver: bridge }
           YAML
+          cat > new.yaml <<YAML
+          name: NAME
+          services:
+            gw: { image: "$IMG", command: ["python3", "-m", "http.server", "8000"], networks: ["between.gw.tool", "between.gw.web", "published.gw"], ports: ["127.0.0.1:18100:8000"] }
+            web: { image: "$IMG", command: ["python3", "-m", "http.server", "8000"], networks: ["between.gw.web"] }
+            tool.http: { image: "$IMG", command: ["python3", "-m", "http.server", "8000"], networks: { "between.gw.tool": { aliases: ["tool"] } } }
+            tool: { image: "$IMG", command: ["python3", "-c", "import time; time.sleep(900)"], network_mode: "service:tool.http" }
+            idle: { image: "$IMG", command: ["python3", "-c", "import time; time.sleep(900)"], networks: ["alone.idle"] }
+            calls: { image: "$IMG", command: ["python3", "-c", "import time; time.sleep(900)"], networks: ["outside.calls"] }
+          networks:
+            between.gw.web: { driver: bridge, internal: true }
+            between.gw.tool: { driver: bridge, internal: true }
+            published.gw: { driver: bridge }
+            alone.idle: { driver: bridge, internal: true }
+            outside.calls: { driver: bridge }
+          YAML
+          state() {
+            for s in gw web tool.http tool idle calls; do
+              id=$($run -f c.yaml ps -a -q $s 2> /dev/null | head -1)
+              [ -z "$id" ] && { echo "  $s: no container"; continue; }
+              echo "  $s: $(docker inspect "$id" --format '{{.State.Status}} on {{range $n, $x := .NetworkSettings.Networks}}{{$n}} {{end}}')"
+            done
+          }
+          look() {
+            $run -f c.yaml exec -T gw python3 - web tool < look.py 2>&1 | tail -1 | sed 's/^/  gw    /'
+            for s in web tool.http tool idle calls; do $run -f c.yaml exec -T $s python3 - < look.py 2>&1 | tail -1 | sed "s/^/  $s    /"; done
+            echo "  from the host: $(curl -s -m 4 -o /dev/null -w '%{http_code}' http://127.0.0.1:18100/)"
           }
           for c in $(ls "$RUNNER_TEMP/c") installed; do
             if [ $c = installed ]; then run="docker compose"; else run="$RUNNER_TEMP/c/$c"; fi
             n=$(echo $c | tr -d .)
             echo "════ $c: $($run version --short 2>&1 | tail -1)"
-            file $n ""; $run -f c.yaml up -d > first.txt 2>&1 || { echo "first up failed"; tail -3 first.txt; }
-            echo "before: internal=$(docker network inspect up-${n}_pair --format '{{.Internal}}')"
-            file $n "    internal: true"; $run -f c.yaml up -d > second.txt 2>&1 && echo "second up: 0" || echo "second up: failed"
-            grep -v -i "container" second.txt | tail -4
-            echo "after: internal=$(docker network inspect up-${n}_pair --format '{{.Internal}}' 2>&1)"
-            for s in a b; do echo "$s runs: $($run -f c.yaml ps --format '{{.Service}} {{.State}}' $s 2>&1 | tail -1)"; done
-            $run -f c.yaml exec -T a python3 -c 'import socket; s=socket.socket(); s.settimeout(4)
-          try: s.connect(("1.1.1.1",443)); print("outside: OPEN")
-          except Exception as e: print("outside:", e)' || echo "exec failed"
+            sed "s/NAME/mv$n/" old.yaml > c.yaml; $run -f c.yaml up -d > first.txt 2>&1 || { echo "first up failed"; tail -3 first.txt; }
+            sed "s/NAME/mv$n/" new.yaml > c.yaml; $run -f c.yaml up -d > second.txt 2>&1 && echo "second up: 0" || { echo "second up: failed"; tail -4 second.txt; }
+            sleep 2
+            state; look
+            $run -f c.yaml up -d > third.txt 2>&1 && echo "third up: 0, $(grep -c -i -E 'recreate|created|started' third.txt || true) lines of change" || echo "third up: failed"
             $run -f c.yaml down -t 1 > /dev/null 2>&1 || true
-          done
-  modes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: A published port with no masquerade
-        run: |
-          cat > c.yaml <<YAML
-          name: masq
-          services:
-            web:
-              image: $IMG
-              command: ["python3", "-m", "http.server", "8000"]
-              networks: [pub]
-              ports: ["127.0.0.1:18090:8000"]
-          networks:
-            pub:
-              driver: bridge
-              driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
-          YAML
-          docker compose -f c.yaml up -d > /dev/null 2>&1
-          sleep 2
-          echo "published: $(curl -s -m 4 -o /dev/null -w '%{http_code}' http://127.0.0.1:18090/)"
-          docker compose -f c.yaml exec -T web python3 - <<'PY'
-          import socket
-          s = socket.socket(); s.settimeout(5)
-          try: s.connect(("1.1.1.1", 443)); print("outside: OPEN")
-          except Exception as e: print("outside:", type(e).__name__, e)
-          try: print("name:", socket.getaddrinfo("github.com", 443)[0][4])
-          except Exception as e: print("name:", e)
-          PY
-      - name: Older engines, asked for an isolated gateway
-        run: |
-          for v in 24 26 27 28; do
-            docker run -d --privileged --name d$v docker:$v-dind > /dev/null 2>&1 || { echo "docker $v: no image"; continue; }
-          done
-          for v in 24 26 27 28; do
-            for i in $(seq 40); do docker exec d$v docker info > /dev/null 2>&1 && break; sleep 1; done
-            echo "── engine $(docker exec d$v docker version --format '{{.Server.Version}}' 2>&1 | tail -1)"
-            docker exec d$v docker network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated iso 2>&1 | tail -1 | cut -c1-200
-            docker exec d$v docker network create --internal plain 2>&1 | tail -1 | cut -c1-80
+            echo "  left: $(docker network ls --format '{{.Name}}' | grep "mv$n" | tr '\n' ' ')"
           done
