@@ -393,10 +393,7 @@ version cloister picked rather than the one the cluster runs.
   ```
 
   A CRD file is the CRD as the cluster has it (`kubectl get crd <name> -o
-  yaml`, or the vendor's release file). *Amended 2026-12-30:* it is read as
-  kubectl reads it ([ADR-0070](0070-placements-and-channel-strength.md) §2), so
-  the `List` that `kubectl get crds -o yaml` writes is taken too. Cloister never
-  asks a cluster: the
+  yaml`, or the vendor's release file). Cloister never asks a cluster: the
   operator exports the CRD, as they render a plan. A CRD belongs to a
   cluster, and `cluster.toml` names clusters by environment, so a CRD row may
   name its environment, as a placement row does; with none it applies to

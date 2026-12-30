@@ -53,6 +53,7 @@
 
 import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { parseAllDocuments } from "yaml";
 
 import { isRecord } from "../../../src/wire/json-object.ts";
 import { yamlStreamText } from "../yaml-text.mjs";
@@ -61,7 +62,6 @@ import {
   addressesIn, clusterService, configSources, containerImages, containerStrings, isObject, nodeNetworking, portNumbers, servicePods,
 } from "./manifest-addresses.mjs";
 import { MANAGED_BY, POLICY_FILE, admits, assertLabelled, callsAny, defaultDeny, knativePods, mayCall } from "./k8s-policies.mjs";
-import { manifestObjects } from "./manifest-objects.mjs";
 import { holdPolicies, refuseWritten } from "./manifest-policies.mjs";
 import { callsOutside } from "./outside.mjs";
 import { imageRefProblem, parseImageRef } from "../oci-artifact.mjs";
@@ -125,6 +125,37 @@ export const KNATIVE_WIRES = Object.freeze({
   "art.mysql": [],
 });
 
+/** Parse a multi-document YAML manifest into plain objects, failing by name. */
+export function parseManifest(text, label) {
+  const docs = parseAllDocuments(text);
+  const objects = [];
+  for (const doc of docs) {
+    if (doc.errors.length > 0) {
+      throw new Error(`${label}: YAML parse error: ${doc.errors[0].message}`);
+    }
+    const obj = doc.toJS();
+    if (obj === null || obj === undefined) continue; // empty document
+    collect(obj, objects, label);
+  }
+  return objects;
+}
+
+/** `kubectl get <kind> -o yaml` wraps what it finds in one of these. */
+const LIST = Object.freeze({ group: "", kind: "List" });
+
+/** Add `obj` to `objects`, or the objects it wraps when it is a core `v1` List. */
+function collect(obj, objects, label) {
+  if (!isRecord(obj) || typeof obj.kind !== "string" || typeof obj.apiVersion !== "string") {
+    throw new Error(`${label}: every document must be a Kubernetes object with an apiVersion and a kind`);
+  }
+  if (!isObject(obj, LIST)) {
+    objects.push(obj);
+    return;
+  }
+  if (!Array.isArray(obj.items)) throw new Error(`${label}: a List with no items`);
+  for (const item of obj.items) collect(item, objects, label);
+}
+
 /**
  * Read and parse each file of a bundle's manifest, and return them in the
  * order they are applied.
@@ -152,7 +183,7 @@ function readFiles(bundleName, paths, readManifest) {
     } catch (error) {
       throw new Error(`${label} cannot be read: ${error.message}`, { cause: error });
     }
-    return { path, label, text, objects: manifestObjects(text, label) };
+    return { path, label, text, objects: parseManifest(text, label) };
   });
   const declares = (file) => file.objects.some((obj) => isObject(obj, NAMESPACE));
   return [...files.filter(declares), ...files.filter((file) => !declares(file))];
