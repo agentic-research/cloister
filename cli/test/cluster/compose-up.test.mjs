@@ -16,13 +16,13 @@ import { test } from "node:test";
 import { parse as parseYaml } from "yaml";
 
 import {
-  IMAGE_LABELS, NO_SECRET, composeArgs, composeDrift, composeProject, composeServices, composeUp, contentTag, engineFor, previousRecords, resolveRunImages, staleTags,
+  IMAGE_LABELS, NO_SECRET, composeArgs, composeDrift, composeNames, composeServices, composeUp, contentTag, engineFor, previousRecords, resolveRunImages, staleTags,
 } from "../../lib/cluster/compose-up.mjs";
 import { readCompose } from "../../lib/cluster/compose-file.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
 import { LOCK_SCHEMA } from "../../lib/cluster/lockfile.mjs";
 import { main } from "../../commands/cluster.mjs";
-import { container, ended, engine } from "../fixtures/container-engine.mjs";
+import { ADDED, container, ended, engine } from "../fixtures/container-engine.mjs";
 import { sendNoSignals } from "../fixtures/stand-ins.mjs";
 
 const hex = (c) => c.repeat(64);
@@ -31,11 +31,20 @@ const ID_B = `sha256:${hex("b")}`;
 const MANIFEST = `sha256:${hex("c")}`;
 
 test("a compose command names the project the cluster's file names, which compose reads after COMPOSE_PROJECT_NAME (ADR-0078 §7)", () => {
-  assert.equal(composeProject("name: shop\nservices: {}\n"), "shop");
+  assert.equal(composeNames("name: shop\nservices: {}\n").project, "shop");
   assert.deepEqual(composeArgs("shop", "/c/cluster.compose.yaml"), ["-p", "shop", "-f", "/c/cluster.compose.yaml"]);
   // Compose names the project of a file that names none.
-  for (const text of ["services: {}\n", 'name: ""\nservices: {}\n', ""]) assert.equal(composeProject(text), null, text);
+  for (const text of ["services: {}\n", 'name: ""\nservices: {}\n', ""]) assert.equal(composeNames(text).project, null, text);
+  // It changes one it does not take, and refuses that one given with `-p`.
+  for (const name of ["Shop", "my shop", "_shop", "a$$b", "${P:-shop}"]) assert.equal(composeNames(`name: "${name}"\nservices: {}\n`).project, null, name);
   assert.deepEqual(composeArgs(null, "/c/cluster.compose.yaml"), ["-f", "/c/cluster.compose.yaml"]);
+});
+
+test("every service and network the cluster's file names is read from it, a network by the name compose gives it on the engine (ADR-0071)", () => {
+  // A service whose image names nothing is one the file names all the same.
+  assert.deepEqual(composeNames('name: shop\nservices:\n  web:\n    image: web:1\n  db:\n    image: ""\nnetworks:\n  solo-web: {}\n  edge-web-db:\n'), {
+    project: "shop", services: ["web", "db"], networks: ["shop_solo-web", "shop_edge-web-db"],
+  });
 });
 
 test("the engine is the one the compose command drives", () => {
@@ -61,14 +70,13 @@ test("the compose file's services and project are read from it", () => {
   assert.deepEqual(services, [{ service: "db", image: `db@sha256:${hex("d")}` }, { service: "web", image: "web:1" }]);
 });
 
-test("the services and project are read without a secret the file requires, and a variable in either is refused", () => {
+test("the services and project are read without a secret the file requires, and a variable in an image is refused", () => {
   // The gateway's host reads a secret from compose's environment, which
   // compose takes from the environment it runs in or the .env file beside the
   // file: cloister reads the images it resolves without it.
-  const text = 'name: "a$$b"\nservices:\n  gw:\n    image: "cloister:0.1"\n    environment:\n      - "KEY=${KEY_V:?set it}"\n';
-  assert.deepEqual(composeServices(text), { project: "a$b", services: [{ service: "gw", image: "cloister:0.1" }] });
+  const text = 'name: shop\nservices:\n  gw:\n    image: "cloister:0.1"\n    environment:\n      - "KEY=${KEY_V:?set it}"\n';
+  assert.deepEqual(composeServices(text), { project: "shop", services: [{ service: "gw", image: "cloister:0.1" }] });
   assert.throws(() => composeServices('services:\n  a:\n    image: "app:${TAG:-1}"\n'), /takes \$\{TAG\} from compose's environment/);
-  assert.throws(() => composeServices('name: "${P:?x}"\nservices: {}\n'), /takes \$\{P\} from compose's environment/);
 });
 
 test("each image is resolved by what the engine holds, pinned by digest or ID", async () => {
@@ -147,12 +155,18 @@ test("the previous run's record is read back from its containers' labels", () =>
   assert.deepEqual([...previousRecords([recorded("router", "cloister:0.1.0", ID_A, "id"), container("tool")])], [["router", { image: "cloister:0.1.0", digest: ID_A, by: "id" }]]);
 });
 
-test("only a moved local build's old tag is stale", () => {
+test("a tag a local build ran under is stale once no service runs under it", () => {
   const now = [{ service: "router", image: "cloister:0.1.0", run: `cloister:sha256-${hex("b")}`, digest: ID_B, by: "id" }];
   assert.deepEqual(staleTags(now, new Map([["router", { image: "cloister:0.1.0", digest: ID_A, by: "id" }]])), [`cloister:sha256-${hex("a")}`]);
   assert.deepEqual(staleTags(now, new Map([["router", { image: "cloister:0.1.0", digest: ID_B, by: "id" }]])), []);
   // A pinned image never ran under a tag cloister made.
   assert.deepEqual(staleTags(now, new Map([["router", { image: `ghcr.io/acme/r@${MANIFEST}`, digest: MANIFEST, by: "pinned" }]])), []);
+  // One service runs a pinned image now, one has left the cluster, and one ran what another runs now.
+  const before = { image: "web:dev", digest: ID_A, by: "id" };
+  assert.deepEqual(staleTags(
+    [...now, { service: "web", image: `ghcr.io/acme/web@${MANIFEST}`, run: `ghcr.io/acme/web@${MANIFEST}`, digest: MANIFEST, by: "pinned" }],
+    new Map([["web", before], ["idle", { ...before, image: "idle:dev" }], ["relay", { image: "cloister:0.1.0", digest: ID_B, by: "id" }]]),
+  ), [`idle:sha256-${hex("a")}`, `web:sha256-${hex("a")}`]);
 });
 
 const COMPOSE = "name: shop\nservices:\n  router:\n    image: cloister:0.1.0\n    labels:\n      - \"cloister.bundle=router\"\n";
@@ -269,6 +283,53 @@ test("up clears what the last run left once each image is known, and before it s
   // A run that will start nothing clears nothing.
   const imageless = await run({ images: {} });
   assert.deepEqual([imageless.code, imageless.asked, imageless.said.at(-1)], [1, ["image inspect"], "cloister cluster up: nothing was started"]);
+});
+
+test("up removes each container the file no longer names before it starts compose, and each network once compose has ended; it starts nothing when it cannot (ADR-0071)", async (t) => {
+  const root = await clusterDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, "cluster.compose.yaml");
+  const [network] = composeNames(readFileSync(file, "utf8")).networks;
+  const run = async (more = {}) => {
+    const e = engine({
+      images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] }, [`idle:sha256-${hex("b")}`]: { Id: ID_B, RepoDigests: [] } },
+      containers: [
+        { ...recorded("idle", "idle:dev", ID_B, "id"), NetworkSettings: { Networks: { "shop_edge-router-idle": {} } }, ...more },
+        container("router", { networks: [network], state: ended(0) }),
+        container("debug", { labels: ADDED, networks: ["shop_debug"] }),
+      ],
+      networks: [network, "shop_edge-router-idle", "shop_debug"],
+    });
+    const happened = [];
+    const exec = (bin, args) => {
+      if (["stop", "rm", "network"].includes(args[0]) || args[1] === "rm") happened.push(args.join(" "));
+      return e.exec(bin, args);
+    };
+    const spawn = (...started) => {
+      happened.push("compose starts");
+      return fakeCompose(0).spawn(...started);
+    };
+    const [logs, errors] = [[], []];
+    const code = await composeUp({ root, file, compose: ["docker", "compose"], detach: true }, { exec, spawn, log: (line) => logs.push(line), errLog: (line) => errors.push(line), env: {} });
+    return { code, happened, logs, errors, left: e.left() };
+  };
+  const { code, happened, logs, left } = await run();
+  assert.equal(code, 0);
+  assert.deepEqual(happened, [
+    "stop c-idle", "rm --volumes c-idle", "rm --volumes c-router", "compose starts",
+    `image rm idle:sha256-${hex("b")}`,
+    "network ls --filter label=com.docker.compose.project=shop --format {{.Name}}", "network rm shop_edge-router-idle",
+  ]);
+  assert.deepEqual(left, ["c-debug"]);
+  assert.deepEqual(logs.filter((line) => /idle/.test(line)), [
+    "  idle: running",
+    `cloister cluster up: removed idle:sha256-${hex("b")}, which an earlier build ran under`,
+    "cloister cluster up: removed network shop_edge-router-idle, which cluster.compose.yaml no longer names",
+  ]);
+
+  const kept = await run({ unstoppable: true });
+  assert.deepEqual([kept.code, kept.happened, kept.left], [1, ["stop c-idle"], ["c-idle", "c-router", "c-debug"]]);
+  assert.deepEqual(kept.errors, ["cloister cluster up: idle could not be stopped (Error response from daemon: cannot stop container: c-idle)", "cloister cluster up: nothing was started"]);
 });
 
 test("up asks compose what it is about to replace of the files it starts it with, with no secret, and only where a container runs in another's network namespace (ADR-0091 §3)", async (t) => {
@@ -984,6 +1045,8 @@ test("a third signal while the run's files are removed stops the removal, naming
     let removing;
     const removalAsked = new Promise((resolve) => { removing = resolve; });
     const exec = (bin, args, { stop } = {}) => {
+      // As the real one does, which starts no command once it is to stop.
+      stop.throwIfAborted();
       if (args[0] !== "image" || args[1] !== "rm") return e.exec(bin, args);
       removing();
       return new Promise((_, reject) => stop.addEventListener("abort", () => reject(stop.reason), { once: true }));
@@ -997,8 +1060,9 @@ test("a third signal while the run's files are removed stops the removal, naming
     s.signals.emit("SIGTERM");
     assert.equal(await run, 143);
     assert.deepEqual(errors.slice(1), [
-      "cloister cluster up: SIGTERM again: removing the tags an earlier build ran under. A third signal stops that",
+      "cloister cluster up: SIGTERM again: removing the tags and networks an earlier run used. A third signal stops that",
       `cloister cluster up: kept cloister:sha256-${hex("a")}, which an earlier build ran under`,
+      "cloister cluster up: stopped removing the networks cluster.compose.yaml no longer names; the next `up` or `down` removes them",
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -1032,8 +1096,8 @@ test("a stop once compose has ended waits for the run's files to be removed, say
     assert.equal(await run, 3, "compose's status is the run's");
     assert.deepEqual(verbs(s), [], "nothing is stopped: compose has ended");
     assert.deepEqual(errors, [
-      "cloister cluster up: SIGINT: compose has ended; removing the tags an earlier build ran under. A third signal stops that",
-      "cloister cluster up: SIGINT again: removing the tags an earlier build ran under. A third signal stops that",
+      "cloister cluster up: SIGINT: compose has ended; removing the tags and networks an earlier run used. A third signal stops that",
+      "cloister cluster up: SIGINT again: removing the tags and networks an earlier run used. A third signal stops that",
     ]);
     assert.ok(logs.some((l) => /removed cloister:sha256-a{64}, which an earlier build ran under/.test(l)), logs.join("\n"));
   } finally {

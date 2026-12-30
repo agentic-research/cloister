@@ -496,7 +496,7 @@ jobs:
       - name: Emit, start, and have every bundle try every wired socket
         run: task smoke:compose-hold
 
-      - name: cluster up starts only what cluster.toml renders, each image by what it resolved when it started it, and stops what it started (ADR-0083 §4, ADR-0087, ADR-0071)
+      - name: cluster up starts only what cluster.toml renders, each image by what it resolved when it started it, stops what it started, and removes what is no longer declared (ADR-0083 §4, ADR-0087, ADR-0071)
         run: task smoke:compose-up-images
 
       - name: The same through podman, which removes no container whose network namespace another has joined (ADR-0091 §3)

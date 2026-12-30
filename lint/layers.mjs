@@ -94,6 +94,7 @@ export const LAYERS = Object.freeze({
   // What a declared CPU or memory limit is, as one exact number every
   // placement applies (ADR-0088).
   "cli/lib/cluster/limits.mjs": "core/declaration",
+  "cli/lib/cluster/names.mjs": "core/declaration",
   "cli/lib/cluster/lockfile.mjs": "core/declaration",
   // Where a command finds the declaration and its lock (ADR-0026).
   "cli/lib/cluster/cluster-directory.mjs": "core/declaration",
@@ -247,6 +248,7 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/gateway-config.mjs": "driver/workerd",
   "cli/lib/cluster/emit-compose.mjs": "driver/compose",
   // A compose file, written as compose reads it.
+  "cli/lib/cluster/compose-down.mjs": "driver/compose",
   "cli/lib/cluster/compose-file.mjs": "driver/compose",
   "cli/lib/cluster/compose-placement.mjs": "driver/compose",
   "cli/lib/cluster/compose-relay.mjs": "driver/compose",

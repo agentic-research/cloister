@@ -430,6 +430,12 @@ export const COMMANDS = [
       "failed. A container that runs is left running, unless its relay has ended, or " +
       "was started again, since the two last started together, or compose is about to " +
       "replace the relay: it is stopped, and made anew as well (ADR-0091 §3).\n\n" +
+      "What cluster.toml no longer declares does not go on running (ADR-0071): the " +
+      "container of a bundle that has left, or has another name, and a relay its " +
+      "bundle no longer needs, are stopped and removed before compose starts, and the " +
+      "networks they were on once it has ended. Such a bundle's state is kept, and " +
+      "`up` says where it is. A container you added to the cluster's project yourself " +
+      "is left.\n\n" +
       "Compose runs in the foreground, in the terminal's process group, so its keys and " +
       "its Ctrl-C work as compose has them: on Ctrl-C compose stops the cluster, `up` " +
       "waits for it, then runs `compose stop` for anything left. SIGTERM, SIGHUP, " +
@@ -463,7 +469,15 @@ export const COMMANDS = [
     detail:
       "Stops the cluster and KEEPS its volumes. Durable-Object SQLite state " +
       "lives in those volumes, so removing them is unrecoverable and is never " +
-      "the default for a routine-looking verb — pass --destroy to opt in.",
+      "the default for a routine-looking verb — pass --destroy to opt in.\n\n" +
+      "The cluster is what runs under its name, so `down` removes what a `cluster " +
+      "generate` since the last `cluster up` has taken out of the compose file as " +
+      "well: its containers before compose takes down the rest, and its networks " +
+      "after (ADR-0071). The state of a bundle that has left is kept, with --destroy " +
+      "too, and `down` says where it is. A container you added to the cluster's " +
+      "project yourself is left. `down` ends with compose's status, or with 1 where " +
+      "that is 0 and a container could not be removed, or the engine did not say " +
+      "what the cluster has.",
     flags: [
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory" },
       { flag: "--destroy", summary: "ALSO remove volumes — unrecoverable; DO state lives there" },
@@ -497,8 +511,7 @@ export const COMMANDS = [
       "arguments to every kubectl apply (sh <out>/apply.sh --context <context>), and " +
       "kind.conf, the config of a kind cluster to apply them to, which publishes on host " +
       "loopback each node port a microvm bundle dials. It prints how to create that " +
-      "cluster and apply to it, and runs neither. A bundle placed \"kubernetes\" or " +
-      "\"knative\" names its directory, so its name must be a DNS label. The checks: the " +
+      "cluster and apply to it, and runs neither. Each directory has its bundle's name. The checks: the " +
       "port must be dialled on 80 (set with [[bundles.placements.ports]] when the " +
       "workload listens elsewhere), the appProtocol must match the http1 or h2c wire, " +
       "and `expose` must agree with the Service's route visibility. expose = " +

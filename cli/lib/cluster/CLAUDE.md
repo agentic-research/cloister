@@ -7,12 +7,13 @@ What a change to how `cluster.toml` is read, rendered or placed needs, beside
 
 A rule that `cluster.toml` alone decides is held where every cluster is read,
 `parseTomlToCluster`, since an operator runs `cloister` and no lint (ADR-0025,
-amended 2026-12-28): what a bundle declares of its isolation (`assertIsolation`,
-`cli/lib/cluster/isolation.mjs`), that a tenant reaches a `perTenant` bundle
-(`assertTenants`), and that an input's `trustedTier` is its host's tier
-(`inputHosts`). So a new rule of every cluster goes there, and the lint holds
-what the rendered config, the lock or this repository's files say of one. A
-bundle declares what it needs, never what it may touch (ADR-0078 §9).
+amended 2026-12-28): what a cluster and its bundles are called (`assertNames`,
+`cli/lib/cluster/names.mjs`), what a bundle declares of its isolation
+(`assertIsolation`, `cli/lib/cluster/isolation.mjs`), that a tenant reaches a
+`perTenant` bundle (`assertTenants`), and that an input's `trustedTier` is its
+host's tier (`inputHosts`). So a new rule of every cluster goes there, and the
+lint holds what the rendered config, the lock or this repository's files say of
+one. A bundle declares what it needs, never what it may touch (ADR-0078 §9).
 
 ## A field list that mirrors the schema is a bug waiting to happen
 
@@ -150,6 +151,13 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   so `cluster up` removes each that has, and compose makes a new one
   (`clearLastRun`, `cli/lib/cluster/compose-containers.mjs`). What a bundle
   needs from one run to the next is its `state`, never a file it left behind.
+- **What cluster.toml no longer declares does not go on running** (ADR-0071,
+  amended 2026-12-30). Compose leaves the container of a service its file no
+  longer names, so `cluster up` and `cluster down` remove each that carries
+  `cloister.bundle`, and each network the file no longer names
+  (`removeUndeclared` and `removeUndeclaredNetworks`,
+  `cli/lib/cluster/compose-containers.mjs`). What has no such label, or was made
+  with `compose run`, is its operator's.
 - **A cluster's project under compose is its name** (ADR-0078 §7). Compose reads
   `COMPOSE_PROJECT_NAME` before the name the file gives, so each compose command
   about a cluster begins with `composeArgs`

@@ -47,6 +47,9 @@ reaches it, or it is refused.
 Amended again 2026-12-28 (§1, §9): a `cluster.toml` writes no confinement
 grant, wherever its bundle runs.
 
+Amended 2026-12-30 (§7): a cluster's name is one compose takes, and a bundle's
+is a DNS label.
+
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -476,11 +479,30 @@ up` read. Each compose command `cluster up` and `cluster down` run now names the
 project (`-p`, `composeArgs`), which compose reads before either, and so does
 the one `up` prints for an operator to run.
 
+*Amended again 2026-12-30:* a name is held where it is declared. Compose takes
+for a project lower-case letters, digits, hyphens and underscores, the first a
+letter or a digit. It refuses any other given with `-p`, and changes one it
+reads from a file without saying so. It ran a cluster named `My Shop` as the
+project `myshop`, and such a cluster no longer started once each command named
+the project. So the parser refuses a `[metadata].name` compose does not take,
+and says how a cluster that has run keeps its state. A bundle's name is a DNS
+label, since every placement names what it makes for a bundle after the bundle.
+It was held to that only where a connection touched the bundle, one of its ports
+was exposed, or it was placed `kubernetes` or `knative`. Both rules are
+`assertNames`'s (`cli/lib/cluster/names.mjs`).
+
+Two other rules were considered. To change a name as compose does would make two
+clusters one project where their names differ in what is dropped, and the file
+would not say which project runs. To hold a cluster's name to a DNS label as
+well would refuse `my_cluster`, which runs as it is, and a cluster given another
+name starts with no state.
+
 Held by `cli/test/cluster/emit-compose.test.mjs`, which holds that the file
-names no container, and by CI's compose-hold job, which starts a second
-cluster, whose bundle is named as a running cluster's is, beside it, and runs
-each of its commands with `COMPOSE_PROJECT_NAME` set to a name no cluster there
-has (`dev/compose-up-images.mjs`).
+names no container, by `cli/test/cluster/names.test.mjs`, and by CI's
+compose-hold job, which starts a second cluster, whose bundle is named as a
+running cluster's is, beside it, runs each of its commands with
+`COMPOSE_PROJECT_NAME` set to a name no cluster there has, and asks the compose
+of each engine which names it takes (`dev/compose-up-images.mjs`).
 
 ### 8. Amendment (2026-12-27): a run starts from its image and its declared state
 
@@ -499,7 +521,9 @@ makes a database under `/tmp` at each start and removes none.
 `cloister cluster up` removes each of the cluster's containers that does not run
 before it starts compose, and compose makes a new one from the image. A declared
 state is in a volume, or a directory of the host's, and is kept. A container
-that runs is left as it is.
+that runs is left as it is. (*Amended 2026-12-30:* one of a service the file no
+longer names is removed though it runs,
+[ADR-0071](0071-who-owns-a-running-workload.md).)
 
 | Placement | What a bundle's next run starts from |
 |---|---|
