@@ -517,7 +517,9 @@ export const COMMANDS = [
       "the placement row names and each file the row lists in extraManifests: they " +
       "are read as one manifest, and each is copied unchanged under a name that " +
       "keeps the order they are applied in, which is a file that declares a " +
-      "Namespace, then the listed files as written, then the manifest. For each bundle " +
+      "Namespace, then the listed files as written, then the manifest. Each is read as " +
+      "kubectl reads it: a document with items is a list, << merges, and yes and no are " +
+      "booleans. What cannot be read alike is refused, by its line (ADR-0070 §2). For each bundle " +
       "placed \"knative\", checks its Knative Service, copies its manifest unchanged and adds " +
       "the Namespace the Service names when the manifest does not declare it, and the " +
       "NetworkPolicy on what its pods may call. No policy says who may call it. " +

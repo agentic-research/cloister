@@ -261,10 +261,10 @@ test("a Knative Service in an extra file of a kubernetes placement is refused, n
 test("a file that cannot be read or parsed is refused with the bundle that names it", async () => {
   const { "web-config.yaml": _, ...withoutIt } = FILES;
   await refuses(lower(toml(), withoutIt), /^bundle "web" manifest web-config\.yaml cannot be read: ENOENT: no such file, open 'web-config\.yaml'$/);
-  await refuses(lower(toml(), { ...FILES, "web-config.yaml": "kind: [unclosed\n" }), /^bundle "web" manifest web-config\.yaml: YAML parse error: /);
+  await refuses(lower(toml(), { ...FILES, "web-config.yaml": "kind: [unclosed\n" }), /^bundle "web" manifest web-config\.yaml: line 2, column 1: YAML parse error /);
   await refuses(
     lower(toml(), { ...FILES, "web-config.yaml": "just: text\n" }),
-    /^bundle "web" manifest web-config\.yaml: every document must be a Kubernetes object with an apiVersion and a kind$/,
+    /^bundle "web" manifest web-config\.yaml: line 1: every document, and every item of a list, must be a Kubernetes object with an apiVersion and a kind$/,
   );
 });
 

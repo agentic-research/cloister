@@ -42,6 +42,7 @@ export const WORKLOADS = Object.freeze([
   { group: "apps", kind: "StatefulSet", path: POD_TEMPLATE },
   { group: "apps", kind: "DaemonSet", path: POD_TEMPLATE },
   { group: "apps", kind: "ReplicaSet", path: POD_TEMPLATE },
+  { group: "", kind: "ReplicationController", path: POD_TEMPLATE },
   { group: "batch", kind: "Job", path: POD_TEMPLATE },
   { group: "batch", kind: "CronJob", path: ["spec", "jobTemplate", "spec", "template", "spec"] },
   { group: "serving.knative.dev", kind: "Service", path: POD_TEMPLATE },

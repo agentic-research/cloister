@@ -168,7 +168,7 @@ if (startedAsScript(import.meta)) {
         {
           api: flags.api,
           version: flags.version,
-          crds: positional.filter(isYaml).flatMap((file) => readCrds(readFileSync(file, "utf8"))),
+          crds: positional.filter(isYaml).flatMap((file) => readCrds(readFileSync(file, "utf8"), file)),
           metadata: flags.metadata ? JSON.parse(readFileSync(flags.metadata, "utf8")) : undefined,
           metadataVersion: flags["metadata-version"],
         },
