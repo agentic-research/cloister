@@ -95,13 +95,13 @@ test("a connection over HTTP reaches the tenant it names, at its instance's own 
   const services = compose(declared);
   assert.deepEqual(services.api.environment, ["T_0=http://store-alice:8080", "T_1=http://store-bob:8080"]);
   assert.deepEqual(networks(services), {
-    api: ["edge-api-store-alice", "edge-api-store-bob"],
-    "store-alice": ["edge-api-store-alice"],
-    "store-bob": ["edge-api-store-bob"],
+    api: ["between.api.store-alice", "between.api.store-bob"],
+    "store-alice": ["between.api.store-alice"],
+    "store-bob": ["between.api.store-bob"],
   });
   assert.deepEqual(edges(declared), {
-    "t-0": ["capability", 'only "api" and "store-alice" are on network edge-api-store-alice'],
-    "t-1": ["capability", 'only "api" and "store-bob" are on network edge-api-store-bob'],
+    "t-0": ["capability", 'only "api" and "store-alice" are on network between.api.store-alice'],
+    "t-1": ["capability", 'only "api" and "store-bob" are on network between.api.store-bob'],
   });
 });
 
@@ -110,16 +110,16 @@ test("each instance dials on a network of its own, so the bundle they all reach 
   const services = compose(declared);
   for (const tenant of ["alice", "bob"]) assert.ok(services[`store-${tenant}`].environment.includes("DB_URL=http://db:5000"), tenant);
   assert.deepEqual(networks(services), {
-    api: ["edge-api-store-alice", "edge-api-store-bob"],
-    "store-alice": ["edge-api-store-alice", "edge-store-alice-db"],
-    "store-bob": ["edge-api-store-bob", "edge-store-bob-db"],
-    db: ["edge-store-alice-db", "edge-store-bob-db"],
+    api: ["between.api.store-alice", "between.api.store-bob"],
+    "store-alice": ["between.api.store-alice", "between.store-alice.db"],
+    "store-bob": ["between.api.store-bob", "between.store-bob.db"],
+    db: ["between.store-alice.db", "between.store-bob.db"],
   });
   const { strength, why } = clusterGraph(declared, "compose").edges.find(({ name }) => name === "db");
   assert.equal(strength, "capability");
   assert.equal(
     why,
-    'only "store-alice" and "db" are on network edge-store-alice-db, only "store-bob" and "db" are on network edge-store-bob-db, ' +
+    'only "store-alice" and "db" are on network between.store-alice.db, only "store-bob" and "db" are on network between.store-bob.db, ' +
       "and no container is on a shared one, so a bundle with no connection has no route to the port. " +
       `Each network joins its two both ways: "db" can reach "store-alice"'s and "store-bob"'s ports too`,
   );
@@ -131,7 +131,7 @@ test("an instance that serves its port on loopback alone has a relay of its own,
   for (const tenant of ["alice", "bob"]) {
     assert.equal(services[`store-${tenant}`].network_mode, `service:store-${tenant}.http`);
     assert.deepEqual(services[`store-${tenant}`].command, ["--http", "127.0.0.1:8081"]);
-    assert.deepEqual(services[`store-${tenant}.http`].networks, { [`edge-api-store-${tenant}`]: { aliases: [`store-${tenant}`] } });
+    assert.deepEqual(services[`store-${tenant}.http`].networks, { [`between.api.store-${tenant}`]: { aliases: [`store-${tenant}`] } });
   }
   const { edges: [edge] } = clusterGraph(declared, "compose");
   assert.equal(edge.strength, "capability");

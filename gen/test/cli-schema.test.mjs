@@ -65,7 +65,10 @@ const edge = {
   minStrength: "none", meetsMinimum: true, why: "nothing enforces it", role: "peer",
   service: { name: "", namespace: "", port: 0 },
 };
-const graph = { env: "local", edges: [edge], elsewhere: [], counts: { none: 1, policy: 0, capability: 0 } };
+const graph = {
+  env: "local", edges: [edge], elsewhere: [], counts: { none: 1, policy: 0, capability: 0 },
+  outside: [{ bundle: "a", declared: "", strength: "none", why: "nothing holds it" }],
+};
 
 test("an output that matches its declaration is printed with its version first", async () => {
   const out = await declaredOutput("Graph", graph);

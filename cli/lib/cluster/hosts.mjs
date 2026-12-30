@@ -342,6 +342,24 @@ export function leavingHostHold(from, byName) {
 }
 
 /**
+ * Why nothing shows what the Workers of a host's process reach beside their
+ * bindings, or null when it is read: the host starts workerd with nothing
+ * that opens the process beside its config (`hostStartProblem`), and its
+ * config is the one `cloister cluster generate` renders (`runsGateway`),
+ * where `lint:bundle-isolation` holds what each Worker's requests go to when
+ * they name no binding: a cluster-tier Worker's to no network (Inv 1), and
+ * any other's to where the host may call (Inv 22, ADR-0078 §10).
+ *
+ * @param {object} host a bundle that names a Worker of its own (validated)
+ * @returns {string | null}
+ */
+export function unreadOutbound(host) {
+  const unread = hostStartProblem(host);
+  if (unread !== null) return `${unread}. What the process opens beside its config is then not known`;
+  return runsGateway(host) ? null : unrendered(host);
+}
+
+/**
  * Why a hosted Worker cannot declare port `p`, or null. It has no listener:
  * its one port is its default entrypoint, which a Worker of the same host
  * reaches through a binding (ADR-0089 §3).
