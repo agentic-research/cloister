@@ -43,14 +43,10 @@ jobs:
 
       - name: The engine
         run: |
-          if [ "${{ matrix.engine }}" = podman ]; then
-            systemctl --user start podman.socket
-            echo "DOCKER_HOST=unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock" >> "$GITHUB_ENV"
-          fi
+          if [ "${{ matrix.engine }}" = podman ]; then systemctl --user start podman.socket; fi
       - name: What answers
         run: |
-          docker version || true
-          docker compose version
-          podman --version || true
+          ${{ matrix.engine }} version
+          ${{ matrix.engine }} compose version
       - name: cluster up on a real engine
-        run: task smoke:compose-up-images
+        run: task smoke:compose-up-images -- ${{ matrix.engine }}

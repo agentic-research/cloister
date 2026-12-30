@@ -3,8 +3,8 @@
 //
 // dev/compose-up-images.mjs — ADR-0083 §4 against a real engine. The unit
 // tests (cli/test/cluster/compose-up.test.mjs) drive a fake one. This runs
-// `cloister cluster up` against docker and checks what the containers
-// actually run:
+// `cloister cluster up` through the engine it is given, docker or podman, and
+// checks what the containers actually run:
 //
 //   1. a local build runs by the image ID the engine holds when `up` starts
 //      it, and its container records that ID beside the labels the committed
@@ -43,10 +43,9 @@
 //      removes no container another's namespace is joined to. An `up` with
 //      nothing rebuilt leaves both as they were.
 //
-// Needs docker with the compose plugin, or another engine that answers
-// docker's client: CI runs it again with DOCKER_HOST at podman's socket. Run
-// from the repository root: `task smoke:compose-up-images`. KEEP_CLUSTER=1
-// leaves the containers up.
+// Needs the engine, and the compose it runs. Run from the repository root:
+// `task smoke:compose-up-images`, or `task smoke:compose-up-images -- podman`.
+// KEEP_CLUSTER=1 leaves the containers up.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -55,10 +54,14 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
+import { COMPOSE_RUNTIMES } from "../cli/commands/cluster.mjs";
 import { pythonImage } from "./python-image.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = join(ROOT, "bin/cloister.mjs");
+const [ENGINE = "docker"] = process.argv.slice(2);
+const RUNTIME = COMPOSE_RUNTIMES.find(({ bin }) => bin === ENGINE);
+if (RUNTIME === undefined) throw new Error(`no engine ${JSON.stringify(ENGINE)}: cloister starts a cluster with ${COMPOSE_RUNTIMES.map(({ bin }) => bin).join(", ")}`);
 // By its digest; the tag PINNED adds is §1's readable half.
 const BASE = await pythonImage();
 const PINNED = BASE.replace("@", ":3@");
@@ -80,7 +83,7 @@ const check = (ok, line) => {
 };
 
 const work = mkdtempSync(join(tmpdir(), "cloister-up-images-"));
-const env = { ...process.env, COMPOSE_CMD: "docker compose" };
+const env = { ...process.env, COMPOSE_CMD: [RUNTIME.bin, ...RUNTIME.args].join(" ") };
 // Scenario 8's cluster, in a directory and project of its own, so its `down` is its own.
 const secrets = mkdtempSync(join(tmpdir(), "cloister-up-secrets-"));
 const SECRETS_PROJECT = "up-secrets";
@@ -95,17 +98,19 @@ const relays = mkdtempSync(join(tmpdir(), "cloister-up-relays-"));
 const RELAYS_PROJECT = "up-relays";
 const inRelays = (...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", relays], { encoding: "utf8", env }));
 const inSecrets = (extra, ...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", secrets], { encoding: "utf8", env: { ...withoutSecret, ...extra } }));
-const projectContainers = (project) => docker("ps", "-a", "-q", "--filter", `label=com.docker.compose.project=${project}`).split("\n").filter(Boolean);
-const docker = (...args) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-const tryDocker = (...args) => spawnSync("docker", args, { encoding: "utf8" });
+const projectContainers = (project) => engine("ps", "-a", "-q", "--filter", `label=com.docker.compose.project=${project}`).split("\n").filter(Boolean);
+const engine = (...args) => execFileSync(ENGINE, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const tryEngine = (...args) => spawnSync(ENGINE, args, { encoding: "utf8" });
+/** An image ID as docker writes it. Podman writes the hex alone. */
+const imageId = (id) => (id.startsWith("sha256:") ? id : `sha256:${id}`);
 const cluster = (...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", work], { encoding: "utf8", env }));
 const short = (digest) => digest.slice(0, "sha256:".length + 12);
 
 /** Build LOCAL, which sleeps whatever command it is given, as the gateway's image runs workerd. */
 function build(variant) {
   const dockerfile = `FROM ${BASE}\nLABEL e2e.variant=${variant}\nENTRYPOINT ${JSON.stringify(["python3", "-c", SLEEP])}\n`;
-  execFileSync("docker", ["build", "--quiet", "--tag", LOCAL, "-"], { input: dockerfile, stdio: ["pipe", "ignore", "inherit"] });
-  return docker("image", "inspect", "--format", "{{.Id}}", LOCAL);
+  execFileSync(ENGINE, ["build", "--quiet", "--tag", LOCAL, "-"], { input: dockerfile, stdio: ["pipe", "ignore", "inherit"] });
+  return imageId(engine("image", "inspect", "--format", "{{.Id}}", LOCAL));
 }
 
 /** Write cluster.toml with app running `appImage`, and generate from it unless `generate` is false. */
@@ -129,7 +134,7 @@ async function within(ms, done) {
   for (const deadline = Date.now() + ms; Date.now() < deadline; await after(500)) if (done()) return true;
   return done();
 }
-const runningIn = (project) => docker("ps", "-q", "--filter", `label=com.docker.compose.project=${project}`, "--filter", "status=running").split("\n").filter(Boolean);
+const runningIn = (project) => engine("ps", "-q", "--filter", `label=com.docker.compose.project=${project}`, "--filter", "status=running").split("\n").filter(Boolean);
 
 /**
  * Start a foreground `cloister cluster up` on scenario 9's cluster, leading a
@@ -169,21 +174,21 @@ async function stopUp(signal, { group }) {
 
 /** The service's one container, running or not: its ID, its image ID, its labels, its network mode and whether it runs. */
 function running(service, project = PROJECT) {
-  const ids = docker("ps", "-a", "-q", "--filter", `label=com.docker.compose.project=${project}`, "--filter", `label=com.docker.compose.service=${service}`)
+  const ids = engine("ps", "-a", "-q", "--filter", `label=com.docker.compose.project=${project}`, "--filter", `label=com.docker.compose.service=${service}`)
     .split("\n").filter(Boolean);
   if (ids.length !== 1) {
     fail(`expected one ${service} container, found ${ids.length}`);
     return null;
   }
-  const [row] = JSON.parse(docker("container", "inspect", ids[0]));
-  return { id: row.Id, image: row.Image, labels: row.Config.Labels ?? {}, network: row.HostConfig?.NetworkMode, up: row.State?.Running === true };
+  const [row] = JSON.parse(engine("container", "inspect", ids[0]));
+  return { id: row.Id, image: imageId(row.Image), labels: row.Config.Labels ?? {}, network: row.HostConfig?.NetworkMode, up: row.State?.Running === true };
 }
 
 try {
-  docker("pull", "--quiet", BASE);
-  tryDocker("image", "rm", "--force", ABSENT);
+  engine("pull", "--quiet", BASE);
+  tryEngine("image", "rm", "--force", ABSENT);
   const baseDigest = BASE.slice(BASE.indexOf("@") + 1);
-  const baseId = docker("image", "inspect", "--format", "{{.Id}}", BASE);
+  const baseId = imageId(engine("image", "inspect", "--format", "{{.Id}}", BASE));
 
   // 1 and 2: the first run.
   const first = build("a");
@@ -209,7 +214,7 @@ try {
   app = running("app");
   check(app?.up && app.image === second, "app now runs the rebuild");
   const oldTag = `${LOCAL.split(":")[0]}:${first.replace(":", "-")}`;
-  check(r.stdout.includes(`removed ${oldTag}`) && tryDocker("image", "inspect", oldTag).status !== 0, `the tag the old build ran under is gone (${oldTag})`);
+  check(r.stdout.includes(`removed ${oldTag}`) && tryEngine("image", "inspect", oldTag).status !== 0, `the tag the old build ran under is gone (${oldTag})`);
 
   // 4: nothing rebuilt.
   const before = { app: running("app")?.id, pinned: running("pinned")?.id };
@@ -224,7 +229,7 @@ try {
   r = cluster("up", "-d");
   check(r.status === 1, `up refuses a bare name the engine does not hold (exit ${r.status})`);
   check(r.stderr.includes(`image ${ABSENT} (service app) is not on this machine`) && r.stderr.includes("nothing was started"), "the refusal names the image");
-  check(tryDocker("image", "inspect", ABSENT).status !== 0, "and nothing was pulled for it");
+  check(tryEngine("image", "inspect", ABSENT).status !== 0, "and nothing was pulled for it");
   const left = running("app");
   check(left?.up && left.id === before.app, "the running containers are left alone");
 
@@ -272,7 +277,7 @@ try {
   check(r.status === 0, `up with the variable set starts the gateway's host (exit ${r.status})`);
   const gwEnv = () => {
     const ids = projectContainers(SECRETS_PROJECT);
-    return ids.length === 1 ? JSON.parse(docker("container", "inspect", ids[0]))[0].Config.Env ?? [] : [];
+    return ids.length === 1 ? JSON.parse(engine("container", "inspect", ids[0]))[0].Config.Env ?? [] : [];
   };
   check(gwEnv().includes(`RECEIPT_SIGNING_KEY=${shellValue}`), "its container is given the value, as set");
   writeFileSync(join(secrets, ".env"), `${SECRET_VARIABLE}=from-the-dotenv-file\n`);
@@ -366,8 +371,8 @@ try {
     rmSync(stops, { recursive: true, force: true });
     if (projectContainers(RELAYS_PROJECT).length > 0) inRelays("down", "--destroy");
     rmSync(relays, { recursive: true, force: true });
-    for (const row of tryDocker("image", "ls", "--format", "{{.Repository}}:{{.Tag}}", LOCAL.split(":")[0]).stdout.split("\n").filter(Boolean)) {
-      tryDocker("image", "rm", row);
+    for (const row of tryEngine("image", "ls", "--format", "{{.Repository}}:{{.Tag}}", LOCAL.split(":")[0]).stdout.split("\n").filter(Boolean)) {
+      tryEngine("image", "rm", row);
     }
     rmSync(work, { recursive: true, force: true });
   }
