@@ -1,6 +1,6 @@
 ---
 title: "ADR-0067: Test the artifacts we emit, not the source we wrote — a conformance harness"
-status: Proposed
+status: Accepted (2026-12-30)
 date: 2026-08-06
 tags: [testing, conformance, rails, ci, tooling]
 tracking-bead: cloister-d65c11

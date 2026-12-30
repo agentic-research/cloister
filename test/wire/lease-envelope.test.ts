@@ -3,7 +3,7 @@
 // The lease envelope's wire format (interlace-spec 0.1.0 §3): the canonical
 // bytes a lease signs, the reader that takes them apart again, and the rules a
 // request's ts and nonce are read by.
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import {
   MIN_NONCE_BYTES,
   canonicalRequestBytes,
@@ -12,6 +12,9 @@ import {
   readCanonicalRequest,
 } from "../../src/wire/lease-envelope.ts";
 import { base64UrlEncode } from "../../src/wire/base64.ts";
+import { hexEncode } from "../../src/wire/hex.ts";
+import examples from "../fixtures/llo-credential-isolation-v1/test-vectors/proxy-envelope-canonical.json";
+import tampered from "../fixtures/llo-credential-isolation-v1/test-vectors/adversarial-tamper-canonical.json";
 
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
 
@@ -75,6 +78,40 @@ describe("canonicalRequestBytes", () => {
       Array.from(canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, new Uint8Array(body)));
     expect(form([0xFF])).not.toEqual(form([0xEF, 0xBF, 0xBD]));
     expect(form([0xEF, 0xBB, 0xBF, 0x7B, 0x7D])).not.toEqual(form([0x7B, 0x7D]));
+  });
+});
+
+// ley-line-open's credential-isolation/v1 states the same bytes for a call of
+// the vault, a request signed as any other is.
+describe("ley-line-open's examples of a signed request", () => {
+  type Inputs = (typeof examples.vectors)[number]["inputs"];
+  const fields = ({ method, url, ts_ms, nonce_b64url_no_pad, body }: Inputs) => {
+    const nonce = leaseNonce(nonce_b64url_no_pad);
+    assert(nonce !== null);
+    return { method, url, tsText: String(ts_ms), ts: ts_ms, nonce, body: utf8(body) };
+  };
+  const written = (inputs: Inputs) => {
+    const { method, url, tsText, nonce, body } = fields(inputs);
+    return canonicalRequestBytes(method, url, tsText, nonce, body);
+  };
+
+  it.each(examples.vectors.map((example) => [example.name, example] as const))("%s: the bytes stated are the ones written, and are read back", (_name, example) => {
+    const bytes = written(example.inputs);
+    expect(hexEncode(bytes)).toBe(example.expected_canonical_bytes_hex);
+    expect(readCanonicalRequest(bytes)).toEqual(fields(example.inputs));
+  });
+
+  // The file's other row is a receipt, and no code here computes the digest of
+  // one's commitment yet (ADR-0082, Consequences).
+  it("a request given with another's digest has the digest of its own bytes", async () => {
+    const requests = tampered.vectors.flatMap(({ kind, inputs, claimed_digest_sha256_hex, expected_correct_digest_sha256_hex }) =>
+      kind === "envelope" ? [{ inputs: inputs as Inputs, claimed: claimed_digest_sha256_hex, correct: expected_correct_digest_sha256_hex }] : []);
+    expect(requests).toHaveLength(1);
+    for (const { inputs, claimed, correct } of requests) {
+      const digest = hexEncode(new Uint8Array(await crypto.subtle.digest("SHA-256", written(inputs))));
+      expect(digest).toBe(correct);
+      expect(digest).not.toBe(claimed);
+    }
   });
 });
 

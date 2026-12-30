@@ -13,15 +13,17 @@
 //   - a job of the CI workflow.
 //
 // So a rail added to the gate needs its row, and one renamed or removed takes
-// its row with it. What a row says of its rail is for its reviewer.
+// its row with it. An ADR a row gives as its rail's origin is a decision in
+// force. What a row says of its rail is for its reviewer.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
+import { IN_FORCE, readAdrs } from "../../gen/adr-index.mjs";
 import { ciWorkflow, gateRunners } from "../lib/evidence.mjs";
-import { tablesHeaded } from "../lib/markdown.mjs";
+import { tablesHeaded, textOf } from "../lib/markdown.mjs";
 import { taskGraph } from "../lib/taskfiles.mjs";
 import { trackedFiles } from "../lib/tracked-files.mjs";
 
@@ -48,6 +50,15 @@ function problems(text, parts, unknown) {
   }
   for (const part of parts) if (!lineOf.has(part)) found.push(`\`task lint\` runs ${part}, which has no row`);
   return found;
+}
+
+/** Each ADR a row of the page `text` gives as its rail's origin and that is not in force, by `statuses`, each ADR's by its name. */
+function notInForce(text, statuses) {
+  return tablesHeaded(text, "Rail").flatMap((table) => table.rows.map((row) => row.at(-1))).flatMap(({ line, pieces }) =>
+    [...textOf(pieces).matchAll(/ADR-\d{4}/g)]
+      .map(([adr]) => ({ adr, status: statuses.get(adr) ?? "no ADR" }))
+      .filter(({ status }) => !IN_FORCE.includes(status))
+      .map(({ adr, status }) => `line ${line}: ${adr} is ${status}`));
 }
 
 /** Why `name` is none of this repository's tasks, tests, files or CI jobs, or null when it is one. */
@@ -90,6 +101,21 @@ test("a part with no row or two, and a row that names nothing there is, are each
     "line 8: gone is nothing",
     "`task lint` runs c:check, which has no row",
   ]);
+});
+
+test("an ADR a row gives as its rail's origin is a decision in force", () => {
+  const page = [
+    "| Rail | What it holds | Origin |", "|---|---|---|",
+    "| `a:check` | what ADR-0003 says | ADR-0001, ADR-0002 |",
+    "| `b:check` | two | ADR-0002 / ADR-0003 §4 |",
+    "| `c:check` | three | `cloister-ca2582`, [ADR-0004](docs/adr/0004-d.md) |",
+  ].join("\n");
+  assert.deepEqual(notInForce(page, new Map([["ADR-0001", "Accepted"], ["ADR-0002", "Amended"], ["ADR-0003", "Proposed"]])), [
+    "line 4: ADR-0003 is Proposed",
+    "line 5: ADR-0004 is no ADR",
+  ]);
+  const statuses = new Map(readAdrs().map(({ number, status }) => [`ADR-${number}`, status]));
+  assert.deepEqual(notInForce(readFileSync(join(REPO_ROOT, PAGE), "utf8"), statuses), []);
 });
 
 test("a name is read as a task, a file, a test the gate runs or a CI job", () => {

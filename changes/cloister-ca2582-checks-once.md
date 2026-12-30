@@ -1,6 +1,6 @@
-### 2026-12 — `task lint` checks each rule once (`cloister-ca2582`)
+### 2026-12 — Four checks of `task lint` are gone (`cloister-ca2582`)
 
-- **Four of its checks repeated another, and are gone.**
+- **Three held what another one holds.**
   - `lint:recipes` read each recipe's `cluster.toml` and `gateway/gateway.json`
     as `recipes:check` does. What it held alone, that each directory in
     `recipes/` is a recipe with a README that links to the page on its parts, is
@@ -11,6 +11,7 @@
     `cluster:ts:check-drift` renders it through.
   - `lint:lease-gate-source` was `lint:trust-env-locality` for one more
     setting. `INTERLACE_ROOT_PUBKEY` is a row of that one's table.
-  - `lint:smell-rule-kinship` compared the severities of `task done`'s rules
-    with those of mache's, to hold a page that listed both. The page says what
-    `task done` takes, and a test holds that it refuses any other.
+- **The fourth, `lint:smell-rule-kinship`, kept a page right that now says
+  less.** The page listed the severities of `task done`'s rules beside those of
+  mache's, and the check compared them. The page says what `task done` takes,
+  and a test holds that it refuses any other.

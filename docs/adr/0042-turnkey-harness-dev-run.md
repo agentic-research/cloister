@@ -1,6 +1,11 @@
+---
+title: "ADR-0042: Turnkey local harness run (`task harness:dev`): dev-mode seams for the credential-isolation plane"
+status: Accepted (2026-12-30)
+date: 2026-07-07
+---
+
 # ADR-0042 — Turnkey local harness run (`task harness:dev`): dev-mode seams for the credential-isolation plane
 
-- **Status:** Proposed (2026-07-07)
 - **Tracking bead:** `cloister-caab2d` follow-on (turnkey run — file a dedicated bead when rsry MCP is reachable)
 - **Pairs with:**
   - ADR-0040 (harness-in-cloister — this makes L1 *runnable*, not just declared)

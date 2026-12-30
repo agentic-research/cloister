@@ -130,12 +130,12 @@ tasks:
       - node gen/bundle.mjs
 
   adr:index:
-    desc: "Generate docs/adr/INDEX.md from each ADR's own frontmatter — the ADR index is DERIVED, never hand-maintained (cloister-1d2e0e). Design-status comes from the ADR; impl-status lives in beads + git, not here. Replaces the per-ADR status lists STATUS/README/CLAUDE hand-copied and let drift."
+    desc: "Write docs/adr/INDEX.md, the list of architectural decisions, from each ADR's own frontmatter (gen/adr-index.mjs, cloister-1d2e0e): its title, and its status, which its text does not state. Refuses an ADR that states no title or status there, or a status in its text too, and two files of one number."
     cmds:
       - node gen/adr-index.mjs
 
   adr:index:check:
-    desc: "CI gate: fail if docs/adr/INDEX.md drifts from a fresh generation off the ADR frontmatter. Run `task adr:index` to regenerate. Replaces lint-doc-counts's ADR-count policing with generation."
+    desc: "Fail unless docs/adr/INDEX.md is what `task adr:index` writes, which refuses the same."
     cmds:
       - node gen/adr-index.mjs --check
 

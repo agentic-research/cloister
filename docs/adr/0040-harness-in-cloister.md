@@ -1,6 +1,11 @@
+---
+title: "ADR-0040: Harness-in-cloister: cloister as the audited control + credential plane for agent harnesses"
+status: Accepted (2026-12-30)
+date: 2026-07-06
+---
+
 # ADR-0040 — Harness-in-cloister: cloister as the audited control + credential plane for agent harnesses
 
-- **Status:** Proposed (2026-07-06)
 - **Tracking bead:** `cloister-f3e3ae` (L1 vault-proxied harness credentials — this ADR frames it)
 - **Pairs with:**
   - ADR-0007 (Interlace substrate — the lease + attestation chain every mediated call rides)

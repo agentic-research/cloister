@@ -237,7 +237,7 @@ transport underneath does.
   decision; this doc is its deployment story for off-platform peers.
 - [ADR-0007 amendment 2026-05-08](../adr/0007-interlace-substrate.md#amendment-2026-05-08--theoretical-foundations-audit)
   — the audit findings that pinned the always-on auth boundary.
-- [ADR-0008 (proposed)](../adr/0008-companion-pool.md) — companion pool
+- [ADR-0008](../adr/0008-companion-pool.md) — companion pool
   / load balancing; orthogonal to this doc.
 - Cloudflare Tunnel docs: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
 - WARP docs: https://developers.cloudflare.com/warp-client/

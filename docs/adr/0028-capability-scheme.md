@@ -1,6 +1,11 @@
+---
+title: "ADR-0028: Capability identifier scheme: three concerns, three names"
+status: Accepted (2026-12-30)
+date: 2026-05-18
+---
+
 # ADR-0028 — Capability identifier scheme: three concerns, three names
 
-- **Status:** Proposed (2026-05-18)
 - **Tracking bead:** `cloister-224917` (WIMSE vs SPIFFE), blocks `cloister-963a5c` (Sigstore workflow)
 - **Pairs with:**
   - ADR-0007 (Interlace substrate — signed certs that carry capability grants)
@@ -229,6 +234,10 @@ Leave all three schemes co-existing with no mapping document.
    shape — catches accidental WIMSE/URN leakage into lane 3.
 5. **Promote to Accepted** after the lint lands + one cross-repo
    consumer adopts the mapping doc.
+
+*Amended 2026-12-30:* accepted. The parser holds the names (below), and
+ley-line-open publishes the mapping document and tests that each of its specs
+has a row in it.
 
 ## Amendment 2026-12-30 — the parser holds a capability's name (cloister-ca2582)
 
