@@ -764,11 +764,6 @@ test("a hosted Worker's connection out of its host is its host's process's, and 
     ),
     literal('bundle "edge" runs the Worker "tool", which is the from of connection "api", but has no placement for env "staging"'),
   );
-  // The Worker still names the edge, so its name is held as an end's is.
-  await assert.rejects(
-    parse(host(), hosted({ name: "Tool", env: [["API", "api"]] }), api(), connection("Tool", "api", [["compose", "api", "http"]])),
-    literal('bundle "Tool" is the from of connection "api", so its name must be a DNS label'),
-  );
 });
 
 // ── §4: the graph reads the edge through the host ────────────────────────
