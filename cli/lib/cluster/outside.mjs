@@ -10,6 +10,8 @@
 //   - compose puts its container on internal networks (http-networks.mjs);
 //   - the config the gateway's workerd serves sends what its Worker fetches to
 //     the no-network Worker (gateway-config.mjs);
+//   - `cluster k8s` writes a NetworkPolicy that admits what the pods' connections
+//     name (k8s-policies.mjs);
 //   - a microVM guest has the channels its connections name and no other
 //     network, so a bundle that calls out is refused there, when cluster.toml
 //     is parsed (assertOutside).
@@ -22,14 +24,18 @@
 // A host by its name is an edge, and comes with what holds it
 // (cloister-1569a0; ADR-0082, "The north star").
 
-import { checkableBundle, placedAt } from "./connections.mjs";
+import { checkableBundle, placedAt, serviceLabel } from "./connections.mjs";
 import { gatewayHost } from "./gateway-host.mjs";
+import { dialerOf } from "./hosts.mjs";
 
 /** What a bundle that calls hosts outside the cluster declares. */
 export const ANY_HOST = "any";
 
-/** Whether a bundle declares that it calls hosts outside the cluster. */
-export const callsOutside = (bundle) => bundle?.kind?.external?.outside === ANY_HOST;
+/** Whether a bundle, validated or checkable, declares that it calls hosts outside the cluster. */
+export const callsOutside = (bundle) => (bundle?.kind?.external?.outside ?? bundle?.outside) === ANY_HOST;
+
+/** The Service every Kubernetes cluster gives its own API server, whose address is no pod's. */
+const isApiServer = (service) => service?.name === "kubernetes" && service?.namespace === "default";
 
 /** Why `bundle` cannot have what it declares, each said whole. */
 function outsideProblems(bundle) {
@@ -57,6 +63,9 @@ function outsideProblems(bundle) {
  * service it declares. A gateway that is no bundle's, as on Cloudflare, has
  * its way out from its platform.
  *
+ * A bundle whose connection names the cluster's API server declares it too. The
+ * policy on what a bundle's pods may call admits pods, and that server is none.
+ *
  * @param {object} cluster validated (the parseTomlToCluster shape)
  */
 export function assertOutside(cluster) {
@@ -69,6 +78,19 @@ export function assertOutside(cluster) {
         `(${services.join(", ")}), a host outside the cluster, and it does not declare that it calls any. Write ` +
         `outside = "${ANY_HOST}" in its [bundles.external] table (ADR-0078 §10)`,
     );
+  }
+  const byName = new Map(cluster.bundles.map((b) => [b.name, b]));
+  for (const c of cluster.connections ?? []) {
+    const from = dialerOf(c, byName);
+    if (callsOutside(byName.get(from))) continue;
+    for (const { env, kubernetesService } of c.targets.filter((t) => isApiServer(t.kubernetesService))) {
+      problems.push(
+        `connection ${JSON.stringify(c.name)} (from ${JSON.stringify(c.from)}) env ${JSON.stringify(env)} reaches ` +
+          `${serviceLabel(kubernetesService)}, the cluster's own API server, whose address is no pod's. The NetworkPolicy on what ` +
+          `a bundle's pods may call admits pods alone, so a bundle that calls that server declares that it calls hosts outside the ` +
+          `cluster. Write outside = "${ANY_HOST}" in the [bundles.external] table of ${JSON.stringify(from)} (ADR-0078 §10)`,
+      );
+    }
   }
   if (problems.length > 0) throw new Error(problems.join("\n"));
 }

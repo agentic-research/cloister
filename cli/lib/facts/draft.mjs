@@ -424,6 +424,8 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     "#",
     `# ${count(bundles.length, "bundle")}, ${count(connections.length, "connection")}, for env "${env}"${local ? ` and env "${local}"` : ""}.`,
     "# A connection has no minStrength: add one where an edge must be enforced.",
+    "# The inputs do not say which bundles call hosts outside the cluster, so none is",
+    '# drafted as one: write outside = "any" under [bundles.external] in each that does.',
     ...(local ? [`# Next: \`cloister cluster lower --env ${local}\` writes each bundle's manifest for "${local}".`] : []),
     ...(notes.length ? ["#", "# Read these first:", ...notes.map((n) => `#   - ${n}`)] : ["#", "# Nothing in the inputs was left out."]),
     "",

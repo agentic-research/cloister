@@ -663,8 +663,8 @@ of each bundle what holds it, or that nothing does.
 | compose | a network of the bundle's own that is not internal, `outside.<service>` | internal networks alone: the engine gives the container no route out, and looks up no name outside for it |
 | the gateway's workerd, wherever the rendered config is served | workerd's `internet` as its Worker's `globalOutbound`, which admits public addresses alone | the no-network Worker as its `globalOutbound` ([ADR-0013](0013-slice-grant-enforcement.md)) |
 | microvm | nothing: refused when `cluster.toml` is parsed. ley-line-open's broker is the engineering (`ley-line-open-e2c5ce`) | the guest: it is started without socket hijacking (ADR-0070), so it has the channels its connections name, and no other network |
-| kubernetes, knative | what the platform gives: a workload leaves for any address | nothing yet. A NetworkPolicy on what its pods may call, written from the declaration, is the engineering |
-| cloudRun | the same | nothing yet. `inspect` reading what a plan says of a workload's way out is the engineering |
+| kubernetes, knative | what the platform gives: its pods leave for any address, and no policy of cloister's holds them | a NetworkPolicy on what its pods may call: the pods its connections reach, and port 53 of any address, where names are looked up ([ADR-0070](0070-placements-and-channel-strength.md) §4, amended 2026-12-30). The cluster's network must enforce it |
+| cloudRun | what the platform gives: a workload leaves for any address | nothing yet. `inspect` reading what a plan says of a workload's way out is the engineering |
 
 The gateway calls out for its vault alone
 ([ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)).
@@ -698,6 +698,20 @@ holds it (`cloister-1569a0`, and the boundary ADR-0082 names).
   and say nothing (each tried on 2026-12-30). The compose file is one for every
   engine, so it does not ask. The file `cluster up` writes for a run could, where
   the engine takes the option, and that is the engineering.
+
+**What Kubernetes does not hold.**
+
+- **Names.** The cluster's name server looks up a name outside for any pod, so a
+  name a program asks for leaves the cluster. A host outside is reached at port
+  53, since the name server's address is not the same on every cluster and may be
+  no pod's. The boundary ADR-0082 names would end both: a bundle that calls
+  through it alone needs no other address.
+- **A pod's own node, on some clusters.** kind's network lets a pod call the node
+  it runs on before kind 0.32, whatever a policy says (ADR-0070 §4).
+- **A pod's first moment.** A network may take one to hold a pod that has just
+  begun. On kind 0.33.0 each of ten pods reached a host outside until 0.5 to 1.1
+  seconds after it began, whether its policy was applied before its workload or
+  after (tried on 2026-12-30).
 
 **An internal network has a name no open one had.** Between two bundles it is
 `between.<A>.<B>`, and for a bundle no connection joins to another `alone.<A>`.
@@ -734,7 +748,9 @@ holds each rendered config, which names a network service only where the bundle
 whose workerd serves it declares a way out. CI's compose-hold job starts a
 cluster in which two of sixteen containers have one, on Docker and on podman,
 and has each ask for a host outside, by name and by address
-(`dev/compose-hold.mjs`).
+(`dev/compose-hold.mjs`). Its lowered-kind and lowered-knative jobs have pods ask
+for one on a kind cluster (`dev/lowered-kind.sh`): of bundles that declare a way
+out and of ones that do not, and one that is no bundle's.
 
 ## Consequences
 

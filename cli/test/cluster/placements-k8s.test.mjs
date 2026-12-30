@@ -207,6 +207,19 @@ test("cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objec
     metadata: { name: "cloister-default-deny-ingress", namespace: ns, labels: managed },
     spec: { podSelector: {}, policyTypes: ["Ingress"] },
   });
+  const calls = (ns, ...reached) => ({
+    apiVersion: "networking.k8s.io/v1",
+    kind: "NetworkPolicy",
+    metadata: { name: `cloister-calls-${ns}`, namespace: ns, labels: managed },
+    spec: {
+      podSelector: {},
+      policyTypes: ["Egress"],
+      egress: [
+        { to: [{ podSelector: {} }, ...reached.map((name) => ({ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": name } } }))] },
+        { ports: [{ protocol: "UDP", port: 53 }, { protocol: "TCP", port: 53 }] },
+      ],
+    },
+  });
   assert.deepEqual(docs(byPath["dolt/20-networkpolicy.yaml"]), [
     deny("dolt"),
     {
@@ -229,9 +242,10 @@ test("cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objec
         ],
       },
     },
+    calls("dolt"),
   ]);
-  // Nothing connects TO orders, so its namespace only denies.
-  assert.deepEqual(docs(byPath["orders/20-networkpolicy.yaml"]), [deny("orders")]);
+  // Nothing connects TO orders, so its namespace admits no caller.
+  assert.deepEqual(docs(byPath["orders/20-networkpolicy.yaml"]), [deny("orders"), calls("orders", "dolt")]);
 });
 
 test("cluster k8s output is deterministic", async () => {
@@ -818,15 +832,19 @@ test("strengthOf: knative is none, so its edges never report a strength nothing 
   assert.equal(meetStrength(strengthOf("knative"), strengthOf("kubernetes")), "none");
 });
 
-test("knative ↔ knative at minStrength none (or unset): checked, its manifest and namespace written, and no policy", async () => {
+test("knative ↔ knative at minStrength none (or unset): checked, its manifest and namespace written, and no policy on its callers", async () => {
   for (const minStrength of ["none", null]) {
     const { files, checked, applies } = await lowerKn(knToml({ minStrength }));
-    // The same directory a kubernetes bundle gets, minus the NetworkPolicy:
-    // nothing enforces who may call a Knative Service.
+    // The same directory a kubernetes bundle gets. Nothing enforces who may
+    // call a Knative Service, so its one policy is on what its pods call.
     assert.deepEqual(files.map((f) => f.path), [
-      "workqueue/00-namespace.yaml", "workqueue/10-workqueue.yaml",
-      "reconciler/00-namespace.yaml", "reconciler/10-reconciler.yaml",
+      "workqueue/00-namespace.yaml", "workqueue/10-workqueue.yaml", "workqueue/20-networkpolicy.yaml",
+      "reconciler/00-namespace.yaml", "reconciler/10-reconciler.yaml", "reconciler/20-networkpolicy.yaml",
     ]);
+    for (const name of ["workqueue", "reconciler"]) {
+      const policies = docs(files.find((f) => f.path === `${name}/20-networkpolicy.yaml`).content);
+      assert.deepEqual(policies.map((p) => [p.metadata.name, p.spec.policyTypes]), [[`cloister-calls-${name}`, ["Egress"]]]);
+    }
     assert.equal(files[1].content, KN_MANIFESTS["workqueue.yaml"], "the manifest is copied unchanged");
     // The namespace is the one the Service states, not the bundle's name.
     assert.match(files[0].content, /kind: Namespace\nmetadata:\n {2}name: platform\n/);
@@ -971,26 +989,27 @@ test("cluster k8s on a knative-only cluster writes each bundle's directory and s
     const code = await clusterMain(["k8s", "--dir", root, "--env", "local", "--out", out], { log: (l) => lines.push(l), errLog: (l) => lines.push(l) });
     assert.equal(code, 0, lines.join("\n"));
     assert.deepEqual(readdirSync(out, { recursive: true }).map(String).filter((p) => p.endsWith(".yaml")).sort(), [
-      "reconciler/00-namespace.yaml", "reconciler/10-reconciler.yaml",
-      "workqueue/00-namespace.yaml", "workqueue/10-workqueue.yaml",
+      "reconciler/00-namespace.yaml", "reconciler/10-reconciler.yaml", "reconciler/20-networkpolicy.yaml",
+      "workqueue/00-namespace.yaml", "workqueue/10-workqueue.yaml", "workqueue/20-networkpolicy.yaml",
     ]);
     assert.deepEqual(lines.map((l) => l.replace(out, "<out>")), [
       "cloister cluster k8s: wrote <out>/workqueue/00-namespace.yaml",
       "cloister cluster k8s: wrote <out>/workqueue/10-workqueue.yaml",
+      "cloister cluster k8s: wrote <out>/workqueue/20-networkpolicy.yaml",
       "cloister cluster k8s: wrote <out>/reconciler/00-namespace.yaml",
       "cloister cluster k8s: wrote <out>/reconciler/10-reconciler.yaml",
+      "cloister cluster k8s: wrote <out>/reconciler/20-networkpolicy.yaml",
       "cloister cluster k8s: wrote <out>/apply.sh",
       "cloister cluster k8s: wrote <out>/kind.conf",
       "  kubectl apply -n platform -f <out>/workqueue",
       "  kubectl apply -n platform -f <out>/reconciler",
       "  all of them, in that order: sh <out>/apply.sh [arguments for each kubectl apply]",
-      // No NetworkPolicy is written, so nothing is said of what enforces one.
-      "  on a new kind cluster:",
+      "  on a new kind cluster (kind 0.32 or newer, with its own node image, enforces the NetworkPolicies):",
       "    kind create cluster --name cloister --config <out>/kind.conf",
       '    (install Knative Serving now: "workqueue", "reconciler" are Knative Services)',
       "    sh <out>/apply.sh --context kind-cloister",
-      'cloister cluster k8s: checked "workqueue" (knative, strength "none"): reached at workqueue.platform.svc:80 (http1); its manifest is copied, and no policy is written',
-      'cloister cluster k8s: checked "reconciler" (knative, strength "none"): reached at reconciler.platform.svc:80 (http1); its manifest is copied, and no policy is written',
+      'cloister cluster k8s: checked "workqueue" (knative, strength "none"): reached at workqueue.platform.svc:80 (http1); its manifest is copied, and no policy says who may call it',
+      'cloister cluster k8s: checked "reconciler" (knative, strength "none"): reached at reconciler.platform.svc:80 (http1); its manifest is copied, and no policy says who may call it',
       '  connection "reconcile" from "workqueue": checked, not enforced',
       'cloister cluster k8s: unknown: connection "reconcile" from "workqueue" to "reconciler": no env, args or command value names it',
     ]);

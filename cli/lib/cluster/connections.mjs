@@ -117,9 +117,9 @@ export const STRENGTHS = Object.freeze(["none", "policy", "capability"]);
  * knative is `none` on purpose, and is its own kind for that reason. A Knative
  * Service runs on Kubernetes, but a request reaches it through Knative's
  * ingress and activator, not pod to pod, so the NetworkPolicies that make
- * `kubernetes` a `policy` placement do not describe its path. Cloister checks
- * a knative bundle's ports and writes nothing. If it were a `kubernetes`
- * placement, this function would report `policy` for an edge nothing enforces.
+ * `kubernetes` a `policy` placement do not describe its path, and cloister
+ * writes none on who may call it. If it were a `kubernetes` placement, this
+ * function would report `policy` for an edge nothing enforces.
  */
 export function strengthOf(kind) {
   if (kind === "microvm") return "capability";
@@ -859,13 +859,13 @@ export const toLabel = (e) => (e.service?.name ? `${serviceLabel(e.service)}${e.
 /**
  * Why an edge to a Service cloister does not place is "none" (ADR-0070 §3).
  * Strength is about the target: can something that is not a declared caller
- * reach it? Cloister writes a NetworkPolicy only in the namespace of a bundle
- * it places, and the parser refuses such a namespace here. One sentence, so
- * the build's refusal and `cluster graph` give the same reason.
+ * reach it? The policies cloister writes on callers are in the namespaces of
+ * its kubernetes bundles, and the parser refuses such a namespace here. One
+ * sentence, so the build's refusal and `cluster graph` give the same reason.
  */
 export function serviceWhy(s) {
-  return `${serviceLabel(s)} is no bundle, so cloister writes no NetworkPolicy in its namespace, and who else may ` +
-    `reach it is up to policies cluster.toml does not state`;
+  return `${serviceLabel(s)} is no bundle, so no NetworkPolicy cloister writes says who may reach it, which is up to ` +
+    `policies cluster.toml does not state`;
 }
 
 /**
@@ -1876,6 +1876,7 @@ export function checkableBundle(b) {
     ports: b?.ports ?? [],
     placements: b?.placements ?? [],
     perTenant: b?.perTenant === true,
+    outside: b?.kind?.external?.outside ?? "",
   };
 }
 

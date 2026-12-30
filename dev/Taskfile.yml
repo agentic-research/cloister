@@ -272,7 +272,7 @@ tasks:
       - bash dev/e2e-smoke.sh
 
   smoke:lowered-kind:
-    desc: "Lower test/e2e/lowered-kind/cluster.toml, apply it to a kind cluster, and observe the graph: a declared caller reaches the server, a declared Job completes, a bundle whose address is in a Secret the operator keeps in a file of its own (listed in its placement row's extraManifests) reaches the server in the Namespace the operator wrote, and an undeclared pod is refused by the NetworkPolicy (ADR-0074 §7, ADR-0070 §2). The cluster is created from the kind.conf `cluster k8s` writes, and its apply.sh applies every directory (ADR-0070 §4), in this scenario and the two below. Needs kind >= 0.24, kubectl, docker. KEEP_CLUSTER=1 leaves the cluster up. Its own CI job; not part of `task lint`, which has no cluster."
+    desc: "Lower test/e2e/lowered-kind/cluster.toml, apply it to a kind cluster, and observe the graph: a declared caller reaches the server, a declared Job completes, a bundle whose address is in a Secret the operator keeps in a file of its own (listed in its placement row's extraManifests) reaches the server in the Namespace the operator wrote, an undeclared caller is refused by the NetworkPolicies, and a bundle reaches a host outside the cluster only where it declares that it calls them (ADR-0074 §7, ADR-0070 §2 and §4, ADR-0078 §10). The cluster is created from the kind.conf `cluster k8s` writes, and its apply.sh applies every directory (ADR-0070 §4), in this scenario and the two below. Needs kind >= 0.32, kubectl, docker. KEEP_CLUSTER=1 leaves the cluster up. Its own CI job; not part of `task lint`, which has no cluster."
     cmds:
       - bash dev/lowered-kind.sh kubernetes
 
@@ -292,12 +292,12 @@ tasks:
       - node dev/compose-serves.mjs {{.CLI_ARGS}}
 
   smoke:lowered-drafted:
-    desc: "One system in GCP and on kind, held to one declaration: `inspect --draft` writes cluster.toml from the rendered Terraform plan in test/e2e/drafted-kind, the plan is checked against it and holds nothing undeclared or contradicted (each edge evidenced by an address and an invoker grant, and each workload running what its bundle declares), it is lowered unedited and applied to a kind cluster, and the same graph is observed there (declared caller connects, declared Job completes, undeclared pod is refused), with the server given the CPU and memory the plan gives it in GCP (ADR-0088). GCP calls its workloads other names than their bundles: `--bundle` drafts each as its bundle and the check joins by GCP's names. A job that runs two containers runs the one `--container` names. Needs kind, kubectl, docker. Runs in the lowered-kind CI job."
+    desc: "One system in GCP and on kind, held to one declaration: `inspect --draft` writes cluster.toml from the rendered Terraform plan in test/e2e/drafted-kind, the plan is checked against it and holds nothing undeclared or contradicted (each edge evidenced by an address and an invoker grant, and each workload running what its bundle declares), it is lowered unedited and applied to a kind cluster, and the same graph is observed there (declared caller connects, declared Job completes, undeclared caller is refused, no bundle reaches a host outside the cluster), with the server given the CPU and memory the plan gives it in GCP (ADR-0088). GCP calls its workloads other names than their bundles: `--bundle` drafts each as its bundle and the check joins by GCP's names. A job that runs two containers runs the one `--container` names. Needs kind, kubectl, docker. Runs in the lowered-kind CI job."
     cmds:
       - bash dev/lowered-kind.sh drafted
 
   smoke:lowered-knative:
-    desc: "As smoke:lowered-kind, with Knative: installs Knative Serving and Kourier (pinned by digest) on a kind cluster, lowers test/e2e/lowered-knative/cluster.toml, and observes that the Knative Service has no route from outside, that a kubernetes pod reaches it over HTTP through Knative's ingress, that its own pod reaches a kubernetes Service, and that an undeclared pod is refused there (ADR-0070 §2 amendment). Needs kind, kubectl, docker, curl. Its own CI job."
+    desc: "As smoke:lowered-kind, with Knative: installs Knative Serving and Kourier (pinned by digest) on a kind cluster, lowers test/e2e/lowered-knative/cluster.toml, and observes that the Knative Service has no route from outside, that a kubernetes pod reaches it over HTTP through Knative's ingress, that its own pod reaches a kubernetes Service, that an undeclared bundle is refused at both, and that no bundle reaches a host outside the cluster (ADR-0070 §2 and §4). Needs kind, kubectl, docker, curl. Its own CI job."
     cmds:
       - bash dev/lowered-kind.sh knative
 

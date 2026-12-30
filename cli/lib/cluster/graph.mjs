@@ -186,28 +186,49 @@ function insideHostEdge(host, hostKind, target) {
 }
 
 /**
+ * How the pods of `bundle` stand to hosts outside the cluster: whether the one
+ * policy `cluster k8s` writes on what they may call (k8s-policies.mjs) holds
+ * them, and what it admits that is no pod.
+ *
+ * @returns {{strength: "none" | "policy", why: string}}
+ */
+function podsOutside(bundle, whose, env) {
+  if (callsOutside(bundle)) return { strength: "none", why: `no NetworkPolicy \`cluster k8s\` writes holds what ${whose} pods may call` };
+  if (placementManifest(bundle, env) === "") {
+    return { strength: "none", why: `${whose} placement names no manifest here, so cloister writes no NetworkPolicy on what the pods may call` };
+  }
+  return {
+    strength: "policy",
+    why:
+      `a NetworkPolicy \`cluster k8s\` writes refuses ${whose} pods every address that is no pod's, but at port 53, where names are ` +
+      `looked up. The cluster's network must enforce it`,
+  };
+}
+
+/**
  * How the process a placement runs for `bundle` stands to hosts outside the
- * cluster, whatever runs in it: what keeps it from them (`held`), or the way
- * out it has. `whose` is how the clause names the bundle: "its", or, where it
- * is said of a Worker inside it, the bundle's name.
+ * cluster, whatever runs in it: how strongly it is kept from them, and by
+ * what, or, with strength "none", the way out it has. `whose` is how the clause
+ * names the bundle: "its", or, where it is said of a Worker inside it, the
+ * bundle's name.
  *
  * What is said of a placement is what its emitter or its host runtime does.
  * Compose's is read from the plan the emitter attaches containers to networks
- * from (http-networks.mjs), which is for one environment. `cluster k8s`
- * writes policies on what may call a pod, and none on what a pod may call.
+ * from (http-networks.mjs), which is for one environment.
  *
- * @returns {{held: boolean, why: string}}
+ * @returns {{strength: "none" | "policy" | "capability", why: string}}
  */
-function processOutside(bundle, kind, whose, { nets, services }) {
-  if (kind === "microvm") return { held: true, why: "a guest has the channels its connections name, and no other network" };
-  if (kind !== "compose") return { held: false, why: `a workload placed ${kind} leaves for any address: nothing cloister writes says what one may call` };
+function processOutside(bundle, kind, whose, { env, nets, services }) {
+  if (kind === "microvm") return { strength: "capability", why: "a guest has the channels its connections name, and no other network" };
+  if (MANIFEST_KINDS.includes(kind)) return podsOutside(bundle, whose, env);
+  if (kind !== "compose") return { strength: "none", why: `a workload placed ${kind} leaves for any address: nothing cloister writes says what one may call` };
   const containers = services.get(bundle.name);
-  if (containers === undefined) return { held: false, why: `nothing runs "${bundle.name}": the compose file is written for env "${nets.env}" alone` };
+  if (containers === undefined) return { strength: "none", why: `nothing runs "${bundle.name}": the compose file is written for env "${nets.env}" alone` };
   const one = containers.length === 1;
   const open = wayOutOf(containers[0], nets);
   if (open === null) {
     return {
-      held: true,
+      strength: "capability",
       why:
         `every network ${whose} ${one ? "container is" : "containers are"} on is internal: the engine gives ${one ? "it" : "them"} no route out of the ` +
         `cluster, and looks up no name outside for ${one ? "it" : "them"}. An engine run as root still lets ${one ? "it" : "them"} reach ` +
@@ -215,7 +236,7 @@ function processOutside(bundle, kind, whose, { nets, services }) {
     };
   }
   const out = one ? `${whose} container is on network ${open}, which has a way out` : `each of ${whose} containers is on a network of its own that has a way out`;
-  return { held: false, why: callsOutside(bundle) ? out : `${whose} port is published on the engine's host. Docker publishes none from an internal network, so ${out}` };
+  return { strength: "none", why: callsOutside(bundle) ? out : `${whose} port is published on the engine's host. Docker publishes none from an internal network, so ${out}` };
 }
 
 /**
@@ -253,12 +274,12 @@ function outsideOf(bundle, { env, declared, nets, services }) {
   const host = hostOf(bundle, declared);
   const kind = host === null ? null : placementFor(checkableBundle(host), env);
   if (kind === null) return null;
-  const row = (/** @type {"none" | "capability"} */ strength, /** @type {string} */ why) =>
+  const row = (/** @type {"none" | "policy" | "capability"} */ strength, /** @type {string} */ why) =>
     ({ bundle: bundle.name, declared: callsOutside(bundle) ? ANY_HOST : "", strength, why });
   const inside = isHosted(bundle);
-  const { held, why } = processOutside(host, kind, inside ? `"${host.name}"'s` : "its", { nets, services });
+  const { strength, why } = processOutside(host, kind, inside ? `"${host.name}"'s` : "its", { env, nets, services });
   const said = inside ? `it runs in "${host.name}"'s workerd, and ${why}` : why;
-  if (held) return row("capability", said);
+  if (strength !== "none") return row(strength, said);
   if (callsOutside(bundle) || !bundle.workerdServiceName) return row("none", said);
   const worker = workerOutside(bundle, host);
   return worker.held ? row("capability", `${said}. ${worker.why}`) : row("none", `${said}, and ${worker.why}`);

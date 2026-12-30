@@ -454,7 +454,7 @@ export async function main(argv, deps = {}) {
       for (const line of runLines({ applies: written.applies, pathOf, knative: written.checked.map((k) => k.bundle) })) log(line);
       for (const k of written.checked) {
         const address = `${k.service}${k.namespace ? `.${k.namespace}.svc` : ""}:${k.port}`;
-        log(`cloister cluster k8s: checked "${k.bundle}" (knative, strength "none"): reached at ${address} (${k.wire}); its manifest is copied, and no policy is written`);
+        log(`cloister cluster k8s: checked "${k.bundle}" (knative, strength "none"): reached at ${address} (${k.wire}); its manifest is copied, and no policy says who may call it`);
         for (const c of k.connectionsIn) log(`  connection "${c.name}" from "${c.from}": checked, not enforced`);
       }
       // What the containers' own env, args and command say about the graph.
