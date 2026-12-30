@@ -1,18 +1,16 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// gen/cli-schema.mjs — generate the CLI's schemas from manifest/cli.capnp,
-// and hold each JSON output's format version to its shape (ADR-0077).
+// gen/cli-schema.mjs — hold the format version of each of the CLI's JSON
+// outputs to its shape (ADR-0077).
 //
-//   node gen/cli-schema.mjs              write src/generated/cli.zod.ts and
-//                                        schema/cli.schema.json
-//   node gen/cli-schema.mjs --check      fail if either differs from what
-//                                        schema-bridge generates, or if an
-//                                        output's shape changed and its
-//                                        version did not
+//   node gen/cli-schema.mjs --check      fail if an output's shape changed and
+//                                        its version did not
 //   node gen/cli-schema.mjs --bump <Out> record <Out>'s new shape and version
 //
-// An output is a struct with a `formatVersion` field. Its version is
+// It reads each shape from schema/cli.schema.json, which `task schemas` writes
+// from manifest/cli.capnp and `schemas:check` holds to it. An output is a
+// struct with a `formatVersion` field. Its version is
 // "MAJOR.MINOR" and lives in schema/cli-formats.lock.json beside a signature
 // of its shape: every field it can reach, by type, with descriptions left out
 // (rewording a field is not a format change). `--bump` decides the bump
@@ -23,10 +21,8 @@
 // The code that prints an output reads its version from the lock
 // (cli/lib/output-format.mjs), so it is stated in one place.
 
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { writeGeneratedFile } from "../cli/lib/atomic-write.mjs";
@@ -34,36 +30,8 @@ import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE = "manifest/cli.capnp";
-export const ZOD = "src/generated/cli.zod.ts";
 export const JSON_SCHEMA = "schema/cli.schema.json";
 export const LOCK = "schema/cli-formats.lock.json";
-
-const plugin = (name) => execFileSync(process.execPath, [resolve(ROOT, "gen/fetch-schema-bridge.mjs"), name], { cwd: ROOT, encoding: "utf8" }).trim();
-
-/** What schema-bridge generates from manifest/cli.capnp today. */
-export function generate() {
-  const out = mkdtempSync(join(tmpdir(), "cli-schema-"));
-  try {
-    const files = {};
-    for (const [target, file, name] of [["zod", ZOD, "cli.zod.ts"], ["jsonschema", JSON_SCHEMA, "cli.schema.json"]]) {
-      // `capnp compile` exits 0 when a plugin fails and writes nothing, so
-      // the file's absence is the error, read below.
-      try {
-        execFileSync("capnp", ["compile", `-o${plugin(`capnpc-schema-bridge-${target}`)}:${out}`, SOURCE], { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"] });
-      } catch {
-        throw new Error(`cli-schema: schema-bridge's ${target} output refused ${SOURCE}; its error is on stderr above`);
-      }
-      try {
-        files[file] = readFileSync(join(out, name), "utf8");
-      } catch {
-        throw new Error(`cli-schema: schema-bridge wrote no ${name}; its error is on stderr above`);
-      }
-    }
-    return files;
-  } finally {
-    rmSync(out, { recursive: true, force: true });
-  }
-}
 
 /** The output names in a generated JSON Schema: every def with a formatVersion. */
 export function outputsOf(schema) {
@@ -134,6 +102,7 @@ export function changeBetween(prev, next) {
   return { kind: changes.length === 0 ? "same" : major ? "major" : "minor", changes };
 }
 
+const readSchema = () => JSON.parse(readFileSync(resolve(ROOT, JSON_SCHEMA), "utf8"));
 const readLock = () => JSON.parse(readFileSync(resolve(ROOT, LOCK), "utf8"));
 const writeLock = (lock) => writeGeneratedFile(resolve(ROOT, LOCK), `${JSON.stringify(lock, null, 2)}\n`);
 
@@ -145,11 +114,7 @@ function bumped(version, kind) {
 /** Problems with the committed files, as sentences. Empty when all is well. */
 export function check() {
   const problems = [];
-  const files = generate();
-  for (const [file, text] of Object.entries(files)) {
-    if (readFileSync(resolve(ROOT, file), "utf8") !== text) problems.push(`${file} differs from what schema-bridge generates from ${SOURCE}. Run \`task cli:schema\``);
-  }
-  const schema = JSON.parse(files[JSON_SCHEMA]);
+  const schema = readSchema();
   const lock = readLock();
   const outputs = outputsOf(schema);
   if (outputs.length === 0) problems.push(`${SOURCE} declares no output (no struct has a formatVersion field)`);
@@ -168,12 +133,12 @@ function main(argv) {
     const problems = check();
     for (const p of problems) console.error(`cli-schema: ${p}`);
     if (problems.length) process.exit(1);
-    console.log(`cli-schema: OK — ${ZOD}, ${JSON_SCHEMA} and ${LOCK} match ${SOURCE}`);
+    console.log(`cli-schema: OK — ${LOCK} holds the shape of each output in ${JSON_SCHEMA}`);
     return;
   }
   if (argv[0] === "--bump") {
     const name = argv[1];
-    const schema = JSON.parse(generate()[JSON_SCHEMA]);
+    const schema = readSchema();
     if (!outputsOf(schema).includes(name)) throw new Error(`cli-schema: ${SOURCE} declares no output named ${JSON.stringify(name)}`);
     const lock = readLock();
     const shape = signatureOf(schema, name);
@@ -191,8 +156,8 @@ function main(argv) {
     writeLock(lock);
     return;
   }
-  for (const [file, text] of Object.entries(generate())) writeGeneratedFile(resolve(ROOT, file), text);
-  console.log(`cli-schema: wrote ${ZOD} and ${JSON_SCHEMA}`);
+  console.error("usage: node gen/cli-schema.mjs --check | --bump <Output>");
+  process.exit(2);
 }
 
 if (startedAsScript(import.meta)) main(process.argv.slice(2));

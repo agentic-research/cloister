@@ -2,7 +2,8 @@
 
 What a schema change needs, beside the root's [`CLAUDE.md`](../CLAUDE.md).
 [`README.md`](README.md) says what each schema is for. Fields are appended,
-their ordinals only increase, and none is renumbered (ADR-0004).
+their ordinals only increase, and none is renumbered (ADR-0004). `task schemas`
+writes every file generated from them.
 
 ## Two type surfaces are mirrored by hand, and why they still exist
 

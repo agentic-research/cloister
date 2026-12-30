@@ -24,7 +24,7 @@ one.
 ```mermaid
 flowchart LR
     SRC["manifest/cloister.capnp<br/>(this directory)"]
-    ZOD["src/generated/cloister.zod.ts<br/>(task cloister:zod)"]
+    ZOD["src/generated/cloister.zod.ts<br/>(task schemas)"]
     TOML["cluster.toml<br/>[[routes]] + [gateway]"]
     JSON["gateway/gateway.json<br/>(cloister cluster generate)"]
     READ["src/manifest/declaration.ts<br/>readGatewayDeclaration()"]
@@ -62,9 +62,9 @@ linked files must travel together:
 3. **`src/manifest/runtime.ts`** — the runtime branch handling the new
    variant (if you added a new kind to a union).
 
-After editing: run `task cloister:zod` to regenerate
-`src/generated/cloister.zod.ts`, then `task lint` to confirm everything
-type-checks. The schema-evolution rules are quoted from
+After editing: run `task schemas`, which writes every file generated from
+the schemas, then `task lint` to confirm everything type-checks. The
+schema-evolution rules are quoted from
 [capnproto.org/language.html § Evolving Your Protocol](https://capnproto.org/language.html)
 in the file's header comment — read them before reordering or
 reassigning ordinals.

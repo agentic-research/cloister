@@ -140,12 +140,12 @@ jobs:
         # v0.12.1 and v0.13.0 emitters produce byte-identical output, so the
         # drift was entirely cloister's own schema advancing past its bindings.
         #
-        # `task schema-bridge:build` fetches the digest-pinned generators, so
-        # this needs no Rust toolchain — only capnp (above) + gofmt.
+        # gen/schema-bridge.mjs fetches the digest-pinned generator, so this
+        # needs no Rust toolchain — only capnp (above) + gofmt.
         run: |
-          if ! task cluster:go:check-drift; then
+          if ! task schemas:go:check; then
             echo "::error::pkg/cluster/cluster.go has drift; regenerate locally + commit:" >&2
-            echo "::error::  task cluster:go && git add pkg/ && git commit" >&2
+            echo "::error::  task schemas && git add pkg/ && git commit" >&2
             exit 1
           fi
 
