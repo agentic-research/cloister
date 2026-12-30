@@ -70,12 +70,11 @@ would be listed as `canonical-hours_<tool>`
 §8). Until it did, the backend named no service binding, so the workerd path
 reached nothing, and no rail said so.
 
-No vault slice today. canonical-hours' two mutating tools are gated
-independently by its own `MCP_ACTION_TOKEN` default-deny check
-(canonical-hours-49ba33) — cloister does not (yet) forward any
-credential into that gate; a caller reaching canonical-hours' mutating
-tools *through* cloister today needs `MCP_ACTION_TOKEN` unset-and-thus-
-denied, or wired directly (not via cloister) with the header set.
+The gateway sends canonical-hours no credential.
+`resolve_addressed_review_threads` and `dismiss_stale_bot_reviews` ask each
+caller for canonical-hours' own `MCP_ACTION_TOKEN`, and refuse a call without it
+(canonical-hours-49ba33), so through the gateway each is refused. To use them,
+ask canonical-hours itself, with the token.
 
 ## Verification
 

@@ -94,9 +94,7 @@ URL var, since it holds no address (Inv 16 (e),
 [ADR-0075 §14](../adr/0075-one-graph.md)). On Cloudflare there is no
 `external` service to bind, and the URL var in `wrangler.toml` is the path.
 
-No vault slice today. ADR-0010 reframes URL bindings as vault slices;
-when that lands, `MACHE_MCP_URL` becomes a `vaultSlice` declaration on
-the bundle.
+The gateway sends mache no credential, and mache asks for none ([Auth](#auth)).
 
 ## Version pin
 

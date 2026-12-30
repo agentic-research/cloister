@@ -1,7 +1,7 @@
 /**
- * Emit a docker-compose.yaml (containerd/podman/nerdctl-compatible)
- * from a parsed cluster. First deployment-shape emitter for
- * cloister-be0607a; tenancy-aware per ADR-0030 §A1 + §A5 (cloister-0ecb6c).
+ * The text of a cluster's compose file, `cluster.compose.yaml`, which docker,
+ * nerdctl and podman each read, from a parsed cluster. Tenancy-aware per
+ * ADR-0030 §A1 + §A5 (cloister-0ecb6c).
  *
  * `cloister cluster generate` (generate.mjs) is what writes the file: it
  * parses cluster.toml, reads the pins of the cluster.lock.toml beside it, and

@@ -114,12 +114,10 @@
 //           process reachable at the declared address).
 //
 //   Inv 5 — Hypervisor-to-hypervisor service bindings MUST be env rows
-//           bound to connections. Per math-friend ADR-0018 review
-//           gap 5: once notme-identity lands as a second hypervisor
-//           tier bundle, inter-hypervisor topology becomes the next
-//           ungoverned seam — a hypervisor bundle could grant itself
-//           a service binding to another hypervisor without ever
-//           appearing in the declared graph. Inv 5 closes that.
+//           bound to connections (ADR-0018, gap 5). notme-identity is a
+//           second hypervisor-tier bundle, and without this a
+//           hypervisor bundle could grant itself a service binding to
+//           another one that the declared graph does not show.
 //
 // The three checks that read edges (Inv 4, 5, 7) read connections and the
 // env rows bound to them. Those were `[[wires]]` rows until ADR-0075 §9

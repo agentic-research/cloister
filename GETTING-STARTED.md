@@ -150,8 +150,8 @@ to start without ([ADR-0075 §18](docs/adr/0075-one-graph.md)).
 
 **Where Path B's configuration values come from:** the trust anchors, the
 receipt key and epoch, the actor fingerprint, the vault's KEK source and
-per-tenant flag, the bead store, the hosts it answers to and the web pages it
-serves are values of one deployment. The gateway reads one only when
+per-tenant flag, each vault service's key, the hosts it answers to and the web
+pages it serves are values of one deployment. The gateway reads one only when
 `cloister-router` declares it in `cluster.toml`, as an env row of the binding's
 name bound to no connection
 ([ADR-0090 §5](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
@@ -244,9 +244,9 @@ faster.
 > metadata — live on disk in plaintext SQLite files. The vault
 > ciphertexts *inside* those files ARE AES-GCM-encrypted (per
 > ADR-0013/0014); the bead/trust/blob tables are not. Don't drop
-> production-sensitive data into a dev install. On-disk
-> encryption-at-rest of the SQLite files themselves is an open
-> follow-on (no ADR yet — file one if you need it).
+> production-sensitive data into a dev install. On macOS,
+> `task dev:securevol` puts the files on an encrypted volume
+> ([ADR-0039](docs/adr/0039-local-do-sqlite-security.md)).
 
 ### Path C — `task cluster:dev` (full cluster topology, mac-native)
 
@@ -1552,8 +1552,8 @@ failure modes with fixes.
 
 **If you're operating it** —
 [`docs/deployment/cluster-in-a-pod.md`](docs/deployment/cluster-in-a-pod.md)
-covers the three deployment targets (`task cluster:dev` mac-native,
-nerdctl/podman/docker compose, k8s deferred);
+covers the deployment targets: `task cluster:dev` on your own machine,
+compose (nerdctl, podman or docker) and Kubernetes;
 [`docs/security/threat-model.md`](docs/security/threat-model.md) is
 what this surface defends against and where the open gaps are; the
 [`docs/perf/`](docs/perf/) docs have measured per-step latency on

@@ -8,10 +8,8 @@
 //   - **mediates** every credential read across every tool bundle
 //   - **multi-bundle blast radius** if compromised (every bundle's grants
 //     gone)
-//   - **singleton** per cluster — one vault, one master KEK, one set of
-//     `allowedSubs` per credential (written before ADR-0021: the vault is now
-//     one instance per bundle, below; the KEK is still one unless
-//     VAULT_KEK_TENANT_SCOPED=1, see vaultKekSource)
+//   - **one KEK** per cluster: every instance (below) seals under it, unless
+//     VAULT_KEK_TENANT_SCOPED=1 (see vaultKekSource)
 //
 // Keying: one instance per bundle, reached via
 // `env.VAULT_STORE.idFromName(bundleIdName)` in
@@ -39,14 +37,12 @@
 //
 // What this file does NOT wrap (deliberate):
 //
-//   - **No HTTP route surface** — vault is not addressable at /vault on
-//     cloister's public face. Reachability is via the DO binding from
-//     inside cloister-router; future tool-bundle Workers will reach it
-//     via a service binding (per ADR-0013). Wiring tool-bundle Workers
-//     to vault is a separate concern — the identity-propagation question
-//     is now RESOLVED by ADR-0047 (per-bundle DO + notme DPoP verify); the
-//     verify core has landed, the DO wiring is in progress. See "Bundle
-//     identity propagation: resolved by ADR-0047" below.
+//   - **No HTTP route** — `/vault/proxy/<service>` is the gateway's
+//     (src/routes/vault-proxy-route.ts). It checks the caller's lease and
+//     calls this object through its binding. No tool bundle calls it: how
+//     one says who it is is decided (ADR-0047), and what checks that is
+//     built and has no caller yet. See "Bundle identity propagation:
+//     resolved by ADR-0047" below.
 //
 //   - **No automatic identity verification** — every method takes an
 //     explicit `subjectFp` (and `callerSub` on proxyRequest) string.
@@ -94,13 +90,9 @@
 // cross-bundle traffic. If the manifest is wrong, the SQL layer is the
 // next line of defense.
 //
-// Migration note: vault is pre-1.0 and ships with no production data
-// (no in-cluster bundles call it yet — see "Open" below). The
-// CREATE TABLE installs the new schema cleanly; an old table (if it
-// exists from a prior workerd run) is dropped DESTRUCTIVELY at
-// constructor time after a PRAGMA table_info check. Documented as
-// destructive recreate in the migration section of `cluster.capnp`
-// when the first production deploy nears.
+// Migration note: a `credentials` table of an older shape, one an earlier
+// workerd run left, is dropped when the object starts, with the rows it
+// holds, and made anew. Nothing in the gateway writes a row (ADR-0058).
 //
 // ── Bundle identity propagation: resolved by ADR-0047 ────────────────────
 //

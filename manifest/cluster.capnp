@@ -1,30 +1,24 @@
-# cluster.capnp — Cluster manifest schema (ADR-0009 Phase 1).
+# cluster.capnp — what a cluster declares.
 #
-# Sibling to manifest/cloister.capnp. cloister.capnp declares the ROUTE
-# TABLE of a single workerd Worker; cluster.capnp declares the BUNDLE
-# TOPOLOGY of N processes deployed together as "the cluster."
+# An operator writes it in `cluster.toml` (ADR-0025), one for each cluster
+# directory: the bundles, the connections between them, the inputs they run,
+# where each bundle is placed (ADR-0070), and the gateway's routes and
+# backends. What reads the file is generated from this schema: the types it
+# is checked by (src/generated/cluster.zod.ts) and the published schema an
+# editor reads (schema/cluster.toml.schema.json).
+# cli/lib/cluster/toml-to-cluster.mjs holds it to the rules a type cannot
+# state.
 #
-# A consumer repo declares a `Cluster` value at the root (typically
-# <repo>/cluster.capnp). The cloister build pipeline compiles that value
-# into a typed TS module which the deployment emitters consume — no
-# runtime parsing.
-#
-# This is the "Helm chart" of a cloister deployment: bundles + connections +
-# storage policy. Emitters that consume it include:
-#
-#   cli/lib/cluster/emit-compose.mjs        → docker-compose.yaml (nerdctl/podman/compose)
-#   cli/lib/cluster/emit-gateway.mjs        → gateway/gateway.json, the gateway's declaration (ADR-0090)
-#   cli/commands/runtime-plan.mjs   → cloister/host-runtime/v1 launch plans
-#
-# Per cloister-be0607 / ADR-0009 amendment 2026-05-10. The other ADR-0009
-# substrate targets (Firecracker, WASI, unikernel) are NOT covered by
-# this schema; Phase 1 ships workerd-on-OCI only.
+# manifest/cloister.capnp, beside it, is the gateway's own declaration, which
+# `cloister cluster generate` writes from this one, with the workerd config
+# the gateway runs and the compose file (ADR-0090). What another placement
+# reads is made when a command asks for it (docs/reference/cli.md).
 #
 # ── Schema-evolution rules (per ADR-0004) ─────────────────────────────────
 # Capnp's wire-compat rules apply. New fields/variants append at higher
-# ordinals; never renumber existing tags. Treat this file as
-# forwards/backwards compatible — consumer manifests built against an
-# older cloister must still parse here.
+# ordinals; never renumber existing tags. A field that is retired keeps its
+# ordinal, and a cluster.toml that still writes it is refused by name
+# (`WITHHELD`, cli/lib/cluster/withheld-fields.mjs).
 
 @0x801fbcc157921d1a;
 
@@ -820,29 +814,26 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
   from @4 :Text $Traits.doc("A local checkout to use while developing, as a file URL. It overrides ref, so it must not be committed.");
 
 
-  # ── Lego-blocks capability declarations (ADR-0027 forward-compat) ──
+  # ── Lego-blocks capability declarations (ADR-0027) ──
   #
   # The substrate-as-kernel framing (cloister-1b59a2) treats every input
   # as a node in a capability lattice: studs out (provides), anti-studs
-  # in (requires). The matchmaker at compose time connects studs ↔
-  # anti-studs by capability name + version.
+  # in (requires). The matchmaker (cli/lib/cluster/capability-matchmaker.mjs)
+  # connects studs ↔ anti-studs by capability name + version, as the parser
+  # reads the file. What it cannot resolve refuses the cluster: a `requires`
+  # that no input provides, that several do, or that an input provides for
+  # itself, and a cycle. A match is checked, and nothing is wired from it yet
+  # (docs/reference/capability-lattice.md).
   #
-  # Format: reverse-DNS capability identifier with version suffix, e.g.
+  # Format: `cloister/<name>/v<n>` (ADR-0028), e.g.
   # "cloister/mcp-tool/v1", "cloister/credential-isolation/v1",
   # "cloister/skill/v1", "cloister/data-backend/v1".
   #
-  # Phase 1a: schema only — fields land, resolver is a no-op, matchmaker
-  # is future work. This lets operators DECLARE capability intent ahead
-  # of the substrate that consumes the declaration; the contract is
-  # forward-compatible with ADR-0027 (when it lands the matchmaker
-  # implementation reads these directly without schema change).
-  #
-  # Empty lists = no capability declarations (current behavior — inputs
-  # are typed purely by ref/version, not by what they implement).
+  # Empty lists = no capability declarations: the input is known by its
+  # ref and version, not by what it implements.
 
-  # Capabilities this input PROVIDES (studs out). The substrate matches
-  # these against routes / bindings / other inputs declaring matching
-  # `requires`.
+  # Capabilities this input PROVIDES (studs out), which the matchmaker
+  # matches with the `requires` of the other inputs.
   provides @5 :List(Text) $Traits.doc("Capabilities this input offers, for example 'cloister/mcp-tool/v1'.");
 
   # Capabilities this input REQUIRES (anti-studs in). Resolver picks

@@ -22,10 +22,10 @@ fallthrough = true
 
 # ── Durable Objects ───────────────────────────────────────────────────────
 # BeadStore:  bundle-layer, per-repo (idFromName(repo)), holds work-item state.
-# TrustStore: hypervisor-layer, singleton per cluster, holds trust state
-#             (peer_lease_counters today, peer_attestations + vault planned
-#             per ADR-0010 / ADR-0011). Added 2026-05-09 after the
-#             adversarial review of the BeadStore/TrustStore split.
+# TrustStore: hypervisor-layer, singleton per cluster, holds the trust
+#             state: what each lease's check writes, the attestations, and
+#             the registry's tags (ADR-0012; src/storage/README.md lists
+#             its tables).
 # BlobStore:  hypervisor-layer, singleton per cluster, content-addressed
 #             substrate per ADR-0003 phase 1. Cross-DO bead_create handoff
 #             (ADR-0012) relies on idempotent put. Added 2026-05-09
@@ -35,11 +35,11 @@ bindings = [
   { name = "BEAD_STORE",  class_name = "BeadStore"  },
   { name = "TRUST_STORE", class_name = "TrustStore" },
   { name = "BLOB_STORE",  class_name = "BlobStore"  },
-  # CredentialVault — hypervisor-layer singleton vault. Envelope-encrypted
-  # credentials (HKDF + AES-256-GCM), per-service allowedSubs enforcement,
-  # plaintext-stays-in-DO proxying. Per ADR-0010 + ADR-0013. Lifted from
-  # notme/vault per cloister-9ad9eb (2026-05-09). Library code in
-  # vault/src/{vault,crypto,handler}.ts; DO wrapper in src/vault-store.ts.
+  # CredentialVault — hypervisor-layer, one instance per bundle that a
+  # `vaultProxy` route names (ADR-0021). It sends a request on with the
+  # credential its service names (ADR-0058), or with one it stored sealed
+  # for the caller. The library is vault/src/, and the object is
+  # src/vault-store.ts.
   { name = "VAULT_STORE", class_name = "CredentialVault" }
 ]
 

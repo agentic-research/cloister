@@ -19,8 +19,8 @@
 // actual `{ kind: { external: ... } }` nested form). Committed so the
 // proof stays locked in.
 //
-// Not part of `task verify` yet — invoke via `task cluster:zod:verify`
-// or directly: `node gen/validate-cluster-zod.mjs`.
+// `task lint` runs it (`task cluster:zod:verify`). By itself:
+// `node gen/validate-cluster-zod.mjs`.
 //
 // Exit codes:
 //   0 — ClusterSchema accepts the cluster const

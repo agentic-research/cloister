@@ -195,7 +195,7 @@ Each class's tier is ADR-0011's three-criterion test applied to it:
 
 | DO | Keyed by | Tier | Holds |
 |---|---|---|---|
-| **`TrustStore`** | `idFromName("cluster")`: one per cluster | hypervisor | Lease counters, the nonce ledger, receipts and the actor CA bundle archive ([ADR-0012](adr/0012-truststore-vs-beadstore.md)) |
+| **`TrustStore`** | `idFromName("cluster")`: one per cluster | hypervisor | Lease counters, the nonce ledger, the attestations, landed and pending, the keys the gateway has signed receipts with, the registry's tags and which repository holds which blob, and the key that seals what a client brings back ([ADR-0012](adr/0012-truststore-vs-beadstore.md); [`src/storage/`](../src/storage/README.md) lists its tables) |
 | **`BlobStore`** | `idFromName("cluster")`: one per cluster | hypervisor | Content-addressed bytes, each blob under its digest, and what has arrived of each upload to the registry until it is one |
 | **`CredentialVault`** | `idFromName(bundleIdName)`: one per bundle ([ADR-0021](adr/0021-per-bundle-vault-instances.md)), named by a `vaultProxy` route's `bundleIdName` | hypervisor | Credentials stored for one caller, sealed under the KEK. Nothing in the gateway stores one yet: a service's credential is the binding it names ([ADR-0058](adr/0058-vault-credential-source.md)), which the vault reads at each call. One bundle's credentials are a different object from another's. Every instance uses the same KEK unless `VAULT_KEK_TENANT_SCOPED=1`, which derives one per instance |
 | **`BeadStore`** | `idFromName(repo)`: one per repo | cluster | Bead state, partitioned by repo. ADR-0012 moved it out of the hypervisor tier |

@@ -58,10 +58,9 @@ fi
 echo "→ starting leyline daemon on :$LLO_PORT"
 # --mcp-no-auth: the daemon defaults to an ADR-0022 shared-secret gate, reading
 # a 32-byte token from the platform data dir and rejecting anything without
-# `x-leyline-token`. Cloister has no way to send it — workerd has no filesystem,
-# so it cannot read that token file, and per ADR-0010 a credential would have to
-# arrive as a vault slice rather than a var. No deployment gives it one yet
-# (GETTING-STARTED.md §6c).
+# `x-leyline-token`. Cloister has no way to send it: no backend sends its
+# upstream a credential, and workerd has no filesystem to read that token file
+# from (GETTING-STARTED.md §6c).
 #
 # So in this dev-mode harness the gate is relaxed on the DAEMON side rather than
 # a credential being smuggled into a Worker — which is the flag's documented

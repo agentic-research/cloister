@@ -653,7 +653,12 @@ test("a protocol with no URL form is refused, and says where the channel is pres
 test("a secret-bound env row is refused for a microVM, naming the path that exists", async () => {
   await assert.rejects(
     plan(boundToml({ env: envRow({ name: "DB_PASSWORD", secret: "orders-db" }) }), "orders"),
-    /bundle "orders" environment variable "DB_PASSWORD" is bound to secret "orders-db"; a launch plan carries no secret, and the only credential path into a microVM is the vault/,
+    {
+      message:
+        'bundle "orders" environment variable "DB_PASSWORD" is bound to secret "orders-db"; a launch plan carries no secret, ' +
+        "and the only credential path into a microVM is the vault (confinement/v1 §5), which gives a request its credential " +
+        "on the way out (ADR-0081 §2, ADR-0082). A value that is not a credential is a literal",
+    },
   );
 });
 

@@ -131,7 +131,7 @@ export const isDevModeName = (name) => name === MODE || isDevInput(name);
  * refused, so the list carries none that is stale.
  */
 export const DECLARED_ASYMMETRY = {
-  KEK_HELPER:    "workerd-only: the local sign-only KEK helper (ADR-0014 / ADR-0019) has no CF analogue; CF uses vault slices",
+  KEK_HELPER:    "workerd-only: the key helper is a program of the operator's machine (ADR-0014 / ADR-0019), which a Worker on Cloudflare cannot reach; there the vault's key is the secret an env:// VAULT_KEK_SOURCE names",
   // The five the render writes onto the gateway's Worker (ADR-0090 §2, §6,
   // ADR-0075 §18). Only the workerd entry, src/index.ts, reads the first
   // three (renderedDeclaration, src/gateway.ts). The Cloudflare entry,

@@ -72,10 +72,8 @@ declares no URL var, since it holds no address (Inv 16 (e),
 there is no `external` service to bind, and the URL var in
 `wrangler.toml` is the path.
 
-No vault slice today. Phase 1 of ADR-0033 puts no credential on the wire, so
-who reaches rosary's port decides who calls it ([Auth](#auth)). Phase 2
-(deferred) adds bearer-token auth via vault per ADR-0024 cred-iso/v1 when a
-deployment shape needs cross-tenant rosary consumption.
+The gateway sends rosary no credential, and rosary asks for none, so who reaches
+rosary's port decides who calls it ([Auth](#auth)).
 
 ## Version pin
 
@@ -138,9 +136,8 @@ The gateway checks each call's lease and its scope at `/mcp`
 Rosary's own server takes no credential, so whoever reaches its port can call
 it. Under compose that is the gateway alone, the one other bundle on its network
 (`cloister cluster graph` says so of the edge). A deployment where others reach
-it needs a credential on that wire, which would come from the vault
-([ADR-0024](../adr/0024-credential-isolation-capability.md)). None is declared
-today.
+it needs a credential on that wire, which no backend sends its upstream yet
+([ADR-0033](../adr/0033-bd-substrate-binding.md) D4, its Phase 2).
 
 ## Coexistence with `bead_*` (cloister's BeadStore DO)
 

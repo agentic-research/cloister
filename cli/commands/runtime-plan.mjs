@@ -306,7 +306,8 @@ export function lowerEnvironment(bundleName, env, dials = new Map(), addresses =
       throw new Error(
         `bundle ${bundleText} environment variable ${JSON.stringify(name)} is bound to secret ${JSON.stringify(entry.secret)}; ` +
           `a launch plan carries no secret, and the only credential path into a microVM is the vault ` +
-          `(confinement/v1 §5). Give this bundle the credential through a vault slice`,
+          `(confinement/v1 §5), which gives a request its credential on the way out (ADR-0081 §2, ADR-0082). ` +
+          `A value that is not a credential is a literal`,
       );
     }
     if (typeof entry?.connection === "string" && entry.connection !== "") {
