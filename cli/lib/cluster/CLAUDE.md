@@ -171,6 +171,11 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   a container that is, and refuses by name where none is
   (`cli/lib/cluster/workspace-user.mjs`). So don't let a check of such a bundle
   give it a directory every user may write.
+- **A bundle that calls hosts outside the cluster says so** (`outside = "any"`,
+  ADR-0078 §10, `cli/lib/cluster/outside.mjs`). One that does not is on internal
+  networks alone under compose, and the config rendered for the gateway names no
+  network service. Don't give an internal network a name an open one had:
+  compose keeps the open one, and says nothing.
 - **A `perTenant` bundle runs once per tenant** (`perTenant: Bool` on
   BundleSpec, default false; ADR-0034, `cloister-cedcf3`). The compose file runs
   it as one service per tenant (`tenantInstances`); every other placement runs a

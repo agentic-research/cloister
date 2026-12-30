@@ -6,123 +6,159 @@ name: measure
 permissions:
   contents: read
 jobs:
-  window:
+  kubernetes:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - name: A cluster, a caller, and ten bundles' files
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: Tools
       run: |
-        set +e
-        kind create cluster --name probe --wait 120s > /tmp/kind.txt 2>&1 || cat /tmp/kind.txt
-        k="kubectl --context kind-probe"
-        IMG=registry.k8s.io/e2e-test-images/agnhost:2.53
-        docker pull -q $IMG; kind load docker-image $IMG --name probe > /dev/null 2>&1
-        docker run -d --name outside --network kind $IMG netexec --http-port=8123 --udp-port=-1 > /dev/null
-        OUT=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' outside)
-        echo "OUT=$OUT" > /tmp/env.sh
-        cat > /tmp/caller.yaml <<YAML
-        apiVersion: v1
-        kind: Namespace
-        metadata: { name: caller }
-        ---
-        apiVersion: v1
-        kind: Pod
-        metadata: { name: p, namespace: caller, labels: { app: p } }
-        spec:
-          containers:
-          - { name: c, image: $IMG, imagePullPolicy: IfNotPresent, args: [pause] }
-        YAML
-        $k apply -f /tmp/caller.yaml; $k wait --for=condition=Ready pod/p -n caller --timeout=60s
-        # One directory a bundle, as "cluster k8s" writes it: the namespace, the workload and the policies, by name order.
-        make() { # <ns> <the policies' number>
-          mkdir -p /tmp/k/$1
-          printf 'apiVersion: v1\nkind: Namespace\nmetadata: { name: %s }\n' $1 > /tmp/k/$1/00-namespace.yaml
-          cat > /tmp/k/$1/10-pod.yaml <<YAML
-        apiVersion: v1
-        kind: Pod
-        metadata: { name: p, namespace: $1, labels: { app: p } }
-        spec:
-          restartPolicy: Never
-          containers:
-          - name: calls
-            image: $IMG
-            imagePullPolicy: IfNotPresent
-            command: [sh, -c]
-            args:
-            - |
-              now() { read u _ < /proc/uptime; echo "\${u%.*}\${u#*.}0"; }
-              b=\$(now); echo "begin \$b"
-              for i in \$(seq 1 120); do
-                if /agnhost connect --timeout=80ms $OUT:8123 > /dev/null 2>&1; then w=out; else w=held; fi
-                echo "\$(( \$(now) - b )) \$w"; sleep 0.05
-              done
-          - name: serves
-            image: $IMG
-            imagePullPolicy: IfNotPresent
-            args: [netexec, --http-port=8080, --udp-port=-1]
-        YAML
-          cat > /tmp/k/$1/$2-networkpolicy.yaml <<YAML
-        apiVersion: networking.k8s.io/v1
-        kind: NetworkPolicy
-        metadata: { name: deny-ingress, namespace: $1 }
-        spec: { podSelector: {}, policyTypes: [Ingress] }
-        ---
-        apiVersion: networking.k8s.io/v1
-        kind: NetworkPolicy
-        metadata: { name: inside, namespace: $1 }
-        spec:
-          podSelector: {}
-          policyTypes: [Egress]
-          egress:
-          - to: [{ namespaceSelector: {} }]
-          - ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
-        YAML
-        }
-        for i in 1 2 3 4 5; do make after$i 20; make before$i 05; done
-        ls /tmp/k/after1 /tmp/k/before1
-    - name: How soon a pod is held
+        kind version
+        kubectl version --client
+        docker version --format '{{.Server.Version}}'
+    - name: smoke:lowered-kind
       run: |
-        set +e
-        . /tmp/env.sh; k="kubectl --context kind-probe"
-        for i in 1 2 3 4 5; do for order in after before; do
-          ns=$order$i
-          last=$($k get pods -A -o jsonpath='{range .items[*]}{.status.podIP}{"\n"}{end}' | grep '^10\.244\.' | cut -d. -f4 | sort -n | tail -1)
-          # A pod no policy admits, asking each of the next addresses from before the pod is made.
-          $k exec -n caller p -- sh -c "now() { read u _ < /proc/uptime; echo \"\${u%.*}\${u#*.}0\"; }; b=\$(now); while [ \$(( \$(now) - b )) -lt 14000 ]; do for n in $((last+1)) $((last+2)) $((last+3)); do /agnhost connect --timeout=40ms 10.244.0.\$n:8080 > /dev/null 2>&1 && echo \"\$(now) \$n\"; done; done" > /tmp/in-$ns.txt 2>/dev/null &
-          $k apply -f /tmp/k/$ns > /dev/null
-          $k wait --for=jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}'=0 pod/p -n $ns --timeout=60s > /dev/null
-          wait
-          $k logs -n $ns p -c calls > /tmp/out-$ns.txt
-          ip=$($k get pod p -n $ns -o jsonpath='{.status.podIP}')
-          begin=$(head -1 /tmp/out-$ns.txt | cut -d' ' -f2)
-          echo "$ns ($ip): calls outside: $(grep -c ' out$' /tmp/out-$ns.txt) of $(grep -c ' ' /tmp/out-$ns.txt) got out, the last at $(grep ' out$' /tmp/out-$ns.txt | tail -1 | cut -d' ' -f1) ms; called from a pod nothing admits: $(grep -c " ${ip##*.}\$" /tmp/in-$ns.txt) times, the first $(( $(grep " ${ip##*.}\$" /tmp/in-$ns.txt | head -1 | cut -d' ' -f1) + 0 - begin )) and the last $(( $(grep " ${ip##*.}\$" /tmp/in-$ns.txt | tail -1 | cut -d' ' -f1) + 0 - begin )) ms after it began"
-        done; done
-        true
-    - name: Policies add up
+        SECONDS=0
+        task smoke:lowered-kind
+        echo "took $SECONDS s"
+  drafted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: Tools
       run: |
-        set +e
-        . /tmp/env.sh; k="kubectl --context kind-probe"
-        IMG=registry.k8s.io/e2e-test-images/agnhost:2.53
-        $k create namespace server > /dev/null
-        $k run p -n server --image=$IMG --image-pull-policy=IfNotPresent --labels=app=p -- netexec --http-port=8080 --udp-port=-1 > /dev/null
-        $k expose pod p -n server --port=8080 > /dev/null; $k wait --for=condition=Ready pod/p -n server --timeout=60s > /dev/null
-        ask() { for i in 1 2 3; do $k exec -n caller p -- /agnhost connect --timeout=2s p.server.svc.cluster.local:8080 > /tmp/a.txt 2>&1 && { echo "$1: connected"; return; }; done; echo "$1: $(head -1 /tmp/a.txt)"; }
-        ask "no policy"
-        cat <<'YAML' | $k apply -f - > /dev/null
-        apiVersion: networking.k8s.io/v1
-        kind: NetworkPolicy
-        metadata: { name: cloister-default-deny-ingress, namespace: server }
-        spec: { podSelector: {}, policyTypes: [Ingress] }
-        YAML
-        sleep 6; ask "the default-deny policy"
-        cat <<'YAML' | $k apply -f - > /dev/null
-        apiVersion: networking.k8s.io/v1
-        kind: NetworkPolicy
-        metadata: { name: chart, namespace: server }
-        spec:
-          podSelector: { matchLabels: { app: p } }
-          ingress: [{ ports: [{ port: 8080 }] }]
-        YAML
-        sleep 6; ask "and one, as a chart renders it, that admits its port from anywhere"
-        $k explain networkpolicy.spec.ingress; $k explain networkpolicy.spec.podSelector | head -30
-        true
+        kind version
+        kubectl version --client
+        docker version --format '{{.Server.Version}}'
+    - name: smoke:lowered-drafted
+      run: |
+        SECONDS=0
+        task smoke:lowered-drafted
+        echo "took $SECONDS s"
+  knative:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: Tools
+      run: |
+        kind version
+        kubectl version --client
+        docker version --format '{{.Server.Version}}'
+    - name: smoke:lowered-knative
+      run: |
+        SECONDS=0
+        task smoke:lowered-knative
+        echo "took $SECONDS s"
+  old-kubernetes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: Tools
+      run: |
+        kind version
+        kubectl version --client
+        docker version --format '{{.Server.Version}}'
+    - name: smoke:lowered-kind, over main's code
+      run: |
+        git fetch -q --depth=1 origin main
+        git checkout -q FETCH_HEAD -- cli
+        rm -f cli/lib/cluster/k8s-policies.mjs
+        git status --short | head -30
+        if task smoke:lowered-kind; then echo 'PASSED OVER MAIN: the check sees nothing'; exit 1; fi
+        echo 'failed over main, as it must'
+  old-knative:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: Tools
+      run: |
+        kind version
+        kubectl version --client
+        docker version --format '{{.Server.Version}}'
+    - name: smoke:lowered-knative, over main's code
+      run: |
+        git fetch -q --depth=1 origin main
+        git checkout -q FETCH_HEAD -- cli
+        rm -f cli/lib/cluster/k8s-policies.mjs
+        git status --short | head -30
+        if task smoke:lowered-knative; then echo 'PASSED OVER MAIN: the check sees nothing'; exit 1; fi
+        echo 'failed over main, as it must'

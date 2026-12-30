@@ -84,15 +84,14 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
-import { COMPOSE_RUNTIMES } from "../cli/commands/cluster.mjs";
 import { clusterNameProblem } from "../cli/lib/cluster/names.mjs";
+import { engineAsked } from "./container-engine.mjs";
 import { pythonImage } from "./python-image.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = join(ROOT, "bin/cloister.mjs");
-const [ENGINE = "docker"] = process.argv.slice(2);
-const RUNTIME = COMPOSE_RUNTIMES.find(({ bin }) => bin === ENGINE);
-if (RUNTIME === undefined) throw new Error(`no engine ${JSON.stringify(ENGINE)}: cloister starts a cluster with ${COMPOSE_RUNTIMES.map(({ bin }) => bin).join(", ")}`);
+const RUNTIME = engineAsked();
+const ENGINE = RUNTIME.bin;
 // By its digest; the tag PINNED adds is §1's readable half.
 const BASE = await pythonImage();
 const PINNED = BASE.replace("@", ":3@");

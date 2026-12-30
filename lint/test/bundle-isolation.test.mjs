@@ -33,6 +33,7 @@ import { stringify as stringifyToml } from "smol-toml";
 import { BUILT_MODULES_MARKER, GATEWAY_CONFIG_FILE, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER, gatewayHost } from "../../cli/lib/cluster/gateway-host.mjs";
 import { readLock } from "../../cli/lib/cluster/lockfile.mjs";
+import { ANY_HOST } from "../../cli/lib/cluster/outside.mjs";
 import { BINDINGS_MARKER, SERVICES_MARKER } from "../../cli/lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, noNetworkServiceLines, noNetworkServiceValue } from "../../cli/lib/cluster/workerd-no-network.mjs";
 import { IMPLICIT_SERVICE, IMPLICIT_SERVICE_TEXT, IMPLICIT_TLS } from "../lib/workerd-config.mjs";
@@ -157,6 +158,20 @@ function renderedSockets(sockets) {
   };
 }
 
+/**
+ * A renderedEdit: the rendered config with `designator`, a service as Cap'n
+ * Proto text, where the render wrote what the gateway's Worker's requests go
+ * to when they name no binding, or with nothing there (null).
+ */
+function gatewayOutbound(designator) {
+  return (text) => {
+    const at = text.indexOf(`const ${ident(GATEWAY_WORKER)}Worker :Workerd.Worker = (`);
+    const field = /\n  globalOutbound = "[^"]*",/;
+    assert.ok(at !== -1 && field.test(text.slice(at)), "the rendered config sets the gateway's Worker's globalOutbound");
+    return text.slice(0, at) + text.slice(at).replace(field, () => (designator === null ? "" : `\n  globalOutbound = ${designator},`));
+  };
+}
+
 /** A renderedEdit: the rendered config with `from`, which it holds once, replaced by `to`. */
 function renderedReplace(from, to) {
   return (text) => {
@@ -204,6 +219,10 @@ function runLint(workDir, clusterTsPath, lockfilePath) {
 //                         a host's sockets against them). The bundle that runs
 //                         the gateway serves at least one, so its default is
 //                         "http", at 8787; any other bundle's is none.
+//   outside             — optional, "" by default. "any" declares that the
+//                         bundle calls hosts outside the cluster (ADR-0078
+//                         §10), so the render sends the gateway's requests
+//                         that name no binding to "internet".
 //   env                 — optional. Env rows of the bundle's own, after the
 //                         one each connection from it adds. On the bundle
 //                         that runs the gateway, a row bound to no connection
@@ -261,6 +280,7 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
       ports,
       // ADR-0078 §4: the state the bundle keeps across runs, or "" for none.
       state = "",
+      outside = "",
       env = [],
     }) => ({
       name,
@@ -291,6 +311,7 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
             args: [],
             env: [...envRows(connections, name), ...env],
             state,
+            outside,
           },
         }
         : { workerd: { entryPoint: "", host, env: [...envRows(connections, name), ...env] } },
@@ -353,6 +374,11 @@ function ident(name) {
 //   - the services list holds the marker the render writes its services at;
 //   - the config's sockets list is empty: the render writes one socket there
 //     for each port of the gateway's host, and refuses one written by hand;
+//   - the gateway's Worker's `globalOutbound` is empty: the render writes
+//     "internet" or the no-network Worker there, by whether the host declares
+//     that it calls hosts outside the cluster (`outside`), and refuses one
+//     written by hand. A test of another edits the rendered text
+//     (gatewayOutbound);
 //   - any further field of workerd's Config follows, as Cap'n Proto text
 //     (`configFields`, `autogates = ["…"]`), which the render passes through;
 //   - it declares "internet", where a hypervisor-tier Worker's requests go
@@ -404,7 +430,8 @@ function configCapnp({ workers, services = [], configFields = [], internet = tru
     const bindingsBlock = bindings ? `\n  bindings = [\n${bindings}\n  ],` : "";
     // A service's name, or `{ name, entrypoint }` for a designator that names one.
     const designator = (d) => typeof d === "string" ? `"${d}"` : `( name = "${d.name}", entrypoint = "${d.entrypoint}" )`;
-    const goLine = w.globalOutbound ? `\n  globalOutbound = ${designator(w.globalOutbound)},` : "";
+    if (built && w.globalOutbound !== undefined) throw new Error(`the render writes where Worker "${GATEWAY_WORKER}" is sent: declare \`outside\`, or edit what it wrote (gatewayOutbound)`);
+    const goLine = built ? `\n  globalOutbound = "",` : w.globalOutbound ? `\n  globalOutbound = ${designator(w.globalOutbound)},` : "";
     // Any further field of workerd's Worker, as Cap'n Proto text (`tails = ["t"]`).
     const fieldLines = (w.fields ?? []).map((field) => `\n  ${field},`).join("");
     // What the Worker runs: the gateway's is the image's, from the module the
@@ -470,8 +497,10 @@ function alteredNoNetwork(from, to) {
 
 // The bundle that runs the gateway, as this repository's does: hypervisor-tier,
 // its own Worker the gateway's (ADR-0090 §2). Every config the lint reads is
-// its host's.
+// its host's. It calls no host outside the cluster, as a recipe's does not.
 const GATEWAY = { name: "cloister-router", tier: "hypervisor", workerdServiceName: GATEWAY_WORKER };
+/** One that does, as this repository's own does for its vault: its Worker is sent to "internet" (ADR-0078 §10). */
+const CALLING = { ...GATEWAY, outside: ANY_HOST };
 // A cluster-tier bundle whose Worker runs inside the gateway's workerd (ADR-0089 §3).
 const TOOL_X = { name: "tool-x", tier: "cluster", workerdServiceName: "tool-x", host: GATEWAY.name };
 const VIOLATIONS = /✗ lint-bundle-isolation: (\d+) violation\(s\)/;
@@ -492,7 +521,6 @@ test("clean baseline — single hypervisor bundle with no extra bindings", () =>
       workers: [{
         name: "cloister",
         bindings: [],
-        globalOutbound: "internet",
       }],
     }),
   });
@@ -557,14 +585,14 @@ test("Inv 21 — a config that sets a field of workerd's Config beside its servi
 const INV22 = "(Inv 22, ADR-0013 as amended 2026-12-20)";
 /** The lint over a config whose one bundle Worker is the gateway's, with `config` beside it or in its place. */
 const gatewayAlone = (config = {}, scenario = {}) =>
-  lintScenario({ cluster: { bundles: [GATEWAY] }, config: { workers: [{ name: GATEWAY_WORKER, bindings: [] }], ...config }, ...scenario });
+  lintScenario({ cluster: { bundles: [CALLING] }, config: { workers: [{ name: GATEWAY_WORKER, bindings: [] }], ...config }, ...scenario });
 /** "internet", with `network` as its network member, in Cap'n Proto text. */
 const internetAs = (network) => ({ name: IMPLICIT_SERVICE, capnp: `    ( name = "${IMPLICIT_SERVICE}", network = ${network} ),` });
 
 test("Inv 22 — the gateway's way out is \"internet\", declared as workerd's schema writes the service it defines itself", () => {
   const r = gatewayAlone();
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /1 hypervisor-tier Worker\(s\), each sending what it requests without a binding to "internet" or to the no-network Worker, and "internet" declared once, as workerd's schema writes the service it defines itself: public addresses, over TLS that trusts the authorities of the place it runs in, for Inv 22/);
+  assert.match(r.stdout, /1 hypervisor-tier Worker\(s\), each sending what it requests without a binding to the no-network Worker or, as "cloister-router" declares that it calls hosts outside the cluster, to "internet", and "internet" declared once, as workerd's schema writes the service it defines itself: public addresses, over TLS that trusts the authorities of the place it runs in, for Inv 22/);
   // A field written as the schema has it unset is not set: the two are
   // compared as capnp evaluates them, not as text.
   const spelled = gatewayAlone({
@@ -648,49 +676,101 @@ test("Inv 22 — a rendered config whose \"internet\" is not the template's is n
   assert.equal(VIOLATIONS.exec(r.stderr)?.[1], "1", r.stderr);
 });
 
+/** What is said of the gateway's own Worker sent elsewhere: where it is sent is the render's to write. */
+const RENDER_WRITES =
+  "The render writes where the gateway's Worker is sent, from whether its bundle declares that it calls hosts outside the cluster " +
+  '(outside = "any" in [bundles.external]): run `cloister cluster generate`.';
+/** What the rail says a Worker sent to a service it does not read is to do: another Worker's is config.capnp's. */
+const OUTBOUND_FIX = {
+  [GATEWAY_WORKER]: `${RENDER_WRITES} A peer is reached through a service binding bound to a connection.`,
+  "router-b":
+    'Set globalOutbound = "no-network" in config.capnp, or, for a Worker that asks for URLs of its own, "internet", with no entrypoint ' +
+    "and no props. A peer is reached through a service binding bound to a connection.",
+};
+/** A hypervisor-tier Worker the gateway's workerd runs beside its own, which config.capnp writes. */
+const ROUTER_B = { name: "router-b", tier: "hypervisor", workerdServiceName: "router-b", host: GATEWAY.name };
+/** The lint over a config with the gateway's Worker and that one, sent to `globalOutbound`, on the host `gateway`. */
+const withRouterB = (gateway, globalOutbound, services = []) => lintScenario({
+  cluster: { bundles: [gateway, ROUTER_B] },
+  config: { workers: [{ name: GATEWAY_WORKER, bindings: [] }, { name: "router-b", bindings: [], globalOutbound }], services },
+});
+
 test("Inv 22 — a hypervisor-tier Worker's global outbound is \"internet\", named plainly, or the no-network Worker", () => {
-  const gateway = (globalOutbound) => ({ name: GATEWAY_WORKER, bindings: [], globalOutbound });
   const refused = (r, worker, designator) => {
     assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
     assert.ok(r.stderr.includes(
       `lint-bundle-isolation: Worker "${worker}" (tier=hypervisor) sends what it requests without a binding to ${designator} ${INV22}.`,
     ), r.stderr);
-    assert.ok(r.stderr.includes(`set globalOutbound = "internet", with no entrypoint and no props`), r.stderr);
+    assert.ok(r.stderr.includes(OUTBOUND_FIX[worker]), r.stderr);
     assert.equal(VIOLATIONS.exec(r.stderr)?.[1], "1", r.stderr);
   };
+  // Each is refused though the host declares that it calls hosts outside.
+  const edited = (designator, services) => gatewayAlone({ services }, { renderedEdit: gatewayOutbound(designator) });
   // Another network, which reaches private addresses and which nothing reads.
   const wide = { name: "wide", network: { allow: ["public", "private"] } };
-  refused(gatewayAlone({ workers: [gateway("wide")], services: [wide] }), GATEWAY_WORKER, `{"name":"wide","props":{"empty":null}}`);
+  refused(edited('"wide"', [wide]), GATEWAY_WORKER, `{"name":"wide","props":{"empty":null}}`);
   // An address: a server that every unbound request would pass through, a credential's upstream included.
-  refused(gatewayAlone({ workers: [gateway("through")], services: [{ name: "through" }] }), GATEWAY_WORKER, `{"name":"through","props":{"empty":null}}`);
+  refused(edited('"through"', [{ name: "through" }]), GATEWAY_WORKER, `{"name":"through","props":{"empty":null}}`);
   // "internet" by an entrypoint is not the service as (a) reads it.
-  refused(
-    gatewayAlone({ workers: [gateway({ name: "internet", entrypoint: "other" })] }),
-    GATEWAY_WORKER,
-    `{"name":"internet","entrypoint":"other","props":{"empty":null}}`,
-  );
+  refused(edited('( name = "internet", entrypoint = "other" )'), GATEWAY_WORKER, `{"name":"internet","entrypoint":"other","props":{"empty":null}}`);
   // Every hypervisor-tier Worker of the config, not the gateway's alone.
-  const hosted = { name: "router-b", tier: "hypervisor", workerdServiceName: "router-b", host: GATEWAY.name };
-  refused(
-    lintScenario({
-      cluster: { bundles: [GATEWAY, hosted] },
-      config: { workers: [{ name: GATEWAY_WORKER, bindings: [] }, { name: "router-b", bindings: [], globalOutbound: "wide" }], services: [wide] },
-    }),
-    "router-b",
-    `{"name":"wide","props":{"empty":null}}`,
-  );
+  refused(withRouterB(CALLING, "wide", [wide]), "router-b", `{"name":"wide","props":{"empty":null}}`);
 
   // The no-network Worker, for a Worker that asks for no URL of its own.
-  const none = gatewayAlone({ workers: [gateway(NO_NETWORK.name)] });
+  const none = withRouterB(CALLING, NO_NETWORK.name);
   assert.equal(none.status, 0, none.stderr);
-  assert.match(none.stdout, /1 hypervisor-tier Worker\(s\), each sending what it requests without a binding to "internet" or to the no-network Worker/);
+  assert.match(none.stdout, /2 hypervisor-tier Worker\(s\), each sending what it requests without a binding to the no-network Worker or, as "cloister-router" declares/);
   // And one that sets none: workerd's default is "internet".
-  const unset = lintScenario({
-    cluster: { bundles: [GATEWAY, hosted] },
-    config: { workers: [{ name: GATEWAY_WORKER, bindings: [] }, { name: "router-b", bindings: [] }] },
-  });
+  const unset = withRouterB(CALLING, undefined);
   assert.equal(unset.status, 0, unset.stderr);
-  assert.match(unset.stdout, /2 hypervisor-tier Worker\(s\), each sending what it requests without a binding to "internet" or to the no-network Worker/);
+  assert.match(unset.stdout, /2 hypervisor-tier Worker\(s\), each sending what it requests without a binding to the no-network Worker or, as "cloister-router" declares/);
+});
+
+test("Inv 22 — nothing in the config names a network service unless the bundle whose workerd serves it declares that it calls hosts outside the cluster (ADR-0078 §10)", () => {
+  const FIX =
+    'Write outside = "any" in its [bundles.external] table if it calls them. If it calls none, take this out of config.capnp: a Worker ' +
+    'that asks for no URL of its own sets globalOutbound = "no-network", and a peer is reached through a service binding bound to a ' +
+    "connection. If this text designates nothing, rename one of the two: the rail reads the name wherever it is.";
+  const refused = (r, at, { name = "internet", fix = FIX } = {}) => {
+    assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+    assert.ok(r.stderr.includes(
+      `lint-bundle-isolation: gateway/config.capnp names "${name}", a network service, at ${at}, and "cloister-router", whose workerd ` +
+      `serves that file, does not declare that it calls hosts outside the cluster (Inv 22, ADR-0078 §10). ${fix}\n`,
+    ), r.stderr);
+    assert.equal(VIOLATIONS.exec(r.stderr)?.[1], "1", r.stderr);
+  };
+  /** The lint over the gateway's Worker as `worker` says, on the host `gateway`. */
+  const alone = (gateway, { worker = {}, services = [], ...scenario } = {}) =>
+    lintScenario({ cluster: { bundles: [gateway] }, config: { workers: [{ name: GATEWAY_WORKER, bindings: [], ...worker }], services }, ...scenario });
+  // As the render writes it: no network, and so none in the graph.
+  const rendered = alone(GATEWAY);
+  assert.equal(rendered.status, 0, rendered.stderr);
+  assert.ok(rendered.stdout.includes(
+    "1 hypervisor-tier Worker(s), each sending what it requests without a binding to the no-network Worker, no network service named " +
+    'anywhere in the config, as "cloister-router" does not declare that it calls hosts outside the cluster, and "internet" declared once',
+  ), rendered.stdout);
+  // The gateway's own global outbound, written over what the render wrote, and left to workerd's default, which is "internet".
+  const own = 'services[0].worker.globalOutbound.name, in service "cloister"';
+  refused(alone(GATEWAY, { renderedEdit: gatewayOutbound('"internet"') }), own, { fix: RENDER_WRITES });
+  refused(alone(GATEWAY, { renderedEdit: gatewayOutbound(null) }), own, { fix: RENDER_WRITES });
+  // Another hypervisor-tier Worker's, which config.capnp writes: sent there, and left to the default.
+  const beside = 'services[1].worker.globalOutbound.name, in service "router-b"';
+  refused(withRouterB(GATEWAY, "internet"), beside);
+  refused(withRouterB(GATEWAY, undefined), beside);
+  assert.equal(withRouterB(GATEWAY, NO_NETWORK.name).status, 0);
+  // Any other field that designates it, and a binding to it, though its bundle lists the binding (Inv 16 (b)).
+  const cache = { fields: ['cacheApiOutbound = "internet"'] };
+  refused(alone(GATEWAY, { worker: cache }), 'services[0].worker.cacheApiOutbound.name, in service "cloister"');
+  assert.equal(alone(CALLING, { worker: cache }).status, 0);
+  const bound = (service, services) => [{ holdsCredential: ["NET"] }, { worker: { bindings: [{ name: "NET", service }] }, services }];
+  const binding = 'services[0].worker.bindings[0].service.name, in service "cloister"';
+  const [lists, worker] = bound("internet");
+  refused(alone({ ...GATEWAY, ...lists }, worker), binding);
+  const calling = alone({ ...CALLING, ...lists }, worker);
+  assert.equal(calling.status, 0, calling.stderr);
+  // A network service of the config's own is one too, whatever it allows.
+  const [, lan] = bound("lan", [{ name: "lan", network: { allow: ["private"] } }]);
+  refused(alone({ ...GATEWAY, ...lists }, lan), binding, { name: "lan" });
 });
 
 test("Inv 1 — cluster-tier worker with internet-bound globalOutbound is rejected", () => {
@@ -783,7 +863,7 @@ test("Inv 1 — a cluster-tier globalOutbound to a Worker is refused: no binding
     configCapnp: configCapnp({
       workers: [
         { name: "tool-x", bindings: [], globalOutbound: GATEWAY_WORKER },
-        { name: GATEWAY_WORKER, bindings: [], globalOutbound: "internet" },
+        { name: GATEWAY_WORKER, bindings: [] },
       ],
     }),
   });
@@ -968,8 +1048,10 @@ test("Inv 16 (a) — a service named no-network in config.capnp is refused, what
   const cases = [
     // The entry itself, copied in. Nothing else is wrong with this config.
     ["the entry itself", NO_NETWORK, "1"],
-    // Another kind of service under the name.
-    ["a network service", { name: NO_NETWORK.name, network: { allow: [] } }, "1"],
+    // Another kind of service under the name. The gateway's Worker and the
+    // no-network Worker itself are sent to that name, so Inv 22 refuses each
+    // as a way out its host does not declare.
+    ["a network service", { name: NO_NETWORK.name, network: { allow: [] } }, "3"],
     // A Worker that answers something else, one given a binding, and one with
     // a global outbound of its own. Each is also walked as the Worker it is.
     ["a Worker that answers 200", alteredNoNetwork("status: 403", "status: 200")],
@@ -1115,14 +1197,14 @@ test("Inv 1 and Inv 17 — a cluster-tier worker may set every field, and bind e
 
 test("Inv 1 — a hypervisor-tier worker is exempt: its other fields are its own, and Inv 22 holds its global outbound", () => {
   const r = lintScenario({
-    cluster: { bundles: [GATEWAY] },
+    cluster: { bundles: [CALLING] },
     config: {
-      workers: [{ name: "cloister", bindings: [], globalOutbound: "internet", fields: [`cacheApiOutbound = "internet"`, `tails = ["cloister"]`] }],
+      workers: [{ name: "cloister", bindings: [], fields: [`cacheApiOutbound = "internet"`, `tails = ["cloister"]`] }],
     },
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /0 cluster-tier Worker\(s\) held to the no-network Worker as their global outbound and to the fields Inv 1 reads, and 1 hypervisor-tier Worker\(s\) exempt/);
-  assert.match(r.stdout, /1 hypervisor-tier Worker\(s\), each sending what it requests without a binding to "internet" or to the no-network Worker/);
+  assert.match(r.stdout, /1 hypervisor-tier Worker\(s\), each sending what it requests without a binding to the no-network Worker or, as "cloister-router" declares/);
 });
 
 // Every kind of binding the pinned schema had on 2026-12-05 besides the two
@@ -1571,7 +1653,7 @@ test("Inv 5 (gap 5) — hypervisor-to-hypervisor with a matching connection pass
       // declares none, and Inv 5 reads the generated one.
       workers: [
         { name: GATEWAY_WORKER, bindings: [] },
-        { name: "router-b", bindings: [] },
+        { name: "router-b", bindings: [], globalOutbound: NO_NETWORK.name },
       ],
     }),
   });
@@ -1587,20 +1669,8 @@ test("Inv 5 (gap 5) — hypervisor-to-hypervisor with a matching connection pass
 
 test("hypervisor bundle is exempt from Inv 1 (globalOutbound to internet OK)", () => {
   const scenario = makeScenario({
-    clusterTs: clusterTs({
-      bundles: [{
-        name: "cloister-router",
-        tier: "hypervisor",
-        workerdServiceName: "cloister",
-      }],
-    }),
-    configCapnp: configCapnp({
-      workers: [{
-        name: "cloister",
-        bindings: [],
-        globalOutbound: "internet",
-      }],
-    }),
+    clusterTs: clusterTs({ bundles: [CALLING] }),
+    configCapnp: configCapnp({ workers: [{ name: "cloister", bindings: [] }] }),
   });
   try {
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
@@ -2001,7 +2071,7 @@ test("Inv 7 — empty inputs[] skips alignment check (recipe demos without full 
 // ── Inv 13 (ADR-0048): executionMode declared ─────────────────────────────
 
 const INV13_CONFIG = {
-  workers: [{ name: "cloister", bindings: [], globalOutbound: "internet" }],
+  workers: [{ name: "cloister", bindings: [] }],
 };
 
 test("Inv 13 — an external bundle with NO executionMode is a violation (fail, not warn)", () => {
@@ -2064,7 +2134,7 @@ test("Inv 13 — the SHIPPED tree declares an executionMode on every external bu
 // ── Inv 10 (ADR-0038): bundle image derivable from packages[].oci ─────────
 
 const INV10_CONFIG = {
-  workers: [{ name: "cloister", bindings: [], globalOutbound: "internet" }],
+  workers: [{ name: "cloister", bindings: [] }],
 };
 
 test("Inv 10 — image-less external bundle with no derivable oci → warn (non-fatal)", () => {
@@ -2451,6 +2521,7 @@ test("Inv 12 — cross-worker serviceName designator resolves against the NAMED 
       workers: [
         {
           name: "other-worker",
+          globalOutbound: NO_NETWORK.name,
           bindings: [
             {
               name: "REMOTE_DO",
@@ -2825,7 +2896,7 @@ test("Inv 16 — a connection to a bundle inside the workerd is bound to its Wor
     connections: [{ from: "cloister-router", to: "notme-identity", binding: "NOTME" }],
   };
   const inside = lintScenario({ cluster, config: {
-    workers: [{ name: "cloister", bindings: [] }, { name: "notme", bindings: [] }],
+    workers: [{ name: "cloister", bindings: [] }, { name: "notme", bindings: [], globalOutbound: NO_NETWORK.name }],
   } });
   assert.equal(inside.status, 0, inside.stderr);
   assert.match(inside.stdout, /1 connection binding\(s\) generated onto a Worker/);
@@ -3066,7 +3137,7 @@ test("Inv 16 — the gateway as declared before ADR-0075 §14 is refused, every 
   // The shape §13 left: each connection bound by hand, to a service at the
   // address of one placement (a host run), and NOTME to a network service.
   const bundles = [
-    GATEWAY,
+    CALLING,
     { name: "mache", tier: "cluster" },
     { name: "rosary", tier: "cluster" },
     { name: "notme-identity", tier: "hypervisor" },
@@ -3194,9 +3265,9 @@ test("a hosted Worker takes its tier from its own bundle, joined through its hos
   // The Worker "tool" is the cluster-tier bundle's, though the config's host
   // is hypervisor-tier: it is held to the no-network Worker, and the host's
   // own Worker is exempt.
-  const cluster = { bundles: [GATEWAY, HOSTED_TOOL] };
+  const cluster = { bundles: [CALLING, HOSTED_TOOL] };
   const open = lintScenario({ cluster, config: {
-    workers: [{ name: "cloister", bindings: [], globalOutbound: "internet" }, { name: "tool", bindings: [], globalOutbound: "internet" }],
+    workers: [{ name: "cloister", bindings: [] }, { name: "tool", bindings: [], globalOutbound: "internet" }],
   } });
   assert.equal(open.status, 1, open.stderr);
   assert.match(open.stderr, /Worker "tool" \(tier=cluster\) wires globalOutbound to network service "internet"/);
@@ -3320,7 +3391,7 @@ test("the remedy for an orphan binding names the table the bundle's kind keeps i
   const host = lintScenario({
     cluster: { bundles: [{ ...GATEWAY, tier: "cluster" }, { ...HOSTED_TOOL }] },
     config: {
-      workers: [{ name: "cloister", bindings: [{ name: "PEER", service: "tool" }], globalOutbound: NO_NETWORK.name }, TOOL_WORKER],
+      workers: [{ name: "cloister", bindings: [{ name: "PEER", service: "tool" }] }, TOOL_WORKER],
     },
   });
   assert.equal(host.status, 1, host.stderr);
@@ -3385,8 +3456,6 @@ test("Inv 19 (a) — the binding to a hosted Worker is generated from a connecti
 // same line.
 const NAMED_BY_HAND = [
   ["a service binding to a named entrypoint", { bindings: [{ name: "SIDE", capnp: `service = ( name = "tool", entrypoint = "admin" )` }] }, "services[0].worker.bindings[0].service.name"],
-  // Inv 22 refuses it too: the gateway's unbound requests would go to the tool.
-  ["the global outbound", { globalOutbound: "tool" }, "services[0].worker.globalOutbound.name", /Worker "cloister" \(tier=hypervisor\) sends what it requests without a binding to \{"name":"tool","props":\{"empty":null\}\} \(Inv 22/],
   ["the cache API's outbound", { fields: [`cacheApiOutbound = "tool"`] }, "services[0].worker.cacheApiOutbound.name"],
   ["a tail", { fields: [`tails = ["${NO_NETWORK_SERVICE}", "tool"]`] }, "services[0].worker.tails[1].name"],
   ["a Durable Object namespace of its", { bindings: [{ name: "REMOTE", durableObjectNamespace: { className: "Thing", serviceName: "tool" } }] }, "services[0].worker.bindings[0].durableObjectNamespace.serviceName", /Inv 12/],
@@ -3404,17 +3473,25 @@ test("Inv 19 (a) — a hosted Worker's name anywhere else in config.capnp is ref
     assert.equal(r.stderr.match(VIOLATIONS)?.[1], also ? "2" : "1", `${what}:\n${r.stderr}`);
   }
 
-  // Its configuration, inherited: `inherit` stands in place of a Worker's
-  // code, and the gateway's Worker runs the code the image builds, so another
-  // Worker of the host inherits.
+  // Two that config.capnp does not write for the gateway's Worker, tried on
+  // another Worker of the host. Its global outbound is the render's
+  // (ADR-0078 §10), and its code the image's, which `inherit` stands in place of.
   const copy = { name: "copy", tier: "hypervisor", workerdServiceName: "copy", host: "cloister-router" };
-  const inherited = lintScenario({
+  const byCopy = (worker) => lintScenario({
     cluster: { bundles: [LISTENING, HOSTED_TOOL, copy] },
-    config: { workers: [...hostingConfig().workers, { name: "copy", bindings: [], source: `inherit = "tool"` }] },
+    config: { workers: [...hostingConfig().workers, { name: "copy", bindings: [], ...worker }] },
   });
+  const named = (path) => `config.capnp names "tool", the Worker "cloister-router" runs for bundle "tool", at services[2].worker.${path}, in service "copy" ${INV19}`;
+  const inherited = byCopy({ source: `inherit = "tool"`, globalOutbound: NO_NETWORK.name });
   assert.equal(inherited.status, 1, inherited.stdout);
-  assert.ok(inherited.stderr.includes(`config.capnp names "tool", the Worker "cloister-router" runs for bundle "tool", at services[2].worker.inherit, in service "copy" ${INV19}`), inherited.stderr);
+  assert.ok(inherited.stderr.includes(named("inherit")), inherited.stderr);
   assert.equal(inherited.stderr.match(VIOLATIONS)?.[1], "1", inherited.stderr);
+  // Inv 22 refuses it too: the Worker's unbound requests would go to the tool.
+  const sent = byCopy({ globalOutbound: "tool" });
+  assert.equal(sent.status, 1, sent.stdout);
+  assert.ok(sent.stderr.includes(named("globalOutbound.name")), sent.stderr);
+  assert.match(sent.stderr, /Worker "copy" \(tier=hypervisor\) sends what it requests without a binding to \{"name":"tool","props":\{"empty":null\}\} \(Inv 22/);
+  assert.equal(sent.stderr.match(VIOLATIONS)?.[1], "2", sent.stderr);
 });
 
 test("Inv 19 (a) — the host's own Worker may be named: it is what the sockets serve, and its edges read none", () => {
@@ -3422,7 +3499,7 @@ test("Inv 19 (a) — the host's own Worker may be named: it is what the sockets 
   // no edge to that Worker, so there is nothing for this rail to hold.
   const r = lintScenario({
     cluster: { bundles: [LISTENING, { ...HOSTED_TOOL, tier: "hypervisor" }] },
-    config: { workers: [{ name: "cloister", bindings: [] }, { name: "tool", bindings: [], fields: [`tails = ["cloister"]`] }] },
+    config: { workers: [{ name: "cloister", bindings: [] }, { name: "tool", bindings: [], globalOutbound: NO_NETWORK.name, fields: [`tails = ["cloister"]`] }] },
   });
   assert.equal(r.status, 0, r.stderr);
 });
@@ -3626,10 +3703,12 @@ test("Inv 22 holds on the SHIPPED tree, and read the gateway's way out in every 
   const r = spawnSync(process.execPath, [LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
   assert.equal(r.status, 0, `the shipped tree must satisfy Inv 22:\n${r.stdout}${r.stderr}`);
   const read = [...r.stdout.matchAll(/workerd Worker\(s\) in gateway\/config\.capnp, the config "/g)].length;
-  const held = [...r.stdout.matchAll(/(\d+) hypervisor-tier Worker\(s\), each sending what it requests without a binding to "internet" or to the no-network Worker, and "internet" declared once, as workerd's schema writes the service it defines itself/g)];
+  const held = [...r.stdout.matchAll(/(\d+) hypervisor-tier Worker\(s\), each sending what it requests without a binding to the no-network Worker(?:( or), as "[^"]+" declares that it calls hosts outside the cluster, to "internet"|, no network service named anywhere in the config, as "[^"]+" does not declare that it calls hosts outside the cluster), and "internet" declared once/g)];
   assert.ok(read > 0, `the rail read no config on the shipped tree:\n${r.stdout}`);
   assert.equal(held.length, read, `Inv 22 said nothing of a config the rail read:\n${r.stdout}`);
   for (const m of held) assert.ok(Number(m[1]) > 0, `Inv 22 held no Worker's global outbound in a config on the shipped tree:\n${r.stdout}`);
+  // Both kinds are read: this repository's gateway calls out for its vault, and no recipe's does.
+  assert.deepEqual([...new Set(held.map((m) => m[2] === " or"))], [true, false], r.stdout);
 });
 
 test("Inv 19 holds on the SHIPPED tree, and read the gateway's socket against its port, both ways", () => {

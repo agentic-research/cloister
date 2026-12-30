@@ -400,8 +400,8 @@ test("a knative placement's extra files are read and copied the same way", async
   // `web` lists the file that declares the namespace its Service states, so
   // none is written for it. `api` lists none, and gets one.
   assert.deepEqual(lowered.files.map((f) => f.path), [
-    "api/00-namespace.yaml", "api/10-api.yaml",
-    "web/10-1-platform.yaml", "web/10-2-web-config.yaml", "web/10-3-web.yaml",
+    "api/00-namespace.yaml", "api/10-api.yaml", "api/20-networkpolicy.yaml",
+    "web/10-1-platform.yaml", "web/10-2-web-config.yaml", "web/10-3-web.yaml", "web/20-networkpolicy.yaml",
   ]);
   assert.equal(contentOf(lowered, "web/10-2-web-config.yaml"), files["web-config.yaml"]);
   // The refusal about the bundle's one Knative Service names every file read for it.

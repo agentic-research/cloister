@@ -54,9 +54,10 @@ import {
   templateCode,
   templateDigest,
 } from "../../lib/cluster/gateway-config.mjs";
-import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER } from "../../lib/cluster/gateway-host.mjs";
+import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER, gatewayHost } from "../../lib/cluster/gateway-host.mjs";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
 import { BINDING_PROTOCOLS } from "../../lib/cluster/hosts.mjs";
+import { callsOutside } from "../../lib/cluster/outside.mjs";
 import { parseTomlToCluster, renderClusterTs } from "../../lib/cluster/toml-to-cluster.mjs";
 import { hostStart } from "../../lib/cluster/worker-connections.mjs";
 import { BINDINGS_MARKER, SERVICES_MARKER } from "../../lib/cluster/workerd-bindings.mjs";
@@ -213,6 +214,17 @@ test("each cluster directory's committed gateway config is what its cluster.toml
   }
 });
 
+test("each cluster directory's gateway config sends what the gateway requests with no binding outside the cluster only where its host declares that it calls hosts there (ADR-0078 §10)", async () => {
+  const sent = [];
+  for (const where of DECLARATIONS) {
+    const host = gatewayHost(await parseTomlToCluster(readFileSync(join(REPO, where, "cluster.toml"), "utf8")));
+    const { worker } = evalGatewayConfig(join(REPO, where, GATEWAY_CONFIG_FILE), REPO).services.find((s) => s.name === GATEWAY_WORKER);
+    assert.equal(worker.globalOutbound.name, callsOutside(host) ? IMPLICIT_SERVICE : NO_NETWORK_SERVICE, where);
+    sent.push(worker.globalOutbound.name);
+  }
+  assert.deepEqual([...new Set(sent)].sort(), [IMPLICIT_SERVICE, NO_NETWORK_SERVICE], "both kinds were read");
+});
+
 test("a config rendered from one template and code built from another carry different digests, which the gateway compares when it starts (§6)", async () => {
   const cluster = await parseTomlToCluster(readFileSync(join(REPO, "cluster.toml"), "utf8"));
   const dir = sandbox("gateway-digests-");
@@ -313,6 +325,7 @@ const cloisterWorker :Workerd.Worker = (
     ${BINDINGS_MARKER} ${GATEWAY_WORKER}
   ],
   durableObjectNamespaces = [],
+  globalOutbound = "",
 );
 
 const config :Workerd.Config = (
@@ -364,6 +377,7 @@ test("a template whose built Worker cannot be read stops the build and the rende
     ["a marker in a bindings list", base(MARKER_LINE, "").replace(`  bindings = [\n    ${BINDINGS_MARKER}`, () => `  bindings = [\n${MARKER_LINE}    ${BINDINGS_MARKER}`), /config\.capnp line \d+: "# @cloister:built-modules" is inside no `modules = \[ \.\.\. \]` list/],
     ["a field of the code left out", base("  compatibilityFlags = [],\n", ""), /sets "compatibilityFlags" 0 times, and must set it once: it is a field of the gateway's code, which the image carries \(ADR-0090 §1\)/],
     ["a field of the code set twice", base("  durableObjectNamespaces = [],\n", "  durableObjectNamespaces = [],\n  durableObjectNamespaces = [],\n"), /sets "durableObjectNamespaces" 2 times/],
+    ["no way out for the render to write", base('  globalOutbound = "",\n', ""), /sets "globalOutbound" 0 times, and must set it once: the render writes there where the gateway's requests go when they name no binding \(ADR-0078 §10\)/],
     ["no bindings marker", base(`    ${BINDINGS_MARKER} ${GATEWAY_WORKER}\n`, ""), /hold 0 "# @cloister:connection-bindings <worker>" line\(s\), and need one that names the Worker/],
   ];
   for (const [label, template, message] of cases) {
@@ -380,6 +394,7 @@ test("a template the render cannot write the gateway's config from is refused, n
     ["an embed outside the built Worker's modules", base(`esModule = ${JSON.stringify(OTHER_MODULE)}`, `esModule = embed "other.js"`), /config\.capnp line \d+ embeds a file, and only the built Worker's modules may/],
     ["no services marker", base(`    ${SERVICES_MARKER}\n`, ""), /config\.capnp has 0 "# @cloister:connection-services" line\(s\)/],
     ["no sockets", base("  sockets = [],\n", ""), /sets "sockets" 0 times/],
+    ["a way out written in the template", base('  globalOutbound = "",', `  globalOutbound = "other",`), /config\.capnp line \d+ sets the gateway's Worker's globalOutbound to "other", and the render writes it, from whether the gateway's host declares that it calls hosts outside the cluster\. Leave it "" \(ADR-0078 §10\)/],
     ["a socket written in the template", base("  sockets = [],", `  sockets = [ ( name = "http", address = "*:8787", http = (), service = "${GATEWAY_WORKER}" ) ],`), /config\.capnp line \d+ writes a socket, and the render writes the sockets list: one socket for each port the gateway's host declares/],
     ["two schema imports", base(`using Workerd = import "/workerd/workerd.capnp";\n`, `using Workerd = import "/workerd/workerd.capnp";\nusing Workerd = import "/workerd/workerd.capnp";\n`), /config\.capnp has 2 `using Workerd = import "\/workerd\/workerd\.capnp";` line\(s\)/],
   ];
@@ -937,25 +952,27 @@ test("a connection's label changes nothing its gateway is given: under each one 
 // Worker has no way out of its own but the bindings a rail reads. The first
 // half is text, held above. The second half is what workerd does, so the
 // test runs it: the hosted Worker asks for a listener that is there, by
-// `fetch()` and by `connect()`, and reaches nothing.
+// `fetch()` and by `connect()`, and reaches nothing. Nor does the host's own
+// Worker, which the graph says is kept from hosts outside the cluster.
 
 // `tool` is cluster-tier, so it names the no-network Worker as its global
 // outbound and declares no service for it: the render writes that service.
 // Its module is text the template writes, a constant of the image like the
 // rest of the template (ADR-0090 §1); the gateway's is the build's.
 //
-// The host's own Worker is hypervisor-tier and names no global outbound, so
-// what it requests with no binding goes to the service "internet". A template
-// declares that service once, as workerd's schema writes the one it defines
-// itself (Inv 22, ADR-0013 as amended 2026-12-20).
+// The host's own Worker's is the render's to write, and this host declares no
+// way out, so it is the no-network Worker too (ADR-0078 §10). A template
+// declares the service "internet" once all the same, as workerd's schema
+// writes the one it defines itself (Inv 22, ADR-0013 as amended 2026-12-20).
 //
-// The hosted Worker answers with what became of each thing it asked of the
-// host and port it is asked about, with no binding.
+// Each Worker, asked, answers with what became of each thing it requested of
+// the host and port it is asked about, with no binding.
+const asks = (tag) => `Response.json(await probeOutbound(searchParams.get("host"), Number(searchParams.get("port")), "${tag}"))`;
 const TOOL_MODULE = `${OUTBOUND_PROBE}
 export default {
   async fetch(request) {
     const { searchParams } = new URL(request.url);
-    return Response.json(await probeOutbound(searchParams.get("host"), Number(searchParams.get("port")), "tool"));
+    return ${asks("tool")};
   },
 };
 `;
@@ -990,6 +1007,7 @@ const gatewayWorker :Workerd.Worker = (
   bindings = [
     ${BINDINGS_MARKER} ${GATEWAY_WORKER}
   ],
+  globalOutbound = "",
 );
 
 const toolWorker :Workerd.Worker = (
@@ -1005,10 +1023,14 @@ const toolWorker :Workerd.Worker = (
 );
 `;
 
-// The host's Worker hands a request to the binding its path names.
-const EDGE_MODULE = `export default {
+// The host's Worker hands a request to the binding its path names, and
+// answers one for "/" itself.
+const EDGE_MODULE = `${OUTBOUND_PROBE}
+export default {
   async fetch(request, env) {
-    const name = new URL(request.url).pathname.slice(1);
+    const { pathname, searchParams } = new URL(request.url);
+    const name = pathname.slice(1);
+    if (name === "") return ${asks("edge")};
     if (!(name in env)) return new Response("no binding " + name, { status: 404 });
     return env[name].fetch(request);
   },
@@ -1173,9 +1195,9 @@ test("the graph's edges of a host are what generate writes: a binding inside it,
     assert.deepEqual(emitted.services[at("cloister.PEER")], { name: "cloister.PEER", external: { address: "127.0.0.1:0", http: { style: "host" } } });
     assert.deepEqual(bindings.find((b) => b.name === "PEER"), { name: "PEER", service: { name: "cloister.PEER", props: { empty: null } } });
     assert.deepEqual(compose.services.edge.command, [...GATEWAY_ARGS, `--external-addr=cloister.PEER=${new URL("http://peer:9000").host}`]);
-    assert.match(outside.why, /^only "edge" and "peer" are on network edge-edge-peer, /);
-    assert.deepEqual(compose.services.edge.networks, ["edge-edge-peer"]);
-    assert.deepEqual(compose.services.peer.networks, ["edge-edge-peer"]);
+    assert.match(outside.why, /^only "edge" and "peer" are on network between\.edge\.peer, /);
+    assert.deepEqual(compose.services.edge.networks, ["between.edge.peer", "published.edge"]);
+    assert.deepEqual(compose.services.peer.networks, ["between.edge.peer"]);
     // compose gives the host the directory generate wrote, where its command reads it.
     assert.ok(compose.services.edge.volumes.includes(`./gateway:${GATEWAY_MOUNT}:ro`), JSON.stringify(compose.services.edge.volumes));
 
@@ -1219,9 +1241,12 @@ test("one declaration of a host and a Worker inside it: the rail accepts it, and
       rail.stdout.includes(`\n  1 compatibility date(s) of cluster-tier Worker(s), each turning on only flags that have been read, by what workerd ${WORKERD_VERSION} said when asked, for Inv 1\n`),
       rail.stdout,
     );
-    // And the host's own Worker's way out to the service the template declares for it.
+    // And the host's own Worker, whose host declares no way out, to the no-network Worker.
     assert.ok(
-      rail.stdout.includes(`\n  1 hypervisor-tier Worker(s), each sending what it requests without a binding to "${IMPLICIT_SERVICE}" or to the no-network Worker, and "${IMPLICIT_SERVICE}" declared once, `),
+      rail.stdout.includes(
+        `\n  1 hypervisor-tier Worker(s), each sending what it requests without a binding to the no-network Worker, no network service named ` +
+        `anywhere in the config, as "edge" does not declare that it calls hosts outside the cluster, and "${IMPLICIT_SERVICE}" declared once, `,
+      ),
       rail.stdout,
     );
     // And held the host's socket to its port, and its port to the socket.
@@ -1252,9 +1277,14 @@ test("one declaration of a host and a Worker inside it: the rail accepts it, and
     // the no-network Worker answered them, and a TCP connect() failed.
     assert.deepEqual(await getJson(socket, `/TOOL?host=127.0.0.1&port=${listener.port}`), HELD);
 
-    // Nothing of `tool`'s was dialled. The listener is read once workerd has
-    // exited and every connection made to it has closed: it saw the host's
-    // own Worker, and no connection that carried no request.
+    // Hosts outside the cluster, which this host does not declare that it
+    // calls: its own Worker is answered as `tool` is.
+    assert.deepEqual(await getJson(socket, `/?host=127.0.0.1&port=${listener.port}`), HELD);
+
+    // Nothing either requested without a binding was dialled. The listener is
+    // read once workerd has exited and every connection made to it has
+    // closed: it saw the request through the binding, and no connection that
+    // carried no request.
     await stopWorkerd(workerd);
     workerd = undefined;
     await listener.drained();

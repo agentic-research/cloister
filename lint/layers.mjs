@@ -150,10 +150,12 @@ export const LAYERS = Object.freeze({
 
   // ── core: confinement policy, content addressing ───────────────────────
   // Confinement policy as core applies it: what a bundle declares of its
-  // isolation, and that it is granted nothing beside what it needs. The digest
+  // isolation, whether it calls hosts outside the cluster, and that it is
+  // granted nothing beside what it needs. The digest
   // a run is held to is computed and checked where the run is: the microVM
   // driver's grant, the harness runner, and LLO.
   "cli/lib/cluster/isolation.mjs": "core/confinement",
+  "cli/lib/cluster/outside.mjs": "core/confinement",
   "src/wire/cas-hash.ts": "core/content-addressing",
   "src/wire/cas-wasm.ts": "core/content-addressing",
   "src/wire/partition.ts": "core/content-addressing",
@@ -270,6 +272,7 @@ export const LAYERS = Object.freeze({
   "cli/commands/runtime-import.mjs": "driver/microvm",
   "rs/crates/host-runtime/": "driver/microvm",
   "cli/lib/cluster/emit-k8s.mjs": "driver/kubernetes",
+  "cli/lib/cluster/k8s-policies.mjs": "driver/kubernetes",
   "cli/lib/cluster/emit-workload.mjs": "driver/kubernetes",
   "cli/lib/cluster/k8s-run.mjs": "driver/kubernetes",
   "cli/lib/cluster/manifest-addresses.mjs": "driver/kubernetes",

@@ -917,9 +917,10 @@ test("cluster k8s: no policy admits a Worker inside the pod, and what it writes 
   assert.deepEqual(rest, restWithout);
   const [host, hostWithout] = [hostText, hostTextWithout].map(writtenYaml);
   assert.deepEqual({ ...host, header: withoutSection(host.header, INSIDE_SECTION) }, hostWithout);
-  // The host's policy admits no one: the Worker that calls it is in its pod.
+  // The host's policies admit no caller: the Worker that calls it is in its pod.
   assert.deepEqual(objectsIn(emitted.with.files["edge/20-networkpolicy.yaml"]).map((o) => [o.metadata.name, o.spec.policyTypes, o.spec.ingress]), [
     ["cloister-default-deny-ingress", ["Ingress"], undefined],
+    ["cloister-calls-edge", ["Egress"], undefined],
   ]);
   // The one address the host's container holds is its connection to `api`,
   // in the flag after its args.
@@ -1045,7 +1046,7 @@ test("compose: a Worker's edge out of its host is its host's, and only the bindi
   assert.deepEqual(emitted.worker.warnings, emitted.host.warnings);
   // The host's container is on the network to the target, and is given the address.
   const { edge } = objectsIn(emitted.worker.yaml)[0].services;
-  assert.deepEqual([edge.command, edge.networks], [["serve", "/etc/workerd/config.capnp", "--external-addr=tool.API=api:9000"], ["edge-edge-api"]]);
+  assert.deepEqual([edge.command, edge.networks], [["serve", "/etc/workerd/config.capnp", "--external-addr=tool.API=api:9000"], ["between.edge.api"]]);
 });
 
 // The gateway names, in each request through a binding that leaves its host,

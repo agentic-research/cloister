@@ -281,10 +281,9 @@ test("the printed lines are each apply, the script, and the kind commands, every
     '    (install Knative Serving now: "web" is a Knative Service)',
     `    sh 'my out/apply.sh' --context ${kindContext(KIND_CLUSTER)}`,
   ]);
-  // Only Knative Services: no NetworkPolicy is written, so none is mentioned.
   const knative = [{ bundle: "web", namespace: "platform" }, { bundle: "api", namespace: "platform" }];
   assert.deepEqual(runLines({ applies: knative, pathOf: (file) => join("out", file), knative: ["web", "api"] }).slice(3), [
-    "  on a new kind cluster:",
+    "  on a new kind cluster (kind 0.24 or newer, with its own node image, enforces the NetworkPolicies):",
     `    kind create cluster --name ${KIND_CLUSTER} --config out/kind.conf`,
     '    (install Knative Serving now: "web", "api" are Knative Services)',
     `    sh out/apply.sh --context ${kindContext(KIND_CLUSTER)}`,

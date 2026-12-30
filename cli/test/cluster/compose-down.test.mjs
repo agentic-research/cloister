@@ -22,7 +22,7 @@ import { ADDED, ANOTHERS, container, engine } from "../fixtures/container-engine
 /** How the engine is asked for the project's networks, and for those Docker Compose made. */
 const NETWORKS = ["com.docker.compose.project=shop", "com.docker.compose.network"].map((label) => `docker network ls --filter label=${label} --format {{.Name}}`);
 const LISTED = "docker ps -a -q --filter label=com.docker.compose.project=shop";
-const NAMES_ROUTER = "name: shop\nservices:\n  router:\n    image: router:1\nnetworks:\n  solo-router: {}\n";
+const NAMES_ROUTER = "name: shop\nservices:\n  router:\n    image: router:1\nnetworks:\n  alone.router: {}\n";
 
 /**
  * `down` of a cluster whose compose file is `text`, against an engine that has
@@ -57,41 +57,41 @@ const COMPOSE = "docker compose -p shop -f FILE down";
 
 test("down removes what the file no longer names: each container before compose takes down the rest, and each network after (ADR-0071)", async (t) => {
   const { code, happened, logs, errors, left } = await down(t, {
-    containers: [container("router", { networks: ["shop_solo-router"] }), container("idle", { networks: ["shop_solo-idle"] }), container("debug", { labels: ADDED, networks: ["shop_debug"] })],
-    networks: ["shop_solo-router", "shop_solo-idle", "shop_debug"],
+    containers: [container("router", { networks: ["shop_alone.router"] }), container("idle", { networks: ["shop_alone.idle"] }), container("debug", { labels: ADDED, networks: ["shop_debug"] })],
+    networks: ["shop_alone.router", "shop_alone.idle", "shop_debug"],
   });
   assert.deepEqual([code, errors], [0, []]);
   const asked = [LISTED, "docker container inspect c-router c-idle c-debug"];
   assert.deepEqual(happened, [
-    ...asked, "docker stop c-idle", ...asked, "docker rm --volumes c-idle", COMPOSE, ...NETWORKS, "docker network rm shop_solo-idle",
+    ...asked, "docker stop c-idle", ...asked, "docker rm --volumes c-idle", COMPOSE, ...NETWORKS, "docker network rm shop_alone.idle",
     LISTED, "docker container inspect c-debug",
   ]);
   assert.deepEqual(left, ["c-debug"]);
   assert.deepEqual([logs[0], logs[1], logs.at(-1)], [
     "cloister cluster down: removing each container of a service cluster.compose.yaml no longer names, and what it wrote outside a declared state (ADR-0071):",
     "  idle: running",
-    "cloister cluster down: removed network shop_solo-idle, which cluster.compose.yaml no longer names",
+    "cloister cluster down: removed network shop_alone.idle, which cluster.compose.yaml no longer names",
   ]);
 });
 
 test("a container down cannot remove keeps compose from nothing, and down ends with 1, or with compose's own status when that failed too (ADR-0071)", async (t) => {
   for (const [status, code] of [[0, 1], [3, 3]]) {
-    const r = await down(t, { containers: [container("idle", { unstoppable: true })], networks: ["shop_solo-old"], status });
+    const r = await down(t, { containers: [container("idle", { unstoppable: true })], networks: ["shop_alone.old"], status });
     assert.deepEqual([r.code, r.errors, r.left], [code, ["cloister cluster down: idle could not be stopped (Error response from daemon: cannot stop container: c-idle)"], ["c-idle"]]);
     const after = r.happened.slice(r.happened.indexOf(COMPOSE));
-    assert.deepEqual(after.slice(0, 4), [COMPOSE, ...NETWORKS, "docker network rm shop_solo-old"]);
+    assert.deepEqual(after.slice(0, 4), [COMPOSE, ...NETWORKS, "docker network rm shop_alone.old"]);
   }
 });
 
 test("what another compose made of the cluster goes, whichever down is given, its containers before compose is run and its networks after (ADR-0009)", async (t) => {
-  const containers = [container("router", { labels: ANOTHERS, networks: ["shop_solo-router"] }), container("debug", { labels: { ...ADDED, ...ANOTHERS }, networks: ["shop_debug"] })];
-  const networks = ["shop_solo-router", "shop_debug"];
+  const containers = [container("router", { labels: ANOTHERS, networks: ["shop_alone.router"] }), container("debug", { labels: { ...ADDED, ...ANOTHERS }, networks: ["shop_debug"] })];
+  const networks = ["shop_alone.router", "shop_debug"];
   const asked = [LISTED, "docker container inspect c-router c-debug"];
   for (const compose of [undefined, "podman-compose version 1.6.0"]) {
     const { code, happened, errors, left } = await down(t, { containers, networks, others: networks, finds: false, compose });
     assert.deepEqual([code, errors, left], [0, [], ["c-debug"]]);
     assert.deepEqual(happened, [
-      ...asked, "docker stop c-router", ...asked, "docker rm --volumes c-router", COMPOSE, ...NETWORKS, "docker network rm shop_solo-router",
+      ...asked, "docker stop c-router", ...asked, "docker rm --volumes c-router", COMPOSE, ...NETWORKS, "docker network rm shop_alone.router",
       LISTED, "docker container inspect c-debug",
     ]);
   }
@@ -122,7 +122,7 @@ test("a compose that ends 0 and leaves what Docker Compose made of the cluster i
 
 test("where the engine does not say what the project has, down says so, has compose take down what the file names, and ends with 1 (ADR-0071)", async (t) => {
   const no = { status: 1, stdout: "", stderr: "Error: no\n" };
-  const { code, happened, errors } = await down(t, { networks: ["shop_solo-idle"], answer: (e) => (bin, args) => (args[0] === "ps" ? no : e.exec(bin, args)) });
+  const { code, happened, errors } = await down(t, { networks: ["shop_alone.idle"], answer: (e) => (bin, args) => (args[0] === "ps" ? no : e.exec(bin, args)) });
   assert.deepEqual([code, happened, errors], [1, [LISTED, COMPOSE], ["cloister cluster down: the engine does not say which containers shop has (Error: no)"]]);
 });
 

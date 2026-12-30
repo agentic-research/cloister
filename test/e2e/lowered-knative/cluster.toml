@@ -9,6 +9,11 @@
 #   web      ──▶ api        knative → kubernetes: pod to pod, admitted by the
 #                           target's NetworkPolicy. Strength "policy".
 #   outsider  ✗  api        NOT declared: must be refused by the cluster
+#   outsider  ✗  web        NOT declared: a pod that is no bundle's reaches web,
+#                           and outsider's own policy keeps it from Knative's ingress
+#
+# None of them declares that it calls hosts outside the cluster, and none
+# reaches one (ADR-0078 §10).
 #
 # `web` listens on 8080 and is dialled on 80, as every Knative Service is, and
 # it is internal to the cluster: expose = "cluster" becomes Knative's own

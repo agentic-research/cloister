@@ -746,7 +746,7 @@ function endpointProblem(b, env) {
 }
 
 /** Where a bundle is placed: each kind, and in words the row or the execution mode that says so. */
-function placedAt(b) {
+export function placedAt(b) {
   const rows = b.placements ?? [];
   if (rows.length > 0) return rows.map(({ env, kind }) => ({ kind, at: `is placed "${kind}" for env "${env}"` }));
   const kind = placementFor(b);
@@ -1876,6 +1876,7 @@ export function checkableBundle(b) {
     ports: b?.ports ?? [],
     placements: b?.placements ?? [],
     perTenant: b?.perTenant === true,
+    outside: b?.kind?.external?.outside ?? "",
   };
 }
 

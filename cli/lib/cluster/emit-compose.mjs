@@ -275,7 +275,11 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   if (volumes.size > 0) root.set("volumes", volumes, { spaceBefore: true });
   if (netPlan.networks.length > 0) {
     const networks = new ComposeMap();
-    for (const n of netPlan.networks) networks.set(n.name, new ComposeMap().note(n.for).set("driver", "bridge"));
+    for (const n of netPlan.networks) {
+      const network = new ComposeMap().note(n.for).set("driver", "bridge");
+      if (n.internal) network.set("internal", true);
+      networks.set(n.name, network);
+    }
     root.set("networks", networks, { spaceBefore: true });
   }
 
@@ -388,10 +392,12 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
   if (start.command.length > 0) svc.set("entrypoint", start.command.map(quoted));
   if (start.args.length > 0) svc.set("command", [...start.args, ...flags].map(quoted));
 
-  // A container is on the networks of its own connections and no others. The
-  // first relay of a bundle with a port its program serves on loopback alone
-  // holds the namespace the others and the bundle's own container join, and
-  // is on those networks under the bundle's name (ADR-0091).
+  // A container is on the networks of its own connections, and on one of its
+  // own with a way out if it calls hosts outside the cluster or its port is
+  // published (ADR-0078 §10). It is on no others. The first relay of a bundle
+  // with a port its program serves on loopback alone holds the namespace the
+  // others and the bundle's own container join, and is on those networks under
+  // the bundle's name (ADR-0091).
   const holder = attachedAs(serviceName, netPlan);
   const relays = (netPlan.relays.get(serviceName) ?? []).map((relay) => [relay.service, relayService(relay, b.name, relayImage(b, relay))]);
   for (const [name, service] of [[serviceName, svc], ...relays]) {

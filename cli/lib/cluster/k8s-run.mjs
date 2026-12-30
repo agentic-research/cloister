@@ -205,13 +205,10 @@ export function runFiles({ applies, bridged }) {
  */
 export function runLines({ applies, pathOf, knative }) {
   const script = `sh ${shellWord(pathOf(APPLY_SCRIPT))}`;
-  // A bundle placed kubernetes is written a default-deny NetworkPolicy, and
-  // one placed knative is written none (`lowerK8s`).
-  const policies = applies.some((a) => !knative.includes(a.bundle));
   return [
     ...applies.map((a) => `  ${applyCommand(a.namespace, shellWord(pathOf(a.bundle)))}`),
     `  all of them, in that order: ${script} [arguments for each kubectl apply]`,
-    `  on a new kind cluster${policies ? " (kind 0.24 or newer, with its own node image, enforces the NetworkPolicies)" : ""}:`,
+    "  on a new kind cluster (kind 0.24 or newer, with its own node image, enforces the NetworkPolicies):",
     `    kind create cluster --name ${KIND_CLUSTER} --config ${shellWord(pathOf(KIND_CONFIG))}`,
     ...(knative.length === 0 ? [] : [
       `    (install Knative Serving now: ${knative.map((name) => JSON.stringify(name)).join(", ")} ${knative.length === 1 ? "is a Knative Service" : "are Knative Services"})`,

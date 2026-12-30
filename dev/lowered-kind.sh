@@ -17,7 +17,10 @@
 #   3. the kind cluster is created from that config, and that script puts all
 #      of it on the cluster. Nothing here says again which namespace a
 #      directory goes in
-#   4. then the graph is observed, not assumed
+#   4. then the graph is observed, not assumed. In every scenario a pod that is
+#      no bundle's, which nothing holds, is refused by the bundle it calls, and
+#      a bundle that declares no call to hosts outside the cluster does not
+#      reach one that pod does reach (ADR-0078 §10)
 #
 # Three scenarios, chosen by the first argument:
 #
@@ -27,19 +30,24 @@
 #       - a bundle whose address is in a Secret, which the operator keeps in a
 #         file of its own, reaches the server at the address the cluster gave
 #         it, in the Namespace the operator wrote (ADR-0070 §2, extraManifests)
-#       - an undeclared pod is REFUSED by the cluster
+#       - an undeclared bundle is REFUSED by the cluster
 #       - the port a microvm bundle dials (a bridged edge, ADR-0072 §4) is
 #         published on the host's loopback, and nowhere else, by the kind.conf
 #         the cluster was created from, and answers there
-#       - and, as `cluster graph` says ("none"), an undeclared pod reaches
-#         that port too: the NetworkPolicy that admits a dial through a node
-#         port cannot tell its sources apart (ADR-0070 §3)
+#       - and, as `cluster graph` says ("none"), a pod that is no bundle's
+#         reaches that port too: the NetworkPolicy that admits a dial through a
+#         node port cannot tell its sources apart (ADR-0070 §3)
 #       - the declared caller reaches a Service cloister does not place, the
 #         operator's, at the cluster DNS name lowering wrote for the
 #         connection that names it (ADR-0069 §1)
-#       - and, as `cluster graph` says ("none"), an undeclared pod reaches it
-#         too: cloister writes no NetworkPolicy in a namespace it places
-#         nothing in
+#       - and, as `cluster graph` says ("none"), a pod that is no bundle's
+#         reaches it too: cloister writes no NetworkPolicy in a namespace it
+#         places nothing in
+#       - an undeclared bundle reaches neither: its own policy admits no call it
+#         declares no connection for (ADR-0078 §10)
+#       - a bundle that declares it calls hosts outside the cluster reaches one,
+#         and the cluster's API server. One that declares none reaches neither,
+#         but for a host's port 53, as `cluster graph` says
 #       - a process holds every argument and variable its bundle declares,
 #         byte for byte, read back from /proc: kubelet expanded none of them,
 #         and kubectl's YAML reader read each string as a string (ADR-0074 §4)
@@ -48,8 +56,11 @@
 #       Knative Serving and Kourier are installed first.
 #       - the Knative Service becomes ready, and has no route from outside
 #       - a kubernetes pod reaches it over HTTP, through Knative's ingress
+#       - and, as `cluster graph` says ("none"), a pod that is no bundle's
+#         reaches it too. An undeclared bundle does not: its own policy admits
+#         no pod of Knative's ingress
 #       - its own pod reaches a kubernetes Service (knative → kubernetes)
-#       - an undeclared pod is REFUSED by that kubernetes Service
+#       - an undeclared bundle is REFUSED by that kubernetes Service
 #
 #   drafted                test/e2e/drafted-kind/plan.show.json
 #       A system that lives in GCP, started here as well. Nobody wrote this
@@ -82,7 +93,8 @@
 # docker, node, and curl for the kubernetes and knative scenarios. Run from
 # the repository root: `task smoke:lowered-kind` or `task smoke:lowered-knative`.
 #
-#   KEEP_CLUSTER=1   leave the kind cluster up afterwards, to look around
+#   KEEP_CLUSTER=1   leave the kind cluster up afterwards, and the container
+#                    that stands for a host outside it, to look around
 #   CLUSTER_NAME     kind cluster name (default: cloister-lowered-<scenario>)
 
 set -euo pipefail
@@ -100,6 +112,8 @@ CLUSTER_NAME="${CLUSTER_NAME:-cloister-lowered-${SCENARIO}}"
 CONTEXT="kind-${CLUSTER_NAME}"
 ENV_NAME="local"
 WORK="$(mktemp -d)"
+# The container that stands for a host outside the cluster.
+OUTSIDE_NAME="${CLUSTER_NAME}-outside"
 
 # Knative Serving and its Kourier ingress, pinned by release and by digest:
 # what is applied to the cluster is exactly what was reviewed.
@@ -131,9 +145,10 @@ cleanup() {
     k get events --all-namespaces --sort-by=.lastTimestamp 2>/dev/null | tail -30 || true
   fi
   if [ "${KEEP_CLUSTER:-0}" = "1" ]; then
-    printf '\nkind cluster "%s" left running (KEEP_CLUSTER=1). Delete it with: kind delete cluster --name %s\n' "$CLUSTER_NAME" "$CLUSTER_NAME"
+    printf '\nkind cluster "%s" left running (KEEP_CLUSTER=1). Delete it with: kind delete cluster --name %s; docker rm -f %s\n' "$CLUSTER_NAME" "$CLUSTER_NAME" "$OUTSIDE_NAME"
   else
     kind delete cluster --name "$CLUSTER_NAME" >/dev/null 2>&1 || true
+    docker rm -f "$OUTSIDE_NAME" >/dev/null 2>&1 || true
   fi
   rm -rf "$WORK"
   exit "$status"
@@ -159,32 +174,52 @@ given_hostport() { # <namespace> <kind/name> <env var> <jsonpath to the pod spec
   hostport_of "$url"
 }
 
+# What a pod's own attempt to connect comes to: "connected", or the word
+# agnhost gives for why not, TIMEOUT or REFUSED among them, or what kubectl
+# says when the attempt could not be made.
+attempt() { # <namespace> <pod or deployment/name> <host:port> [container]
+  k exec -n "$1" "$2" ${4:+-c "$4"} -- /agnhost connect --timeout=3s "$3" 2>&1 && echo connected
+}
+
 # A policy takes a moment to reach the node after it is applied, so each
 # observation is retried until it holds. The two can only be told apart by
-# which way they are allowed to settle: a declared edge must come to work, and
-# an undeclared one must come to be refused, each within the time given.
-connects() { # <namespace> <pod or deployment/name> <host:port> [container]
-  k exec -n "$1" "$2" ${4:+-c "$4"} -- /agnhost connect --timeout=3s "$3" >/dev/null 2>&1
-}
+# which way they are allowed to settle: a call that is admitted must come to
+# work, and one that is not must come to be refused, each within the time given.
 must_connect() { # <what> <namespace> <target> <host:port> [container]
+  local said=""
   for _ in $(seq 1 30); do
-    if connects "$2" "$3" "$4" "${5:-}"; then echo "ok: $1"; return 0; fi
+    if said="$(attempt "$2" "$3" "$4" "${5:-}")"; then echo "ok: $1"; return 0; fi
     sleep 2
   done
-  fail "$1: could not reach $4, though cluster.toml declares the connection"
+  fail "$1: could not reach $4: $said"
 }
-must_be_refused() { # <what> <namespace> <target> <host:port>
-  local refused=0
+# Refused is what the network does to an attempt: no answer, or a reset. An
+# attempt that comes to anything else, a pod that is not there or a name not
+# looked up, shows nothing of a policy, so it is made again, and then fails.
+refused() { case "$1" in TIMEOUT* | REFUSED*) return 0 ;; *) return 1 ;; esac; }
+must_be_refused() { # <what> <namespace> <target> <host:port> [container]
+  local said=""
   for _ in $(seq 1 15); do
-    if ! connects "$2" "$3" "$4"; then refused=1; break; fi
+    said="$(attempt "$2" "$3" "$4" "${5:-}")" || true
+    if refused "$said"; then break; fi
     sleep 2
   done
-  [ "$refused" = "1" ] || fail "$1: reached $4 with no declared connection: the cluster is not enforcing the NetworkPolicy"
+  [ "$said" != "connected" ] || fail "$1: reached $4, which cluster.toml does not declare: the cluster is not enforcing the NetworkPolicy"
+  refused "$said" || fail "$1: the attempt to reach $4 could not be made, so nothing refused it: $said"
   # Refused once is not enough if it was a blip: it must stay refused.
   for _ in 1 2 3; do
-    if connects "$2" "$3" "$4"; then fail "$1: was refused and then got through: the denial does not hold"; fi
+    said="$(attempt "$2" "$3" "$4" "${5:-}")" || true
+    refused "$said" || fail "$1: was refused, and then was not: the denial does not hold: $said"
   done
   echo "ok: $1"
+}
+# Each refusal waits out several attempts, so they are made side by side, each
+# in the background. This ends the run when one of those did not hold, once all
+# have ended: each has said what it found.
+all_held() { # <process id>...
+  local pid failed=0
+  for pid in "$@"; do wait "$pid" || failed=1; done
+  [ "$failed" = "0" ] || exit 1
 }
 
 if [ "$SCENARIO" = "drafted" ]; then
@@ -261,6 +296,7 @@ say "create kind cluster \"$CLUSTER_NAME\" from the kind.conf cluster k8s wrote"
 # kind.conf is what a kind cluster must be given when it is created. kind
 # decodes it strictly, so a field it does not define stops the run here.
 kind delete cluster --name "$CLUSTER_NAME" >/dev/null 2>&1 || true
+docker rm -f "$OUTSIDE_NAME" >/dev/null 2>&1 || true
 kind create cluster --name "$CLUSTER_NAME" --config "$WORK/k8s/kind.conf" --wait 120s
 
 if [ "$SCENARIO" = "knative" ]; then
@@ -303,7 +339,29 @@ say "apply, with the apply.sh cluster k8s wrote"
 # only the cluster to talk to.
 sh "$WORK/k8s/apply.sh" --context "$CONTEXT"
 
+say "start a pod that is no bundle's, and a host outside the cluster"
+# Neither is in cluster.toml, so nothing cloister writes holds what passer-by
+# calls. What it reaches is there to be reached, and what refuses it is the
+# policy at the other end. The host is a container beside the kind node, on the
+# node's own network, so its address is no pod's. It answers on 8080 and on 53.
+# Both run the image the bundles run, as lowering pinned it.
+bundle=caller
+[ "$SCENARIO" = "knative" ] && bundle=client
+image="$(k get deployment "$bundle" -n "$bundle" -o jsonpath='{.spec.template.spec.containers[0].image}')"
+docker run -d --name "$OUTSIDE_NAME" --network kind --entrypoint /bin/sh "$image" \
+  -c '/agnhost netexec --http-port=53 --udp-port=-1 & exec /agnhost netexec --http-port=8080 --udp-port=-1' >/dev/null
+outside="$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' "$OUTSIDE_NAME")"
+[ -n "$outside" ] || fail "container $OUTSIDE_NAME has no address on network kind"
+k run passer-by -n default --image="$image" --restart=Never --command -- /agnhost pause
+k wait pod/passer-by -n default --for=condition=Ready --timeout=180s
+must_connect "passer-by → a host outside the cluster, at $outside" default pod/passer-by "$outside:8080"
+
 if [ "$SCENARIO" != "knative" ]; then
+  # Two addresses no bundle is given: the port vm dials from the host, at
+  # published's own Service, and the API server's.
+  PUBLISHED="published.published.svc.cluster.local:8080"
+  API_SERVER="kubernetes.default.svc.cluster.local:443"
+
   say "wait for the workloads"
   bundles=(server caller stranger)
   [ "$SCENARIO" = "kubernetes" ] && bundles+=(published)
@@ -380,20 +438,13 @@ if [ "$SCENARIO" != "knative" ]; then
       *) fail "nothing answered at 127.0.0.1:30080, the node port vm dials: ${served:-no response}" ;;
     esac
 
-    say "an undeclared pod reaches the port a microvm bundle dials, as cluster graph says"
+    say "a pod that is no bundle's reaches the port a microvm bundle dials, as cluster graph says"
     # The NetworkPolicy that admits vm's dial cannot name its source: a dial
     # through a node port has no pod to select. So it admits every source on
     # that port, and `cluster graph` calls every edge into published "none"
-    # (ADR-0070 §3). stranger declares no connection to published and gets
-    # in, while the server's policy refuses it below: the difference is the
-    # bridge, not a cluster that enforces nothing.
-    reached=0
-    for _ in $(seq 1 30); do
-      if connects stranger deployment/stranger published.published.svc.cluster.local:8080; then reached=1; break; fi
-      sleep 2
-    done
-    [ "$reached" = "1" ] || fail "stranger could not reach published, though cluster graph says every edge into it is \"none\": the NetworkPolicy that admits vm's dial admits every source on that port"
-    echo "ok: stranger → published, with no declared connection: none, as cluster graph says"
+    # (ADR-0070 §3). The server's policy refuses the same pod below: the
+    # difference is the bridge, not a cluster that enforces nothing.
+    must_connect "passer-by → published, with no declared connection: none, as cluster graph says" default pod/passer-by "$PUBLISHED"
 
     say "the declared caller reaches a Service cloister does not place"
     # caller's connection "ledger" names Service ledger in namespace ops, which
@@ -406,19 +457,18 @@ if [ "$SCENARIO" != "knative" ]; then
       || fail "caller was given LEDGER_URL at $ledger_hostport, not Service ledger's cluster DNS name at the port the connection declares"
     must_connect "caller → ledger" caller deployment/caller "$ledger_hostport"
 
-    say "an undeclared pod reaches that Service too, as cluster graph says"
+    say "a pod that is no bundle's reaches that Service too, as cluster graph says"
     # Cloister writes no NetworkPolicy in a namespace it places nothing in, so
-    # nothing on the cluster tells caller's dial from any other, and `cluster
-    # graph` calls the edge "none" (ADR-0070 §3). stranger declares no
-    # connection to ledger and gets in, while the server's policy refuses it
-    # below.
-    reached=0
-    for _ in $(seq 1 30); do
-      if connects stranger deployment/stranger "$ledger_hostport"; then reached=1; break; fi
-      sleep 2
-    done
-    [ "$reached" = "1" ] || fail "stranger could not reach ledger, though cluster graph says the edge into a Service cloister does not place is \"none\""
-    echo "ok: stranger → ledger, with no declared connection: none, as cluster graph says"
+    # nothing there tells caller's dial from any other, and `cluster graph`
+    # calls the edge "none" (ADR-0070 §3).
+    must_connect "passer-by → ledger, with no declared connection: none, as cluster graph says" default pod/passer-by "$ledger_hostport"
+
+    say "a bundle that declares it calls hosts outside the cluster reaches them, and the API server"
+    # reader declares it (outside = "any"), so the policy written for what it
+    # calls selects none of its pods (ADR-0078 §10). The API server's address is
+    # no pod's either, and a bundle that calls it declares the same.
+    must_connect "reader → a host outside the cluster, as it declares" reader deployment/reader "$outside:8080"
+    must_connect "reader → the cluster's API server" reader deployment/reader "$API_SERVER"
 
     say "a process holds every value its bundle declares, as declared"
     # values declares arguments and variables that a reader would take for
@@ -457,12 +507,31 @@ if [ "$SCENARIO" != "knative" ]; then
     esac
   fi
 
-  say "an undeclared pod is refused"
-  must_be_refused "stranger ✗ server" stranger deployment/stranger "$hostport"
+  say "a bundle that declares no call to hosts outside reaches one at port 53 alone, as cluster graph says"
+  # A cluster's name server may be no pod, so the policy admits port 53 at any
+  # address. It is also what shows, below, that stranger can call at all.
+  must_connect "stranger → port 53 of a host outside the cluster" stranger deployment/stranger "$outside:53"
+
+  say "what is not declared is refused, at either end of the call"
+  # passer-by is no bundle's, so what refuses it is the policy on who may call
+  # the server. Nothing at the other end holds a host outside, so what keeps
+  # caller from one is the policy on what caller may call. stranger is held
+  # by both.
+  held=()
+  must_be_refused "passer-by ✗ server, by who may call it" default pod/passer-by "$hostport" & held+=("$!")
+  must_be_refused "caller ✗ a host outside the cluster, by what it may call" caller deployment/caller "$outside:8080" & held+=("$!")
+  must_be_refused "stranger ✗ server" stranger deployment/stranger "$hostport" & held+=("$!")
+  if [ "$SCENARIO" = "kubernetes" ]; then
+    # Each of these passer-by or reader reached above.
+    must_be_refused "stranger ✗ published, by what it may call" stranger deployment/stranger "$PUBLISHED" & held+=("$!")
+    must_be_refused "stranger ✗ ledger, by what it may call" stranger deployment/stranger "$ledger_hostport" & held+=("$!")
+    must_be_refused "caller ✗ the cluster's API server, by what it may call" caller deployment/caller "$API_SERVER" & held+=("$!")
+  fi
+  all_held "${held[@]}"
 
   # And the allowed edge still works after the policy has settled, so the
-  # refusal above is the policy and not a server that went away.
-  connects caller deployment/caller "$hostport" || fail "caller lost its connection once the policy settled"
+  # refusals above are the policies and not a server that went away.
+  must_connect "caller → server, still" caller deployment/caller "$hostport"
 else
   say "wait for the workloads"
   for bundle in api client outsider; do
@@ -499,6 +568,7 @@ else
 
   say "the Knative Service's pod reaches the kubernetes Service"
   api_hostport="$(given_hostport web ksvc/web API_URL .spec.template.spec)"
+  web_hostport="$(given_hostport client deployment/client WEB_URL .spec.template.spec)"
   # The request above started a pod. It is found by the label Knative puts on
   # every pod of a Service, which is the label the NetworkPolicy admits.
   pods="$(k get pods -n web -l serving.knative.dev/service=web --field-selector=status.phase=Running -o jsonpath='{.items[*].metadata.name}')"
@@ -506,10 +576,28 @@ else
   [ -n "$pod" ] || fail "no running pod carries serving.knative.dev/service=web, the label the NetworkPolicy admits"
   must_connect "web → api" web "pod/$pod" "$api_hostport" web
 
-  say "an undeclared pod is refused by the kubernetes Service"
-  must_be_refused "outsider ✗ api" outsider deployment/outsider "$api_hostport"
+  say "a pod that is no bundle's reaches the Knative Service, as cluster graph says"
+  # Knative's ingress answers for web, and nothing cloister writes says who may
+  # call it, so `cluster graph` calls the edge "none" (ADR-0070 §2).
+  must_connect "passer-by → web, with no declared connection: none, as cluster graph says" default pod/passer-by "$web_hostport"
 
-  connects web "pod/$pod" "$api_hostport" web || fail "web lost its connection to api once the policy settled"
+  say "a bundle that declares no call to hosts outside reaches one at port 53 alone, as cluster graph says"
+  must_connect "outsider → port 53 of a host outside the cluster" outsider deployment/outsider "$outside:53"
+
+  say "what is not declared is refused, at either end of the call"
+  # passer-by is no bundle's, so what refuses it is the policy on who may call
+  # api. The policy on what a bundle may call is what keeps outsider from
+  # Knative's ingress, which holds nobody, and client and web's own pod from a
+  # host outside. client may call any pod, since the ingress is one.
+  held=()
+  must_be_refused "passer-by ✗ api, by who may call it" default pod/passer-by "$api_hostport" & held+=("$!")
+  must_be_refused "outsider ✗ api" outsider deployment/outsider "$api_hostport" & held+=("$!")
+  must_be_refused "outsider ✗ web, by what it may call" outsider deployment/outsider "$web_hostport" & held+=("$!")
+  must_be_refused "client ✗ a host outside the cluster, by what it may call" client deployment/client "$outside:8080" & held+=("$!")
+  must_be_refused "web ✗ a host outside the cluster, by what it may call" web "pod/$pod" "$outside:8080" web & held+=("$!")
+  all_held "${held[@]}"
+
+  must_connect "web → api, still" web "pod/$pod" "$api_hostport" web
 fi
 
 say "PASS ($SCENARIO): lowered manifests run on a real cluster, and the declared graph is what the cluster enforces"
