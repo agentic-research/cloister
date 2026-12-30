@@ -343,3 +343,70 @@ a real compose (`dev/compose-up-images.mjs`). `lint:stop-listeners`
 `listenForStop` listens on the source of signals it is given, `process` by
 default, and the rail refuses a listener added on `process` for a stop
 signal, or for an event the call does not write as text.
+
+## Amendment 2026-12-30 — what cluster.toml no longer declares (`cloister-ca2582`)
+
+With `-d` a compose cluster runs on once `up` has ended, and the next `up` may
+start from another declaration. Compose leaves the container of a service its
+file no longer names. It warns of it, and `compose down` leaves it as well. So a
+bundle taken out of cluster.toml, or given another name, went on running, and
+kept its port of the host's. A relay went on once its bundle needed none
+([ADR-0091](0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)),
+and the bundle's name was then two addresses, its own and the relay's (measured
+on 2026-12-30 on Docker 29.4.2 and podman 5.7.0).
+
+What cluster.toml no longer declares does not go on running. `cloister cluster
+up` and `cloister cluster down` remove, of the cluster's project
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §7):
+
+- **Each container of a service the compose file no longer names**, by its
+  service's name and the label cloister's compose file gives each container it
+  makes (`cloister.bundle`): a bundle's that has left or has another name, a
+  tenant's, a relay's. One that runs is stopped first. One that joined its
+  network namespace goes before it, and compose makes that one anew where the
+  file still names it.
+- **Each network compose made for the project that the file no longer names**,
+  once compose has ended. The engine keeps one that a running container is on,
+  and the command says so.
+
+`up` removes the containers before it starts compose, so that a bundle given
+another name finds its port of the host's free. It starts nothing where one
+cannot be removed. `down` goes on, since taking down the rest does not rest on
+it, and ends with 1.
+
+What stays:
+
+- **What an operator added to the project:** a container made with `compose
+  run`, one without cloister's label, and each network such a container is on,
+  though it has ended. Docker removes a network whose containers have all ended,
+  and starts none of them again. podman keeps it (measured on 2026-12-30, Docker
+  29.4.2 and podman 5.7.0).
+- **The state of a bundle that has left** (ADR-0078 §4). The command says where
+  it is, since no file names it now. `down --destroy` removes the volumes the
+  file names, and no other.
+
+A cluster is known by its name. One given another name in cluster.toml is
+another cluster, so take it down before its name is changed. Two directories
+whose cluster.toml give one name are one cluster, and an `up` in one replaces
+what runs of the other.
+
+| Placement | A workload cluster.toml no longer declares |
+|---|---|
+| compose | is removed by `cluster up` and `cluster down` |
+| microvm | has ended with the `up` that started it (§1) |
+| kubernetes, knative, cloudRun | runs until it is deleted: `cluster k8s` writes what is declared, and applying that deletes nothing |
+
+Rejected:
+
+- **`compose up --remove-orphans`.** Compose calls each container whose service
+  its file does not name an orphan, an operator's own among them. And the relay
+  of a bundle that is still declared has that bundle's container in its network
+  namespace, where podman does not remove it.
+- **Asking cluster.toml's history what was declared.** The engine says what
+  runs, whatever wrote it.
+
+Held by `cli/test/cluster/compose-containers.test.mjs`, which holds what goes,
+in what order, and what is said of each, by `cli/test/cluster/compose-up.test.mjs`
+and `cli/test/cluster/compose-down.test.mjs`, which hold when each command does
+it, and by CI's compose-hold job, which takes a bundle and a relay out of a
+cluster that runs, on Docker and on podman (`dev/compose-up-images.mjs`).

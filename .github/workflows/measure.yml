@@ -2,56 +2,57 @@ name: measure
 on:
   push:
     branches: [claude/measure-default-cluster]
-permissions: {}
+permissions:
+  contents: read
 jobs:
-  net:
-    name: net (${{ matrix.engine }})
+  images:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
         engine: [docker, podman]
-    env:
-      E: ${{ matrix.engine }}
     steps:
-      - name: what network rm does with a container on it
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Install pnpm (the version package.json pins)
+        # As in the lint job, which saves the store this one restores.
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
+
+      - name: Install Task
+        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
+        with:
+          # One exact release, the same in every job and in the install image
+          # (lint/test/task-pin.test.mjs). Without it the action installs the
+          # newest 3.x, and CI changes Task with no commit to show for it.
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Node dependencies
+        run: task deps:node
+
+      - name: podman compose before its socket is started
+        if: matrix.engine == 'podman'
         run: |
-          "$E" version | head -20
-          IMAGE=docker.io/library/busybox:1.36.1
-          "$E" pull -q "$IMAGE"
-          say() { printf '%s: exit %s: %s\n' "$1" "$2" "$3"; }
-          try() { out=$("$E" "${@:2}" 2>&1) && s=0 || s=$?; say "$1" "$s" "$(printf '%s' "$out" | tr '\n' ' ')"; }
-
-          echo "--- a container that has ended is on it"
-          "$E" network create ended >/dev/null
-          "$E" run -d --name c-ended --network ended "$IMAGE" true >/dev/null
-          "$E" wait c-ended >/dev/null || true
-          "$E" ps -a --format '{{ "{{" }}.Names{{ "}}" }} {{ "{{" }}.Status{{ "}}" }}'
-          try "network rm" network rm ended
-          "$E" network ls --format '{{ "{{" }}.Name{{ "}}" }}' | tr '\n' ' '; echo
-          try "start the ended one again" start -a c-ended
-          "$E" rm -f c-ended >/dev/null
-
-          echo "--- a container that was made and never started is on it"
-          "$E" network create made >/dev/null
-          "$E" create --name c-made --network made "$IMAGE" true >/dev/null
-          try "network rm" network rm made
-          "$E" rm -f c-made >/dev/null
-
-          echo "--- a container that runs is on it"
-          "$E" network create busy >/dev/null
-          "$E" run -d --name c-runs --network busy "$IMAGE" sleep 300 >/dev/null
-          try "network rm" network rm busy
-          "$E" network ls --format '{{ "{{" }}.Name{{ "}}" }}' | tr '\n' ' '; echo
-          "$E" ps --format '{{ "{{" }}.Names{{ "}}" }} {{ "{{" }}.Status{{ "}}" }}'
-          "$E" rm -f c-runs >/dev/null
-
-          echo "--- a container that runs is on it and on another"
-          "$E" network create one >/dev/null; "$E" network create two >/dev/null
-          "$E" run -d --name c-two --network one "$IMAGE" sleep 300 >/dev/null
-          "$E" network connect two c-two
-          "$E" stop -t 1 c-two >/dev/null
-          try "network rm one of an ended container's two" network rm two
-          try "start it again" start c-two
-          "$E" rm -f c-two >/dev/null || true
+          systemctl --user is-active podman.socket || true
+          printf 'services:\n  a:\n    image: busybox\n' > /tmp/c.yaml
+          podman compose -f /tmp/c.yaml ps || echo "podman compose without its socket ended $?"
+      - name: The engine
+        run: |
+          if [ "${{ matrix.engine }}" = podman ]; then systemctl --user start podman.socket; fi
+      - name: What answers
+        run: |
+          ${{ matrix.engine }} version
+          ${{ matrix.engine }} compose version
+      - name: cluster up on a real engine
+        run: task smoke:compose-up-images -- ${{ matrix.engine }}
