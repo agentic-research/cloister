@@ -58,6 +58,11 @@ fails while the committed page differs. Or it links to the declaration. It does
 not restate the fact by hand, and it never calls itself the source of a fact
 it restates.
 
+*Amended 2026-12-30:* a table may say of each declared thing what no declaration
+does, such as what it is for. That is written by hand, and a test in `task lint`
+holds its rows to the declaration: one for each thing, and none for anything
+else.
+
 Prose that states no declared fact stays prose: why a rule exists, what is not
 a bundle, what a new bundle must state before it joins. A generator may carry
 that prose, as `gen/cli-docs.mjs` does.
@@ -118,20 +123,31 @@ rendered or checked. All were read on 2026-12-04.
 - **`docs/reference/backend-kinds.md`.** It calls itself "the source of truth
   for the enum". The enum is the `Backend.kind` union in
   `manifest/cloister.capnp`.
+  *Done 2026-12-30: it names the union, and `lint/test/declared-tables.test.mjs`
+  holds its table to it.*
 - **The recipe READMEs' bundle tables.** Each recipe declares its bundles in
   its own `cluster.toml`. Its README lists them again, with their tiers. Each
   recipe's `cluster.toml` still describes the gateway with the three-class
   list §3 drops from this repository's.
+  *Done 2026-12-30: the same test holds each table to its `cluster.toml`, tiers
+  included, and no description names a class.*
 - **`docs/ARCHITECTURE.md`'s Durable Object table.** It names, by hand, the
   four classes `config.capnp` declares in `durableObjectNamespaces`. §3 moved
   the table there.
+  *Done 2026-12-30: the same test holds it.*
 - **The tenant pages' binding and address rows** (`docs/tenants/*.md`).
   `lint:tenant-docs` checks that each tenant has a page, not what the page
   says.
+  *Done 2026-12-30: a page names the two bindings its input declares, and links
+  to `cluster.toml` for them. It states no address.*
 - **GETTING-STARTED's "Where Path B reaches each peer".** It restates the
   host addresses that `dev/serve-local.mjs` declares.
+  *Done 2026-12-30: `task serve:local` prints each as it starts, and the guide
+  says so.*
 - **`wrangler.toml`'s URL vars** state the same host ports as
   `dev/serve-local.mjs`, and nothing ties the two (ADR-0075 §14, *Not done*).
+  *Done 2026-12-30: `dev/test/serve-local.test.mjs` holds each port to the one a
+  run on this host reaches the peer at.*
 - **`dev/integration-test.sh`'s list of compose services.** It waits for four
   named containers. `cluster.toml` declares five bundles, and the script does
   not wait for `notme-proxy`. The services are in the compose file

@@ -316,14 +316,14 @@ graph TB
     M -->|"handles(name)"| DO
     M --> MP
     M --> SB
-    M -.->|"declared kinds, not in today's manifest"| UDS
-    M -.-> LN
+    M --> UDS
+    M --> LN
 ```
 
-Today's manifest uses three of the five backend kinds: one `durableObject`
-backend (beads) and many `mcpProxy` and `serviceBinding` backends, one per
-tool family an input declares. The five kinds and when to use each are in
-[`reference/backend-kinds.md`](reference/backend-kinds.md).
+A backend is of one of the kinds
+[`reference/backend-kinds.md`](reference/backend-kinds.md) lists, with when to
+use each. The bead store's is a `durableObject` backend, and each tool family an
+input brings is an `mcpProxy` one.
 
 ### EdgeRoute — HTTP/SSE multiplexing
 

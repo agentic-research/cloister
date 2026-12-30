@@ -375,20 +375,19 @@ cluster declares these:
 | `/.well-known/…` | Discovery: the Interlace index, OpenID configuration and JWKS, WebFinger, NIP-05 and an MCP registry listing | None |
 | `/health` | Liveness | None |
 
-**Backends.** `/mcp` merges the tools of five kinds of backend: a Durable
-Object, another MCP server over HTTP, a service binding, a unix socket, and
-ley-line-open's wire protocol
-([docs/reference/backend-kinds.md](docs/reference/backend-kinds.md)). Here
-that is the bead store's `bead_*` tools, ley-line-open's daemon tools
-(`lsp_*`, `hdc_*`, `sheaf_*`, `llo_execution_*` and others), mache's
-`mache_*`, rosary's `rsry_*`, and canonical-hours. Each input is pinned by
-its content digest in `cluster.lock.toml`.
+**Backends.** `/mcp` merges the tools of the backends its route declares
+([the kinds there are](docs/reference/backend-kinds.md)). Here those are the
+bead store's `bead_*` tools, ley-line-open's daemon tools (`lsp_*`, `hdc_*`,
+`sheaf_*`, `llo_execution_*` and others), mache's `mache_*`, rosary's `rsry_*`,
+and canonical-hours. Each input is pinned by its content digest in
+`cluster.lock.toml`.
 
 **State.** Four Durable Objects, each a SQLite database: `BeadStore` (work
 items, one per repository), `TrustStore` (one per cluster: lease counters,
 seen nonces, attestations, the registry's tags and membership, and the
 keys the gateway signs receipts with, by epoch), `BlobStore` (content-addressed bytes) and
-`CredentialVault` (sealed API keys and each caller's rate limit).
+`CredentialVault` (credentials sealed for one caller, and each caller's rate
+limit).
 
 **The lease.** A caller signs each request. It sends its certificate as
 `Authorization: Signet <base64url DER>`, and an Ed25519 signature over the

@@ -100,7 +100,7 @@ publishes no identity, and the routes 404 by design.
 
 | Bundle           | Tier        | Why it's here                                                |
 | ---------------- | ----------- | ------------------------------------------------------------ |
-| `cloister-router` | hypervisor  | Gateway + Durable Object state (BeadStore, TrustStore, BlobStore) |
+| `cloister-router` | hypervisor  | The MCP edge, and the Durable Objects that hold its state |
 | `notme-identity` | hypervisor  | Signet master CA, lease cert mint                            |
 | `mache`          | cluster     | Code intelligence (`mache_*` MCP tools)                      |
 | `rosary`         | cluster     | Bead orchestrator (`rsry_bead_*` MCP tools, agent dispatch)  |
