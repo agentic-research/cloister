@@ -79,13 +79,8 @@ tasks:
     cmds:
       - node gen/schema-bridge.mjs --check go
 
-  cluster:zod:verify:
-    desc: "End-to-end semantic check — ClusterSchema (from cluster.zod.ts) must accept the real cluster const (from cluster.ts). Surfaced the union-shape bug during the initial schema-bridge wiring; lives here to lock that property in."
-    cmds:
-      - node gen/validate-cluster-zod.mjs
-
   cluster:go:verify:
-    desc: "End-to-end Go round-trip — the cluster const (dumped from src/generated/cluster.ts) must unmarshal into the generated Go types and round-trip without loss. Parallel to cluster:zod:verify. Requires Go toolchain."
+    desc: "End-to-end Go round-trip — the cluster const (dumped from src/generated/cluster.ts) must unmarshal into the generated Go types and round-trip without loss. Requires Go toolchain."
     cmds:
       - dev/verify-go.sh
 

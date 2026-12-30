@@ -127,6 +127,17 @@ test("severity defaults to 'block' when omitted (fail-secure)", () => {
   }
 });
 
+test("a severity the runner does not know is refused, not taken for one it does", () => {
+  const { dir, cleanup } = makeRulesDir([{ id: "another-tools", severity: "error", run: "true" }]);
+  try {
+    const r = runRunner(dir);
+    assert.equal(r.status, 2, "a rule nobody can weigh must stop the run");
+    assert.match(r.stderr, /rule file another-tools\.json: severity must be "block" or "warn" \(got "error"\)/);
+  } finally {
+    cleanup();
+  }
+});
+
 test("malformed rule (missing id) → runner exits 2 (toolchain error) + clear message", () => {
   const { dir, cleanup } = makeRulesDir([
     { description: "no id", run: "true" }, // missing required field

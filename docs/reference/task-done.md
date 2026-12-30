@@ -5,24 +5,9 @@ Per [`cloister-0d5e0f`](../../). Drop-in rule runner that bundles the
 *layout* is borrowed from mache's external smell rules
 (`MACHE_SMELL_RULES_DIR` → `examples/smell-rules/*.json`) — each check
 is one JSON file under `done-rules/`, no central registry to update.
-
-The severity vocabulary is **not** shared, and rule files are portable
-in neither direction ([`cloister-2fb46a`](../../)):
-
-| | accepted | default | posture |
-|---|---|---|---|
-| **`task done`** (here) | `block \| warn` | `block` | fail-secure — an unannotated rule blocks shipment |
-| **mache** `find_smells` | `off \| warn \| error` | `warn` | fail-open — observability; the gate decision is deferred to `--fail-on` |
-
-Each default is right for its tool, so this is a deliberate divergence
-rather than a defect. It is kept honest by
-`lint/smell-rule-kinship.mjs`, which records both vocabularies
-and fails when either side's source stops matching the record. The mache
-half needs a checkout (`MACHE_REPO`, or a sibling `../mache`) whose
-history reaches the commit the record was observed at, and reads the
-file from the commit checked out there. Otherwise it reports `UNKNOWN`
-and never `satisfied`, so the lint cannot pass by having had nothing
-to compare, and an older checkout cannot read as drift.
+Only the layout is shared: a rule file of one tool is not a rule of the
+other ([`cloister-2fb46a`](../../)). What this one takes is
+[below](#severity).
 
 ## Usage
 
@@ -36,15 +21,14 @@ testing or for repo-specific extensions).
 ## Output shape
 
 ```
-task done: 5 rule(s) loaded from /path/to/done-rules
+task done: 4 rule(s) loaded from /path/to/done-rules
   ✓ lint-passes — task lint exits 0 (the project's fast-gate of record)
   ✓ branch-on-feature — current branch is feat/*, fix/*, chore/*, docs/*, test/* or refactor/*
   ✓ bead-pinned — .rsry-bead-id exists and contains a non-empty bead id
   ⚠ no-uncommitted-noise — no untracked or modified files outside .beads/
       [exit=1] ?? notes.txt
-  ✓ recipes — each recipe has what `lint:recipes` asks of it
 
-task done: 4 pass, 1 warn, 0 block
+task done: 3 pass, 1 warn, 0 block
 ```
 
 Exit codes:
@@ -101,7 +85,6 @@ so a `README.md` is fine.
 | `10-branch-on-feature.json` | block | Current branch matches `feat/*` / `fix/*` / `chore/*` / `docs/*` / `test/*` / `refactor/*` (not `main`, not detached) |
 | `20-bead-pinned.json` | block | `.rsry-bead-id` exists + matches `<repo>-<6hex>` so the commit-msg hook auto-prefixes (Golden Rule 11) |
 | `40-no-uncommitted-noise.json` | warn | `git status -s` clean outside `.beads/` runtime state |
-| `70-recipes.json` | block | `lint:recipes` passes: each recipe has its README, its `cluster.toml` and a `gateway/gateway.json` the gateway reads |
 
 More rules in the [cloister-0d5e0f follow-ups
 queue](#follow-ups) — each is its own bead so the V1 ships small.
@@ -125,8 +108,8 @@ Rules deferred from V1; each warrants its own design + tests:
   shape, low ceremony, no central registry. Adding a check is one
   file; no Taskfile edit, no runner edit.
 - **Shell as the universal escape hatch** — rules that need
-  non-trivial logic run a script of the repository's
-  (`node lint/recipes.mjs`) rather than embedding logic in JSON. Keeps the rule format simple.
+  non-trivial logic run a task or a script of the repository's rather
+  than embedding logic in JSON. Keeps the rule format simple.
 - **Fail-secure default** — an unannotated rule blocks. Surfacing a
   "warn" rule is an explicit decision the operator must make.
 - **Deterministic order** — rules run in sorted-filename order so PR

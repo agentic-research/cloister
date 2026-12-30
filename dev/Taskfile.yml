@@ -260,7 +260,7 @@ tasks:
       - node dev/mutation-probe.mjs {{.CLI_ARGS}}
 
   done:
-    desc: "Pre-PR readiness gate (cloister-0d5e0f) — runs every drop-in rule under `done-rules/`. The drop-in layout is borrowed from mache's external smell rules; the severity vocabulary is NOT shared (`block|warn` defaulting to block here, `off|warn|error` defaulting to warn there — see cloister-2fb46a and lint:smell-rule-kinship). Block-severity failures exit 1; warns pass. Adding a check is one JSON file; no Taskfile edit needed. Set DONE_RULES_DIR to override the rules dir."
+    desc: "Pre-PR readiness gate (cloister-0d5e0f) — runs every drop-in rule under `done-rules/`. The layout is mache's, from its external smell rules, and nothing else is shared: a rule file of one is not a rule of the other (cloister-2fb46a). Block-severity failures exit 1, and a rule that states no severity blocks; warns pass. Adding a check is one JSON file; no Taskfile edit needed. Set DONE_RULES_DIR to override the rules dir."
     cmds:
       - node dev/done-runner.mjs
 

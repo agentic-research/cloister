@@ -769,9 +769,9 @@ what each is for, not every entry.
 | Dev only | `DEV_CA_MASTER`, `DEV_CA_EPOCH`, `DEV_CA_ISSUED_AT_MS`, `DEV_RECEIPT_SIGNER`, `DEV_RECEIPT_SIGNER_TOKEN`, `DEV_ALLOWED_SUBS`, `DEV_PASSTHROUGH_SERVICES` | read only when `CLOISTER_MODE=dev`; `lint:no-dev-mode` rejects committed dev material. A run writes each, one its mode does not use empty: its authority's master, its epoch and when the run made it, which its gateway publishes as its actor, and where its receipt signer listens and the token it answers, among them (ADR-0042, amended 2026-12-22, 2026-12-23 and 2026-12-24) |
 | The gateway's directory (workerd only) | `CLOISTER_GATEWAY`, `CLOISTER_TEMPLATE_RENDERED`, `CLOISTER_TEMPLATE_BUILT` | written by the render into `gateway/config.capnp`: the declaration, and the digests of the template the config was rendered from and the code was built from, compared at start (ADR-0090). On Cloudflare the entry imports the declaration |
 
-Each trust secret is read in exactly one resolver (`lint:lease-gate-source`,
-`lint:trust-env-locality`). A credential for an upstream is a secret that a
-vault service names, never a `[vars]` entry (ADR-0058).
+Each trust secret is read only in its resolver (`lint:trust-env-locality`). A
+credential for an upstream is a secret that a vault service names, never a
+`[vars]` entry (ADR-0058).
 
 **Where a configuration value comes from under workerd.** The trust anchors,
 the receipt key and epoch, `INTERLACE_ACTOR_FP`, `VAULT_KEK_SOURCE`,

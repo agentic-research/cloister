@@ -4,7 +4,7 @@
 // renders (`task recipes:check`, in `task lint`).
 
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -15,6 +15,7 @@ import { readResolvedCluster } from "../../cli/lib/cluster/cluster-lock.mjs";
 import { gatewayHost } from "../../cli/lib/cluster/gateway-host.mjs";
 import { generateClusterArtifacts } from "../../cli/lib/cluster/generate.mjs";
 import { decidedImage, parseImageRef } from "../../cli/lib/oci-artifact.mjs";
+import { linksAndIds } from "../../lint/lib/markdown.mjs";
 import { RECIPES, generateRecipes, recipeNames } from "../recipes.mjs";
 
 const quiet = () => {};
@@ -27,6 +28,23 @@ function copyRecipe(t, name = "oss-launch-minimal") {
   cpSync(join(RECIPES, name), join(root, "r"), { recursive: true });
   return root;
 }
+
+test("each directory in recipes/ is a recipe `cloister init` lists, with a README that links to a page that says what its parts are", () => {
+  // recipes/multi-tenant-smoke once passed a check that asked less than the
+  // command does: its README gave a command that answered `unknown recipe`
+  // (cloister-449f82). recipes/_shared/ holds what every scaffold ships.
+  const directories = readdirSync(RECIPES, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name !== "_shared")
+    .map((entry) => entry.name)
+    .sort();
+  assert.ok(directories.length > 2);
+  assert.deepEqual(listRecipes(RECIPES), directories);
+  const pages = ["docs/reference/bundle-topology.md", "docs/reference/backend-kinds.md"];
+  for (const name of directories) {
+    const { links } = linksAndIds(readFileSync(join(RECIPES, name, "README.md"), "utf8"));
+    assert.ok(links.some((link) => pages.some((page) => link.endsWith(page))), `recipes/${name}/README.md links to neither ${pages.join(" nor ")}`);
+  }
+});
 
 test("every recipe this repository ships is what its cluster.toml renders", async () => {
   assert.deepEqual(await generateRecipes({ check: true, warn: quiet }), []);

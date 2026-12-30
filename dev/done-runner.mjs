@@ -8,20 +8,9 @@
  * 1 if any block; 2 on toolchain errors (malformed rule, JSON parse
  * error). Borrows the drop-in file layout from mache's external smell
  * rules — adding a gate is one drop-in file, no runner edits needed.
- *
- * The layout is shared; the SEVERITY VOCABULARY IS NOT, and rule files
- * are portable in neither direction (cloister-2fb46a):
- *
- *   here    block | warn        default block   fail-secure ship gate
- *   mache   off | warn | error  default warn    fail-open observability,
- *                                               gate decided at --fail-on
- *
- * A mache rule at `Severity: "error"` throws a ToolchainError below; a
- * rule from here at `"block"` is unrecognised there. Both defaults are
- * right for their tool, so the divergence is deliberate rather than a
- * bug to fix — but it is unstated nowhere: lint/smell-rule-kinship.mjs
- * records both vocabularies and fails if either source drifts from the
- * record.
+ * Only the layout is shared: a rule file of one is not a rule of the other
+ * (cloister-2fb46a). This is a gate before shipping, so a rule that states
+ * no severity blocks, and a severity it does not know is refused.
  *
  * Rule file shape (one rule per file):
  *

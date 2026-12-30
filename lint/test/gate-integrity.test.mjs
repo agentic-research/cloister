@@ -202,37 +202,6 @@ test("PROPERTY: no derived field is declarable on the operator surface at all", 
   );
 });
 
-// ── every accepted recipe is an instantiable recipe ───────────────────────
-//
-// `lint:recipes` accepted README.md + (cloister.capnp OR cluster.toml), and
-// `cli-init.listRecipes` required cloister.capnp AND cluster.compose.yaml AND
-// cluster.toml. Two definitions of "a valid recipe", and the WEAKER one was the
-// gate — so recipes/multi-tenant-smoke passed lint, shipped a README telling
-// users to run `task init -- --recipe multi-tenant-smoke`, and the CLI answered
-// `unknown recipe`. The docs, the lint, and the code each believed something
-// different.
-//
-// The property is the reconciliation: whatever the lint accepts, the CLI must
-// be able to instantiate. Stated over ALL recipes so the next one cannot
-// diverge either.
-
-test("PROPERTY: every recipe on disk is instantiable by the init CLI", async () => {
-  const { listRecipes } = await import("../../cli/commands/init.mjs");
-  const recipesRoot = resolve(ROOT, "recipes");
-  const onDisk = readdirSync(recipesRoot).filter((n) =>
-    existsSync(resolve(recipesRoot, n, "README.md")),
-  );
-  const instantiable = new Set(listRecipes(recipesRoot));
-
-  assert.ok(onDisk.length > 2, `sanity: expected several recipes, found ${onDisk.length}`);
-
-  forAll(
-    onDisk,
-    (n) => `recipes/${n} has a README but the init CLI cannot instantiate it`,
-    (n) => instantiable.has(n),
-  );
-});
-
 // ── a declared identity route must be answerable ─────────────────────────
 //
 // Same shape as the recipe property above, one layer down. Two things state

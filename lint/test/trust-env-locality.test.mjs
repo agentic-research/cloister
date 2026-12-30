@@ -1,90 +1,72 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Tests for lint/trust-env-locality.mjs — cloister-21e42e rail. The cases are
-// files of a checkout read as the rail reads this one, through the gateway's
-// program (lint/test/fixtures/gateway-checkout.mjs), against entries of the
-// rail's own table. No regex assertions per operator request — structural
-// checks only.
-//
-// Run with: node --test lint/test/trust-env-locality.test.mjs
+// lint:trust-env-locality: a setting that a trust decision rests on is read in
+// its resolver alone (lint/trust-env-locality.mjs). The cases are whole
+// checkouts, small ones, whose reads TypeScript's checker finds.
 
 import { after, test } from "node:test";
 import { strict as assert } from "node:assert";
 
-import { OWNED, collectViolations } from "../trust-env-locality.mjs";
-import { ownedReadViolations } from "../lib/env-locality.mjs";
+import { SECRET_BINDINGS } from "../../src/core-env.ts";
+import { OWNED, problems } from "../trust-env-locality.mjs";
 import { gatewayCheckout, lines } from "./fixtures/gateway-checkout.mjs";
+
+const ROOT_KEY = "INTERLACE_ROOT_PUBKEY";
 
 const root = gatewayCheckout(after, {
   env: [...OWNED.map((entry) => entry.name), "ROSARY_MCP_URL"],
   files: {
-    "src/vault-store.ts": lines(
-      'import type { Env } from "./types.ts";',
-      "export const keySource = (env: Env): string | undefined => env.VAULT_KEK_SOURCE;",
-    ),
     "src/routes/lease-gate.ts": lines(
       'import type { Env } from "../types.ts";',
-      "export const devMaster = (env: Env): string | undefined => env.DEV_CA_MASTER;",
+      `export const hasAuthority = (env: Env): boolean => !!env.${ROOT_KEY};`,
     ),
     "src/storage/ca-bundle-source.ts": lines(
       'import type { Env } from "../types.ts";',
-      "export function master(env: Env): string | undefined {",
-      "  const { DEV_CA_MASTER } = env;",
-      "  return DEV_CA_MASTER;",
+      "export function authority(env: Env): string | undefined {",
+      `  const { ${ROOT_KEY}: key } = env;`,
+      "  return key;",
       "}",
-    ),
-    "src/routes/somewhere-else.ts": lines(
-      'import type { Env } from "../types.ts";',
-      'export const m = (env: Env): string | undefined => env["DEV_CA_MASTER"];',
     ),
     "src/routes/mcp.ts": lines(
       'import type { Env } from "../types.ts";',
-      "export function skip(env: Env): boolean {",
-      "  if (!env.VAULT_KEK_SOURCE) return true;",
-      "  return false;",
+      `// env.${ROOT_KEY} in a comment is no read`,
+      `const note = "env.${ROOT_KEY} in a string is no read";`,
+      "export function gate(env: Env): string | undefined {",
+      `  if (env.${ROOT_KEY}) return note;`,
+      `  const { ${ROOT_KEY}: key } = env;`,
+      `  return env["${ROOT_KEY}"] ?? key;`,
       "}",
-    ),
-    "src/routes/tenant.ts": lines(
-      'import type { Env } from "../types.ts";',
-      "// env.VAULT_KEK_SOURCE, in a comment",
-      "export const scoped = (env: Env): string | undefined => env.VAULT_KEK_TENANT_SCOPED;",
       'export const upstream = (env: Env): string => env.ROSARY_MCP_URL ?? "";',
     ),
+    "gateway/gateway.json": `${JSON.stringify({ actor: { pubkeyBinding: ROOT_KEY } })}\n`,
   },
 });
 
-const entry = (name) => OWNED.filter((owned) => owned.name === name);
-const sites = (name, problem) => ownedReadViolations(root, entry(name)).filter((v) => v.problem === problem).map((v) => v.at);
+const HOMES = ["src/routes/lease-gate.ts", "src/storage/ca-bundle-source.ts"];
+const DECLARED = `gateway/gateway.json: names ${ROOT_KEY} for GatewayActor.pubkeyBinding, so bindingNamed reads it wherever that field is used: give that field a binding of its own`;
 
-test("flags a trust-secret read outside its resolver, and not the resolver's own", () => {
-  assert.deepEqual(sites("VAULT_KEK_SOURCE", "outside"), ["src/routes/mcp.ts:3"]);
-  assert.deepEqual(sites("VAULT_KEK_SOURCE", "unread"), []);
+test("a read outside a setting's resolvers is refused, however it is written, and so is a declaration that names the setting", () => {
+  const outside = `reads ${ROOT_KEY}, which only ${HOMES.join(" and ")} read: ask there for what it means`;
+  assert.deepEqual(problems(root, [{ name: ROOT_KEY, allow: HOMES }]), [
+    `src/routes/mcp.ts:5: ${outside}`,
+    `src/routes/mcp.ts:6: ${outside}`,
+    `src/routes/mcp.ts:7: ${outside}`,
+    DECLARED,
+  ]);
 });
 
-test("DEV_CA_MASTER has two owners (gate + bundle source), each read however it is written", () => {
-  assert.deepEqual(sites("DEV_CA_MASTER", "outside"), ["src/routes/somewhere-else.ts:2"]);
-  assert.deepEqual(sites("DEV_CA_MASTER", "unread"), []);
+test("a file listed as a setting's resolver that reads it nowhere is refused", () => {
+  assert.deepEqual(problems(root, [{ name: ROOT_KEY, allow: [...HOMES, "src/routes/mcp.ts", "src/vault-store.ts"] }]), [
+    `src/vault-store.ts is listed as reading ${ROOT_KEY}, and reads it nowhere: correct the table in lint/trust-env-locality.mjs`,
+    DECLARED,
+  ]);
 });
 
-test("a read is the binding the checker resolves: another binding, or the name in a comment, is no read of it", () => {
-  assert.ok(!sites("VAULT_KEK_SOURCE", "outside").some((at) => at.startsWith("src/routes/tenant.ts")));
-  assert.deepEqual(sites("VAULT_KEK_TENANT_SCOPED", "outside"), ["src/routes/tenant.ts:3"]);
+test("each secret the gateway's code reads by name is in the table, and so is the lease gate's authority", () => {
+  const listed = OWNED.map((entry) => entry.name);
+  assert.deepEqual([ROOT_KEY, ...SECRET_BINDINGS].filter((name) => !listed.includes(name)), []);
 });
 
-test("a resolver that reads its binding nowhere is refused: the table names where each is read", () => {
-  assert.deepEqual(sites("RECEIPT_SIGNING_KEY", "unread"), ["src/routes/receipt-emitter.ts"]);
-});
-
-test("the OWNED table covers the receipt + vault + dev-CA + dev-overlay secrets, and the actor's fingerprint", () => {
-  const names = new Set(OWNED.map((o) => o.name));
-  for (const expected of ["RECEIPT_SIGNING_KEY", "VAULT_KEK_SOURCE", "DEV_CA_MASTER", "DEV_PASSTHROUGH_SERVICES", "INTERLACE_ACTOR_FP"]) {
-    assert.ok(names.has(expected), `OWNED should cover ${expected}`);
-  }
-});
-
-test("the shipped src/ tree satisfies trust-env locality (no scatter)", () => {
-  // The live guard: every trust-secret env var is read only in its resolver. If
-  // this fails, a scattered read landed — exactly where an empty-value-means-off
-  // footgun would next hide (cloister-21e42e).
-  assert.deepEqual(collectViolations(), []);
+test("the shipped tree reads each setting in its resolver alone", () => {
+  assert.deepEqual(problems(), []);
 });
