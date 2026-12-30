@@ -14,9 +14,10 @@
 // is. To kubectl a document may also be a list, of any kind (`collect`).
 //
 // Where the two readers differ on something few manifests hold, it is refused by
-// its line. cli/test/fixtures/kubectl-reads.mjs records what kubectl 1.37.4 made
-// of each manifest there on 2026-12-30, and CI asks the kubectl it runs
-// (dev/kubectl-reads.mjs).
+// its line. What kubectl 1.37.4 made of each manifest on 2026-12-30 is recorded
+// (cli/test/fixtures/kubectl-reads.mjs), and CI asks the kubectl it runs about
+// those again, and about manifests made by chance (dev/kubectl-reads.mjs). So a
+// rule goes here only when kubectl was seen to do what it says.
 
 import { LineCounter, Scalar, isAlias, isCollection, isMap, isScalar, isSeq, parseAllDocuments, visit } from "yaml";
 

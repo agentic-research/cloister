@@ -50,7 +50,6 @@ const REFUSED = {
   "the value [?a : b]": BEGINS,
   "the value [!t :a]": BEGINS,
   "the value [!!str, a]": before("a tag"),
-  "the value [[!t], a]": before("a tag"),
   "the value [![a], ]": before("a tag"),
   'the value {"a":!t, b}': before("a tag"),
   'the value "a\nb"': "line 5, column 10: YAML parse error MISSING_CHAR",
@@ -155,6 +154,7 @@ test("each document, and each item of a list, says what it is, or is refused", (
 
 test("an alias, a merge or a key that kubectl refuses, or takes as it happens, is refused by its line", () => {
   refuses("a: *x", ALIAS(1));
+  refuses("a: [!t]", before("a tag").replace("line 5", "line 1"));
   refuses("a: 1\nb: &x [1, *x]", "line 2: an alias is of what holds it");
   refuses("a: &x\n  <<: *x", "line 2: an alias is of what holds it");
   for (const source of [": 5", ": ~", ": [5]", ":\n  - [{a: 1}]"]) refuses(`a: 1\nb:\n  <<${source}`, `line 3: "<<" merges a mapping, or a list of them`);

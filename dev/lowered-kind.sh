@@ -67,7 +67,8 @@
 #         byte for byte, read back from /proc: kubelet expanded none of them,
 #         and kubectl's YAML reader read each string as a string (ADR-0074 §4)
 #       - and kubectl reads a manifest an operator writes as `cluster k8s`
-#         checked it: lists, merges and YAML 1.1's values among them
+#         reads it, or `cluster k8s` refuses it: each recorded one, with lists,
+#         merges and YAML 1.1's values among them, and ones made by chance
 #         (ADR-0070 §2)
 #
 #   knative                test/e2e/lowered-knative/cluster.toml
@@ -346,7 +347,7 @@ docker rm -f "$OUTSIDE_NAME" >/dev/null 2>&1 || true
 kind create cluster --name "$CLUSTER_NAME" --config "$WORK/k8s/kind.conf" --wait 120s
 
 if [ "$SCENARIO" = "kubernetes" ]; then
-  say "this kubectl reads each recorded manifest as cluster k8s reads it, or cluster k8s refuses it"
+  say "this kubectl reads each manifest that cluster k8s reads as cluster k8s does, recorded or made by chance"
   node "$ROOT/dev/kubectl-reads.mjs" "$CONTEXT"
 fi
 

@@ -6,7 +6,67 @@ name: measure
 permissions:
   contents: read
 jobs:
-  bytes:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: the kind check
+      run: |
+        SECONDS=0
+        task smoke:lowered-kind
+        echo "took $SECONDS s"
+  facts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      with:
+        persist-credentials: false
+    - name: Setup Node
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - name: Install pnpm (the version package.json pins)
+      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+    - name: Install Task
+      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Install Node dependencies
+      run: pnpm install --frozen-lockfile
+    - name: Install OpenTofu
+      env:
+        TOFU_VERSION: 1.10.7
+        TOFU_SHA256: c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6
+      run: |
+        set -euo pipefail
+        curl -fsSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/tofu.zip" "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_amd64.zip"
+        echo "${TOFU_SHA256}  $RUNNER_TEMP/tofu.zip" | sha256sum -c -
+        unzip -q -o "$RUNNER_TEMP/tofu.zip" tofu -d "$RUNNER_TEMP/tofu"
+        echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
+    - name: Every vendored facts projection is rebuilt from the release it records
+      run: task facts:sources:check
+  public:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -30,579 +90,126 @@ jobs:
       run: |
         kind create cluster --name reads --wait 120s
         kubectl version
-    - name: bytes
+    - name: files
       run: |
-        cat > /tmp/bytes.sh <<'END_OF_FILE'
-        cd "$(mktemp -d)"
-        set +e
-        HEAD='apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: probe\n'
-        printf "$HEAD"'# caf\351\nprobe: 1\n' > 01-latin1-comment.yaml
-        printf "$HEAD"'probe: caf\351\n' > 02-latin1-value.yaml
-        printf "$HEAD"'probe: "caf\351"\n' > 03-latin1-quoted.yaml
-        printf "$HEAD"'caf\351: 1\n' > 04-latin1-key.yaml
-        printf '{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "probe"}, "probe": "caf\351"}\n' > 05-latin1-json.yaml
-        printf "$HEAD"'probe: caf\351\n' > 06-latin1.json
-        printf '{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "probe"}, "probe": "caf\351"}\n' > 07-latin1-json.json
-        printf "$HEAD"'probe: 1\n---\n# caf\351\n' > 08-latin1-second-document.yaml
-        printf "$HEAD"'probe: a\000b\n' > 09-nul.yaml
-        printf "$HEAD"'probe: "a\001b"\n' > 10-control.yaml
-        printf "$HEAD"'probe: \355\240\200\n' > 11-surrogate.yaml
-        printf "$HEAD"'probe: \300\257\n' > 12-overlong.yaml
-        printf "$HEAD"'probe: \357\277\275\n' > 13-replacement.yaml
-        printf "$HEAD"'probe: \360\237\230\200\n' > 14-emoji.yaml
-        printf "$HEAD"'probe: 1\n' | iconv -f UTF-8 -t UTF-16LE | (printf '\377\376'; cat) > 15-utf16le.yaml
-        printf "$HEAD"'probe: 1\n' | iconv -f UTF-8 -t UTF-16BE | (printf '\376\377'; cat) > 16-utf16be.yaml
-        printf '\357\273\277'"$HEAD"'probe: 1\n' > 17-bom.yaml
-        printf '\357\273\277{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "probe"}, "probe": 1}\n' > 18-bom-json.yaml
-        printf "$HEAD"'probe: \177\n' > 19-del.yaml
-        printf "$HEAD"'probe: "\302\200"\n' > 20-c1.yaml
-        for f in *; do
-          out=$(kubectl --context kind-reads create --dry-run=client --validate=false -o json -f "$f" 2>err | tr -d '\n' | cut -c1-300)
-          echo "BYTES $f: $(printf '%s' "$out" | od -An -c | tr -s ' ' | tr -d '\n' | cut -c1-900) | $(tr '\n' ' ' < err | cut -c1-300)"
-        done
-        END_OF_FILE
-        bash /tmp/bytes.sh
-  seed-1100:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: cluster
-      run: |
-        kind create cluster --name reads --wait 120s
-        kubectl version
-    - name: script
-      run: |
-        cat > /tmp/explore.mjs <<'END_OF_FILE'
-        // node explore.mjs <context> <first seed> <seconds> [counts as JSON]: as dev/kubectl-reads.mjs, over seed after seed until the time is up.
+        cat > /tmp/try.mjs <<'END_OF_FILE'
+        // node try.mjs <context> <dir of real manifests>: what kubectl makes of each odd case, asked alone and all as files of one directory;
+        // and whether each real manifest is read alike.
+        import { execFile } from "node:child_process";
+        import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+        import { tmpdir } from "node:os";
+        import { join } from "node:path";
+        import { isDeepStrictEqual } from "node:util";
         const W = process.env.GITHUB_WORKSPACE;
-        const { kubectlReads, generatedOtherwise } = await import(`${W}/dev/kubectl-reads.mjs`);
-        const { generated } = await import(`${W}/cli/test/fixtures/generated-manifests.mjs`);
-        const [context, first, seconds, given] = process.argv.slice(2);
-        const COUNTS = given ? JSON.parse(given) : { numbers: 12000, keys: 8000, characters: 15000, words: 25000, lines: 20000, brackets: 40000, quotes: 15000, blocks: 25000, merges: 25000, streams: 40000, lists: 3000 };
-        const CALLS = 4;
-        const asked = {}; const refusedBy = {};
-        const ask = async (texts) => {
-          const each = Math.ceil(texts.length / CALLS);
-          const now = (await Promise.all(Array.from({ length: CALLS }, (_, i) => kubectlReads(texts.slice(i * each, (i + 1) * each), context)))).flat();
-          for (const one of now) if (typeof one === "string") { const why = one.replace(/^.*?\.yaml: /, "").replace("error converting YAML to JSON: ", "").replace(/line \d+/, "line N").replace(/separator: .*/s, "separator: …").replace(/"[^"]*"/g, '"…"').slice(0, 110); refusedBy[why] = (refusedBy[why] ?? 0) + 1; }
-          return now;
-        };
-        const end = Date.now() + Number(seconds) * 1000;
-        const all = []; let read = 0; let refused = 0; let made = 0; let seeds = 0;
-        for (let seed = Number(first); Date.now() < end; seed += 1) {
-          for (const [kind, n] of Object.entries(COUNTS)) {
-            const texts = [...new Set(generated(seed, { [kind]: n }))];
-            made += texts.length;
-            const found = await generatedOtherwise(texts, ask);
-            read += found.read; refused += found.refused; asked[kind] = (asked[kind] ?? 0) + found.read;
-            all.push(...found.otherwise.map((line) => ({ kind, seed, line })));
-          }
-          seeds += 1;
+        const { manifestObjects } = await import(`${W}/cli/lib/cluster/manifest-objects.mjs`);
+        const { ODD } = await import("/tmp/odd-cases.mjs");
+        const [context, real] = process.argv.slice(2);
+        const HEAD = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: p\nprobe:";
+        const printed = (out) => out.split(/(?<=^\}\n)/m).filter((t) => t !== "").map((t) => JSON.parse(t));
+        const run = (args, input) => new Promise((done) => {
+          const child = execFile("kubectl", ["--context", context, "create", "--dry-run=client", "--validate=false", "-o", "json", ...args], { timeout: 120000, maxBuffer: 2 ** 30 },
+            (error, stdout, stderr) => done({ status: error ? error.code : 0, stdout, stderr }));
+          child.stdin.end(input ?? "");
+        });
+        const strip = (o) => { const { metadata, ...rest } = o; const { namespace, ...meta } = metadata ?? {}; return { ...rest, metadata: meta }; };
+        const texts = ODD.map((t) => `${HEAD}${t}\n`);
+        // Alone.
+        const alone = new Array(texts.length); let next = 0;
+        await Promise.all(Array.from({ length: 6 }, async () => { for (let i = next++; i < texts.length; i = next++) { const r = await run(["-f", "-"], texts[i]); alone[i] = r.status === 0 ? printed(r.stdout).map(strip) : `${r.stderr.trim()}${r.stdout ? ` (after ${printed(r.stdout).length} objects)` : ""}`; } }));
+        // As files.
+        const dir = mkdtempSync(join(tmpdir(), "try-"));
+        for (const [i, text] of texts.entries()) { const at = String(i).padStart(6, "0"); writeFileSync(join(dir, `${at}-a.yaml`), text); writeFileSync(join(dir, `${at}-b.json`), JSON.stringify({ apiVersion: "v1", kind: "ConfigMap", metadata: { name: `read-${i}` } })); }
+        const at = Date.now();
+        const all = await run(["-f", dir]);
+        console.log(`FILES status ${all.status}, ${all.stdout.length} bytes, ${Date.now() - at} ms; stderr has ${all.stderr.split("\n").length} lines:`);
+        console.log(all.stderr.split("\n").slice(0, 6).join("\n"));
+        const groups = [[]];
+        for (const o of printed(all.stdout)) { if (/^read-\d+$/.test(o.metadata?.name)) groups.push([]); else groups.at(-1).push(strip(o)); }
+        console.log("MARKS", groups.length - 1, "of", texts.length);
+        let same = 0;
+        for (const [i, a] of alone.entries()) {
+          const refused = all.stderr.split("\n").find((l) => l.includes(`${String(i).padStart(6, "0")}-a.yaml`));
+          const b = refused ?? groups[i];
+          if (typeof a === "string" ? typeof b === "string" : isDeepStrictEqual(a, b)) same += 1; else console.log("METHODS DIFFER", JSON.stringify(ODD[i]), JSON.stringify(a), JSON.stringify(b));
         }
-        console.log(`SEEDS ${seeds} from ${first}; made ${made}, read alike or not ${read}, refused by kubectl ${refused}, differences ${all.length}`);
-        console.log(`ASKED ${JSON.stringify(asked)}`);
-        console.log(`REFUSED ${JSON.stringify(Object.fromEntries(Object.entries(refusedBy).sort((a, b) => b[1] - a[1]).slice(0, 40)))}`);
-        for (const kind of Object.keys(COUNTS)) {
-          const some = all.filter((one) => one.kind === kind).sort((a, b) => a.line.length - b.line.length);
-          console.log(`KIND ${kind} ${some.length}`);
-          for (const { seed, line } of some.slice(0, 60)) console.log(`DIFFERS ${kind} ${seed} ${line.slice(0, 1500)}`);
+        console.log(`METHODS ${same} of ${alone.length} the same`);
+        for (const [i, a] of alone.entries()) {
+          let ours; try { ours = manifestObjects(texts[i], "m").map(strip); } catch (error) { ours = error.message; }
+          const show = (r) => (typeof r === "string" ? r.replace("error: error parsing STDIN: ", "") : JSON.stringify(r.map(({ metadata, apiVersion, kind, ...rest }) => rest)));
+          const word = typeof a === "string" ? (typeof ours === "string" ? "BOTH REFUSE" : "KUBECTL REFUSES") : typeof ours === "string" ? "CLOISTER REFUSES" : isDeepStrictEqual(JSON.parse(JSON.stringify(ours)), a) ? "ALIKE" : "DIFFERS";
+          console.log(`${word} ${JSON.stringify(ODD[i])}: ${show(a)}${word === "DIFFERS" || word === "KUBECTL REFUSES" ? ` | ours ${show(ours)}` : ""}`);
+        }
+        // Real ones: each object kubectl prints is one cloister reads, and as it reads it.
+        for (const file of readdirSync(real).sort()) {
+          const text = readFileSync(join(real, file), "utf8");
+          let ours; try { ours = manifestObjects(text, file); } catch (error) { console.log("REAL REFUSED", error.message); continue; }
+          const theirs = await run(["-f", join(real, file)]);
+          const key = (o) => `${o.apiVersion} ${o.kind} ${o.metadata?.name}`;
+          const left = Map.groupBy(ours.map((o) => ({ ...o })), key); let alike = 0; let differ = 0;
+          for (const o of printed(theirs.stdout)) {
+            const mine = left.get(key(o))?.shift();
+            if (mine !== undefined && isDeepStrictEqual(strip(JSON.parse(JSON.stringify(mine))), strip(o))) alike += 1;
+            else { differ += 1; if (differ < 4) { console.log("REAL DIFFERS", file, key(o), mine === undefined ? "not read here" : ""); if (mine) { const a = JSON.stringify(strip(mine)); const b = JSON.stringify(strip(o)); let n = 0; while (a[n] === b[n]) n += 1; console.log(a.slice(Math.max(0, n - 80), n + 80), "||", b.slice(Math.max(0, n - 80), n + 80)); } } }
+          }
+          console.log(`REAL ${file}: ${text.length} bytes, ${ours.length} objects read here, ${alike} printed alike, ${differ} not; kubectl status ${theirs.status}: ${theirs.stderr.trim().split("\n")[0].slice(0, 160)}`);
         }
         END_OF_FILE
-    - name: kept
-      run: |
-        time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
-    - name: explore
-      run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1100 330
-  seed-1200:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: cluster
-      run: |
-        kind create cluster --name reads --wait 120s
-        kubectl version
-    - name: script
-      run: |
-        cat > /tmp/explore.mjs <<'END_OF_FILE'
-        // node explore.mjs <context> <first seed> <seconds> [counts as JSON]: as dev/kubectl-reads.mjs, over seed after seed until the time is up.
-        const W = process.env.GITHUB_WORKSPACE;
-        const { kubectlReads, generatedOtherwise } = await import(`${W}/dev/kubectl-reads.mjs`);
-        const { generated } = await import(`${W}/cli/test/fixtures/generated-manifests.mjs`);
-        const [context, first, seconds, given] = process.argv.slice(2);
-        const COUNTS = given ? JSON.parse(given) : { numbers: 12000, keys: 8000, characters: 15000, words: 25000, lines: 20000, brackets: 40000, quotes: 15000, blocks: 25000, merges: 25000, streams: 40000, lists: 3000 };
-        const CALLS = 4;
-        const asked = {}; const refusedBy = {};
-        const ask = async (texts) => {
-          const each = Math.ceil(texts.length / CALLS);
-          const now = (await Promise.all(Array.from({ length: CALLS }, (_, i) => kubectlReads(texts.slice(i * each, (i + 1) * each), context)))).flat();
-          for (const one of now) if (typeof one === "string") { const why = one.replace(/^.*?\.yaml: /, "").replace("error converting YAML to JSON: ", "").replace(/line \d+/, "line N").replace(/separator: .*/s, "separator: …").replace(/"[^"]*"/g, '"…"').slice(0, 110); refusedBy[why] = (refusedBy[why] ?? 0) + 1; }
-          return now;
-        };
-        const end = Date.now() + Number(seconds) * 1000;
-        const all = []; let read = 0; let refused = 0; let made = 0; let seeds = 0;
-        for (let seed = Number(first); Date.now() < end; seed += 1) {
-          for (const [kind, n] of Object.entries(COUNTS)) {
-            const texts = [...new Set(generated(seed, { [kind]: n }))];
-            made += texts.length;
-            const found = await generatedOtherwise(texts, ask);
-            read += found.read; refused += found.refused; asked[kind] = (asked[kind] ?? 0) + found.read;
-            all.push(...found.otherwise.map((line) => ({ kind, seed, line })));
-          }
-          seeds += 1;
-        }
-        console.log(`SEEDS ${seeds} from ${first}; made ${made}, read alike or not ${read}, refused by kubectl ${refused}, differences ${all.length}`);
-        console.log(`ASKED ${JSON.stringify(asked)}`);
-        console.log(`REFUSED ${JSON.stringify(Object.fromEntries(Object.entries(refusedBy).sort((a, b) => b[1] - a[1]).slice(0, 40)))}`);
-        for (const kind of Object.keys(COUNTS)) {
-          const some = all.filter((one) => one.kind === kind).sort((a, b) => a.line.length - b.line.length);
-          console.log(`KIND ${kind} ${some.length}`);
-          for (const { seed, line } of some.slice(0, 60)) console.log(`DIFFERS ${kind} ${seed} ${line.slice(0, 1500)}`);
-        }
+        cat > /tmp/odd-cases.mjs <<'END_OF_FILE'
+        export const ODD = [
+          " [:a]", " {:a}", " {:a: 1}", " {a: :b}", " [a, :b]", " [::]", " {: a}", " {:}", " [:]", " [: a]", " {? a : b}", " {?a : b}", " [?a : b]", " [? a]", " {a: ?b}", " [a?b]", " [a ?b]", " {a?b: 1}", " [http://x/?a=b]", " [http://x/y]", " [a:b]", " {a:b}", " {a:b: 1}", " {\"a\":1}", " {\"a\":b}", " {'a':b}", " {\"a\" :b}", " [\"a\":b]", " {a: 1,}", " {a: 1,,}", " [,]", " [a,]", " [a,,b]", " {,}", " {a}", " {a, b: }", " {a: , b: 1}", " [a b, c\n d]", " [a #c\n]", " [a#c]", " [a, #c\n b]", " [-]", " [-a]", " [- a]", " [-1]", " {-: 1}", " {-a: 1}", " {- a}", " [*x]", " [&x a, *x]", " [&x a, *x: b]", " {&x a: 1, *x : 2}", " {&x a: b, c: *x}", " [&x, *x]", " [&x a,*x,b]", " {&x: a}", " [!t a]", " [!t]", " [! ]", " [!!str]", " [!!str, a]", " {!!str: a}", " {!!str : a}", " {! a: 1}", " [|]", " [>]", " [%a]", " [@a]", " [`a]", " [\"a\"b]", " [\"a\" b]", " ['a''b']", " [a\"b]", " [\"a\\\n  b\"]", " [\ta]", " [a\t]", " [a\t,b]", " {a:\tb}", " {a\t: b}",
+          "\n  &m <<: {a: 1}\n  b: {*m : {c: 2}}", "\n- {&m <<: {a: 1}}\n- {*m : {b: 2}}", "\n  ! <<: {a: 1}", "\n  ! \"<<\": {a: 1}", "\n  \"<<\": {a: 1}", "\n  !!str <<: {a: 1}", "\n  !t <<: {a: 1}", "\n  &l <<: {a: 1}\n  c: 2", "\n  ? <<\n  : {a: 1}", " {<<: {a: 1}}", " {<<: {a: 1}, b: 2}", " {<< : {a: 1}}", " {\"<<\": {a: 1}}", "\n- &l [{a: 1}, {b: 2}]\n- <<: *l", "\n  <<: ", "\n  <<: []", "\n  <<: [{}]", "\n  <<: [[{a: 1}]]", "\n  <<: {}", "\n  <<: a", "\n  a: <<", "\n- <<", "\n- &x {a: 1}\n- &y {<<: *x, b: 2}\n- {<<: [*y, {a: 5, c: 6}], d: 7}", "\n- &x {b: 1, a: 1}\n- {<<: *x, <<: {b: 2}}",
+          " 1\n---# c\nnext: 1", " 1\n---#\nnext: 1", " 1\n---a: 1", " 1\n----: 1", " 1\n---\u00a0\nnext: 1", " 1\n--- \u00a0\nnext: 1", " 1\n--- a: 1", " |\n  a\n---# c", " \"a\n  b\n---# c\n  d\"", " 1\n ---\n", " 1\n...# c\n", " 1\n...a: 1", " 1\n... # c\n", " 1\n....: 1", " 1\n...\n# c\n", " 1\n...\n\n", " 1\n...\n...\n", " 1\n...\n---# c\n",
+          " ?a", " :a", " -a", " ? a", " a ? b", " a?", " a:", " a :", " a #b", " a#b", " \"a\"#b", " \"a\" #b", " \"a\"b", " 'a'b", " &x a b", " &x", " *x", " a\\nb", " a\n  b\n\n  c", " a\n b", " a\nb", "\n  a\n  b", "\n  a:\n    b\n  c: 1", " \"a\nb\"", " \"a\n b\"", " \"a \n  b\"", " \"a\\  \n  b\"", " \"a\t\n\tb\"", " 'a\n\n\n  b'", " \"\\x4\"", " \"\\uD800\"", " \"\\U00110000\"", " \"\\ud83d\\ude00\"", " \"\\U0001F600\"", " \"\\e\\0\\a\\b\\v\\f\\_\\N\\L\\P\"", " \"\\ \"", " \"\\\t\"", " \"\\/\"", " \"\\q\"", " \"\\xe9\"", " \"\u00e9\"", " \"a\\\n\"", " \"a\\\n  \\  b\"",
+        ];
         END_OF_FILE
-    - name: kept
-      run: |
-        time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
-    - name: explore
-      run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1200 330
-  seed-1300:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: cluster
-      run: |
-        kind create cluster --name reads --wait 120s
-        kubectl version
-    - name: script
-      run: |
-        cat > /tmp/explore.mjs <<'END_OF_FILE'
-        // node explore.mjs <context> <first seed> <seconds> [counts as JSON]: as dev/kubectl-reads.mjs, over seed after seed until the time is up.
-        const W = process.env.GITHUB_WORKSPACE;
-        const { kubectlReads, generatedOtherwise } = await import(`${W}/dev/kubectl-reads.mjs`);
-        const { generated } = await import(`${W}/cli/test/fixtures/generated-manifests.mjs`);
-        const [context, first, seconds, given] = process.argv.slice(2);
-        const COUNTS = given ? JSON.parse(given) : { numbers: 12000, keys: 8000, characters: 15000, words: 25000, lines: 20000, brackets: 40000, quotes: 15000, blocks: 25000, merges: 25000, streams: 40000, lists: 3000 };
-        const CALLS = 4;
-        const asked = {}; const refusedBy = {};
-        const ask = async (texts) => {
-          const each = Math.ceil(texts.length / CALLS);
-          const now = (await Promise.all(Array.from({ length: CALLS }, (_, i) => kubectlReads(texts.slice(i * each, (i + 1) * each), context)))).flat();
-          for (const one of now) if (typeof one === "string") { const why = one.replace(/^.*?\.yaml: /, "").replace("error converting YAML to JSON: ", "").replace(/line \d+/, "line N").replace(/separator: .*/s, "separator: …").replace(/"[^"]*"/g, '"…"').slice(0, 110); refusedBy[why] = (refusedBy[why] ?? 0) + 1; }
-          return now;
-        };
-        const end = Date.now() + Number(seconds) * 1000;
-        const all = []; let read = 0; let refused = 0; let made = 0; let seeds = 0;
-        for (let seed = Number(first); Date.now() < end; seed += 1) {
-          for (const [kind, n] of Object.entries(COUNTS)) {
-            const texts = [...new Set(generated(seed, { [kind]: n }))];
-            made += texts.length;
-            const found = await generatedOtherwise(texts, ask);
-            read += found.read; refused += found.refused; asked[kind] = (asked[kind] ?? 0) + found.read;
-            all.push(...found.otherwise.map((line) => ({ kind, seed, line })));
-          }
-          seeds += 1;
-        }
-        console.log(`SEEDS ${seeds} from ${first}; made ${made}, read alike or not ${read}, refused by kubectl ${refused}, differences ${all.length}`);
-        console.log(`ASKED ${JSON.stringify(asked)}`);
-        console.log(`REFUSED ${JSON.stringify(Object.fromEntries(Object.entries(refusedBy).sort((a, b) => b[1] - a[1]).slice(0, 40)))}`);
-        for (const kind of Object.keys(COUNTS)) {
-          const some = all.filter((one) => one.kind === kind).sort((a, b) => a.line.length - b.line.length);
-          console.log(`KIND ${kind} ${some.length}`);
-          for (const { seed, line } of some.slice(0, 60)) console.log(`DIFFERS ${kind} ${seed} ${line.slice(0, 1500)}`);
-        }
+        cat > /tmp/real.txt <<'END_OF_FILE'
+        knative-crds https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-crds.yaml
+        knative-core https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-core.yaml
+        kourier https://github.com/knative-extensions/net-kourier/releases/download/knative-v1.24.0/kourier.yaml
+        cert-manager https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml
+        ingress-nginx https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.12.0/deploy/static/provider/kind/deploy.yaml
+        metallb https://raw.githubusercontent.com/metallb/metallb/v0.14.9/config/manifests/metallb-native.yaml
+        calico https://raw.githubusercontent.com/projectcalico/calico/v3.29.1/manifests/calico.yaml
+        argo-cd https://raw.githubusercontent.com/argoproj/argo-cd/v2.13.2/manifests/install.yaml
+        flux https://github.com/fluxcd/flux2/releases/download/v2.4.0/install.yaml
+        prometheus-operator https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.79.2/bundle.yaml
+        metrics-server https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
+        strimzi https://github.com/strimzi/strimzi-kafka-operator/releases/download/0.45.0/strimzi-cluster-operator-0.45.0.yaml
+        bookinfo https://raw.githubusercontent.com/istio/istio/1.24.2/samples/bookinfo/platform/kube/bookinfo.yaml
+        guestbook https://raw.githubusercontent.com/kubernetes/examples/master/guestbook/all-in-one/guestbook-all-in-one.yaml
+        online-boutique https://raw.githubusercontent.com/GoogleCloudPlatform/microservices-demo/v0.10.2/release/kubernetes-manifests.yaml
+        longhorn https://raw.githubusercontent.com/longhorn/longhorn/v1.7.2/deploy/longhorn.yaml
+        gateway-api https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.2.1/experimental-install.yaml
+        contour https://raw.githubusercontent.com/projectcontour/contour/v1.30.1/examples/render/contour.yaml
+        keda https://github.com/kedacore/keda/releases/download/v2.16.1/keda-2.16.1.yaml
+        rook-crds https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/crds.yaml
+        rook-operator https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/operator.yaml
+        cnpg https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.25/releases/cnpg-1.25.0.yaml
+        tekton https://storage.googleapis.com/tekton-releases/pipeline/previous/v0.66.0/release.yaml
+        emojivoto https://run.linkerd.io/emojivoto.yml
+        cassandra https://raw.githubusercontent.com/kubernetes/examples/master/cassandra/cassandra-statefulset.yaml
+        flannel https://github.com/flannel-io/flannel/releases/download/v0.26.2/kube-flannel.yml
+        kured https://github.com/kubereboot/kured/releases/download/1.17.0/kured-1.17.0-dockerhub.yaml
+        sealed-secrets https://github.com/bitnami-labs/sealed-secrets/releases/download/v0.27.3/controller.yaml
+        external-secrets-crds https://raw.githubusercontent.com/external-secrets/external-secrets/v0.12.1/deploy/crds/bundle.yaml
+        dashboard https://raw.githubusercontent.com/kubernetes/dashboard/v2.7.0/aio/deploy/recommended.yaml
+        argo-workflows https://github.com/argoproj/argo-workflows/releases/download/v3.6.2/install.yaml
+        node-problem https://raw.githubusercontent.com/kubernetes/node-problem-detector/v0.8.20/deployment/node-problem-detector.yaml
+        nvidia-plugin https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.0/deployments/static/nvidia-device-plugin.yml
+        local-path https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.30/deploy/local-path-storage.yaml
+        kyverno https://github.com/kyverno/kyverno/releases/download/v1.13.2/install.yaml
+        gatekeeper https://raw.githubusercontent.com/open-policy-agent/gatekeeper/v3.18.1/deploy/gatekeeper.yaml
+        vitess https://raw.githubusercontent.com/vitessio/vitess/v21.0.1/examples/operator/operator.yaml
+        elastic https://download.elastic.co/downloads/eck/2.16.0/crds.yaml
         END_OF_FILE
-    - name: kept
+    - name: fetch
       run: |
-        time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
-    - name: explore
+        mkdir -p /tmp/real
+        while read -r name url; do
+          [ -n "$name" ] || continue
+          curl -fsSL --retry 2 -m 60 -o "/tmp/real/$name.yaml" "$url" || { echo "not fetched: $name"; rm -f "/tmp/real/$name.yaml"; }
+        done < /tmp/real.txt
+        ls /tmp/real | wc -l
+    - name: ask
       run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1300 330
-  seed-1400:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: cluster
-      run: |
-        kind create cluster --name reads --wait 120s
-        kubectl version
-    - name: script
-      run: |
-        cat > /tmp/explore.mjs <<'END_OF_FILE'
-        // node explore.mjs <context> <first seed> <seconds> [counts as JSON]: as dev/kubectl-reads.mjs, over seed after seed until the time is up.
-        const W = process.env.GITHUB_WORKSPACE;
-        const { kubectlReads, generatedOtherwise } = await import(`${W}/dev/kubectl-reads.mjs`);
-        const { generated } = await import(`${W}/cli/test/fixtures/generated-manifests.mjs`);
-        const [context, first, seconds, given] = process.argv.slice(2);
-        const COUNTS = given ? JSON.parse(given) : { numbers: 12000, keys: 8000, characters: 15000, words: 25000, lines: 20000, brackets: 40000, quotes: 15000, blocks: 25000, merges: 25000, streams: 40000, lists: 3000 };
-        const CALLS = 4;
-        const asked = {}; const refusedBy = {};
-        const ask = async (texts) => {
-          const each = Math.ceil(texts.length / CALLS);
-          const now = (await Promise.all(Array.from({ length: CALLS }, (_, i) => kubectlReads(texts.slice(i * each, (i + 1) * each), context)))).flat();
-          for (const one of now) if (typeof one === "string") { const why = one.replace(/^.*?\.yaml: /, "").replace("error converting YAML to JSON: ", "").replace(/line \d+/, "line N").replace(/separator: .*/s, "separator: …").replace(/"[^"]*"/g, '"…"').slice(0, 110); refusedBy[why] = (refusedBy[why] ?? 0) + 1; }
-          return now;
-        };
-        const end = Date.now() + Number(seconds) * 1000;
-        const all = []; let read = 0; let refused = 0; let made = 0; let seeds = 0;
-        for (let seed = Number(first); Date.now() < end; seed += 1) {
-          for (const [kind, n] of Object.entries(COUNTS)) {
-            const texts = [...new Set(generated(seed, { [kind]: n }))];
-            made += texts.length;
-            const found = await generatedOtherwise(texts, ask);
-            read += found.read; refused += found.refused; asked[kind] = (asked[kind] ?? 0) + found.read;
-            all.push(...found.otherwise.map((line) => ({ kind, seed, line })));
-          }
-          seeds += 1;
-        }
-        console.log(`SEEDS ${seeds} from ${first}; made ${made}, read alike or not ${read}, refused by kubectl ${refused}, differences ${all.length}`);
-        console.log(`ASKED ${JSON.stringify(asked)}`);
-        console.log(`REFUSED ${JSON.stringify(Object.fromEntries(Object.entries(refusedBy).sort((a, b) => b[1] - a[1]).slice(0, 40)))}`);
-        for (const kind of Object.keys(COUNTS)) {
-          const some = all.filter((one) => one.kind === kind).sort((a, b) => a.line.length - b.line.length);
-          console.log(`KIND ${kind} ${some.length}`);
-          for (const { seed, line } of some.slice(0, 60)) console.log(`DIFFERS ${kind} ${seed} ${line.slice(0, 1500)}`);
-        }
-        END_OF_FILE
-    - name: kept
-      run: |
-        time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
-    - name: explore
-      run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1400 330
-  seed-1500:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: cluster
-      run: |
-        kind create cluster --name reads --wait 120s
-        kubectl version
-    - name: script
-      run: |
-        cat > /tmp/explore.mjs <<'END_OF_FILE'
-        // node explore.mjs <context> <first seed> <seconds> [counts as JSON]: as dev/kubectl-reads.mjs, over seed after seed until the time is up.
-        const W = process.env.GITHUB_WORKSPACE;
-        const { kubectlReads, generatedOtherwise } = await import(`${W}/dev/kubectl-reads.mjs`);
-        const { generated } = await import(`${W}/cli/test/fixtures/generated-manifests.mjs`);
-        const [context, first, seconds, given] = process.argv.slice(2);
-        const COUNTS = given ? JSON.parse(given) : { numbers: 12000, keys: 8000, characters: 15000, words: 25000, lines: 20000, brackets: 40000, quotes: 15000, blocks: 25000, merges: 25000, streams: 40000, lists: 3000 };
-        const CALLS = 4;
-        const asked = {}; const refusedBy = {};
-        const ask = async (texts) => {
-          const each = Math.ceil(texts.length / CALLS);
-          const now = (await Promise.all(Array.from({ length: CALLS }, (_, i) => kubectlReads(texts.slice(i * each, (i + 1) * each), context)))).flat();
-          for (const one of now) if (typeof one === "string") { const why = one.replace(/^.*?\.yaml: /, "").replace("error converting YAML to JSON: ", "").replace(/line \d+/, "line N").replace(/separator: .*/s, "separator: …").replace(/"[^"]*"/g, '"…"').slice(0, 110); refusedBy[why] = (refusedBy[why] ?? 0) + 1; }
-          return now;
-        };
-        const end = Date.now() + Number(seconds) * 1000;
-        const all = []; let read = 0; let refused = 0; let made = 0; let seeds = 0;
-        for (let seed = Number(first); Date.now() < end; seed += 1) {
-          for (const [kind, n] of Object.entries(COUNTS)) {
-            const texts = [...new Set(generated(seed, { [kind]: n }))];
-            made += texts.length;
-            const found = await generatedOtherwise(texts, ask);
-            read += found.read; refused += found.refused; asked[kind] = (asked[kind] ?? 0) + found.read;
-            all.push(...found.otherwise.map((line) => ({ kind, seed, line })));
-          }
-          seeds += 1;
-        }
-        console.log(`SEEDS ${seeds} from ${first}; made ${made}, read alike or not ${read}, refused by kubectl ${refused}, differences ${all.length}`);
-        console.log(`ASKED ${JSON.stringify(asked)}`);
-        console.log(`REFUSED ${JSON.stringify(Object.fromEntries(Object.entries(refusedBy).sort((a, b) => b[1] - a[1]).slice(0, 40)))}`);
-        for (const kind of Object.keys(COUNTS)) {
-          const some = all.filter((one) => one.kind === kind).sort((a, b) => a.line.length - b.line.length);
-          console.log(`KIND ${kind} ${some.length}`);
-          for (const { seed, line } of some.slice(0, 60)) console.log(`DIFFERS ${kind} ${seed} ${line.slice(0, 1500)}`);
-        }
-        END_OF_FILE
-    - name: kept
-      run: |
-        time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
-    - name: explore
-      run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1500 330
-  seed-1600:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: cluster
-      run: |
-        kind create cluster --name reads --wait 120s
-        kubectl version
-    - name: script
-      run: |
-        cat > /tmp/explore.mjs <<'END_OF_FILE'
-        // node explore.mjs <context> <first seed> <seconds> [counts as JSON]: as dev/kubectl-reads.mjs, over seed after seed until the time is up.
-        const W = process.env.GITHUB_WORKSPACE;
-        const { kubectlReads, generatedOtherwise } = await import(`${W}/dev/kubectl-reads.mjs`);
-        const { generated } = await import(`${W}/cli/test/fixtures/generated-manifests.mjs`);
-        const [context, first, seconds, given] = process.argv.slice(2);
-        const COUNTS = given ? JSON.parse(given) : { numbers: 12000, keys: 8000, characters: 15000, words: 25000, lines: 20000, brackets: 40000, quotes: 15000, blocks: 25000, merges: 25000, streams: 40000, lists: 3000 };
-        const CALLS = 4;
-        const asked = {}; const refusedBy = {};
-        const ask = async (texts) => {
-          const each = Math.ceil(texts.length / CALLS);
-          const now = (await Promise.all(Array.from({ length: CALLS }, (_, i) => kubectlReads(texts.slice(i * each, (i + 1) * each), context)))).flat();
-          for (const one of now) if (typeof one === "string") { const why = one.replace(/^.*?\.yaml: /, "").replace("error converting YAML to JSON: ", "").replace(/line \d+/, "line N").replace(/separator: .*/s, "separator: …").replace(/"[^"]*"/g, '"…"').slice(0, 110); refusedBy[why] = (refusedBy[why] ?? 0) + 1; }
-          return now;
-        };
-        const end = Date.now() + Number(seconds) * 1000;
-        const all = []; let read = 0; let refused = 0; let made = 0; let seeds = 0;
-        for (let seed = Number(first); Date.now() < end; seed += 1) {
-          for (const [kind, n] of Object.entries(COUNTS)) {
-            const texts = [...new Set(generated(seed, { [kind]: n }))];
-            made += texts.length;
-            const found = await generatedOtherwise(texts, ask);
-            read += found.read; refused += found.refused; asked[kind] = (asked[kind] ?? 0) + found.read;
-            all.push(...found.otherwise.map((line) => ({ kind, seed, line })));
-          }
-          seeds += 1;
-        }
-        console.log(`SEEDS ${seeds} from ${first}; made ${made}, read alike or not ${read}, refused by kubectl ${refused}, differences ${all.length}`);
-        console.log(`ASKED ${JSON.stringify(asked)}`);
-        console.log(`REFUSED ${JSON.stringify(Object.fromEntries(Object.entries(refusedBy).sort((a, b) => b[1] - a[1]).slice(0, 40)))}`);
-        for (const kind of Object.keys(COUNTS)) {
-          const some = all.filter((one) => one.kind === kind).sort((a, b) => a.line.length - b.line.length);
-          console.log(`KIND ${kind} ${some.length}`);
-          for (const { seed, line } of some.slice(0, 60)) console.log(`DIFFERS ${kind} ${seed} ${line.slice(0, 1500)}`);
-        }
-        END_OF_FILE
-    - name: kept
-      run: |
-        time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
-    - name: explore
-      run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1600 330
-  seed-1700:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: cluster
-      run: |
-        kind create cluster --name reads --wait 120s
-        kubectl version
-    - name: script
-      run: |
-        cat > /tmp/explore.mjs <<'END_OF_FILE'
-        // node explore.mjs <context> <first seed> <seconds> [counts as JSON]: as dev/kubectl-reads.mjs, over seed after seed until the time is up.
-        const W = process.env.GITHUB_WORKSPACE;
-        const { kubectlReads, generatedOtherwise } = await import(`${W}/dev/kubectl-reads.mjs`);
-        const { generated } = await import(`${W}/cli/test/fixtures/generated-manifests.mjs`);
-        const [context, first, seconds, given] = process.argv.slice(2);
-        const COUNTS = given ? JSON.parse(given) : { numbers: 12000, keys: 8000, characters: 15000, words: 25000, lines: 20000, brackets: 40000, quotes: 15000, blocks: 25000, merges: 25000, streams: 40000, lists: 3000 };
-        const CALLS = 4;
-        const asked = {}; const refusedBy = {};
-        const ask = async (texts) => {
-          const each = Math.ceil(texts.length / CALLS);
-          const now = (await Promise.all(Array.from({ length: CALLS }, (_, i) => kubectlReads(texts.slice(i * each, (i + 1) * each), context)))).flat();
-          for (const one of now) if (typeof one === "string") { const why = one.replace(/^.*?\.yaml: /, "").replace("error converting YAML to JSON: ", "").replace(/line \d+/, "line N").replace(/separator: .*/s, "separator: …").replace(/"[^"]*"/g, '"…"').slice(0, 110); refusedBy[why] = (refusedBy[why] ?? 0) + 1; }
-          return now;
-        };
-        const end = Date.now() + Number(seconds) * 1000;
-        const all = []; let read = 0; let refused = 0; let made = 0; let seeds = 0;
-        for (let seed = Number(first); Date.now() < end; seed += 1) {
-          for (const [kind, n] of Object.entries(COUNTS)) {
-            const texts = [...new Set(generated(seed, { [kind]: n }))];
-            made += texts.length;
-            const found = await generatedOtherwise(texts, ask);
-            read += found.read; refused += found.refused; asked[kind] = (asked[kind] ?? 0) + found.read;
-            all.push(...found.otherwise.map((line) => ({ kind, seed, line })));
-          }
-          seeds += 1;
-        }
-        console.log(`SEEDS ${seeds} from ${first}; made ${made}, read alike or not ${read}, refused by kubectl ${refused}, differences ${all.length}`);
-        console.log(`ASKED ${JSON.stringify(asked)}`);
-        console.log(`REFUSED ${JSON.stringify(Object.fromEntries(Object.entries(refusedBy).sort((a, b) => b[1] - a[1]).slice(0, 40)))}`);
-        for (const kind of Object.keys(COUNTS)) {
-          const some = all.filter((one) => one.kind === kind).sort((a, b) => a.line.length - b.line.length);
-          console.log(`KIND ${kind} ${some.length}`);
-          for (const { seed, line } of some.slice(0, 60)) console.log(`DIFFERS ${kind} ${seed} ${line.slice(0, 1500)}`);
-        }
-        END_OF_FILE
-    - name: kept
-      run: |
-        time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
-    - name: explore
-      run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1700 330
-  seed-1800:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: cluster
-      run: |
-        kind create cluster --name reads --wait 120s
-        kubectl version
-    - name: script
-      run: |
-        cat > /tmp/explore.mjs <<'END_OF_FILE'
-        // node explore.mjs <context> <first seed> <seconds> [counts as JSON]: as dev/kubectl-reads.mjs, over seed after seed until the time is up.
-        const W = process.env.GITHUB_WORKSPACE;
-        const { kubectlReads, generatedOtherwise } = await import(`${W}/dev/kubectl-reads.mjs`);
-        const { generated } = await import(`${W}/cli/test/fixtures/generated-manifests.mjs`);
-        const [context, first, seconds, given] = process.argv.slice(2);
-        const COUNTS = given ? JSON.parse(given) : { numbers: 12000, keys: 8000, characters: 15000, words: 25000, lines: 20000, brackets: 40000, quotes: 15000, blocks: 25000, merges: 25000, streams: 40000, lists: 3000 };
-        const CALLS = 4;
-        const asked = {}; const refusedBy = {};
-        const ask = async (texts) => {
-          const each = Math.ceil(texts.length / CALLS);
-          const now = (await Promise.all(Array.from({ length: CALLS }, (_, i) => kubectlReads(texts.slice(i * each, (i + 1) * each), context)))).flat();
-          for (const one of now) if (typeof one === "string") { const why = one.replace(/^.*?\.yaml: /, "").replace("error converting YAML to JSON: ", "").replace(/line \d+/, "line N").replace(/separator: .*/s, "separator: …").replace(/"[^"]*"/g, '"…"').slice(0, 110); refusedBy[why] = (refusedBy[why] ?? 0) + 1; }
-          return now;
-        };
-        const end = Date.now() + Number(seconds) * 1000;
-        const all = []; let read = 0; let refused = 0; let made = 0; let seeds = 0;
-        for (let seed = Number(first); Date.now() < end; seed += 1) {
-          for (const [kind, n] of Object.entries(COUNTS)) {
-            const texts = [...new Set(generated(seed, { [kind]: n }))];
-            made += texts.length;
-            const found = await generatedOtherwise(texts, ask);
-            read += found.read; refused += found.refused; asked[kind] = (asked[kind] ?? 0) + found.read;
-            all.push(...found.otherwise.map((line) => ({ kind, seed, line })));
-          }
-          seeds += 1;
-        }
-        console.log(`SEEDS ${seeds} from ${first}; made ${made}, read alike or not ${read}, refused by kubectl ${refused}, differences ${all.length}`);
-        console.log(`ASKED ${JSON.stringify(asked)}`);
-        console.log(`REFUSED ${JSON.stringify(Object.fromEntries(Object.entries(refusedBy).sort((a, b) => b[1] - a[1]).slice(0, 40)))}`);
-        for (const kind of Object.keys(COUNTS)) {
-          const some = all.filter((one) => one.kind === kind).sort((a, b) => a.line.length - b.line.length);
-          console.log(`KIND ${kind} ${some.length}`);
-          for (const { seed, line } of some.slice(0, 60)) console.log(`DIFFERS ${kind} ${seed} ${line.slice(0, 1500)}`);
-        }
-        END_OF_FILE
-    - name: kept
-      run: |
-        time node dev/kubectl-reads.mjs kind-reads || echo "KEPT status $?"
-    - name: explore
-      run: |
-        node --max-old-space-size=6000 /tmp/explore.mjs kind-reads 1800 330
+        node /tmp/try.mjs kind-reads /tmp/real
