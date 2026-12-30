@@ -8,9 +8,10 @@
 // Scope: PURPOSE-BUILT for the receipt schemas. Not a general CBOR
 // encoder. The receipt schemas are flat maps from short ASCII keys to
 // (uint | bytes | text). Constraining the input shape lets us produce
-// byte-stable canonical bytes without pulling in a full RFC 8949 library
-// — and side-steps the cbor-x landmines (it does NOT reject indefinite-
-// length encodings, integer-key reordering, or tag emission).
+// byte-stable canonical bytes without a full RFC 8949 library, which writes
+// and takes more than one encoding of a value. What a CA bundle's signature
+// covers holds the same kinds of value, each written by this encoder
+// (`bundleCanonical`, src/storage/bundle-canonical.ts).
 //
 // Math-friend review notes that map to invariants enforced here:
 //
@@ -30,6 +31,7 @@
 // single-byte-header + ASCII. We still sort by the full canonical key
 // bytes (header + body) per spec, not just the body.
 
+import { joined } from "./bytes.ts";
 import { utf8Text } from "./utf8.ts";
 
 /**
@@ -131,32 +133,16 @@ function encodeUint(v: number | bigint): Uint8Array {
 }
 
 function encodeBytes(v: Uint8Array): Uint8Array {
-  const head = writeHead(2, BigInt(v.length));
-  const out = new Uint8Array(head.length + v.length);
-  out.set(head, 0);
-  out.set(v, head.length);
-  return out;
+  return joined([writeHead(2, BigInt(v.length)), v]);
 }
 
 function encodeText(v: string): Uint8Array {
   const bytes = new TextEncoder().encode(v);
-  const head = writeHead(3, BigInt(bytes.length));
-  const out = new Uint8Array(head.length + bytes.length);
-  out.set(head, 0);
-  out.set(bytes, head.length);
-  return out;
+  return joined([writeHead(3, BigInt(bytes.length)), bytes]);
 }
 
 function encodeArray(v: ReceiptCborValue[]): Uint8Array {
-  const head = writeHead(4, BigInt(v.length));
-  const parts: Uint8Array[] = [head];
-  let total = head.length;
-  for (const item of v) {
-    const enc = encodeValue(item);
-    parts.push(enc);
-    total += enc.length;
-  }
-  return concat(parts, total);
+  return joined([writeHead(4, BigInt(v.length)), ...v.map(encodeValue)]);
 }
 
 function encodeMap(m: ReceiptCborMap): Uint8Array {
@@ -184,15 +170,7 @@ function encodeMap(m: ReceiptCborMap): Uint8Array {
       throw new CanonicalCborError("duplicate map key in canonical CBOR encoding");
     }
   }
-  const head = writeHead(5, BigInt(entries.length));
-  const parts: Uint8Array[] = [head];
-  let total = head.length;
-  for (const e of entries) {
-    parts.push(e.keyEnc);
-    parts.push(e.valueEnc);
-    total += e.keyEnc.length + e.valueEnc.length;
-  }
-  return concat(parts, total);
+  return joined([writeHead(5, BigInt(entries.length)), ...entries.flatMap((e) => [e.keyEnc, e.valueEnc])]);
 }
 
 function encodeValue(v: ReceiptCborValue): Uint8Array {
@@ -222,16 +200,6 @@ export function canonicalCbor(value: ReceiptCborValue): Uint8Array {
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────
-
-function concat(parts: Uint8Array[], total: number): Uint8Array {
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const p of parts) {
-    out.set(p, off);
-    off += p.length;
-  }
-  return out;
-}
 
 function compareBytes(a: Uint8Array, b: Uint8Array): number {
   const min = Math.min(a.length, b.length);

@@ -11,6 +11,7 @@
 // It uses no platform API, so Node runs it as the shim imports it.
 
 import { base64UrlEncode, canonicalBase64UrlBytes } from "./base64.ts";
+import { joined } from "./bytes.ts";
 import { canonicalDecimalValue } from "./decimal.ts";
 import { utf8Text } from "./utf8.ts";
 
@@ -97,10 +98,7 @@ export function canonicalRequestBytes(
 ): Uint8Array {
   const nonceB64 = base64UrlEncode(nonce);
   const head = new TextEncoder().encode(`${method}\n${url}\n${ts}\n${nonceB64}\n`);
-  const bytes = new Uint8Array(head.length + body.length);
-  bytes.set(head, 0);
-  bytes.set(body, head.length);
-  return bytes;
+  return joined([head, body]);
 }
 
 /** The fields a request's canonical bytes hold (§3.2), as `canonicalRequestBytes` takes them. */

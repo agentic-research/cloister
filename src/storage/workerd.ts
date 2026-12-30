@@ -17,6 +17,7 @@
  * its way in over several calls is held in tables of its own (blob-uploads.ts).
  */
 
+import { joined } from "../wire/bytes.ts";
 import { type Content, algorithmOf, digestBytes } from "./canonical.ts";
 import {
   type BlobStore,
@@ -79,17 +80,6 @@ function blobBytes(raw: unknown): Uint8Array {
  */
 function owned(bytes: Uint8Array, from: number, to: number): Uint8Array {
   return from === 0 && to >= bytes.byteLength ? bytes : bytes.slice(from, to);
-}
-
-/** `parts`, one after the other, as one. */
-export function joined(parts: readonly Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(parts.reduce((length, part) => length + part.byteLength, 0));
-  let at = 0;
-  for (const part of parts) {
-    out.set(part, at);
-    at += part.byteLength;
-  }
-  return out;
 }
 
 // cloister-f193d3: chunk size for oversized blobs. 1 MiB stays well under

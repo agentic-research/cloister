@@ -178,6 +178,7 @@ export const LAYERS = Object.freeze({
   "src/storage/sql.ts": "core/support",
   "src/wire/base64.ts": "core/support",
   "src/wire/bounded-body.ts": "core/support",
+  "src/wire/bytes.ts": "core/support",
   "src/wire/decimal.ts": "core/support",
   "src/wire/hex.ts": "core/support",
   "src/wire/json-object.ts": "core/support",

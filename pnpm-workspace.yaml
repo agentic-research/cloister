@@ -50,7 +50,6 @@ minimumReleaseAge: 1440
 # lint/test/image-workerd.test.mjs fails when the lockfile resolves two, and
 # melange.yaml installs the one it resolves into the image.
 allowBuilds:
-  cbor-extract: true
   esbuild: true
   sharp: true
   workerd: true

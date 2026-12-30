@@ -43,7 +43,7 @@ says what the lease check takes for granted of this code.
 | File | Format | Holds |
 |------|--------|-------|
 | `receipts.ts` | RECEIPTS.md §2.1 | A receipt: what it commits to, its signature, and the `Interlace-Receipt` header it is sent in. |
-| `receipts-cbor.ts` | CBOR, RECEIPTS.md §3 | The canonical bytes a receipt is signed over. |
+| `receipts-cbor.ts` | CBOR, RECEIPTS.md §3 | The canonical bytes a receipt is signed over, and those of what a CA bundle's signature covers. |
 | `receipt-verify.ts` | RECEIPTS.md §2.2 | The checks of a receipt: by the peer it was sent to, and by an auditor at any later time. |
 | `receipt-delegated-signer.ts` | notme's `ReceiptSigner` | A receipt notme signs, so that the gateway holds no signing key. |
 | `compromise-notice.ts` | RECEIPTS.md §2.7 | The notice that a receipt key is no longer to be trusted, written and checked. |
@@ -67,6 +67,7 @@ says what the lease check takes for granted of this code.
 | `base64.ts` | base64, RFC 4648 §4 and §5 | Bytes to text and back, in either alphabet. |
 | `hex.ts` | base16, RFC 4648 §8 | Bytes to text and back. |
 | `utf8.ts` | UTF-8 | The text bytes are, whole, or that they are none. |
+| `bytes.ts` | byte strings | Several, one after the other, as one. |
 | `decimal.ts` | an integer in decimal | The number a text's digits are, or that it is none. |
 | `json-object.ts` | JSON | Whether a value read from it is an object, and what one holds by a name. |
 | `json-pointer.ts` | RFC 6901 | The value a pointer names in a JSON document. |

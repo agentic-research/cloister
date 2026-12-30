@@ -19,6 +19,7 @@
  * what one that failed did, and the next request writes over them.
  */
 
+import { joined } from "../wire/bytes.ts";
 import { type Content, type DigestAlgorithm, algorithmOf } from "./canonical.ts";
 import type { Digest } from "./types.ts";
 import {
@@ -28,7 +29,6 @@ import {
   type WorkerdBlobStore,
   assertSafePrefix,
   chunksOf,
-  joined,
 } from "./workerd.ts";
 
 /** One request's writing of an upload: its body goes to the store in one or more parts, in order. */
