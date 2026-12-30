@@ -273,7 +273,6 @@ const gatewayWorker :Workerd.Worker = (
   ],
   durableObjectNamespaces = [ ( className = "Store", uniqueKey = "serve-local-test-store" ) ],
   durableObjectStorage = ( localDisk = "${STORE_SERVICE}" ),
-  globalOutbound = "",
 );
 `;
 

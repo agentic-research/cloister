@@ -42,8 +42,8 @@ test("a compose command names the project the cluster's file names, which compos
 
 test("every service and network the cluster's file names is read from it, a network by the name compose gives it on the engine (ADR-0071)", () => {
   // A service whose image names nothing is one the file names all the same.
-  assert.deepEqual(composeNames('name: shop\nservices:\n  web:\n    image: web:1\n  db:\n    image: ""\nnetworks:\n  alone.web: {}\n  between.web.db:\n'), {
-    project: "shop", services: ["web", "db"], networks: ["shop_alone.web", "shop_between.web.db"],
+  assert.deepEqual(composeNames('name: shop\nservices:\n  web:\n    image: web:1\n  db:\n    image: ""\nnetworks:\n  solo-web: {}\n  edge-web-db:\n'), {
+    project: "shop", services: ["web", "db"], networks: ["shop_solo-web", "shop_edge-web-db"],
   });
 });
 
@@ -292,7 +292,7 @@ test("before it starts compose, up removes each container the file no longer nam
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = join(root, "cluster.compose.yaml");
   const [network] = composeNames(readFileSync(file, "utf8")).networks;
-  const gone = "shop_between.router.idle";
+  const gone = "shop_edge-router-idle";
   const run = async ({ idle = {}, router = {}, unread = null } = {}) => {
     const e = engine({
       images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] }, [`idle:sha256-${hex("b")}`]: { Id: ID_B, RepoDigests: [] } },

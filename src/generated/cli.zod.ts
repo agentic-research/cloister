@@ -127,26 +127,6 @@ export interface StrengthCounts {
   capability: number;
 }
 
-/** Whether one bundle leaves the cluster, and what keeps one that does not declare it from doing so (ADR-0078 §10). */
-export const GraphOutsideSchema: z.ZodType<GraphOutside> = z.lazy(() =>
-  z.object({
-    /** The bundle, one placed in env. */
-    bundle: z.string().default(""),
-    /** The hosts outside the cluster it declares it calls: "any", or empty for none. */
-    declared: z.string().default(""),
-    /** What keeps it from them. none for one that declares it calls them, and for one that nothing holds. */
-    strength: StrengthSchema.default("none"),
-    /** What gives it a way out, or keeps it from one, in a sentence. */
-    why: z.string().default(""),
-  }).strict());
-
-export interface GraphOutside {
-  bundle: string;
-  declared: string;
-  strength: Strength;
-  why: string;
-}
-
 /** The output of `cloister cluster graph --json`. */
 export const GraphSchema: z.ZodType<Graph> = z.lazy(() =>
   z.object({
@@ -160,8 +140,6 @@ export const GraphSchema: z.ZodType<Graph> = z.lazy(() =>
     elsewhere: z.array(GraphElsewhereSchema).readonly().default([]),
     /** Edges by strength. */
     counts: StrengthCountsSchema,
-    /** Each bundle placed in env, and whether it leaves the cluster. */
-    outside: z.array(GraphOutsideSchema).readonly().default([]),
   }).strict());
 
 export interface Graph {
@@ -170,7 +148,6 @@ export interface Graph {
   edges: readonly GraphEdge[];
   elsewhere: readonly GraphElsewhere[];
   counts: StrengthCounts;
-  outside: readonly GraphOutside[];
 }
 
 /** Where a workload was seen to dial another. */

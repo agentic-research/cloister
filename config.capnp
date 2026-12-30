@@ -28,12 +28,10 @@ const config :Workerd.Config = (
     ),
 
     # Internet egress: where the gateway's fetch() goes when it names no
-    # service binding, in a cluster whose gateway's host declares that it
-    # calls hosts outside the cluster (`outside`, ADR-0078 §10). In any other
-    # the render sends it to the no-network Worker. This is the service
-    # workerd defines for a config that declares none, written out as
-    # workerd's schema writes it (workerd.capnp, on `Config.services`), and
-    # Inv 22 holds it to that and nothing more (ADR-0013, amended 2026-12-20).
+    # service binding. This is the service workerd defines for a config that
+    # declares none, written out as workerd's schema writes it (workerd.capnp,
+    # on `Config.services`), and Inv 22 holds it to that and nothing more
+    # (ADR-0013, amended 2026-12-20).
     #
     # `allow = ["public"]` is publicly routable addresses only, so the only
     # way to an in-cluster upstream is a binding to an external service
@@ -94,10 +92,8 @@ const config :Workerd.Config = (
     # One more service is written at the marker, into every config: the
     # no-network Worker, named "no-network" (ADR-0013,
     # cli/lib/cluster/workerd-no-network.mjs). A cluster-tier Worker this
-    # workerd runs names it as its `globalOutbound`, and declares nothing. The
-    # render names it as the gateway's own where the gateway's host does not
-    # declare that it calls hosts outside the cluster (ADR-0078 §10). Do not
-    # declare it here either: Inv 16 (a) refuses that too.
+    # workerd runs names it as its `globalOutbound`, and declares nothing.
+    # Do not declare it here either: Inv 16 (a) refuses that too.
     # @cloister:connection-services
 
     # leyline-sign-helper (ADR-0019) — the vault DO calls it via env.KEK_HELPER
@@ -333,9 +329,5 @@ const cloisterWorker :Workerd.Worker = (
   ],
 
   durableObjectStorage = (localDisk = "do-storage"),
-
-  # The render writes this: "internet", or the no-network Worker, by whether
-  # the gateway's host declares that it calls hosts outside the cluster
-  # (ADR-0078 §10). It refuses a service named here.
-  globalOutbound = "",
+  globalOutbound = "internet",
 );

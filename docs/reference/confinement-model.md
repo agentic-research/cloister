@@ -153,13 +153,8 @@ See [`tenancy-model.md`](tenancy-model.md) and
 - **Needs, not grants** (ADR-0078) — a bundle declares what it needs: its ports,
   its connections, the workspace, the state it keeps. Each placement gives it
   that or refuses the bundle by name, and `cluster.toml` takes no list of what a
-  bundle may touch beside it (§9).
-- **A way out of the cluster is a need too** (ADR-0078 §10) — a bundle that calls
-  hosts outside the cluster says `outside = "any"`. One that does not has no way
-  out in a microVM, nor under compose unless its port is published on the host.
-  Kubernetes, Knative and Cloud Run do not hold one in yet. `cloister cluster
-  graph` says of each bundle what holds it, or that nothing does. No field says
-  which hosts (`cloister-1569a0`).
+  bundle may touch beside it (§9). No field says yet which hosts outside the
+  cluster a bundle may reach (`cloister-1569a0`).
 
 ### What's forthcoming
 

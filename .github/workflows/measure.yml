@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 jobs:
-  nerdctl:
+  podman-compose:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -39,18 +39,53 @@ jobs:
       - name: Install Node dependencies
         run: task deps:node && (cd old && task deps:node)
 
-      - name: nerdctl, from its own release
+      - name: What each compose says it is
         run: |
+          systemctl --user start podman.socket || true
+          python3 -m venv /tmp/pc && /tmp/pc/bin/pip install -q podman-compose
+          echo "PODMAN_COMPOSE_PROVIDER=/tmp/pc/bin/podman-compose" >> "$GITHUB_ENV"
+          say() { echo "── $*"; "$@" > /tmp/o.txt 2> /tmp/e.txt; echo "ended $?"; echo "stdout:"; cat /tmp/o.txt; echo "stderr:"; cat /tmp/e.txt; }
+          set +e
+          say docker compose version
+          say docker compose version --format json
+          say podman compose version
+          say env PODMAN_COMPOSE_PROVIDER=/tmp/pc/bin/podman-compose podman compose version
+          say /tmp/pc/bin/podman-compose version
+          say /tmp/pc/bin/podman-compose --help
           mkdir -p /tmp/nerdctl; cd /tmp/nerdctl
-          gh release download --repo containerd/nerdctl --pattern 'nerdctl-full-*-linux-amd64.tar.gz' --pattern SHA256SUMS
-          grep "$(ls nerdctl-full-*)" SHA256SUMS | sha256sum -c -
-          sudo tar -C /usr/local -xzf nerdctl-full-*-linux-amd64.tar.gz
-          sudo systemctl daemon-reload; sudo systemctl start buildkit || true
-          sudo nerdctl version 2>&1 | head -20
-          sudo nerdctl network create --help 2>&1 | grep -iE "internal|subnet|gateway" || true
-          sudo git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: cluster up through nerdctl, of local builds alone
+          gh release download --repo containerd/nerdctl --pattern 'nerdctl-[0-9]*-linux-amd64.tar.gz' --pattern SHA256SUMS
+          grep "$(ls nerdctl-[0-9]*)" SHA256SUMS | sha256sum -c -
+          tar -xzf nerdctl-[0-9]*-linux-amd64.tar.gz nerdctl
+          say ./nerdctl compose version
+          say sudo ./nerdctl compose version
+          true
+      - name: An internal network, by podman-compose
         run: |
+          set +e
+          mkdir -p /tmp/lone; cd /tmp/lone
+          cat > compose.yaml <<'YAML'
+          name: lone
+          services:
+            one:
+              image: docker.io/library/busybox
+              command: ["sleep", "600"]
+              networks: [between.a.b]
+          networks:
+            between.a.b:
+              internal: true
+          YAML
+          podman pull -q docker.io/library/busybox
+          podman compose -p lone -f compose.yaml up -d; echo "up ended $?"
+          podman network ls; podman network inspect lone_between.a.b --format '{{.Internal}} {{.Labels}}'
+          C=$(podman ps -q --filter label=com.docker.compose.project=lone | head -1); podman ps -a
+          podman exec $C sh -c 'nslookup mcr.microsoft.com 2>&1 | tail -2; nc -w 4 -z 1.1.1.1 443; echo "outside by address: $?"'
+          podman compose -p lone -f compose.yaml config; echo "config ended $?"
+          podman compose -p lone -f compose.yaml config --hash '*'; echo "config --hash ended $?"
+          podman compose -p lone -f compose.yaml create; echo "create ended $?"
+          podman compose -p lone -f compose.yaml down; echo "down ended $?"
+      - name: cluster up through podman-compose, of local builds alone
+        run: |
+          set +e
           mkdir -p /tmp/shop
           cat > /tmp/shop/cluster.toml <<'TOML'
           [metadata]
@@ -110,23 +145,19 @@ jobs:
           env = "compose"
           port = "http"
           TOML
-          cat > /tmp/try.sh <<'SH'
-          set -u
-          D=$1; X=/tmp/shop
-          export COMPOSE_CMD="nerdctl compose"
-          show() { cut -c1-300 $1 | grep -v "elapsed:\|waiting  \|fetching image\|complete  \|^application/vnd\|	saved" | sort | uniq -c | sort -rn | head -${2:-25}; }
-          nerdctl pull -q docker.io/library/busybox:latest > /dev/null 2>&1; nerdctl tag docker.io/library/busybox:latest shop-tool:1; nerdctl images 2>&1 | cut -c1-140
+          D="$GITHUB_WORKSPACE/old"; X=/tmp/shop
+          export COMPOSE_CMD="podman compose"
+          podman tag docker.io/library/busybox shop-tool:1
           node "$D/bin/cloister.mjs" cluster generate --dir $X 2>&1 | tail -2
           for n in 1 2; do
-            echo "══ up $n"; node "$D/bin/cloister.mjs" cluster up --detach --dir $X > /tmp/up.log 2>&1; echo "ended $?"; cut -c1-330 /tmp/up.log | grep -v "elapsed:" | head -40
-            nerdctl ps -a 2>&1 | cut -c1-170
+            echo "══ up $n"; timeout 200 node "$D/bin/cloister.mjs" cluster up --detach --dir $X > /tmp/up.log 2>&1; echo "ended $?"; cut -c1-400 /tmp/up.log | head -50
+            podman ps -a | cut -c1-170
           done
-          C="nerdctl compose -p shop -f $X/cluster.compose.yaml"
+          C="podman compose -p shop -f $X/cluster.compose.yaml"
           echo "caller asks tool: $($C exec -T caller sh -c 'wget -T 3 -S -O- $TOOL_URL/ 2>&1 | head -2' 2>&1 | tail -2 | tr '\n' ' ')"
           echo "published web: $(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/)"
-          echo "══ foreground, stopped after 8 s"; $C down > /dev/null 2>&1; timeout -s INT 8 node "$D/bin/cloister.mjs" cluster up --dir $X > /tmp/up.log 2>&1; echo "ended $?"; cut -c1-300 /tmp/up.log | tail -25; nerdctl ps -a 2>&1 | cut -c1-170
           echo "══ down --destroy"; node "$D/bin/cloister.mjs" cluster down --destroy --dir $X > /tmp/down.log 2>&1; echo "ended $?"; cut -c1-300 /tmp/down.log | tail -12
-          nerdctl ps -a 2>&1 | cut -c1-170; nerdctl network ls 2>&1
-          SH
-          sudo git config --global --add safe.directory "$GITHUB_WORKSPACE/old"
-          sudo env "PATH=$PATH" bash /tmp/try.sh "$GITHUB_WORKSPACE/old"
+          podman ps -a; podman network ls
+      - name: The images check through podman-compose
+        run: |
+          cd old; status=0; timeout 500 node dev/compose-up-images.mjs podman > /tmp/images.log 2>&1 || status=$?; echo "ended $status"; cut -c1-400 /tmp/images.log | tail -60

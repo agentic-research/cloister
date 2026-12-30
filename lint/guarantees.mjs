@@ -47,7 +47,9 @@ const gap = (text, exit) => ({ gap: text, exit });
 
 // ── Gaps more than one cell shares ──────────────────────────────────────────
 
-const POD_CALLS_EXIT = "A NetworkPolicy on what a pod may call, written from what its bundle declares (ADR-0078 §10)";
+const EGRESS_EXIT =
+  "cloister-1569a0 declares the hosts a bundle may reach, and ADR-0082's boundary, hooked per placement, is where " +
+  "they would be held. Neither is built";
 
 
 const BETWEEN_BUNDLES = (placement) => gap(
@@ -64,7 +66,6 @@ const COMPOSE_UP = "cli/test/cluster/compose-up.test.mjs";
 const EMIT_COMPOSE = "cli/test/cluster/emit-compose.test.mjs";
 const K8S = "cli/test/cluster/placements-k8s.test.mjs";
 const LOWER = "cli/test/cluster/lower.test.mjs";
-const OUTSIDE = "cli/test/cluster/outside.test.mjs";
 const STATE = "cli/test/cluster/state.test.mjs";
 const WORKSPACE = "cli/test/cluster/workspace.test.mjs";
 const NO_DEV_MODE = "lint/test/no-dev-mode.test.mjs";
@@ -141,15 +142,12 @@ export const GUARANTEES = Object.freeze([
         test("lint/test/workerd-global-outbound.test.mjs", "a Worker whose globalOutbound is the no-network Worker is answered by it, and nothing is dialled"),
         test("lint/test/bundle-isolation.test.mjs", "Inv 1 — a cluster-tier worker that sets no globalOutbound is given workerd's default, and refused"),
         test("cli/test/cluster/gateway-config.test.mjs", "one declaration of a host and a Worker inside it: the rail accepts it, and workerd runs what is written from it with that Worker held"),
-        test("cli/test/cluster/gateway-config.test.mjs", "each cluster directory's gateway config sends what the gateway requests with no binding outside the cluster only where its host declares that it calls hosts there (ADR-0078 §10)"),
-        test("lint/test/bundle-isolation.test.mjs", "Inv 22 — nothing in the config names a network service unless the bundle whose workerd serves it declares that it calls hosts outside the cluster (ADR-0078 §10)"),
       ],
       gaps: [
         gap(
-          "A bundle that declares it calls hosts outside the cluster reaches any of them, since it does not say which. " +
-            "On Cloudflare the gateway's Worker does, whatever its bundle declares",
-          "cloister-1569a0 declares which hosts a bundle calls, and ADR-0082's boundary, hooked per placement, is where " +
-            "they would be held. Neither is built",
+          "A hypervisor-tier Worker keeps workerd's own outbound, and the gateway's is `internet` (config.capnp), so it " +
+            "reaches any host, not only the channels its declaration grants. Inv 1 holds only cluster-tier Workers",
+          EGRESS_EXIT,
         ),
       ],
     },
@@ -158,28 +156,18 @@ export const GUARANTEES = Object.freeze([
         checks: [
           test(LAUNCH_PLAN, "buildLaunchPlan lowers the declared port to a §6 grant, and the locked artifact"),
           test(LAUNCH_PLAN, "a plan with a bridged connection carries connections and the §6 grant for the SAME path"),
-          test(OUTSIDE, "a bundle that declares it calls hosts outside is refused where a guest runs it, by the placement, and every other placement takes it"),
         ],
       },
       compose: {
         checks: [
           test(EMIT_COMPOSE, "emitCompose: a connection over HTTP gets a network of its two ends, and everyone else a network alone"),
-          test(OUTSIDE, "a container has a way out exactly when its bundle declares that it calls hosts outside, or publishes a port, by a network no other bundle's is on"),
           test(EMIT_COMPOSE, "emitCompose: only a port declared `edge` is published, and on the host's loopback"),
           test(EMIT_COMPOSE, "emitCompose: a relay presents a port its program serves on loopback alone, and holds the bundle's network namespace"),
           ci("compose-hold", "smoke:compose-hold"),
           ci("compose-serves", "smoke:compose-serves"),
         ],
         gaps: [
-          gap(
-            "A bundle whose port is published on the host leaves the cluster by that port's network, whether it declares " +
-              "a way out or not: Docker publishes no port from an internal network",
-            "A relay that publishes the port for the bundle, as one presents a port served on loopback alone (ADR-0091)",
-          ),
-          gap(
-            "Under Docker a container reaches what the engine's host serves on every address, at its network's own address",
-            "Docker's `isolated` gateway mode, once no Docker cloister runs on refuses a file that asks for it (ADR-0078 §10)",
-          ),
+          gap("Compose's networks are bridge networks, which a container leaves for any address", EGRESS_EXIT),
         ],
       },
       kubernetes: {
@@ -187,7 +175,7 @@ export const GUARANTEES = Object.freeze([
           test(K8S, "cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objects"),
           ci("lowered-kind", "smoke:lowered-kind"),
         ],
-        gaps: [gap("The NetworkPolicies `cluster k8s` writes hold ingress only, so a pod's outbound traffic is not held", POD_CALLS_EXIT)],
+        gaps: [gap("The NetworkPolicies `cluster k8s` writes hold ingress only, so a pod's outbound traffic is not held", EGRESS_EXIT)],
       },
       knative: {
         checks: [
@@ -202,7 +190,7 @@ export const GUARANTEES = Object.freeze([
               "(ADR-0070, amendment of 2026-11-18)",
             "ADR-0082's boundary authenticates a caller on ingress, which is what telling them apart needs",
           ),
-          gap("Nothing holds a Knative Service's outbound traffic", POD_CALLS_EXIT),
+          gap("Nothing holds a Knative Service's outbound traffic", EGRESS_EXIT),
         ],
       },
       cloudRun: {
@@ -210,12 +198,7 @@ export const GUARANTEES = Object.freeze([
           test("cli/test/facts/access-findings.test.mjs", "a public invoker row contradicts every private connection to that target"),
           test("cli/test/facts/resource-facts.test.mjs", "an edge the plan implies from a declared bundle, with no connection for it, is undeclared"),
         ],
-        gaps: [
-          gap(
-            "`inspect` does not read a Cloud Run workload's outbound traffic, and nothing holds it",
-            "`inspect` reads what the plan says of it, and compares that with what the bundle declares (ADR-0078 §10)",
-          ),
-        ],
+        gaps: [gap("`inspect` does not read a Cloud Run workload's outbound traffic, and nothing holds it", EGRESS_EXIT)],
       },
     },
   },

@@ -108,11 +108,6 @@ test("cluster graph shows the edge as none, to a Service with no tier, and says 
     "  role:    unplaced, to a Service cloister does not place, which has no tier",
     '  carried: kubernetes → Service "ledger" in namespace "ops", port 8080, at its cluster DNS name ledger.ops.svc.cluster.local',
     '  held by: Service "ledger" in namespace "ops" is no bundle, so cloister writes no NetworkPolicy in its namespace, and who else may reach it is up to policies cluster.toml does not state',
-    "",
-    'Hosts outside the cluster, for env "local": 0 bundles declare that they call them, 0 declare none and are kept from them, 1 declares none and is not kept from them',
-    "",
-    "app   declares none   [none]",
-    "  not held: a workload placed kubernetes leaves for any address: nothing cloister writes says what one may call",
   ].join("\n"));
   // The JSON every consumer reads: `to` is empty, and `service` names it.
   const json = await declaredOutput("Graph", graph);

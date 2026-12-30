@@ -287,7 +287,7 @@ retired, and the parser refuses it, printing the connection to write
    that binds a socket in it and each bundle with a connection to one,
    and into no other (ADR-0075 §5, §11). A port on a number is reached
    over a network that attaches A and B and nothing else,
-   `between.<A>.<B>` (ADR-0075 §6, §7). Where B's program serves the port on
+   `edge-<A>-<B>` (ADR-0075 §6, §7). Where B's program serves the port on
    loopback alone, whatever address it is told, B's `[[bundles.ports]]` row
    says `loopbackOnly = true`, and compose runs a relay beside B, named
    `<B>.<port name>`, that presents the port on that network (ADR-0091).
@@ -300,14 +300,6 @@ address (see [the tenancy model](../reference/tenancy-model.md)).
 
 A connection is directional. Two bundles that each call the other
 declare two.
-
-The network of a connection is internal: no container leaves the cluster
-by it. A bundle that calls hosts outside says so, `outside = "any"` under
-its `[bundles.external]`, and is given a network of its own with a way out,
-`outside.<A>`
-([ADR-0078 §10](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
-One whose port is published on the host is on such a network too,
-`published.<A>`, since Docker publishes no port from an internal one.
 
 A connection names no transport: what carries it is derived from where
 its two ends run. Inside the pod it is plain, with no AEAD, per the

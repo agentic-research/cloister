@@ -25,12 +25,10 @@ const config :Workerd.Config = (
     ),
 
     # Internet egress: where the gateway's fetch() goes when it names no
-    # service binding, in a cluster whose gateway's host declares that it
-    # calls hosts outside the cluster (`outside`, ADR-0078 §10). In any other
-    # the render sends it to the no-network Worker. This is the service
-    # workerd defines for a config that declares none, written out as
-    # workerd's schema writes it (workerd.capnp, on `Config.services`), and
-    # Inv 22 holds it to that and nothing more (ADR-0013, amended 2026-12-20).
+    # service binding. This is the service workerd defines for a config that
+    # declares none, written out as workerd's schema writes it (workerd.capnp,
+    # on `Config.services`), and Inv 22 holds it to that and nothing more
+    # (ADR-0013, amended 2026-12-20).
     #
     # `allow = ["public"]` is publicly routable addresses only, so the only
     # way to an in-cluster upstream is a binding to an external service
@@ -91,10 +89,8 @@ const config :Workerd.Config = (
     # One more service is written at the marker, into every config: the
     # no-network Worker, named "no-network" (ADR-0013,
     # cli/lib/cluster/workerd-no-network.mjs). A cluster-tier Worker this
-    # workerd runs names it as its `globalOutbound`, and declares nothing. The
-    # render names it as the gateway's own where the gateway's host does not
-    # declare that it calls hosts outside the cluster (ADR-0078 §10). Do not
-    # declare it here either: Inv 16 (a) refuses that too.
+    # workerd runs names it as its `globalOutbound`, and declares nothing.
+    # Do not declare it here either: Inv 16 (a) refuses that too.
     # Generated from cluster.toml (ADR-0075 §14): bundle "cloister-router", connection "llo-bundle".
     ( name = "cloister.LSP_MCP", external = ( address = "127.0.0.1:0", http = () ) ),
     # Generated from cluster.toml (ADR-0075 §14): bundle "cloister-router", connection "mache-bundle".
@@ -302,7 +298,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:0226f311abfbc85e925f8c9b19b685fdbe9a66e1c4fda67b53949abff8823827" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:09c7c8c9742035f988e627feef42be132cfa0fa0af9cd2a2702f232c7b58bc61" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # The authority the host dials each binding at, which every placement
     # sets in the host's environment from the addresses it gives. The gateway
@@ -351,9 +347,5 @@ const cloisterWorker :Workerd.Worker = (
   durableObjectNamespaces = Code.durableObjectNamespaces,
 
   durableObjectStorage = (localDisk = "do-storage"),
-
-  # The render writes this: "internet", or the no-network Worker, by whether
-  # the gateway's host declares that it calls hosts outside the cluster
-  # (ADR-0078 §10). It refuses a service named here.
-  globalOutbound = "no-network",
+  globalOutbound = "internet",
 );

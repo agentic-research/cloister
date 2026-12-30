@@ -562,9 +562,7 @@ recipes and compose-hold's cluster. Each wire became:
 
 Each cluster was rendered before and after: every value compose hands a
 bundle, every mount, published port and network membership is the same. A
-network is named `edge-<from>-<to>` where it was `wire-<from>-<to>`
-(*`between.<from>.<to>` since 2026-12-30: [ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
-§10*).
+network is named `edge-<from>-<to>` where it was `wire-<from>-<to>`.
 
 **A port row is declared, not inferred.** §9 said `ipcSocket` and `httpPort`
 would each be read as a port row. They are not: a port row has a name and an
