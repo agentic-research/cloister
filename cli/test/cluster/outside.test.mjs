@@ -16,7 +16,7 @@ import { parse as parseYaml } from "yaml";
 
 import { clusterDirectories } from "../../../lint/lib/clusters.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { PLACEMENT_KINDS } from "../../lib/cluster/connections.mjs";
+import { PLACEMENT_KINDS, STRENGTHS } from "../../lib/cluster/connections.mjs";
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { GATEWAY_ARGS, GATEWAY_WORKER } from "../../lib/cluster/gateway-host.mjs";
 import { clusterGraph, renderGraph } from "../../lib/cluster/graph.mjs";
@@ -268,11 +268,11 @@ test("the graph says what each other placement gives a bundle, and nothing of on
 });
 
 test("the graph prints how many bundles leave the cluster, then each reason once, with the bundles it is said of", () => {
-  const none = { env: "compose", edges: [], elsewhere: [], counts: { none: 0, network: 0, capability: 0 } };
+  const none = { env: "compose", edges: [], elsewhere: [], counts: Object.fromEntries(STRENGTHS.map((strength) => [strength, 0])) };
   const row = (name, declared, strength, why) => ({ bundle: name, declared, strength, why });
   const printed = (...outside) => {
     const [edges, blank, ...lines] = renderGraph({ ...none, outside }).split("\n");
-    assert.match(edges, /^0 edges for env "compose": /);
+    assert.equal(edges, '0 edges for env "compose": 0 capability, 0 policy, 0 none');
     assert.equal(blank, "");
     return lines;
   };

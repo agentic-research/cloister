@@ -49,63 +49,82 @@ jobs:
           sudo nerdctl version 2>&1 | head -20
           sudo nerdctl network create --help 2>&1 | grep -iE "internal|subnet|gateway" || true
           sudo git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: What nerdctl's compose makes of an internal network
+      - name: An image by its digest
         run: |
-          cat > /tmp/ask.sh <<'SH'
-          me=$(hostname -i | cut -d' ' -f1); first=$(echo $me | sed 's/[0-9]*$/1/')
-          echo "$1: outside by address: $(nc -w 4 $2 443 < /dev/null > /dev/null 2>&1 && echo connected || echo refused)"
-          echo "$1: outside by name: $(nslookup mcr.microsoft.com > /tmp/looked 2>&1; echo status $?) $(tail -2 /tmp/looked | tr '\n' ' ')"
-          echo "$1: the engine's host at $first: $(wget -T 4 -q -O- http://$first:8123/ 2>&1 | head -1)"
-          SH
-          mkdir -p /tmp/www /tmp/probe; echo served > /tmp/www/index.html
-          (cd /tmp/www && python3 -m http.server 8123 --bind 0.0.0.0 > /dev/null 2>&1 &)
-          cat > /tmp/probe/compose.yaml <<'YAML'
-          name: probe
+          IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
+          sudo nerdctl pull --quiet $IMG > /tmp/pull.log 2>&1; echo "pull ended $?"; tail -2 /tmp/pull.log | cut -c1-300
+          sudo nerdctl images --no-trunc 2>&1 | cut -c1-260
+          for ref in $IMG ${IMG%%@*} "${IMG%%@*}:3@${IMG##*@}" "${IMG##*@}"; do echo "== inspect $ref"; sudo nerdctl image inspect "$ref" 2>&1 | grep -E '"Id"|RepoTags|RepoDigests|"Architecture"|fatal|@sha' | cut -c1-260 | head -8; done
+          echo "== info"; sudo nerdctl info --format '{{json .}}' 2>&1 | cut -c1-900
+      - name: What nerdctl's compose takes of what a compose file of cloister's holds
+        run: |
+          mkdir -p /tmp/takes /tmp/takes/dir
+          cat > /tmp/takes/compose.yaml <<'YAML'
+          name: takes
           services:
-            kept:
+            holder:
               image: docker.io/library/busybox
+              pull_policy: never
+              command: ["httpd", "-f", "-p", "8080"]
+              labels: ["cloister.bundle=holder"]
+              networks:
+                between.a.b:
+                  aliases: [tool]
+            joined:
+              image: docker.io/library/busybox
+              pull_policy: never
+              command: ["sleep", "600"]
+              network_mode: "service:holder"
+              depends_on: [holder]
+              user: "${WHO:-0:0}"
+              volumes:
+                - type: bind
+                  source: ${CLOISTER_WORKSPACE:-.}
+                  target: /work
+                  read_only: true
+            caller:
+              image: docker.io/library/busybox
+              pull_policy: never
               command: ["sleep", "600"]
               networks: [between.a.b]
-            other:
-              image: docker.io/library/busybox
-              command: ["sleep", "600"]
-              networks: [between.a.b]
-            open:
-              image: docker.io/library/busybox
-              command: ["sleep", "600"]
-              networks: [outside.open]
+              mem_limit: 256m
+              cpus: 0.5
+              stop_grace_period: 2s
+              ports: ["127.0.0.1:18099:8080"]
           networks:
             between.a.b:
               internal: true
-            outside.open: {}
           YAML
-          status=0; sudo nerdctl compose -f /tmp/probe/compose.yaml up -d 2>&1 || status=$?
-          echo "up ended $status"
-          sudo nerdctl ps -a 2>&1 | cut -c1-160
-          sudo nerdctl network ls 2>&1
-          sudo nerdctl network inspect probe_between.a.b 2>&1 | head -60 || true
-          OUT=$(getent ahostsv4 mcr.microsoft.com | head -1 | cut -d' ' -f1)
-          for s in kept open; do sudo nerdctl compose -f /tmp/probe/compose.yaml exec -T $s sh -c "$(cat /tmp/ask.sh)" ask $s $OUT 2>&1 || true; done
-          sudo nerdctl compose -f /tmp/probe/compose.yaml exec -T kept sh -c 'nslookup other; cat /etc/hosts; ip route' 2>&1 || true
-          sudo nerdctl compose -f /tmp/probe/compose.yaml down 2>&1 || true
-          sudo nerdctl network create --internal lone 2>&1 || true
-          sudo nerdctl run --rm --network lone docker.io/library/busybox sh -c "$(cat /tmp/ask.sh)" ask lone $OUT 2>&1 || true
-      - name: The check of what each socket, port and way out holds
-        if: always()
-        run: sudo env "PATH=$PATH" "$(which node)" dev/compose-hold.mjs nerdctl
-      - name: The check of cluster up
-        if: always()
-        run: sudo env "PATH=$PATH" "$(which node)" dev/compose-up-images.mjs nerdctl
-      - name: The check of cluster up, of main's code
+          sudo nerdctl pull -q docker.io/library/busybox > /dev/null 2>&1 || true
+          C="sudo nerdctl compose -p takes -f /tmp/takes/compose.yaml"
+          echo "== config"; $C config 2>&1 | head -80
+          echo "== config --hash"; $C config --hash '*' 2>&1 | head
+          status=0; $C up -d > /tmp/up.log 2>&1 || status=$?; echo "== up ended $status"; grep -v elapsed /tmp/up.log | cut -c1-500 | tail -30
+          sudo nerdctl ps -a --filter label=com.docker.compose.project=takes 2>&1
+          sudo nerdctl container inspect takes-joined-1 2>&1 | grep -iE "NetworkMode|config-hash|cloister|StartedAt" | head
+          for u in tool holder caller; do echo "$u from caller: $($C exec -T caller sh -c "wget -T 3 -q -O- http://$u:8080/ 2>&1 | head -1" 2>&1 | tail -1)"; done
+          echo "published: $(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:18099/ || true)"
+          $C up -d --remove-orphans > /tmp/again.log 2>&1 || true; grep -v elapsed /tmp/again.log | cut -c1-300 | tail -8
+          $C down 2>&1 | tail -6
+      - name: cluster up through nerdctl
         if: always()
         run: |
+          cat > /tmp/try.sh <<'SH'
+          set -u
+          D=$1; X=/tmp/hold-$2; rm -rf $X; mkdir -p $X; cp "$D/test/e2e/compose-hold/cluster.toml" $X/
+          export COMPOSE_CMD="nerdctl compose"
+          node "$D/bin/cloister.mjs" cluster generate --dir $X 2>&1 | tail -3
+          echo "══ $2: up"; node "$D/bin/cloister.mjs" cluster up --detach --dir $X > /tmp/up.log 2>&1; echo "ended $?"; grep -v "elapsed:\|waiting  \|fetching image\|complete  \|^application/vnd\|	saved" /tmp/up.log | cut -c1-600 | tail -60
+          nerdctl ps -a 2>&1 | cut -c1-170
+          echo "══ $2: up again"; node "$D/bin/cloister.mjs" cluster up --detach --dir $X > /tmp/up.log 2>&1; echo "ended $?"; cut -c1-400 /tmp/up.log | tail -30
+          nerdctl ps -a 2>&1 | cut -c1-170
+          echo "══ $2: down"; node "$D/bin/cloister.mjs" cluster down --dir $X > /tmp/down.log 2>&1; echo "ended $?"; cut -c1-300 /tmp/down.log | tail -12
+          nerdctl ps -a 2>&1 | tail -n +2 | wc -l; nerdctl network ls 2>&1 | tail -n +2 | wc -l
+          ids=$(nerdctl ps -aq); [ -z "$ids" ] || nerdctl rm -f $ids > /dev/null 2>&1; nerdctl network prune -f > /dev/null 2>&1
+          SH
           sudo git config --global --add safe.directory "$GITHUB_WORKSPACE/old"
-          cd old && sudo env "PATH=$PATH" "$(which node)" dev/compose-up-images.mjs nerdctl
-      - name: The check of what each socket and port holds, of main's code
-        if: always()
-        run: |
-          cd old && sed 's/"docker"/"nerdctl"/g' dev/compose-hold.mjs > dev/compose-hold-nerdctl.mjs
-          sudo env "PATH=$PATH" "$(which node)" dev/compose-hold-nerdctl.mjs
+          sudo env "PATH=$PATH" bash /tmp/try.sh "$GITHUB_WORKSPACE/old" main
+          sudo env "PATH=$PATH" bash /tmp/try.sh "$GITHUB_WORKSPACE" this
   docker-rootless:
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -119,6 +138,7 @@ jobs:
           echo "$1: the engine's host at $first: $(wget -T 4 -q -O- http://$first:8123/ 2>&1 | head -1)"
           SH
           docker pull -q docker.io/library/busybox > /dev/null
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           docker run -d --privileged --name engine docker:29-dind-rootless > /dev/null
           D="docker exec -i -e DOCKER_HOST=unix:///run/user/1000/docker.sock engine"
           for i in $(seq 90); do $D docker info > /dev/null 2>&1 && break; sleep 1; done
