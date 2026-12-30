@@ -54,8 +54,7 @@ A cursor that names no bead the store holds is refused `-32602`.
 | `BLOB_STORE` | `durableObjectNamespace = "BlobStore"` | [`config.capnp`](../../config.capnp) | content-addressed substrate (ADR-0003); used by the cross-DO `bead_create` orchestrator |
 | `TRUST_STORE` | `durableObjectNamespace = "TrustStore"` | [`config.capnp`](../../config.capnp) | lease counters + attestation rows; written on every call that writes a bead when the lease gate is on (ADR-0012) |
 
-No env-var URL — the DO is in-process. No vault slice — the tool is
-substrate-managed.
+No env-var URL and no credential: the DO is in-process.
 
 ## Version pin
 

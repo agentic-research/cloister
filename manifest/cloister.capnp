@@ -1,14 +1,14 @@
-# cloister.capnp — Gateway manifest schema (ADR-0004).
+# cloister.capnp — the gateway's declaration (ADR-0004).
 #
-# A consumer repo declares a `Gateway` value at the root of its repo
-# (typically <repo>/cloister.capnp). The cloister build pipeline compiles
-# that value into a typed TS module which the runtime imports — no parsing
-# at runtime. Schema violations crash the build, not the worker.
+# `cloister cluster generate` writes a `Gateway` value from a cluster's
+# cluster.toml, as JSON, in gateway/gateway.json (ADR-0090). One function
+# reads it, `readGatewayDeclaration` (src/manifest/declaration.ts): the
+# command before it writes the file, and the gateway when it starts. So what
+# this schema does not admit is refused where the cluster is generated, before
+# a gateway is given it.
 #
-# This is the *registration format* sibling to /workerd/workerd.capnp's
-# *runtime config*. Both files live alongside each other in this repo
-# (config.capnp + manifest/cloister.capnp); they share a schema language
-# and a parser by design.
+# This is the *registration format*, beside workerd.capnp's *runtime config*,
+# which config.capnp is written in. The two share a schema language.
 #
 # ── Schema-evolution rules ────────────────────────────────────────────────
 # Capnp's wire-compat rules apply. Quoted from

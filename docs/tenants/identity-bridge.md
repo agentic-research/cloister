@@ -63,8 +63,8 @@ no Ed25519 key, or a key whose SHA-256 is not the fingerprint. The body is
 `/oauth/token` ([ADR-0007](../adr/0007-interlace-substrate.md), amended
 2026-12-24).
 
-The bridge does NOT read a vault slice — public-key material is
-manifest-declared (`actor.pubkeyBinding`), not vault-managed.
+The bridge asks the vault for nothing: what it publishes is a public key, whose
+binding the declaration names (`actor.pubkeyBinding`).
 
 ## Version pin
 

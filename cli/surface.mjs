@@ -19,15 +19,12 @@
 // has already failed once here (harness-dev.mjs `--help` used to mint a
 // credential — cloister-eb33d4). A declaration cannot have that bug.
 //
-// ── Why plain data, not zod (yet) ─────────────────────────────────────────
+// ── Why plain data ────────────────────────────────────────────────────────
 //
-// zod is the right layer for VALIDATING parsed argv — types, required, defaults,
-// refinements — and cli-run.mjs currently does that by hand. But the shape a
-// documentation emitter needs, and the shape a future schema-bridge emitter
-// would consume, is plain declarative data. Keeping this as data means Phase 2
-// (ADR-0036: lift the multi-output IR to LLO once proven across ≥2 schemas) can
-// consume it without unwrapping a validation library first. Wiring zod in as the
-// argv validator is the natural next step and does not change this shape.
+// A command's parser reads its flags and arguments from this declaration too
+// (cli/lib/flags.mjs, ADR-0077 Part 3), so what a command accepts is what its
+// help lists. Plain data is what the parser, the help and the page can each walk,
+// with no validation library's types to unwrap first.
 //
 // ── Colour lives in the renderer ──────────────────────────────────────────
 //
@@ -878,7 +875,7 @@ export const COMMANDS = [
 /**
  * Per-command help, derived.
  *
- * cli-run.mjs used to hardcode its own option list, which is how `--harness-bin`
+ * `cloister run` used to hardcode its own option list, which is how `--harness-bin`
  * could be declared, documented and parsed while `cloister run --help` did not
  * mention it — the same defect as the top-level list, one level down. Both help
  * texts and the docs page now read from this one declaration.
