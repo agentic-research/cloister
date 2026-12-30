@@ -102,10 +102,10 @@ export class ProxyToolNames {
 
   constructor(handlesPrefix: string, spec: HttpForwardBackend) {
     this.prefix   = handlesPrefix;
-    this.strip    = spec.stripPrefix ?? "";
-    this.claimed  = new Set(spec.claims ?? []);
+    this.strip    = spec.stripPrefix;
+    this.claimed  = new Set(spec.claims);
     this.declared = new Set(spec.tools.map(t => t.name));
-    this.dynamic  = spec.dynamicTools === true;
+    this.dynamic  = spec.dynamicTools;
   }
 
   /** Whether the backend lists the tool its upstream lists as `upstreamName`. */

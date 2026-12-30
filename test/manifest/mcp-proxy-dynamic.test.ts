@@ -24,11 +24,12 @@ import { afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { LISTED_TOOL_MEMBERS, McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import type { Env } from "../../src/types.ts";
-import type { Gateway, HttpForwardBackend } from "../../src/manifest/types.ts";
+import type { HttpForwardBackend } from "../../src/manifest/types.ts";
 import {
   JsonRpcInvocationError, boundedQuote, clientMessageDefinition, definitionRefusal, upstreamRpcRefusal,
 } from "../../src/backends.ts";
 import mcpSchema from "../../src/generated/mcp/protocol.2026-07-28.json";
+import { declared, declaredProxy, type Part } from "../helpers/declared.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -97,13 +98,13 @@ function mockFetch(respond: (method: string, body: unknown) => Response | Promis
 
 describe("McpProxyToolBackend — static (dynamicTools=false)", () => {
   it("does not fetch tools/list and returns only the Asserted catalog", async () => {
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode: "current",
       urlBinding: "MACHE_MCP_URL",
       tools: [
         { name: "lsp_hover", description: "h", inputSchemaJson: '{"type":"object"}' },
       ],
-    };
+    });
     const { fetcher, calls } = mockFetch(() => jsonResponse(TOOLS_LIST_RESULT));
     const b = new McpProxyToolBackend(spec, "lsp_", fetcher);
 
@@ -121,13 +122,13 @@ describe("McpProxyToolBackend — dynamic (dynamicTools=true)", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("fetches tools/list and re-prefixes names with handlesPrefix", async () => {
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode: "current",
       urlBinding: "MACHE_MCP_URL",
       tools: [],
       dynamicTools: true,
       stripPrefix:  "mache_",
-    };
+    });
     const { fetcher, calls } = mockFetch(() => jsonResponse(TOOLS_LIST_RESULT));
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
 
@@ -147,10 +148,10 @@ describe("McpProxyToolBackend — dynamic (dynamicTools=true)", () => {
 
   it("caches the result for the TTL window — second call does not refetch", async () => {
     let callCount = 0;
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode: "current",
       urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_",
-    };
+    });
     const fetcher: typeof fetch = async () => {
       callCount++;
       return jsonResponse(TOOLS_LIST_RESULT);
@@ -169,10 +170,10 @@ describe("McpProxyToolBackend — dynamic (dynamicTools=true)", () => {
     let resolveResp: ((r: Response) => void) | null = null;
     const respPromise = new Promise<Response>(r => { resolveResp = r; });
 
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode: "current",
       urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_",
-    };
+    });
     const fetcher: typeof fetch = async () => {
       callCount++;
       return await respPromise;
@@ -193,7 +194,7 @@ describe("McpProxyToolBackend — dynamic (dynamicTools=true)", () => {
   });
 
   it("Asserted overrides Derived on name collision", async () => {
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode: "current",
       urlBinding: "MACHE_MCP_URL",
       tools: [
@@ -206,7 +207,7 @@ describe("McpProxyToolBackend — dynamic (dynamicTools=true)", () => {
       ],
       dynamicTools: true,
       stripPrefix:  "mache_",
-    };
+    });
     const { fetcher } = mockFetch(() => jsonResponse(TOOLS_LIST_RESULT));
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
 
@@ -218,7 +219,7 @@ describe("McpProxyToolBackend — dynamic (dynamicTools=true)", () => {
   });
 
   it("upstream failure leaves Asserted catalog as fallback (no exception thrown)", async () => {
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode: "current",
       urlBinding: "MACHE_MCP_URL",
       tools: [
@@ -226,7 +227,7 @@ describe("McpProxyToolBackend — dynamic (dynamicTools=true)", () => {
       ],
       dynamicTools: true,
       stripPrefix:  "mache_",
-    };
+    });
     const fetcher: typeof fetch = async () => new Response("bad gateway", { status: 502 });
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -242,10 +243,10 @@ describe("McpProxyToolBackend — dynamic (dynamicTools=true)", () => {
   });
 
   it("strips the configured prefix before forwarding tools/call", async () => {
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode: "current",
       urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_",
-    };
+    });
     const { fetcher, calls } = mockFetch((_method, body) => {
       const req = body as { method: string };
       if (req.method === "tools/list") return jsonResponse(TOOLS_LIST_RESULT);
@@ -271,7 +272,7 @@ describe("McpProxyToolBackend — dynamic (dynamicTools=true)", () => {
   // tool's result, `isError` set, every block as the upstream wrote it: not a
   // protocol error, and not cut.
   const failingWith = (content: unknown, extra: Record<string, unknown> = {}) => {
-    const spec: HttpForwardBackend = { protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_" };
+    const spec = declaredProxy({ protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_" });
     const { fetcher } = mockFetch((_method, body) => {
       if ((body as { method: string }).method === "tools/list") return jsonResponse(TOOLS_LIST_RESULT);
       return jsonResponse({ content, ...extra });
@@ -292,10 +293,10 @@ describe("McpProxyToolBackend — dynamic (dynamicTools=true)", () => {
   });
 
   it("handles() returns true for prefixed names even before refreshTools runs", () => {
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode: "current",
       urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_",
-    };
+    });
     const b = new McpProxyToolBackend(spec, "mache_", (() => { throw new Error("nope"); }) as unknown as typeof fetch);
     expect(b.handles("mache_get_overview")).toBe(true);
     expect(b.handles("rsry_status")).toBe(false);
@@ -331,14 +332,14 @@ describe("McpProxyToolBackend — requiresSession", () => {
       return jsonResponse({ content: [{ type: "text", text: "{}" }] });
     };
 
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode:    "current",
       urlBinding:      "MACHE_MCP_URL",
       tools:           [],
       dynamicTools:    true,
       stripPrefix:     "mache_",
       requiresSession: true,
-    };
+    });
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
 
     await b.refreshTools(envWith("http://stub/mcp"));
@@ -384,14 +385,14 @@ describe("McpProxyToolBackend — requiresSession", () => {
       return jsonResponse({});
     };
 
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode:    "current",
       urlBinding:      "MACHE_MCP_URL",
       tools:           [],
       dynamicTools:    false,
       stripPrefix:     "",
       requiresSession: true,
-    };
+    });
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
 
     const result = await b.invoke("mache_x", {}, envWith("http://stub/mcp"));
@@ -412,14 +413,14 @@ describe("McpProxyToolBackend — requiresSession", () => {
       return jsonResponse(TOOLS_LIST_RESULT);
     };
 
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode:    "current",
       urlBinding:      "MACHE_MCP_URL",
       tools:           [],
       dynamicTools:    true,
       stripPrefix:     "mache_",
       requiresSession: false,
-    };
+    });
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
 
     await b.refreshTools(envWith("http://stub/mcp"));
@@ -443,14 +444,14 @@ describe("McpProxyToolBackend — requiresSession", () => {
       return jsonResponse(TOOLS_LIST_RESULT);
     };
 
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode:    "current",
       urlBinding:      "MACHE_MCP_URL",
       tools:           [],
       dynamicTools:    true,
       stripPrefix:     "mache_",
       requiresSession: true,
-    };
+    });
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
 
     const r1 = b.refreshTools(envWith("http://stub/mcp"));
@@ -467,11 +468,7 @@ describe("McpProxyToolBackend — requiresSession", () => {
 
 describe("manifest runtime: dynamicTools validation", () => {
   it("rejects dynamicTools=true with empty handlesPrefix", () => {
-    const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
-      actor:    { fingerprint: "", algorithm: "ed25519", pubkeyBinding: "", attestationRepo: "", tunnelEndpoint: "" },
-      policy:   { maxCertLifetimeSeconds: 300, requireInterlock: false, minAlgorithm: "ed25519" },
-      supportedProtocolVersions: [],
+    const m = declared({
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "x", handlesPrefix: "", kind: { mcpProxy: {
@@ -480,16 +477,12 @@ describe("manifest runtime: dynamicTools validation", () => {
           } } },
         ]}}},
       ],
-    };
+    });
     expect(() => instantiate(m)).toThrow(/dynamicTools=true.*empty handlesPrefix|ADR-0006/);
   });
 
   it("accepts dynamicTools=true with non-empty prefix and empty Asserted tools", () => {
-    const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
-      actor:    { fingerprint: "", algorithm: "ed25519", pubkeyBinding: "", attestationRepo: "", tunnelEndpoint: "" },
-      policy:   { maxCertLifetimeSeconds: 300, requireInterlock: false, minAlgorithm: "ed25519" },
-      supportedProtocolVersions: [],
+    const m = declared({
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "mache", handlesPrefix: "mache_", kind: { mcpProxy: {
@@ -498,7 +491,7 @@ describe("manifest runtime: dynamicTools validation", () => {
           } } },
         ]}}},
       ],
-    };
+    });
     expect(() => instantiate(m)).not.toThrow();
   });
 });
@@ -531,14 +524,14 @@ describe("McpProxyToolBackend — protocolMode: 'next' (sessionless)", () => {
       return jsonResponse({ content: [{ type: "text", text: "{}" }] });
     };
 
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       urlBinding:      "MACHE_MCP_URL",
       tools:           [],
       dynamicTools:    true,
       stripPrefix:     "mache_",
       requiresSession: false,
       protocolMode:    "next",
-    };
+    });
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
     await b.refreshTools(envWith("http://stub/mcp"));
     await b.invoke("mache_get_overview", { repo: "x" }, envWith("http://stub/mcp"));
@@ -573,14 +566,14 @@ describe("McpProxyToolBackend — protocolMode: 'next' (sessionless)", () => {
       return jsonResponse({});
     };
 
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       urlBinding:      "MACHE_MCP_URL",
       tools:           [],
       dynamicTools:    true,
       stripPrefix:     "mache_",
       requiresSession: false,
       protocolMode:    "next",
-    };
+    });
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
     await b.refreshTools(envWith("http://stub/mcp"));
 
@@ -613,14 +606,14 @@ describe("McpProxyToolBackend — protocolMode: 'next' (sessionless)", () => {
       return jsonResponse({});
     };
 
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       urlBinding:      "MACHE_MCP_URL",
       tools:           [],
       dynamicTools:    true,
       stripPrefix:     "mache_",
       requiresSession: false,
       protocolMode:    "next",
-    };
+    });
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
     await b.refreshTools(envWith("http://stub/mcp"));
     await b.invoke("mache_get_overview", { repo: "x" }, envWith("http://stub/mcp"));
@@ -667,14 +660,14 @@ describe("McpProxyToolBackend — claims filter (cloister-8ede3f)", () => {
   };
 
   it("LSP-shape: claims set + prefix matches upstream — verbatim names, no double-prefix", async () => {
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode: "current",
       urlBinding:   "LLO_MCP_URL",
       tools:        [],
       dynamicTools: true,
       stripPrefix:  "",   // upstream already uses lsp_ prefix; do not strip
       claims:       ["lsp_hover", "lsp_defs", "lsp_refs", "lsp_symbols", "lsp_diagnostics"],
-    };
+    });
     const { fetcher } = mockFetch(() => jsonResponse(LLO_TOOLS_LIST_RESULT));
     const b = new McpProxyToolBackend(spec, "lsp_", fetcher);
 
@@ -694,14 +687,14 @@ describe("McpProxyToolBackend — claims filter (cloister-8ede3f)", () => {
   });
 
   it("Mache-shape: claims empty + prefix non-empty — legacy add-prefix preserved", async () => {
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode: "current",
       urlBinding:   "MACHE_MCP_URL",
       tools:        [],
       dynamicTools: true,
       stripPrefix:  "mache_",
       claims:       [],
-    };
+    });
     const upstream = {
       tools: [
         { name: "get_overview",  description: "overview", inputSchema: { type: "object", properties: {}, required: [] } },
@@ -727,14 +720,14 @@ describe("McpProxyToolBackend — claims filter (cloister-8ede3f)", () => {
     // "find_callers", the advertised/incoming name was "mache_find_callers",
     // and there was no stripPrefix to reconcile the two. mache's tools
     // were tools/list-visible but NOT tools/call-dispatchable.
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode: "current",
       urlBinding:   "MACHE_MCP_URL",
       tools:        [],
       dynamicTools: true,
       stripPrefix:  "mache_", // derived by resolve-inputs.mjs:deriveStripPrefix
       claims:       ["find_callers", "find_callees"],
-    };
+    });
     const upstream = {
       tools: [
         { name: "find_callers", description: "callers", inputSchema: { type: "object", properties: {}, required: [] } },
@@ -770,14 +763,14 @@ describe("McpProxyToolBackend — claims filter (cloister-8ede3f)", () => {
     // deriveStripPrefix must leave stripPrefix="" for this shape — this
     // pins that the Bug 3 fix doesn't regress the working already-
     // prefixed case (llo is the only real-world producer of it today).
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode: "current",
       urlBinding:   "LLO_MCP_URL",
       tools:        [],
       dynamicTools: true,
       stripPrefix:  "", // still empty — llo's upstreamNames are already prefixed
       claims:       ["lsp_hover", "lsp_defs"],
-    };
+    });
     const { fetcher } = mockFetch(() => jsonResponse(LLO_TOOLS_LIST_RESULT));
     const b = new McpProxyToolBackend(spec, "lsp_", fetcher);
 
@@ -790,14 +783,14 @@ describe("McpProxyToolBackend — claims filter (cloister-8ede3f)", () => {
   });
 
   it("prefix-less + claims: empty handlesPrefix, claims drives selection — verbatim", async () => {
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode: "current",
       urlBinding:   "LLO_MCP_URL",
       tools:        [],
       dynamicTools: true,
       stripPrefix:  "",
       claims:       ["status", "enrich", "reparse"],
-    };
+    });
     const { fetcher } = mockFetch(() => jsonResponse(LLO_TOOLS_LIST_RESULT));
     const b = new McpProxyToolBackend(spec, "", fetcher);
 
@@ -815,14 +808,14 @@ describe("McpProxyToolBackend — claims filter (cloister-8ede3f)", () => {
     // This is the over-claim guard: when both prefix and claims are empty,
     // the backend claims every upstream tool. Single-backend-per-upstream
     // shape; pinned so a future regression surfaces.
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode: "current",
       urlBinding:   "LLO_MCP_URL",
       tools:        [],
       dynamicTools: true,
       stripPrefix:  "",
       claims:       [],
-    };
+    });
     const { fetcher } = mockFetch(() => jsonResponse(LLO_TOOLS_LIST_RESULT));
     const b = new McpProxyToolBackend(spec, "", fetcher);
 
@@ -853,7 +846,7 @@ describe("McpProxyToolBackend — claims filter (cloister-8ede3f)", () => {
 
 describe("McpProxyToolBackend — a listed tool's name is the one a call of it is sent back by", () => {
   /** A backend over an upstream that lists `names`, and the names its calls reached the upstream by. */
-  const over = (spec: Partial<HttpForwardBackend>, prefix: string, names: readonly string[]) => {
+  const over = (spec: Part<HttpForwardBackend>, prefix: string, names: readonly string[]) => {
     const sent: string[] = [];
     const { fetcher } = mockFetch((_method, body) => {
       const message = body as { method: string; params?: { name?: string } };
@@ -863,8 +856,8 @@ describe("McpProxyToolBackend — a listed tool's name is the one a call of it i
       sent.push(String(message.params?.name));
       return jsonResponse({ content: [{ type: "text", text: "ok" }] });
     });
-    const spec_: HttpForwardBackend = { protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], ...spec };
-    return { backend: new McpProxyToolBackend(spec_, prefix, fetcher), sent };
+    const proxied = declaredProxy({ protocolMode: "current", urlBinding: "MACHE_MCP_URL", ...spec });
+    return { backend: new McpProxyToolBackend(proxied, prefix, fetcher), sent };
   };
   const env = envWith("http://mache.stub/mcp");
 
@@ -921,14 +914,14 @@ describe("McpProxyToolBackend — protocolMode: 'auto' downgrade", () => {
       return jsonResponse({});
     };
 
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       urlBinding:      "MACHE_MCP_URL",
       tools:           [],
       dynamicTools:    true,
       stripPrefix:     "mache_",
       requiresSession: true,
       protocolMode:    "auto",
-    };
+    });
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
     await b.refreshTools(envWith("http://stub/mcp"));
 
@@ -943,10 +936,10 @@ describe("McpProxyToolBackend — protocolMode: 'auto' downgrade", () => {
 // 2026-12-26): one that only a server of the sessionless revision gives says
 // nothing of an older one.
 describe("McpProxyToolBackend — protocolMode: 'auto' on a call an upstream refuses", () => {
-  const SPEC: HttpForwardBackend = {
+  const SPEC = declaredProxy({
     protocolMode: "auto", urlBinding: "MACHE_MCP_URL", stripPrefix: "mache_", requiresSession: true,
     tools: [{ name: "mache_x", description: "x", inputSchemaJson: '{"type":"object"}' }],
-  };
+  });
   const env = envWith("http://stub/mcp");
   const CLIENT = { peerFp: "sha256:a", input: { capabilities: { roots: {} } } };
   const ANSWERING = { peerFp: "sha256:a", input: { capabilities: { roots: {} }, inputResponses: { w: { roots: [] } }, requestState: "s" } };
@@ -1090,11 +1083,10 @@ describe("McpProxyToolBackend — where a call goes (threat model §21.2)", () =
       OTHER_MCP:     { fetch: upstream("another binding") },
       OTHER_MCP_URL: "http://other.example/mcp",
     } as unknown as Env;
-    const declared: HttpForwardBackend[] = [
-      { protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: TOOLS },
-      { protocolMode: "current", serviceBinding: "MACHE_MCP", urlBinding: "", tools: TOOLS },
-    ];
-    for (const spec of declared) {
+    for (const spec of [
+      declaredProxy({ protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: TOOLS }),
+      declaredProxy({ protocolMode: "current", serviceBinding: "MACHE_MCP", tools: TOOLS }),
+    ]) {
       const backend = new McpProxyToolBackend(spec, "mache_", upstream("the network"));
       const result = await backend.invoke("mache_x", NAMING_ANOTHER_PLACE, env);
       // The arguments reached the tool, so the call was the one asked for.
@@ -1105,9 +1097,9 @@ describe("McpProxyToolBackend — where a call goes (threat model §21.2)", () =
 
   it("a call to an upstream whose declared names nothing binds is refused by those names, and asks nothing", async () => {
     const { fetcher, calls } = mockFetch(() => jsonResponse({ content: [] }));
-    const spec: HttpForwardBackend = {
+    const spec = declaredProxy({
       protocolMode: "current", serviceBinding: "MACHE_MCP", urlBinding: "MACHE_MCP_URL", tools: TOOLS,
-    };
+    });
     const backend = new McpProxyToolBackend(spec, "mache_", fetcher);
     const env = { OTHER_MCP_URL: "http://other.example/mcp" } as unknown as Env;
     await expect(backend.invoke("mache_x", NAMING_ANOTHER_PLACE, env)).rejects.toThrow(new JsonRpcInvocationError(
@@ -1119,8 +1111,8 @@ describe("McpProxyToolBackend — where a call goes (threat model §21.2)", () =
 });
 
 describe("McpProxyToolBackend — the origins of what its upstream answers (threat model §21.1)", () => {
-  const proxy = (declared: Partial<HttpForwardBackend>) =>
-    new McpProxyToolBackend({ protocolMode: "current", urlBinding: "", tools: [], ...declared }, "mache_");
+  const proxy = (spec: Part<HttpForwardBackend>) =>
+    new McpProxyToolBackend(declaredProxy({ protocolMode: "current", ...spec }), "mache_");
   const UNNAMED = { uri: "interlace:unnamed-origin", vouchedBy: "" };
   const asked = (uri: string) => ({ uri, vouchedBy: "cloister/lease-gate" });
 
@@ -1148,7 +1140,8 @@ describe("McpProxyToolBackend — a mode the schema does not declare", () => {
   // that bypassed both reaches the proxy. It is refused, not read as
   // "current", which the proxy once did with every mode but "next" and "auto".
   it("is refused when the proxy reads it, and the upstream is asked nothing", async () => {
-    const spec = { protocolMode: "nxt", urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true } as unknown as HttpForwardBackend;
+    const declaredOne = declaredProxy({ urlBinding: "MACHE_MCP_URL", dynamicTools: true });
+    const spec = { ...declaredOne, protocolMode: "nxt" } as unknown as HttpForwardBackend;
     const asked: string[] = [];
     const fetcher: typeof fetch = async (input) => {
       asked.push(String(input));
@@ -1172,10 +1165,10 @@ describe("McpProxyToolBackend — a mode the schema does not declare", () => {
 describe("McpProxyToolBackend — a failure the client is not told of is recorded", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  const DYNAMIC: HttpForwardBackend = {
+  const DYNAMIC = declaredProxy({
     protocolMode: "current",
     urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_",
-  };
+  });
 
   function listingRecord(err: { type: string; message: string }) {
     return { target: "mcp_proxy", op: "list_tools", outcome: "failed", ...UPSTREAM_FIELDS, err };
@@ -1418,10 +1411,10 @@ describe("McpProxyToolBackend — a failure the client is not told of is recorde
 describe("McpProxyToolBackend — a listed tool is MCP's Tool", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  const DYNAMIC: HttpForwardBackend = {
+  const DYNAMIC = declaredProxy({
     protocolMode: "current",
     urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_",
-  };
+  });
 
   /** A backend that has listed `tools`, as its upstream answered them. */
   async function listed(tools: unknown[]): Promise<McpProxyToolBackend> {
@@ -1540,12 +1533,12 @@ describe("McpProxyToolBackend — outbound header derivation", () => {
     return { fetcher, seen };
   }
 
-  const spec: HttpForwardBackend = {
+  const spec = declaredProxy({
     urlBinding: "MACHE_MCP_URL",
     tools: [],
     dynamicTools: true,
     protocolMode: "next",   // sessionless: no initialize leg to special-case
-  };
+  });
 
   it("every outbound POST carries Mcp-Method equal to its body method", async () => {
     const { fetcher, seen } = headerCapturingFetch(() => jsonResponse(TOOLS_LIST_RESULT));
@@ -1606,7 +1599,7 @@ describe("McpProxyToolBackend — outbound header derivation", () => {
 
 // ── Upstream CacheableResult capture (SEP-2549 / cloister-db6ac8) ──────────
 describe("McpProxyToolBackend — upstream cache metadata", () => {
-  const spec: HttpForwardBackend = { protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true };
+  const spec = declaredProxy({ protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true });
 
   it("captures ttlMs + cacheScope from the upstream tools/list result", async () => {
     const { fetcher } = mockFetch(() =>
@@ -1627,7 +1620,7 @@ describe("McpProxyToolBackend — upstream cache metadata", () => {
 describe("McpProxyToolBackend — an upstream's answer, read as Streamable HTTP writes it", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  const STATIC: HttpForwardBackend = { protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: false, stripPrefix: "mache_" };
+  const STATIC = declaredProxy({ protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: false, stripPrefix: "mache_" });
   const DYNAMIC: HttpForwardBackend = { ...STATIC, dynamicTools: true };
   const SESSION: HttpForwardBackend = { ...STATIC, requiresSession: true };
   const CALL_RESULT = { content: [{ type: "text", text: "ok" }] };

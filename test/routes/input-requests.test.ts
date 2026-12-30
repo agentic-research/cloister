@@ -22,6 +22,7 @@ import { receiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt
 import { shippedMcpRoute } from "../helpers/shipped-gateway.ts";
 import { GOLDEN_GATEWAY, signedRequest } from "../helpers/signed-request.ts";
 import { withTrustStoreOfItsOwn } from "../helpers/trust-store.ts";
+import { declaredProxy } from "../helpers/declared.ts";
 
 const REVISION = "2026-07-28";
 const CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
@@ -99,12 +100,12 @@ function forms(answer: (params: Record<string, unknown>) => Answer, mode: "next"
       ? Response.json({ jsonrpc: "2.0", id, error: says.error }, { status: says.status })
       : Response.json({ jsonrpc: "2.0", id, result: says.result });
   };
-  const backend = new McpProxyToolBackend({
+  const backend = new McpProxyToolBackend(declaredProxy({
     protocolMode: mode,
     urlBinding:   "FORMS_MCP_URL",
     stripPrefix:  "forms_",
     tools:        ["forms_open", "forms_sign"].map((name) => ({ name, description: name, inputSchemaJson: '{"type":"object"}' })),
-  }, "forms_", server);
+  }), "forms_", server);
   return { backend, asked, calls: () => asked.filter(({ method }) => method === "tools/call").map(({ params }) => params) };
 }
 
@@ -409,7 +410,7 @@ describe("what an upstream is told of its client", () => {
   it("is that it takes none, when the gateway asks for itself", async () => {
     const { asked } = forms(() => DONE);
     const listing = new McpProxyToolBackend(
-      { protocolMode: "next", urlBinding: "FORMS_MCP_URL", stripPrefix: "forms_", tools: [], dynamicTools: true }, "forms_",
+      declaredProxy({ protocolMode: "next", urlBinding: "FORMS_MCP_URL", stripPrefix: "forms_", tools: [], dynamicTools: true }), "forms_",
       async (input, init) => {
         const request = new Request(input, init);
         const { id, method, params } = await request.json() as { id: number; method: string; params: Record<string, unknown> };

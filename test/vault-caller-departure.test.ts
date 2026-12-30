@@ -64,6 +64,8 @@ function declaredAt(upstreamPath: string): DeclaredService {
     upstreamBaseUrl: STREAM_BASE,
     upstreamPath,
     rateLimitPerMinute: 0,
+    defaultAllowedSubs: [],
+    credentialBinding: "",
   };
 }
 
@@ -216,6 +218,7 @@ describe("the vault's route — the request keeps nothing under waitUntil", () =
       injection: { kind: "headerNamed", name: "x-api-key" },
       defaultAllowedSubs: ["*"],
       rateLimitPerMinute: 0,
+      credentialBinding: "",
     };
     const router = new Router([new VaultProxyRoute({
       leaseVerifier: admitsAs(peer),

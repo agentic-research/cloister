@@ -46,6 +46,8 @@ const ANY_DECLARED: DeclaredService = {
   upstreamBaseUrl: "https://api.example/",
   upstreamPath: "",
   rateLimitPerMinute: 0,
+  defaultAllowedSubs: [],
+  credentialBinding: "",
 };
 
 // A stable fixture cert fingerprint — what `VerifiedLease.peerFp`
@@ -160,7 +162,7 @@ describe("CredentialVault DO — wiring + smoke", () => {
       "test-api-again",
       "bundle:second:caller",
       new Request("https://gateway.test/", { method: "GET" }),
-      { injection: { kind: "headerNamed", name: "x-api-key" }, upstreamBaseUrl: "https://api.openai.com", upstreamPath: "/v1/models", rateLimitPerMinute: 0 },
+      { injection: { kind: "headerNamed", name: "x-api-key" }, upstreamBaseUrl: "https://api.openai.com", upstreamPath: "/v1/models", rateLimitPerMinute: 0, defaultAllowedSubs: [], credentialBinding: "" },
       heldLifeline(),
     )).json<{ url: string; headers: Array<[string, string]> }>();
     expect(sent.url).toBe("https://api.openai.com/v1/models");
@@ -356,7 +358,7 @@ describe("CredentialVault DO — a refused injection", () => {
         "based-svc",
         "bundle:based:caller",
         new Request("https://anything.invalid/", { method: "GET" }),
-        { injection: { kind: "authorizationBearer" }, upstreamBaseUrl: "https://api.test.example/v1", upstreamPath, rateLimitPerMinute: 0 },
+        { injection: { kind: "authorizationBearer" }, upstreamBaseUrl: "https://api.test.example/v1", upstreamPath, rateLimitPerMinute: 0, defaultAllowedSubs: [], credentialBinding: "" },
         heldLifeline(),
       ));
       // `refusal` reads only a call that sent nothing: a request made would
@@ -384,6 +386,8 @@ describe("CredentialVault DO — a stored secret it would refuse to store", () =
     upstreamBaseUrl:    "https://answer.test",
     upstreamPath:       "/status/200",
     rateLimitPerMinute: 0,
+    defaultAllowedSubs: [],
+    credentialBinding:  "",
   };
 
   /**
@@ -700,6 +704,8 @@ describe("CredentialVault DO — a service's declared rate, for each caller", ()
     upstreamBaseUrl: "https://answer.test",
     upstreamPath:    "/status/200",
     rateLimitPerMinute,
+    defaultAllowedSubs: [],
+    credentialBinding: "",
   });
 
   /** Store a credential for each (subject, service) the calls name, then make them in order. */
@@ -1173,7 +1179,7 @@ describe("CredentialVault DO — a credential the declaration names (ADR-0058, a
       ["the host declares the secret and lacks it", { NAMED_SVC_KEY: null }, NAMED, { event: "credential_missing", reason: NAMES_IT }],
       ["the binding is a service", { NAMED_SVC_KEY: { fetch: async () => new Response(KEY) } }, NAMED, { event: "credential_missing", reason: NAMES_IT }],
       ["the service admits another caller", { NAMED_SVC_KEY: KEY }, { ...NAMED, defaultAllowedSubs: [SUBJECT_FP_B] }, { event: "credential_denied" }],
-      ["the service admits no caller", { NAMED_SVC_KEY: KEY }, { ...NAMED, defaultAllowedSubs: undefined }, { event: "credential_denied" }],
+      ["the service admits no caller", { NAMED_SVC_KEY: KEY }, { ...NAMED, defaultAllowedSubs: [] }, { event: "credential_denied" }],
       ["the binding holds the vault's own key", { NAMED_SVC_KEY: KEY, VAULT_KEK_SOURCE: " env://NAMED_SVC_KEY " }, NAMED, {
         event: "credential_missing", reason: "NAMED_SVC_KEY is the variable VAULT_KEK_SOURCE names, the vault's own key",
       }],
@@ -1217,6 +1223,8 @@ describe("CredentialVault DO — a key that does not unseal what it holds (ADR-0
     upstreamBaseUrl:    "https://held.test",
     upstreamPath:       "",
     rateLimitPerMinute: 0,
+    defaultAllowedSubs: [],
+    credentialBinding:  "",
   };
 
   /** The services the vault holds a credential for, in its own context. */

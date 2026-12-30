@@ -47,11 +47,12 @@ import { TenantDispatchRoute } from "../../src/routes/tenant-dispatch.ts";
 import type { Gateway, TenantDispatchSpec } from "../../src/manifest/types.ts";
 import type { Env } from "../../src/types.ts";
 import { NOT_FOUND, wholeAnswer } from "../helpers/whole-answer.ts";
+import { declared } from "../helpers/declared.ts";
 
 // ── Manifest fixture ─────────────────────────────────────────────────────
 
 function gatewayWithTenants(tenants: TenantDispatchSpec["tenants"]): Gateway {
-  return {
+  return declared({
     metadata: { name: "test-multi-tenant", version: "0.0.0" },
     routes: [
       {
@@ -59,19 +60,7 @@ function gatewayWithTenants(tenants: TenantDispatchSpec["tenants"]): Gateway {
         kind: { tenantDispatch: { tenants } },
       },
     ],
-    actor: {
-      fingerprint:     "",
-      algorithm:       "ed25519",
-      pubkeyBinding:   "",
-      attestationRepo: "",
-      tunnelEndpoint:  "",
-    },
-    policy: {
-      maxCertLifetimeSeconds: 300,
-      requireInterlock:       false,
-      minAlgorithm:           "ed25519",
-    },
-  };
+  });
 }
 
 // ── Stub Fetcher that records every URL it receives ─────────────────────

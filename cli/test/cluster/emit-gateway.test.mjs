@@ -431,7 +431,7 @@ for (const [what, from, to, message] of [
   ["an upstreamBaseUrl that holds a password", '"https://internal.test"', '"https://operator:sesame@internal.test"', /internal-basic[\s\S]*must not hold a username or a password/],
   ["an upstreamBaseUrl with a query", '"https://internal.test"', '"https://internal.test?"', /internal-basic[\s\S]*must not have a query string or fragment/],
   ["an upstreamBaseUrl a URL parser writes otherwise", '"https://internal.test"', '"https://INTERNAL.test:443"', /internal-basic[\s\S]*is not written as a URL parser writes it: write "https:\/\/internal\.test"/],
-  ["an empty headerNamed name", 'name = "x-api-key"', 'name = ""', /headerNamed\.name must be a non-empty string/],
+  ["an empty headerNamed name", 'name = "x-api-key"', 'name = ""', /headerNamed\.name "" is not a valid HTTP header token/],
 ]) {
   test(`${what} is refused`, async (t) => {
     const services = VAULT_SERVICES.replace(from, () => to);

@@ -69,7 +69,7 @@ Adding a new backend kind is a three-file commit (per
 [`manifest/README.md`](../../../manifest/README.md)):
 
 1. Add the `kind` + per-kind spec struct in `manifest/cluster.capnp`.
-2. Mirror the spec in `src/manifest/types.ts`.
+2. Type each binding it names in `src/manifest/types.ts`.
 3. Add a file here, implementing `ToolBackend`, and register it in
    `src/manifest/runtime.ts`'s kind→factory map.
 

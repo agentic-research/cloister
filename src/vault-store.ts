@@ -660,7 +660,7 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
    * it, where it goes and how it is presented.
    */
   #declaredSecret(subjectFp: string, service: string, callerSub: string, declared: DeclaredService): FoundSecret | VaultOutcome {
-    if (!checkAccess(declared.defaultAllowedSubs ?? [], callerSub)) {
+    if (!checkAccess(declared.defaultAllowedSubs, callerSub)) {
       return this.#noCredential("credential_denied", subjectFp, callerSub, service);
     }
     // The vault's own key is sent to no upstream. Its variable is one a
@@ -734,7 +734,7 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
   ): Promise<VaultOutcome> {
     // A service that names its credential has that one alone, and the rows say
     // nothing of it (ADR-0058, amended 2026-12-29).
-    const named = (declared.credentialBinding ?? "") !== "";
+    const named = declared.credentialBinding !== "";
     const found = named
       ? this.#declaredSecret(subjectFp, service, callerSub, declared)
       : await this.#storedSecret(subjectFp, service, callerSub, declared);

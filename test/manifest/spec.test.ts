@@ -13,18 +13,15 @@ import { DeclaredTools, ProxyToolNames, backendTools, listableNames } from "../.
 import type {
   Backend,
   BackendKind,
-  DoBackend,
   HttpForwardBackend,
-  LeylineNetBackend,
   McpToolSpec,
-  ServiceBindingBackend,
-  UdsForwardBackend,
 } from "../../src/manifest/types.ts";
 import type { ToolBackend } from "../../src/backends.ts";
 import { DurableObjectToolBackend } from "../../src/manifest/backends/durable-object.ts";
 import { ServiceBindingToolBackend } from "../../src/manifest/backends/service-binding.ts";
 import { LeylineNetToolBackend } from "../../src/manifest/backends/leyline-net.ts";
 import { UdsForwardToolBackend } from "../../src/manifest/backends/uds-forward.ts";
+import { declaredProxy, type Part } from "../helpers/declared.ts";
 
 const TOOLS: McpToolSpec[] = [
   { name: "bead_create", description: "make a bead", inputSchemaJson: '{"type":"object","properties":{"repo":{"type":"string"}}}' },
@@ -60,11 +57,11 @@ describe("DeclaredTools", () => {
 
 describe("backendTools", () => {
   const kinds: Record<string, BackendKind> = {
-    durableObject:  { durableObject:  { binding: "BEAD_STORE", keyArg: "repo", tools: TOOLS } as DoBackend },
-    mcpProxy:       { mcpProxy:       { protocolMode: "current", urlBinding: "UPSTREAM_URL", tools: TOOLS } as HttpForwardBackend },
-    serviceBinding: { serviceBinding: { binding: "BEADS", tools: TOOLS } as ServiceBindingBackend },
-    udsForward:     { udsForward:     { ...COMPANION, socketPath: "/run/cloister-uds/beads.sock", tools: TOOLS } as UdsForwardBackend },
-    leylineNet:     { leylineNet:     { ...COMPANION, upstreamId: "beads", tools: TOOLS } as LeylineNetBackend },
+    durableObject:  { durableObject:  { binding: "BEAD_STORE", keyArg: "repo", tools: TOOLS } },
+    mcpProxy:       { mcpProxy:       declaredProxy({ protocolMode: "current", urlBinding: "UPSTREAM_URL", tools: TOOLS }) },
+    serviceBinding: { serviceBinding: { binding: "BEADS", tools: TOOLS } },
+    udsForward:     { udsForward:     { ...COMPANION, socketPath: "/run/cloister-uds/beads.sock", tools: TOOLS } },
+    leylineNet:     { leylineNet:     { ...COMPANION, upstreamId: "beads", tools: TOOLS } },
   };
 
   it.each(Object.entries(kinds))("reads the tools a %s backend declares", (_name, kind) => {
@@ -81,10 +78,10 @@ describe("backendTools", () => {
 
 describe("the four kinds that declare their tools answer by one rule", () => {
   const kinds: Record<string, (prefix: string) => ToolBackend> = {
-    durableObject: () => new DurableObjectToolBackend({ binding: "BEAD_STORE", keyArg: "repo", tools: TOOLS } as DoBackend),
-    serviceBinding: () => new ServiceBindingToolBackend({ binding: "BEADS", tools: TOOLS } as ServiceBindingBackend),
-    leylineNet: (prefix) => new LeylineNetToolBackend({ ...COMPANION, upstreamId: "beads", tools: TOOLS } as LeylineNetBackend, prefix),
-    udsForward: (prefix) => new UdsForwardToolBackend({ ...COMPANION, socketPath: "/run/cloister-uds/beads.sock", tools: TOOLS } as UdsForwardBackend, prefix),
+    durableObject: () => new DurableObjectToolBackend({ binding: "BEAD_STORE", keyArg: "repo", tools: TOOLS }),
+    serviceBinding: () => new ServiceBindingToolBackend({ binding: "BEADS", tools: TOOLS }),
+    leylineNet: (prefix) => new LeylineNetToolBackend({ ...COMPANION, upstreamId: "beads", tools: TOOLS }, prefix),
+    udsForward: (prefix) => new UdsForwardToolBackend({ ...COMPANION, socketPath: "/run/cloister-uds/beads.sock", tools: TOOLS }, prefix),
   };
   const CALLS = ["bead_create", "bead_list", "bead_close", "bead", "lsp_hover", ""];
 
@@ -101,10 +98,10 @@ describe("the four kinds that declare their tools answer by one rule", () => {
 });
 
 describe("the names a backend can list (ADR-0006, amended 2026-12-23)", () => {
-  const proxy = (handlesPrefix: string, spec: Partial<HttpForwardBackend>): Backend => ({
+  const proxy = (handlesPrefix: string, spec: Part<HttpForwardBackend>): Backend => ({
     name: "p",
     handlesPrefix,
-    kind: { mcpProxy: { protocolMode: "current", urlBinding: "U", tools: [], ...spec } as HttpForwardBackend },
+    kind: { mcpProxy: declaredProxy({ protocolMode: "current", urlBinding: "U", ...spec }) },
   });
   const listed = (b: Backend) => {
     const names = listableNames(b);
@@ -113,7 +110,7 @@ describe("the names a backend can list (ADR-0006, amended 2026-12-23)", () => {
   const tool = (name: string): McpToolSpec => ({ name, description: "", inputSchemaJson: '{"type":"object"}' });
 
   it("a backend of a kind that declares its tools can list those alone", () => {
-    expect(listed({ name: "b", handlesPrefix: "bead_", kind: { durableObject: { binding: "BEAD_STORE", keyArg: "repo", tools: TOOLS } as DoBackend } }))
+    expect(listed({ name: "b", handlesPrefix: "bead_", kind: { durableObject: { binding: "BEAD_STORE", keyArg: "repo", tools: TOOLS } } }))
       .toEqual({ names: ["bead_create", "bead_list"], under: undefined });
   });
 
@@ -138,7 +135,7 @@ describe("the names a backend can list (ADR-0006, amended 2026-12-23)", () => {
   });
 
   it("a name it can list is a name it handles, before its upstream lists anything", () => {
-    const names = new ProxyToolNames("mache_", { protocolMode: "current", urlBinding: "U", tools: [], dynamicTools: true, stripPrefix: "mache_lsp_" } as HttpForwardBackend);
+    const names = new ProxyToolNames("mache_", declaredProxy({ protocolMode: "current", urlBinding: "U", tools: [], dynamicTools: true, stripPrefix: "mache_lsp_" }));
     expect(["mache_lsp_hover", "mache_hover", "lsp_hover", "hover"].filter(n => names.handles(n))).toEqual(["mache_lsp_hover"]);
     expect(names.upstreamName("mache_lsp_hover")).toBe("hover");
   });

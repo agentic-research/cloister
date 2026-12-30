@@ -146,6 +146,7 @@ describe("VaultProxyRoute.handle — composition wiring (cloister-8f57f0 route m
         injection: { kind: "authorizationBearer" },
         defaultAllowedSubs: ["sha256:other-peer"], // not TEST_PEER_FP
         rateLimitPerMinute: 60,
+        credentialBinding: "",
       }),
     });
     const res = await route.handle(
@@ -173,6 +174,7 @@ describe("VaultProxyRoute.handle — composition wiring (cloister-8f57f0 route m
         injection: { kind: "authorizationBearer" },
         defaultAllowedSubs: [TEST_PEER_FP],
         rateLimitPerMinute: 60,
+        credentialBinding: "",
       }),
       bundleIdName: "route-no-credential",
     });
@@ -243,6 +245,7 @@ describe("VaultProxyRoute.handle — auto-select VaultDoCredentialStore when env
     injection: { kind: "authorizationBearer" },
     defaultAllowedSubs: [TEST_PEER_FP],
     rateLimitPerMinute: 60,
+    credentialBinding: "",
   });
 
   it("delegates to vault DO's proxyRequest when env.VAULT_STORE is set", async () => {
@@ -284,6 +287,7 @@ describe("VaultProxyRoute.handle — auto-select VaultDoCredentialStore when env
         injection: { kind: "authorizationBearer" },
         defaultAllowedSubs: ["sha256:other-peer"], // not TEST_PEER_FP
         rateLimitPerMinute: 60,
+        credentialBinding: "",
       }),
       // No deps.credentials → forward path via env.VAULT_STORE
     });
@@ -438,6 +442,7 @@ describe("VaultProxyRoute.handle — the route's own refusals, as credential-iso
     injection: { kind: "authorizationBearer" },
     defaultAllowedSubs: allowed,
     rateLimitPerMinute: 60,
+    credentialBinding: "",
   });
 
   async function expectRefusal(res: Response, status: number, body: string): Promise<void> {
@@ -520,6 +525,7 @@ describe("VaultProxyRoute.handle — the service's declared rate, applied by the
         injection:          { kind: "headerNamed", name: "x-api-key" },
         defaultAllowedSubs: [TEST_PEER_FP],
         rateLimitPerMinute: 2,
+        credentialBinding:  "",
       } satisfies VaultProxyService : null,
       receipts: { emit: (receipt) => { receipts.push(receipt); } },
       bundleIdName,

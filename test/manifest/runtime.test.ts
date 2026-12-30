@@ -2,6 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import type { AttestedTool, Backend, Gateway, HttpForwardBackend } from "../../src/manifest/types.ts";
+import { declared, type Part } from "../helpers/declared.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -11,25 +12,13 @@ const mkTool = (name: string) => ({
   inputSchemaJson: '{"type":"object"}',
 });
 
-/**
- * What each gateway here declares besides its routes, the same for all: no
- * Interlace identity, since an empty fingerprint opts out of discovery, and an
- * Ed25519 policy without interlock.
- */
-const IDENTITY: Omit<Gateway, "routes"> = {
-  metadata: { name: "t", version: "0.0.0" },
-  actor:    { fingerprint: "", algorithm: "ed25519", pubkeyBinding: "", attestationRepo: "", tunnelEndpoint: "" },
-  policy:   { maxCertLifetimeSeconds: 300, requireInterlock: false, minAlgorithm: "ed25519" },
-};
-
 /** A gateway whose one route is `/mcp`, with these backends. */
-const mcpRoute = (...backends: Backend[]): Gateway => ({
-  ...IDENTITY,
+const mcpRoute = (...backends: Part<Backend>[]): Gateway => declared({
   routes: [{ path: "/mcp", kind: { mcp: { backends } } }],
 });
 
 /** An `mcpProxy` backend: a static one with no tools, but for what `spec` says. */
-const proxy = (name: string, handlesPrefix: string, spec: Partial<HttpForwardBackend>): Backend => ({
+const proxy = (name: string, handlesPrefix: string, spec: Part<HttpForwardBackend>): Part<Backend> => ({
   name,
   handlesPrefix,
   kind: { mcpProxy: { protocolMode: "current", urlBinding: "U", tools: [], ...spec } },
@@ -39,13 +28,12 @@ const proxy = (name: string, handlesPrefix: string, spec: Partial<HttpForwardBac
 
 describe("manifest runtime: validation", () => {
   it("rejects a route the routes before it answer in full", () => {
-    const m: Gateway = {
-      ...IDENTITY,
+    const m = declared({
       routes: [
         { path: "/health", kind: { health: null } },
         { path: "/health", kind: { health: null } },
       ],
-    };
+    });
     expect(() => instantiate(m)).toThrow(
       new TypeError('manifest: route 2 (health at "/health") can answer no GET or HEAD request to /health: route 1 (health at "/health") answers each one first'),
     );
@@ -134,8 +122,7 @@ describe("manifest runtime: validation", () => {
   // list names: it declares them, claims them of its upstream, or lists
   // whatever its upstream has.
   describe("the tools a route attests", () => {
-    const attesting = (...attests: AttestedTool[]): Gateway => ({
-      ...IDENTITY,
+    const attesting = (...attests: AttestedTool[]): Gateway => declared({
       routes: [{ path: "/mcp", kind: { mcp: { attests, backends: [
         proxy("beads", "bead_", { tools: [mkTool("bead_create"), mkTool("bead_close")] }),
         proxy("callgraph", "mache_", { dynamicTools: true, stripPrefix: "mache_", claims: ["find_callers"] }),
@@ -226,7 +213,7 @@ describe("manifest runtime: validation", () => {
   // is true its upstream's as well, so one that declares none and lists none
   // of its upstream's is a route no call reaches (ADR-0002, amended
   // 2026-12-23).
-  it.each<[string, Backend["kind"]]>([
+  it.each<[string, Part<Backend["kind"]>]>([
     ["durableObject", { durableObject: { binding: "BEAD_STORE", keyArg: "repo", tools: [] } }],
     ["mcpProxy", { mcpProxy: { protocolMode: "current", urlBinding: "U", tools: [] } }],
     ["serviceBinding", { serviceBinding: { binding: "NOTME", tools: [] } }],
@@ -242,7 +229,7 @@ describe("manifest runtime: validation", () => {
   // A backend that reaches its peer by a name its declaration gives has one
   // for each deployment path (`boundUpstream`), and with neither each call of
   // its tools would be refused as it is made (ADR-0005, amended 2026-12-27).
-  it.each<[string, string, [string, string], (names: Record<string, string>) => Backend["kind"]]>([
+  it.each<[string, string, [string, string], (names: Record<string, string>) => Part<Backend["kind"]>]>([
     ["mcpProxy", "upstream", ["serviceBinding", "urlBinding"],
       (names) => ({ mcpProxy: { protocolMode: "current", urlBinding: "", tools: [mkTool("a_one")], ...names } })],
     ["udsForward", "companion", ["companionBinding", "companionUrlBinding"],
@@ -262,20 +249,18 @@ describe("manifest runtime: validation", () => {
   });
 
   it("rejects tool name not matching backend prefix (when prefix is non-empty)", () => {
-    const m: Gateway = {
-      ...IDENTITY,
+    const m = declared({
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "a", handlesPrefix: "lsp_", kind: { mcpProxy: { protocolMode: "current", urlBinding: "U", tools: [mkTool("oops_one")] } } },
         ]}}},
       ],
-    };
+    });
     expect(() => instantiate(m)).toThrow(/does not start with backend prefix/);
   });
 
   it("allows empty handlesPrefix with arbitrary tool names (exact-match mode)", () => {
-    const m: Gateway = {
-      ...IDENTITY,
+    const m = declared({
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "lifecycle", handlesPrefix: "", kind: { mcpProxy: { protocolMode: "current", urlBinding: "U", tools: [
@@ -283,37 +268,34 @@ describe("manifest runtime: validation", () => {
           ] } } },
         ]}}},
       ],
-    };
+    });
     expect(() => instantiate(m)).not.toThrow();
   });
 
   it("rejects health route with wrong path", () => {
-    const m: Gateway = {
-      ...IDENTITY,
+    const m = declared({
       routes: [{ path: "/wrong", kind: { health: null } }],
-    };
+    });
     expect(() => instantiate(m)).toThrow(/health route must have path/);
   });
 
   it("rejects mcp route with wrong path", () => {
-    const m: Gateway = {
-      ...IDENTITY,
+    const m = declared({
       routes: [
         { path: "/wrong", kind: { mcp: { backends: [] } } },
       ],
-    };
+    });
     expect(() => instantiate(m)).toThrow(/mcp route must have path/);
   });
 
   it("rejects unsupported serviceBindingProxy bindings", () => {
-    const m: Gateway = {
-      ...IDENTITY,
+    const m = declared({
       routes: [
         { path: "/identity", kind: { serviceBindingProxy: {
           binding: "OTHER", stripPrefix: "/identity",
         }}},
       ],
-    };
+    });
     expect(() => instantiate(m)).toThrow(/binding "NOTME"/);
   });
 });
@@ -322,8 +304,7 @@ describe("manifest runtime: validation", () => {
 
 describe("manifest runtime: instantiation", () => {
   it("returns one EdgeRoute per route entry", () => {
-    const m: Gateway = {
-      ...IDENTITY,
+    const m = declared({
       routes: [
         { path: "/health", kind: { health: null } },
         { path: "/identity", kind: { serviceBindingProxy: {
@@ -336,7 +317,7 @@ describe("manifest runtime: instantiation", () => {
           }}},
         ]}}},
       ],
-    };
+    });
     const routes = instantiate(m);
     expect(routes).toHaveLength(3);
   });
@@ -344,8 +325,7 @@ describe("manifest runtime: instantiation", () => {
   it("allows MULTIPLE empty-prefix backends in the same mcp route (exact-match mode)", () => {
     // Two backends with handlesPrefix="" must coexist; tool-name uniqueness
     // is the right invariant in exact-match mode, not prefix uniqueness.
-    const m: Gateway = {
-      ...IDENTITY,
+    const m = declared({
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "lifecycle", handlesPrefix: "", kind: { mcpProxy: { protocolMode: "current", urlBinding: "U", tools: [
@@ -356,26 +336,24 @@ describe("manifest runtime: instantiation", () => {
           ] } } },
         ]}}},
       ],
-    };
+    });
     expect(() => instantiate(m)).not.toThrow();
   });
 
   it("still rejects duplicate tool names across two empty-prefix backends", () => {
-    const m: Gateway = {
-      ...IDENTITY,
+    const m = declared({
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "a", handlesPrefix: "", kind: { mcpProxy: { protocolMode: "current", urlBinding: "U", tools: [mkTool("dup")] } } },
           { name: "b", handlesPrefix: "", kind: { mcpProxy: { protocolMode: "current", urlBinding: "V", tools: [mkTool("dup")] } } },
         ]}}},
       ],
-    };
+    });
     expect(() => instantiate(m)).toThrow(new TypeError('manifest: backends "a" and "b" can both list the tool "dup"'));
   });
 
   it("supports all four backend kinds in a single mcp route", () => {
-    const m: Gateway = {
-      ...IDENTITY,
+    const m = declared({
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "do", handlesPrefix: "do_", kind: { durableObject: {
@@ -394,7 +372,7 @@ describe("manifest runtime: instantiation", () => {
           }}},
         ]}}},
       ],
-    };
+    });
     expect(() => instantiate(m)).not.toThrow();
   });
 });
@@ -403,14 +381,13 @@ describe("manifest runtime: instantiation", () => {
 
 describe("manifest runtime: httpProxy route kind", () => {
   it("matches its declared path and the path/* prefix; not other paths", () => {
-    const m: Gateway = {
-      ...IDENTITY,
+    const m = declared({
       routes: [
         { path: "/proxy", kind: { httpProxy: {
           urlBinding: "ROSARY_MCP_URL", stripPrefix: "/proxy",
         }}},
       ],
-    };
+    });
     const [route] = instantiate(m);
     expect(route.match(new Request("http://x/proxy"))).toBe(true);
     expect(route.match(new Request("http://x/proxy/something"))).toBe(true);
@@ -495,8 +472,7 @@ describe("LeylineNetToolBackend (manifest integration)", () => {
   });
 
   it("instantiates via the manifest runtime alongside other kinds", () => {
-    const m: Gateway = {
-      ...IDENTITY,
+    const m = declared({
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "rosary", handlesPrefix: "rsry_", kind: { leylineNet: {
@@ -507,7 +483,7 @@ describe("LeylineNetToolBackend (manifest integration)", () => {
           } } },
         ]}}},
       ],
-    };
+    });
     expect(() => instantiate(m)).not.toThrow();
   });
 });

@@ -37,6 +37,7 @@ import {
   resetRootsStateForTests,
   setRoots,
 } from "../../src/routes/roots-state.ts";
+import { declaredProxy, type Part } from "../helpers/declared.ts";
 
 const FIXTURE_BINDING = "FIXTURE_URL";
 
@@ -55,16 +56,15 @@ function envFor(fixtureUrl: string, extra: Record<string, string> = {}): Env {
   return { [FIXTURE_BINDING]: fixtureUrl, ...extra } as unknown as Env;
 }
 
-function specFor(overrides: Partial<HttpForwardBackend> = {}): HttpForwardBackend {
-  return {
+function specFor(overrides: Part<HttpForwardBackend> = {}): HttpForwardBackend {
+  return declaredProxy({
     protocolMode:    "current",
     urlBinding:      FIXTURE_BINDING,
-    tools:           [],
     dynamicTools:    true,
     stripPrefix:     "fixture_",
     requiresSession: true,
     ...overrides,
-  };
+  });
 }
 
 describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {

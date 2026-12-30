@@ -26,7 +26,7 @@ import { describeError, logEvent } from "../obs/log.ts";
 import { hexEncode } from "../wire/hex.ts";
 import { INTERLACE_RECEIPT_HEADER } from "../wire/receipts.ts";
 import { VAULT_PROXY_PREFIX } from "../manifest/route-paths.ts";
-import type { VaultService } from "./vault-service.ts";
+import type { VaultProxyServiceConfig } from "./vault-service.ts";
 
 /**
  * Discriminated union of injection strategies per
@@ -49,11 +49,9 @@ export type InjectionStrategy =
  * `Gateway.vaultProxyServices` registry. `cluster.toml` is the operator
  * source of truth and the capnp manifest is emitted from it.
  */
-export interface VaultProxyService extends VaultService {
+export interface VaultProxyService extends Omit<VaultProxyServiceConfig, "injection"> {
   /** Where the credential is injected into the upstream request. */
   injection: InjectionStrategy;
-  /** The callers the service admits, as globs of `peerFp`. Empty admits none. */
-  defaultAllowedSubs: string[];
 }
 
 /**

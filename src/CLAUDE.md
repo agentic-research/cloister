@@ -1,9 +1,9 @@
 # The gateway's code: `src/`
 
 What a change here needs, beside the root's [`CLAUDE.md`](../CLAUDE.md). The
-routes have [a file of their own](routes/CLAUDE.md), and the types written by
-hand from the schemas are [`manifest/CLAUDE.md`](../manifest/CLAUDE.md)'s.
-[`README.md`](README.md) says what each file is for, and
+routes have [a file of their own](routes/CLAUDE.md), and a declaration's types
+are [`manifest/CLAUDE.md`](../manifest/CLAUDE.md)'s. [`README.md`](README.md)
+says what each file is for, and
 [`lint/README.md`](../lint/README.md#the-gateways-code) what the rails hold of
 this code.
 

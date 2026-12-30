@@ -123,7 +123,8 @@ Conventions in this repo:
   are declared there, and `cloister cluster generate` writes
   `gateway/gateway.json` from it (ADR-0090). Mark both on any bead
   that adds or edits a route.
-- `src/manifest/types.ts` is shared by every schema-touching bead.
+- `manifest/cluster.capnp`, and each file `task schemas` writes from it,
+  is shared by every schema-touching bead.
 - `src/manifest/runtime.ts` is shared by route-kind beads.
 - `wrangler.toml` and `config.capnp` always travel together (per
   CLAUDE.md "Source-of-truth files").
@@ -140,7 +141,7 @@ other's unstaged working-tree edits; the second agent has to re-apply.
 **Rule**: before launching two `Agent` tool calls in parallel, compare
 their bead `files` lists. If they intersect on any file in the
 "shared by every X bead" conventions above (`cluster.toml` and
-`gateway/gateway.json`, `src/manifest/types.ts`, `src/manifest/runtime.ts`,
+`gateway/gateway.json`, `manifest/cluster.capnp`, `src/manifest/runtime.ts`,
 `wrangler.toml`/`config.capnp`, threat-model, AGENTS.md, CLAUDE.md,
 README.md), use one of these mitigations:
 

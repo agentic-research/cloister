@@ -36,6 +36,8 @@ const ANY_DECLARED: DeclaredService = {
   upstreamBaseUrl: "https://api.example/",
   upstreamPath: "",
   rateLimitPerMinute: 0,
+  defaultAllowedSubs: [],
+  credentialBinding: "",
 };
 
 // Two subject fingerprints — what `VerifiedLease.peerFp` looks like

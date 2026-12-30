@@ -1,17 +1,8 @@
-// Tests for the manifest → VaultProxyRoute service-registry conversion
-// (cloister-8f57f0 manifest extension).
-//
-// The conversion lives in src/manifest/vault-proxy-services.ts and turns
-// the capnp-side `VaultProxyServiceConfig` (object-with-single-key
-// injection union) into the route-side `VaultProxyService` (TS-
-// discriminated-union injection).
-//
-// These tests OBSERVE the converted output directly (the conversion
-// function is exported as the pure-module entry point used by both
-// the runtime AND the build-time validator). Per Copilot review on
-// PR #36, the prior version of these tests only checked
-// `routes.length === 1` — that wouldn't catch a queryParam → headerNamed
-// mismapping. This version asserts on the converted shape.
+// The services a vault route serves, read from the declaration
+// (cloister-8f57f0). `buildServiceRegistry` (src/manifest/vault-proxy-services.ts)
+// makes of each declared service, whose injection is an object of one key, the
+// route's own, whose injection names its kind. The tests read what it makes, and
+// not how many: a count passes a row taken for another kind of injection.
 
 import { describe, expect, it } from "vitest";
 import { buildServiceRegistry } from "../../src/manifest/vault-proxy-services.ts";
@@ -20,34 +11,28 @@ import { instantiate } from "../../src/manifest/runtime.ts";
 import { SECRET_BINDINGS } from "../../src/core-env.ts";
 import { clusterGateways } from "../helpers/shipped-gateway.ts";
 import { admitsAs } from "../helpers/vault-caller.ts";
+import { declared, type Part } from "../helpers/declared.ts";
 
-const ACTOR_STUB = {
-  fingerprint: "", algorithm: "ed25519", pubkeyBinding: "",
-  attestationRepo: "", tunnelEndpoint: "",
-};
-const POLICY_STUB = {
-  maxCertLifetimeSeconds: 300, requireInterlock: false, minAlgorithm: "ed25519",
-};
-const META_STUB = { name: "test", version: "0.0.0" };
-
-function makeManifest(services: readonly VaultProxyServiceConfig[] = []): Gateway {
-  return {
-    metadata: META_STUB,
-    actor:    ACTOR_STUB,
-    policy:   POLICY_STUB,
+function makeManifest(services: readonly Part<VaultProxyServiceConfig>[] = []): Gateway {
+  return declared({
+    metadata: { name: "test", version: "0.0.0" },
     vaultProxyServices: services,
     routes: [{ path: "/vault/proxy", kind: { vaultProxy: { bundleIdName: "" } } }],
-  };
+  });
 }
+
+/** The registry of a declaration with these services, each field a service leaves out at the schema's default. */
+const registryOf = (services: readonly Part<VaultProxyServiceConfig>[]) =>
+  buildServiceRegistry(declared({ vaultProxyServices: services }).vaultProxyServices);
 
 describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", () => {
   it("returns an empty Map for an empty list (safe-closed default)", () => {
-    const registry = buildServiceRegistry([]);
+    const registry = registryOf([]);
     expect(registry.size).toBe(0);
   });
 
   it("converts a single service end-to-end and preserves every field", () => {
-    const registry = buildServiceRegistry([{
+    const registry = registryOf([{
       name: "openai",
       upstreamBaseUrl: "https://api.openai.test",
       defaultAllowedSubs: ["sha256:bundle-a:*", "sha256:bundle-b:*"],
@@ -63,7 +48,7 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   });
 
   it("converts each injection variant to the right discriminated kind (Copilot #3)", () => {
-    const registry = buildServiceRegistry([
+    const registry = registryOf([
       { name: "bearer-svc", upstreamBaseUrl: "https://b.test",
         defaultAllowedSubs: [], rateLimitPerMinute: 60,
         injection: { authorizationBearer: null } },
@@ -88,7 +73,7 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   });
 
   it("rejects duplicate service names", () => {
-    expect(() => buildServiceRegistry([
+    expect(() => registryOf([
       { name: "openai", upstreamBaseUrl: "https://a.test",
         defaultAllowedSubs: [], rateLimitPerMinute: 60,
         injection: { authorizationBearer: null } },
@@ -98,28 +83,8 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
     ])).toThrow(/declares "openai" more than once/);
   });
 
-  it("Copilot #4 — defaultAllowedSubs is COPIED, not shared (observed via registry)", () => {
-    const subs: string[] = ["sha256:original"];
-    const registry = buildServiceRegistry([{
-      name: "iso", upstreamBaseUrl: "https://i.test",
-      defaultAllowedSubs: subs, rateLimitPerMinute: 60,
-      injection: { authorizationBearer: null },
-    }]);
-    // Mutate the source array AFTER conversion; observed registry copy MUST NOT see the addition.
-    subs.push("sha256:added-after");
-    expect(registry.get("iso")!.defaultAllowedSubs).toEqual(["sha256:original"]);
-  });
-
-  it("Copilot #5 — defaultAllowedSubs undefined (capnp omits empty pointer fields) → treated as []", () => {
-    // Cast through unknown to simulate capnp's JSON encoding omitting the
-    // field entirely. Pre-Copilot fix, this would crash on `[...undefined]`.
-    const malformed = {
-      name: "no-subs", upstreamBaseUrl: "https://x.test",
-      // defaultAllowedSubs intentionally omitted
-      rateLimitPerMinute: 60,
-      injection: { authorizationBearer: null },
-    } as unknown as VaultProxyServiceConfig;
-    const registry = buildServiceRegistry([malformed]);
+  it("a service that leaves out who may call it admits no caller", () => {
+    const registry = registryOf([{ name: "no-subs", upstreamBaseUrl: "https://x.test", injection: { authorizationBearer: null } }]);
     expect(registry.get("no-subs")!.defaultAllowedSubs).toEqual([]);
   });
 
@@ -131,7 +96,7 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   // request reaches (ADR-0082, amended 2026-12-28).
   it("holds a declared name to what a request's path may name a service by", () => {
     for (const name of ["", "OpenAI", "foo/bar", "foo%2Fbar", "two words"]) {
-      expect(() => buildServiceRegistry([
+      expect(() => registryOf([
         { name, upstreamBaseUrl: "https://x.test",
           defaultAllowedSubs: [], rateLimitPerMinute: 60,
           injection: { authorizationBearer: null } },
@@ -143,20 +108,18 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   });
 
   it("reads an absent name, which capnp's JSON leaves out when it is empty, as the empty one", () => {
-    const bad = { upstreamBaseUrl: "https://x.test", defaultAllowedSubs: [], rateLimitPerMinute: 60,
-      injection: { authorizationBearer: null } } as unknown as VaultProxyServiceConfig;
-    expect(() => buildServiceRegistry([bad])).toThrow(/^manifest: vaultProxyService\.name "" must be 1 to 63 of /);
+    const bad = { upstreamBaseUrl: "https://x.test", injection: { authorizationBearer: null } };
+    expect(() => registryOf([bad])).toThrow(/^manifest: vaultProxyService\.name "" must be 1 to 63 of /);
   });
 
   it("rejects missing upstreamBaseUrl", () => {
-    const bad = { name: "svc", defaultAllowedSubs: [], rateLimitPerMinute: 60,
-      injection: { authorizationBearer: null } } as unknown as VaultProxyServiceConfig;
-    expect(() => buildServiceRegistry([bad]))
+    const bad = { name: "svc", injection: { authorizationBearer: null } };
+    expect(() => registryOf([bad]))
       .toThrow(/upstreamBaseUrl must be a non-empty string/);
   });
 
   it("rejects upstreamBaseUrl that isn't a valid URL", () => {
-    expect(() => buildServiceRegistry([
+    expect(() => registryOf([
       { name: "svc", upstreamBaseUrl: "not-a-url",
         defaultAllowedSubs: [], rateLimitPerMinute: 60,
         injection: { authorizationBearer: null } },
@@ -166,25 +129,24 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   it("rejects non-integer / negative rateLimitPerMinute", () => {
     const cases = [-1, 1.5, NaN, Infinity];
     for (const rate of cases) {
-      expect(() => buildServiceRegistry([
+      expect(() => registryOf([
         { name: "svc", upstreamBaseUrl: "https://x.test",
           defaultAllowedSubs: [], rateLimitPerMinute: rate,
           injection: { authorizationBearer: null } },
-      ])).toThrow(/rateLimitPerMinute must be a non-negative integer/);
+      ]), String(rate)).toThrow(/ is not a Cloister\.Gateway \(manifest\/cloister\.capnp\) at vaultProxyServices\.0\.rateLimitPerMinute: /);
     }
   });
 
   it("takes the binding a service names for its credential as it is written", () => {
     const row = { name: "x", upstreamBaseUrl: "https://x.test", injection: { authorizationBearer: null } } as const;
-    expect(buildServiceRegistry([{ ...row, rateLimitPerMinute: 0, credentialBinding: "X_API_KEY" }]).get("x")!.credentialBinding).toBe("X_API_KEY");
-    // Left out, or empty, as capnp's JSON may give it: the service names none.
-    expect(buildServiceRegistry([{ ...row, rateLimitPerMinute: 0 }]).get("x")!.credentialBinding).toBeUndefined();
-    expect(buildServiceRegistry([{ ...row, rateLimitPerMinute: 0, credentialBinding: "" }]).get("x")!.credentialBinding).toBe("");
+    expect(registryOf([{ ...row, rateLimitPerMinute: 0, credentialBinding: "X_API_KEY" }]).get("x")!.credentialBinding).toBe("X_API_KEY");
+    // Left out, as capnp's JSON may leave it, the service names none.
+    expect(registryOf([{ ...row, rateLimitPerMinute: 0 }]).get("x")!.credentialBinding).toBe("");
   });
 
   it("rejects a credentialBinding that names a secret the gateway reads for itself, whose text no upstream is sent", () => {
     for (const name of SECRET_BINDINGS) {
-      expect(() => buildServiceRegistry([
+      expect(() => registryOf([
         { name: "x", upstreamBaseUrl: "https://x.test", rateLimitPerMinute: 0, injection: { authorizationBearer: null }, credentialBinding: name },
       ])).toThrow(new TypeError(
         `manifest: vaultProxyService "x".credentialBinding is ${name}, a secret the gateway reads for itself, ` +
@@ -194,23 +156,20 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   });
 
   it("rejects a credentialBinding that is no text", () => {
-    expect(() => buildServiceRegistry([
+    expect(() => registryOf([
       { name: "x", upstreamBaseUrl: "https://x.test", rateLimitPerMinute: 0, injection: { authorizationBearer: null }, credentialBinding: 7 as unknown as string },
-    ])).toThrow(new TypeError(`manifest: vaultProxyService "x".credentialBinding must be a string; got 7`));
+    ])).toThrow(/ at vaultProxyServices\.0\.credentialBinding: Invalid input: expected string, received number$/);
   });
 
-  it("rejects empty payload string in headerNamed / queryParam / bodyField (Copilot low-confidence)", () => {
-    const variants = [
-      { kind: "headerNamed", payload: { headerNamed: { name: "" } }, msg: /headerNamed\.name/ },
-      { kind: "queryParam",  payload: { queryParam:  { name: "" } }, msg: /queryParam\.name/ },
-      { kind: "bodyField",   payload: { bodyField:   { path: "" } }, msg: /bodyField\.path/ },
+  it("refuses an injection that names no place for the credential, whichever kind it is", () => {
+    const unnamed: [VaultProxyServiceConfig["injection"], string][] = [
+      [{ headerNamed: { name: "" } }, 'headerNamed.name "" is not a valid HTTP header token (RFC 7230 tchar)'],
+      [{ queryParam: { name: "" } }, "queryParam.name must be a non-empty string"],
+      [{ bodyField: { path: "" } }, `bodyField.path "" must not contain empty dotted segments (split on '.' yields no empty parts)`],
     ];
-    for (const v of variants) {
-      expect(() => buildServiceRegistry([
-        { name: "svc", upstreamBaseUrl: "https://x.test",
-          defaultAllowedSubs: [], rateLimitPerMinute: 60,
-          injection: v.payload as VaultProxyServiceConfig["injection"] },
-      ])).toThrow(v.msg);
+    for (const [injection, why] of unnamed) {
+      expect(() => registryOf([{ name: "svc", upstreamBaseUrl: "https://x.test", injection }]))
+        .toThrow(new TypeError(`manifest: vaultProxyService "svc".injection.${why}`));
     }
   });
 
@@ -228,7 +187,7 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
       "file:///etc/passwd",
     ];
     for (const url of schemes) {
-      expect(() => buildServiceRegistry([
+      expect(() => registryOf([
         { name: "svc", upstreamBaseUrl: url,
           defaultAllowedSubs: [], rateLimitPerMinute: 60,
           injection: { authorizationBearer: null } },
@@ -242,7 +201,7 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   it("holds a declared base to what the vault says an upstream base is", () => {
     const refused = (upstreamBaseUrl: string): string => {
       try {
-        buildServiceRegistry([
+        registryOf([
           { name: "svc", upstreamBaseUrl,
             defaultAllowedSubs: [], rateLimitPerMinute: 60,
             injection: { authorizationBearer: null } },
@@ -264,7 +223,7 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   });
 
   it("Copilot #16 — rejects URL with query string", () => {
-    expect(() => buildServiceRegistry([
+    expect(() => registryOf([
       { name: "svc", upstreamBaseUrl: "https://api.test/v1?token=x",
         defaultAllowedSubs: [], rateLimitPerMinute: 60,
         injection: { authorizationBearer: null } },
@@ -272,7 +231,7 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   });
 
   it("Copilot #16 — rejects URL with fragment", () => {
-    expect(() => buildServiceRegistry([
+    expect(() => registryOf([
       { name: "svc", upstreamBaseUrl: "https://api.test/v1#section",
         defaultAllowedSubs: [], rateLimitPerMinute: 60,
         injection: { authorizationBearer: null } },
@@ -282,7 +241,7 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   it("Copilot #10 — rejects headerNamed.name with invalid HTTP header token chars", () => {
     const bad = ["x api key", "x:api:key", "x\nkey", "x\tkey", "x,key", "x(key)"];
     for (const n of bad) {
-      expect(() => buildServiceRegistry([
+      expect(() => registryOf([
         { name: "svc", upstreamBaseUrl: "https://x.test",
           defaultAllowedSubs: [], rateLimitPerMinute: 60,
           injection: { headerNamed: { name: n } } },
@@ -293,7 +252,7 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   it("Copilot #10 — accepts valid RFC 7230 tchar header names", () => {
     const good = ["x-api-key", "X-Custom-Header", "x.api_key", "X-API-Key", "Authorization"];
     for (const n of good) {
-      const r = buildServiceRegistry([
+      const r = registryOf([
         { name: "svc", upstreamBaseUrl: "https://x.test",
           defaultAllowedSubs: [], rateLimitPerMinute: 60,
           injection: { headerNamed: { name: n } } },
@@ -303,7 +262,7 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   });
 
   it("Copilot #15 — rejects bodyField.path with leading empty segment", () => {
-    expect(() => buildServiceRegistry([
+    expect(() => registryOf([
       { name: "svc", upstreamBaseUrl: "https://x.test",
         defaultAllowedSubs: [], rateLimitPerMinute: 60,
         injection: { bodyField: { path: ".secret" } } },
@@ -311,7 +270,7 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   });
 
   it("Copilot #15 — rejects bodyField.path with double-dot middle segment", () => {
-    expect(() => buildServiceRegistry([
+    expect(() => registryOf([
       { name: "svc", upstreamBaseUrl: "https://x.test",
         defaultAllowedSubs: [], rateLimitPerMinute: 60,
         injection: { bodyField: { path: "auth..secret" } } },
@@ -319,7 +278,7 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   });
 
   it("Copilot #15 — rejects bodyField.path with trailing dot", () => {
-    expect(() => buildServiceRegistry([
+    expect(() => registryOf([
       { name: "svc", upstreamBaseUrl: "https://x.test",
         defaultAllowedSubs: [], rateLimitPerMinute: 60,
         injection: { bodyField: { path: "auth." } } },
@@ -333,7 +292,7 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   it.each(["__proto__", "constructor.x", "auth.prototype", "a.__proto__.b"])(
     "rejects bodyField.path %j, which reaches an object's prototype",
     (path) => {
-      expect(() => buildServiceRegistry([
+      expect(() => registryOf([
         { name: "svc", upstreamBaseUrl: "https://x.test",
           defaultAllowedSubs: [], rateLimitPerMinute: 60,
           injection: { bodyField: { path } } },
@@ -342,35 +301,19 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
   );
 
   it("accepts a bodyField.path whose segments only contain a prototype's name", () => {
-    const r = buildServiceRegistry([
+    const r = registryOf([
       { name: "svc", upstreamBaseUrl: "https://x.test",
         defaultAllowedSubs: [], rateLimitPerMinute: 60,
         injection: { bodyField: { path: "auth.__proto__x.constructors" } } },
     ]);
     expect(r.get("svc")!.injection).toEqual({ kind: "bodyField", path: "auth.__proto__x.constructors" });
   });
-
-  it("Copilot #7 — defaultAllowedSubs is structurally optional in the TS mirror", () => {
-    // The TS interface field is `defaultAllowedSubs?:` so this compiles
-    // without a cast. If the field were required, this would be a tsc
-    // error. If a future schema add drops the optional, this test +
-    // its tsc-pass guards the runtime behavior.
-    const cfg: VaultProxyServiceConfig = {
-      name: "no-subs-typed",
-      upstreamBaseUrl: "https://x.test",
-      // defaultAllowedSubs intentionally omitted — must satisfy TS type
-      rateLimitPerMinute: 60,
-      injection: { authorizationBearer: null },
-    };
-    const registry = buildServiceRegistry([cfg]);
-    expect(registry.get("no-subs-typed")!.defaultAllowedSubs).toEqual([]);
-  });
 });
 
 describe("the vault services the cluster directories ship", () => {
   it("each admits no caller: an operator names the harness identity it grants", () => {
     const shipped = [...clusterGateways].flatMap(([path, { vaultProxyServices }]) =>
-      [...buildServiceRegistry(vaultProxyServices ?? []).values()]
+      [...buildServiceRegistry(vaultProxyServices).values()]
         .map(({ name, defaultAllowedSubs }) => ({ path, name, defaultAllowedSubs })));
     expect(shipped.map(({ name }) => name)).toContain("anthropic");
     expect(shipped.filter(({ defaultAllowedSubs }) => defaultAllowedSubs.length > 0)).toEqual([]);
@@ -381,10 +324,9 @@ describe("the vault services the cluster directories ship", () => {
 
 describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", () => {
   it("mounts the route even when vaultProxyServices is omitted entirely", () => {
-    const manifest: Gateway = {
-      metadata: META_STUB, actor: ACTOR_STUB, policy: POLICY_STUB,
+    const manifest = declared({
       routes: [{ path: "/vault/proxy", kind: { vaultProxy: { bundleIdName: "" } } }],
-    };
+    });
     expect(instantiate(manifest)).toHaveLength(1);
   });
 

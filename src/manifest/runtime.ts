@@ -160,7 +160,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // enumeration-oracle invariant from cloister-aa9376.
     // Each call is recorded and counted, in the gateway's log. A route given
     // no emitter writes neither (threat model row 18.1; cloister-6e888b).
-    const registry = buildServiceRegistry(manifest.vaultProxyServices ?? []);
+    const registry = buildServiceRegistry(manifest.vaultProxyServices);
     // X-3 / cloister-6f06cc: read `bundleIdName` from the route's
     // VaultProxySpec and thread it to the route. Empty / unset defaults
     // to "router" inside the route constructor (DEFAULT_BUNDLE_ID_NAME).

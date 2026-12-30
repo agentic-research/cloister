@@ -140,7 +140,7 @@ The rules:
 
 | Level | Rule |
 |---|---|
-| Top-level keys | Declaration order from `cluster-types.ts`: `metadata`, `bundles`, `wires`, `storage`. Operators expect cluster identity first, then composition. |
+| Top-level keys | Declaration order from `cluster-types.ts`: `metadata`, `bundles`, `wires`, `storage`. Operators expect cluster identity first, then composition. *Amended 2026-12-30:* the order is the writer's (`clusterToToml`, `cli/lib/cluster/cluster-to-toml.mjs`): `metadata`, `bundles`, `inputs`, `routes`, `gateway`, `connections`, `inspect`. |
 | Inside a table | Alphabetical by key. Reduces churn when fields are added; operators don't reorder by hand. |
 | Arrays of tables (`[[bundles]]`) | Preserve declaration order from the input. Reordering bundles changes the cluster's semantics (start-order, dependency probing); the writer never reorders. |
 | Inline arrays of scalars | Preserve declaration order. |
@@ -417,6 +417,61 @@ is gone, and its number is not used again.
 
 Held by `cli/test/cluster/isolation.test.mjs`, `hosts.test.mjs` and
 `per-tenant-placements.test.mjs`.
+
+## Amendment (2026-12-30): a declaration's types are the ones its schema generates
+
+`task schemas` writes each struct of `manifest/cluster.capnp` and
+`manifest/cloister.capnp` as a zod schema and as a TypeScript type
+(`src/generated/cluster.zod.ts`, `cloister.zod.ts`), and what reads a
+declaration parses it with the schema. The types the code was written against
+were others, written by hand: `src/manifest/types.ts` for what a gateway
+declares, and `src/manifest/cluster-types.ts` for what a cluster does. A field
+was added in each by hand, and a rail compared the second with the generated
+one.
+
+They stayed because they were the only TypeScript that said why a field is
+there. schema-bridge carries a field's `$Traits.doc` line into what it writes,
+and drops the schema's `#` comments (`ley-line-open-d554a0`). Read field by
+field beside the schema, what they say of a field is said there too, where the
+field is defined, but for two statements that were no longer so: that no command
+fetches an input yet, and that a harness target may leave out who owns its
+facts. And no code used the cluster's but `src/generated/cluster.ts`, which took
+its type from it.
+
+So the generated types are the types. `cluster-types.ts` is gone, with the two
+checks that held it to the generated ones. `src/manifest/types.ts`, and
+`src/routes/vault-service.ts` for a vault service, write by hand the two things
+a Cap'n Proto schema has no way to say:
+
+- which fields name a binding, the kind the gateway reads it as and the
+  deployment paths that bind it (`BindingName`,
+  [ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md) §8);
+- which fields the schema keeps for their ordinals alone. The reader refuses a
+  value for one, so the gateway's types leave it out.
+
+A field added to the schema is then in the types once `task schemas` has run,
+with nothing to copy.
+
+**A declaration that was read has every field.** The schema gives each a default
+or asks for it, so the generated types ask for each, and the gateway's code
+restates no default: what a field left out means is said in the schema alone. A
+worker test declares its gateway through the reader (`test/helpers/declared.ts`)
+for the same reason. A gateway built by hand without a field is one no
+declaration makes.
+
+`lint/test/declared-types.test.mjs` holds the two files to what a schema cannot
+say. It refuses a type not made of a generated one, a field that names no
+binding and holds no type that does, a field or a kind of route or backend that
+the schema lacks, and a field left out that a declaration may give. TypeScript
+holds the rest: a field written there is of the type of the generated one it
+stands for, and a kind the schema has and the gateway's code does not handle is
+an error.
+
+**Alternative considered:** keep the copies until schema-bridge carries the
+comments. An editor would then show why on hover, where it shows the
+`$Traits.doc` line now, and that is still asked of ley-line-open. But a comment
+copied by hand goes stale in the copy, as these had, and the schema is one
+search away.
 
 ## Tracking
 

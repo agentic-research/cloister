@@ -96,7 +96,7 @@ export const SECRET_BINDINGS = ["RECEIPT_SIGNING_KEY", "KEK_HELPER_TOKEN"] as co
 
 /**
  * What `env` binds at `name`, of whatever kind, or undefined, as it is when
- * `name` is undefined or empty.
+ * `name` is empty.
  *
  * The one place the gateway reads a binding whose name it does not know: one
  * its declaration gives (`BindingName`) or one a configuration value gives
@@ -106,8 +106,8 @@ export const SECRET_BINDINGS = ["RECEIPT_SIGNING_KEY", "KEK_HELPER_TOKEN"] as co
  * place a value of either type loses its properties (ADR-0090 §8, amended
  * 2026-12-09).
  */
-export function bindingNamed(env: CoreEnv, name: BindingName | undefined): unknown {
-  return name === undefined || name === "" ? undefined : (env as unknown as Readonly<Record<string, unknown>>)[name];
+export function bindingNamed(env: CoreEnv, name: BindingName): unknown {
+  return name === "" ? undefined : (env as unknown as Readonly<Record<string, unknown>>)[name];
 }
 
 /** The text a binding holds, or undefined when it holds none, an empty one, or another kind. */
@@ -116,12 +116,12 @@ export function boundText(value: unknown): string | undefined {
 }
 
 /** The text `env` binds at `name`, a secret's too, or undefined when it binds none, an empty one, or another kind. */
-export function bindingText(env: CoreEnv, name: BindingName<"text" | "secret"> | undefined): string | undefined {
+export function bindingText(env: CoreEnv, name: BindingName<"text" | "secret">): string | undefined {
   return boundText(bindingNamed(env, name));
 }
 
 /** The endpoint `env` binds at `name`, or undefined when it binds none or another kind. */
-export function bindingEndpoint(env: CoreEnv, name: BindingName<"service"> | undefined): HttpEndpoint | undefined {
+export function bindingEndpoint(env: CoreEnv, name: BindingName<"service">): HttpEndpoint | undefined {
   const value = bindingNamed(env, name);
   return isHttpEndpoint(value) ? value : undefined;
 }

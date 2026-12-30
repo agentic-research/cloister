@@ -68,33 +68,20 @@ struct Cluster $Traits.doc("A cloister cluster: its bundles, how they connect, a
   # The field keeps its ordinal (ADR-0004) and is always empty; its default
   # is declared, so a file leaves the table out.
   storage  @3 :StoragePolicy = () $Traits.doc("Retired: a value is refused. Declare state on the bundle that keeps it.");
-  # Per ADR-0026 / cloister-cf7a3b Phase 1a — composable inputs
-  # (tools / skills / agent defs / bundles). Operator names the input
-  # by `ref = "..."` + `version = "..."`; cloister resolves at compose
-  # time. Empty list = no external inputs (back-compat with pre-Phase-1
-  # cluster.toml). Resolver lands in Phase 1b (cloister-cf7a3b).
+  # What the cluster composes from elsewhere: tools, skills, agent definitions
+  # and bundles (ADR-0026). Each names a `ref` and a `version`, and `cloister
+  # cluster resolve` fetches it, checks it and pins it in cluster.lock.toml.
+  # Empty, the cluster takes nothing from elsewhere.
   inputs   @4 :List(InputSpec) $Traits.doc("External tools, skills and bundles the cluster composes, each pinned by reference and version.");
-  # ── Routes (Phase 2 of "cloister.capnp as build artifact" arc,
-  # cloister-345ad1 / ADR-0031) ──────────────────────────────────────────
+  # ── Routes (ADR-0031) ─────────────────────────────────────────────────
   #
   # What the gateway serves, which `cloister cluster generate` writes into
   # its declaration, gateway/gateway.json (ADR-0090). Empty list = no routes
   # declared.
   routes   @5 :List(Route) $Traits.doc("The HTTP routes the gateway serves.");
-  # ── Gateway (Phase 4a of "cloister.capnp as build artifact" arc,
-  # cloister-c919d7 / ADR-0031) ──────────────────────────────────────────
+  # ── Gateway (ADR-0031) ────────────────────────────────────────────────
   #
-  # What the operator says of the gateway itself. Its metadata, actor,
-  # policy and vault services `cloister cluster generate` writes into
-  # gateway/gateway.json (ADR-0090).
-  #
-  # Phase 4a closed the gap left by Phase 2: before it the emitter
-  # pinned `gateway.metadata` / `actor` / `policy` to ART-default
-  # values (the cloister-art template), which left the per-recipe
-  # `cloister.capnp` files hand-edited to preserve their distinctive
-  # identity (Phase 3 Hybrid Model A). With this field populated, the
-  # TOML values are used; with it setting nothing (back-compat for
-  # pre-Phase-4a cluster.toml), the default identity and policy are.
+  # What the operator says of the gateway itself: `struct Gateway`, below.
   #
   # Append-only ordinal per ADR-0004.
   gateway  @6 :Gateway $Traits.doc("The gateway's own identity and policy, and its vault proxy services, harness targets and skills.");
@@ -478,7 +465,7 @@ struct ConnectionSpec $Traits.doc("One declared outbound connection from a bundl
 # exactly one of the two. cloudRun / cloudSql targets (ADR-0069 §1, §3)
 # arrive later as appended fields.
 struct ConnectionTarget $Traits.doc("What answers a connection in one environment: a bundle's port, or a Kubernetes Service cloister does not place.") {
-  env @0 :Text $Traits.doc("The environment, for example 'local'. Unique within a connection.");      # e.g. "local"; unique within a connection
+  env @0 :Text $Traits.doc("The environment, for example 'local'. Unique within a connection.");      # e.g. "local", the name a command takes as `--env`; unique within a connection
   bundle @1 :Text $Traits.doc("The target bundle. Never the connection's own from bundle. Empty when the target is a kubernetesService.");   # a declared bundle, never the connection's `from`
   port @2 :Text $Traits.doc("The name of a port on the target bundle whose expose is not 'none'. Empty when the target is a kubernetesService.");     # a port NAME on `bundle`, whose expose is not "none"
   # A Service in the cluster that is no bundle, such as one the operator runs
@@ -538,10 +525,10 @@ struct WorkerdBundle $Traits.doc("A bundle that runs as a Worker inside another 
   env @2 :List(EnvVar) $Traits.doc("The connections this Worker reads, one row each: the row's name is the service binding, and 'connection' names the connection it is bound to.");
 }
 
-# ── ExternalBundle: subprocess container ──────────────────────────────────
+# ── ExternalBundle: an image of its own ───────────────────────────────────
 #
-# Most bundles in Phase 1 are external: cloister-router, mache, rosary,
-# notme. Each ships as its own OCI image, runs as its own container.
+# A bundle that has an OCI image of its own, which its placement in each
+# environment runs.
 struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a process placed in each environment.") {
   # OCI image reference, e.g. "cloister:0.1.0" or
   # "ghcr.io/agentic-research/mache:0.8.0". Resolved by the runtime's
@@ -781,8 +768,9 @@ struct StoragePolicy $Traits.doc("Retired: a value is refused. Declare state on 
 # server.json states (`version`). `cloister cluster resolve` fetches each,
 # checks it and pins it in cluster.lock.toml.
 #
-# Phase 2 adds registry resolution; Phase 3 adds signature verification.
-# See `docs/adr/0026-tool-composition-model.md`.
+# An input is fetched by its `ref` alone, and no signature is checked: asking a
+# registry for a name, and checking who signed what it gives, are later phases
+# of ADR-0026 (docs/adr/0026-tool-composition-model.md).
 
 struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster composes.") {
   # Logical name used as the inputs-block key in cluster.toml. Must be
@@ -857,21 +845,16 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
   # route's backends in the gateway's declaration (gateway/gateway.json,
   # ADR-0090).
   #
-  # `urlBinding` names the env-var binding that holds the upstream URL
-  # (e.g. "LLO_MCP_URL") — used at request time when the runtime can't
-  # reach the upstream through a workerd Service binding.
+  # The gateway reaches the input by a name for each deployment path:
+  # `serviceBinding` (e.g. "LSP_MCP"), a service binding of the workerd config
+  # `cloister cluster generate` renders (gateway/config.capnp), and
+  # `urlBinding` (e.g. "LLO_MCP_URL"), the variable that holds its URL on
+  # Cloudflare. HttpForwardBackend, below, says which is asked first. A
+  # generated backend that has neither name is refused (ADR-0005, amended
+  # 2026-12-27).
   #
-  # `serviceBinding` names a workerd Fetcher binding (e.g. "LSP_MCP")
-  # that resolves to an `external` server entry in config.capnp.
-  # When set + bound, the runtime calls `env[serviceBinding].fetch(...)`
-  # and skips the `internet` ACL entirely. See HttpForwardBackend,
-  # below, for the precedence rules.
-  #
-  # Both fields are optional. Phase 1 keeps existing hand-declared
-  # backend shells as the fallback; when both a [[generatedBackends]]
-  # row AND a hand-shell with the same backend name exist, generation
-  # warns + prefers the generated row (so operators can stage the
-  # migration upstream by upstream).
+  # A backend cluster.toml declares under a generated row's name gives way to
+  # the generated one, with a warning.
   urlBinding @7 :Text $Traits.doc("The binding that holds the input's upstream URL.");
   serviceBinding @8 :Text $Traits.doc("The workerd service binding that reaches the input, used in preference to urlBinding when set.");
 
@@ -1024,7 +1007,8 @@ struct TenancySpec $Traits.doc("Where an input runs in the cluster, and with whi
   # The bundle this input runs in (ADR-0089 §5). Empty means the bundle of
   # the input's own name, when one is declared, and otherwise none: the
   # input runs outside the cluster and is reached by a connection or a URL.
-  # Nothing is read from a bundle's tier or declaration order.
+  # Nothing is read from a bundle's tier or declaration order. One function
+  # reads it, for every reader: `inputHosts` (cli/lib/cluster/hosts.mjs).
   host @4 :Text $Traits.doc("The bundle this input runs in. Empty: the bundle of the input's name, if one is declared; otherwise the input runs outside the cluster.");
 
   # Explicit co-tenancy edges. A non-empty list asserts these inputs run
@@ -1429,7 +1413,9 @@ struct ServiceBindingProxySpec {
 
 struct HttpProxySpec {
   # Name of the text-var binding holding the upstream URL, which Cloudflare
-  # binds; a workerd config holds no URL (ADR-0090 §5).
+  # binds. A workerd config holds no URL (ADR-0090 §5), so `cloister cluster
+  # generate` refuses this route where it renders one; `serviceBindingProxy`
+  # reaches a peer there.
   # A request's path and query go beneath the URL, so it is http or https with
   # no username, password, query or fragment (ADR-0002, amended 2026-12-25).
   urlBinding  @0 :Text;
@@ -1453,8 +1439,7 @@ struct McpTool {
   inputSchemaJson @2 :Text;
 }
 
-# ── Gateway-level surface (Phase 4a of "cloister.capnp as build artifact"
-# arc, cloister-c919d7 / ADR-0031) ────────────────────────────────────────
+# ── Gateway-level surface (ADR-0031) ──────────────────────────────────────
 #
 # What an operator says of the gateway: the declaration's own identity
 # (metadata), its Interlace identity (actor) and policy, and the services its
@@ -1465,10 +1450,9 @@ struct McpTool {
 #
 # Append-only ordinals per ADR-0004. New optional fields land at higher
 # ordinals; never renumber. A Gateway value whose metadata, actor, policy
-# and vaultProxyServices set nothing (the back-compat default for
-# pre-Phase-4a cluster.toml) takes the default identity and policy, and one
-# that sets any is taken as it is written, with no merge; see `gatewayValue`
-# in cli/lib/cluster/emit-gateway.mjs for the rule.
+# and vaultProxyServices set nothing, as a cluster.toml with no [gateway] has
+# it, takes the default identity and policy, and one that sets any is taken as
+# it is written, with no merge (`gatewayValue`, cli/lib/cluster/emit-gateway.mjs).
 
 struct Gateway {
   # Logical manifest name + version. Distinct from `cluster.metadata`:
@@ -1500,10 +1484,9 @@ struct Gateway {
   #
   # Declared here rather than in a script for the same reason as
   # vaultProxyServices above — `cluster.toml` is the operator source of truth.
-  # Each entry's `service` MUST name a vaultProxyServices entry; the two halves
-  # now live in one file, so the agreement is checkable by the manifest
-  # pipeline rather than reconciled at runtime. Empty list = no harness
-  # declared; `task harness:dev` fails closed naming the empty set.
+  # Each entry's `service` names a vaultProxyServices entry, which the parser
+  # holds. Empty list = no harness declared: `cloister run` starts none, and
+  # says so.
   #
   # Append-only ordinal per ADR-0004.
   harnessTargets @4 :List(HarnessTarget);
@@ -1521,7 +1504,7 @@ struct Gateway {
 }
 
 struct HarnessTarget {
-  # Selector for `task harness:dev -- --target <name>`.
+  # What `cloister run --harness <name>` selects it by.
   name @0 :Text;
 
   # Vault service this harness authenticates through. MUST match a
@@ -1530,7 +1513,7 @@ struct HarnessTarget {
   service @1 :Text;
 
   # Absolute path to the harness executable — the SAME concept as
-  # `BundleExternal.entryPoint`, not a bare command name. Confined execution
+  # `ExternalBundle.entryPoint`, not a bare command name. Confined execution
   # execs by path with no `$PATH` lookup inside the sandbox, so a bare name
   # would have to be resolved at runtime (that resolution is where
   # `claude: command not found` came from). Empty ⇒ resolve `name` on `$PATH`
