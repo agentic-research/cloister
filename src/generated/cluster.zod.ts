@@ -5,7 +5,7 @@
 // the codegen needs a new mapping — extend it, don't
 // hand-author this file.
 
-import { z } from "zod";
+import * as z from "zod";
 
 export const TierSchema = z.enum(["hypervisor", "cluster"]);
 export type Tier = "hypervisor" | "cluster";

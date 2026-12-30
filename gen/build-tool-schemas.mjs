@@ -35,7 +35,7 @@ import { mkdirSync } from "node:fs";
 import { writeGeneratedFile } from "../cli/lib/atomic-write.mjs";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { z } from "zod";
+import * as z from "zod";
 
 const REPO        = process.cwd();
 const INPUT_PATH  = resolve(REPO, "src/tool-schemas/index.ts");

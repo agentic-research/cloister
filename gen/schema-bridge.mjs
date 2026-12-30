@@ -46,8 +46,17 @@ function run(program, args, options) {
   return execFileSync(program, args, options);
 }
 
-/** What is done to a generator's text before it is kept: the go one leaves the layout to gofmt. */
+/**
+ * What is done to a generator's text before it is kept. The go one leaves the
+ * layout to gofmt. The zod one imports `{ z }`, of which a bundler keeps all of
+ * zod, its messages in every language too; of a namespace it keeps what is used.
+ */
 const FINISHED = {
+  zod: (text) => {
+    const kept = text.replace('import { z } from "zod";\n', 'import * as z from "zod";\n');
+    if (kept === text) throw new Error("the zod generator no longer imports `{ z }`: keep its text as it writes it");
+    return kept;
+  },
   go: (text) => run("gofmt", ["-s"], { input: text, encoding: "utf8", stdio: ["pipe", "pipe", "inherit"] }),
 };
 

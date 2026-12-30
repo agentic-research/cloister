@@ -67,6 +67,14 @@ That is signed capnp manifests with AEAD, and `src/wire/codec.ts` is the
 cloister-side encoder and decoder. Per ADR-0005's amendment, cloister ↔
 companion is plain capnp IPC, with no AEAD inside the trust boundary.
 
+## zod is imported as a namespace
+
+`import * as z from "zod"`, in every file the Worker is built of. Of `{ z }` a
+bundler keeps all of zod, its messages in every language with it, which was a
+third of the gateway's code. `gen/test/emit-workerd-code.test.mjs` holds what is
+built to one language, and `gen/schema-bridge.mjs` writes the import so in the
+generated files.
+
 ## notme's DPoP verifier is a dependency
 
 `@agentic-research/dpop` (notme's verifier SDK, ADR-0047) is published publicly
