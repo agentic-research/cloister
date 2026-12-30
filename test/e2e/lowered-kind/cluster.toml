@@ -12,6 +12,8 @@
 #
 #   caller   ──▶ server     declared: must work
 #   probe    ──▶ server     declared: a Job that must run to completion
+#   server   ──▶ server     from a second pod of the bundle's, which the smoke
+#                           starts: no connection can declare it (ADR-0070 §4)
 #   reader   ──▶ server     declared: its address is in a Secret, in a file of its own
 #   stranger  ✗  server     NOT declared: must be refused by the cluster
 #   vm       ──▶ published  declared, from a microvm bundle: dialled from the host,

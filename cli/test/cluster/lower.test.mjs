@@ -28,7 +28,7 @@ import { kubeletExpand } from "../../lib/cluster/kubelet-values.mjs";
 import { YAML_VERSIONS, readYamlDocuments } from "../../lib/yaml-text.mjs";
 import { AWKWARD } from "../fixtures/awkward-strings.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
-import { admittedFrom, bundleIn, editToml, editYaml, headerOf, named, namespacesIn, objectIn, objectsIn, peersIn, stringsIn, wordsOf, writtenYaml } from "../fixtures/parsed.mjs";
+import { admittedFrom, bundleIn, callerRulesIn, editToml, editYaml, headerOf, named, namespacesIn, objectIn, objectsIn, peersIn, stringsIn, wordsOf, writtenYaml } from "../fixtures/parsed.mjs";
 import { buildReport } from "../../lib/facts/report.mjs";
 
 // Written by hand: no plan is involved in lowering.
@@ -482,7 +482,7 @@ test("on Kubernetes a dialled port becomes the Service port, and the bundle's po
     const written = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
     assert.deepEqual(written.references.map((r) => [r.bundle, r.to]), [["orders", "payments"], ["nightly", "payments"]]);
     // The NetworkPolicy admits the pod-side port, which is the targetPort.
-    const admitted = objectsIn(readFileSync(join(dir, "k8s/payments/20-networkpolicy.yaml"), "utf8")).flatMap((policy) => policy.spec?.ingress ?? []).flatMap((rule) => rule.ports);
+    const admitted = callerRulesIn(readFileSync(join(dir, "k8s/payments/20-networkpolicy.yaml"), "utf8")).flatMap((rule) => rule.ports);
     assert.deepEqual([...new Set(admitted.map((port) => port.port))], [8080], JSON.stringify(admitted));
   });
 });
@@ -720,7 +720,8 @@ test("once the kind smoke's cluster.toml declares less, what it no longer does i
   await inCopyOf(KIND_SMOKE, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
     asTheKindSmokeEdits(dir);
-    const policiesOf = (out, bundle) => objectsIn(readFileSync(join(dir, out, bundle, "20-networkpolicy.yaml"), "utf8"));
+    const textOf = (out, bundle) => readFileSync(join(dir, out, bundle, "20-networkpolicy.yaml"), "utf8");
+    const policiesOf = (out, bundle) => objectsIn(textOf(out, bundle));
     const before = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
     declareLess(dir);
     // Every other manifest stands, and published's Service publishes no node port now.
@@ -732,9 +733,8 @@ test("once the kind smoke's cluster.toml declares less, what it no longer does i
     // Each policy has the name it had, so applying the directories again replaces it.
     const names = (out) => ["published", "reader"].map((bundle) => policiesOf(out, bundle).map((p) => p.metadata.name));
     assert.deepEqual(names("again"), names("k8s"));
-    const [published, reader] = ["published", "reader"].map((bundle) => (out) => policiesOf(out, bundle));
-    assert.deepEqual(["k8s", "again"].map((out) => published(out).flatMap((p) => p.spec.ingress ?? []).length), [1, 0]);
-    assert.deepEqual(["k8s", "again"].map((out) => reader(out).flatMap((p) => p.spec.egress ?? []).length), [0, 2]);
+    assert.deepEqual(["k8s", "again"].map((out) => callerRulesIn(textOf(out, "published")).length), [1, 0]);
+    assert.deepEqual(["k8s", "again"].map((out) => policiesOf(out, "reader").flatMap((p) => p.spec.egress ?? []).length), [0, 2]);
     // The smoke makes this change, applies what is written then, and tries both calls again.
     for (const line of [
       'node "$ROOT/dev/lowered-kind-edits.mjs" "$WORK"',

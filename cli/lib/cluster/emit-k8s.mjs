@@ -13,7 +13,8 @@
 //
 //   - the Namespace, unless the manifest declares it;
 //   - NetworkPolicies on what may call the bundle's pods: a default deny for
-//     that namespace, and one that admits each declared connection into it;
+//     that namespace, which admits the bundle's own pods alone, and one that
+//     admits each declared connection into it;
 //   - a NetworkPolicy on what the bundle's pods may call: what its connections
 //     name, unless it declares that it calls hosts outside the cluster
 //     (ADR-0078 §10). k8s-policies.mjs holds what each one says.
@@ -44,8 +45,8 @@
 // bundle has a directory to apply.
 //
 // How the directories are run is written beside them, by k8s-run.mjs: the
-// script that applies each one, the one that lists what is left on the cluster
-// and has none, and a kind cluster they can be applied to.
+// script that applies each one, the script that lists the bundles left on the
+// cluster that have none, and a kind cluster they can be applied to.
 
 import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";

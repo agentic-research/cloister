@@ -418,7 +418,8 @@ what runs of the other.
 |---|---|
 | compose | is removed by `cluster up` and `cluster down` |
 | microvm | has ended with the `up` that started it (§1) |
-| kubernetes, knative, cloudRun | runs until it is deleted: `cluster k8s` writes what is declared, and applying that deletes nothing |
+| kubernetes, knative | runs until it is deleted: `cluster k8s` writes what is declared, and applying that deletes nothing. What is left is listed (the amendment below) |
+| cloudRun | runs until it is deleted |
 
 Rejected:
 
@@ -435,3 +436,73 @@ and `cli/test/cluster/compose-down.test.mjs`, which hold when each command does
 it, and by CI's compose-hold job, which takes a connection, a bundle and a relay
 out of a cluster that runs, and leaves out a secret, on Docker and on podman
 (`dev/compose-up-images.mjs`).
+
+## Amendment 2026-12-30 — what is left on a Kubernetes cluster (`cloister-ca2582`)
+
+On Kubernetes a bundle taken out of cluster.toml runs until somebody deletes it,
+and nothing on the cluster said which those are. An operator held the cluster's
+namespaces against the declaration by eye.
+
+`cluster k8s` writes `leftovers.sh` beside `apply.sh`. It asks the cluster, and
+prints a line for each bundle that was applied there and has no directory beside
+the script:
+
+```text
+bundle "cart" in namespace "cart"
+```
+
+- **A bundle is found by its NetworkPolicies.** Its manifest is its operator's,
+  and is copied unchanged. The policies are cloister's, and each bundle that has
+  a directory has one
+  ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
+  §10). The labels of each say what it is written for: `cloister.art/cluster`,
+  the name cluster.toml gives, `cloister.art/env` and `cloister.art/bundle`. So
+  the bundles of two cluster.toml on one Kubernetes cluster are told apart.
+- **A bundle that was applied in another namespace before** is listed with the
+  one it left.
+- **It deletes nothing.** A bundle's data may go with it, so that is its
+  operator's to do, as applying is. [The
+  guide](../deployment/cluster-in-a-pod.md#kubernetes-and-knative) says what to
+  delete. The script names the bundle and not its policies: one whose policies
+  alone were deleted would run on, held by nothing and listed no more.
+- **It fails where there is no policy to read.** Nothing of this cluster.toml and
+  env has been applied there, or kubectl is pointed at another cluster.
+- **A cluster's name, or an env, that is no label's value is refused** before
+  anything is written. Kubernetes takes at most 63 letters, digits, `-`, `_` and
+  `.` there, with a letter or a digit at each end.
+
+A cluster is known by its name here too. One given another name in cluster.toml
+is another cluster, so delete what has left before its name is changed.
+
+It does not list an object that a bundle's manifest no longer holds while the
+bundle is declared, since cloister puts no label on what is the operator's. One
+that moves from `kubernetes` to `knative` in the namespace it has leaves its
+Deployment, its Service and two policies there. Nor does it list a bundle that
+had left before its policies had these labels.
+
+Prior art: Config Sync, which applies a repository's manifests to a cluster, puts
+one label on every object it manages, by which they are listed, and deletes an
+object once its file is deleted from the repository ([Google's
+documentation](https://docs.cloud.google.com/kubernetes-engine/config-sync/docs/how-to/managing-objects),
+read on 2026-12-30).
+
+Rejected:
+
+- **Deleting what is left when the directories are applied.** `kubectl apply
+  --prune` does. Its help calls it alpha and "not yet complete" (kubectl
+  v1.37.4), and a volume goes with the namespace of its claim where its reclaim
+  policy says so, as kind's does. Under compose `down` keeps a bundle's state
+  unless it is given `--destroy`.
+- **Listing it in `apply.sh`.** That script's arguments are `kubectl apply`'s, and
+  `kubectl get` refuses some of them, `--server-side` for one.
+- **Asking for each bundle that is not declared**, with the selector
+  `cloister.art/bundle notin (…)`. That misses one that is applied in another
+  namespace now.
+
+Held by `cli/test/cluster/k8s-run.test.mjs`, which runs the script against a
+kubectl that answers what the test says, and holds what it asks for to the labels
+`cluster k8s` writes, and by the kind jobs (`dev/lowered-kind.sh`). Each asks it
+once everything is applied, and one asks it again when a bundle has been taken
+out of cluster.toml, before and after its namespace is deleted. Two cluster.toml
+on one cluster, and a Knative bundle that moved to another namespace, were tried
+on 2026-12-30 (kind 0.33.0).

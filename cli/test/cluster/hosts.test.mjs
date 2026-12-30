@@ -917,9 +917,9 @@ test("cluster k8s: no policy admits a Worker inside the pod, and what it writes 
   assert.deepEqual(rest, restWithout);
   const [host, hostWithout] = [hostText, hostTextWithout].map(writtenYaml);
   assert.deepEqual({ ...host, header: withoutSection(host.header, INSIDE_SECTION) }, hostWithout);
-  // The host's policies admit no caller: the Worker that calls it is in its pod.
+  // The host's policies admit no caller but its own pods: the Worker that calls it is in one.
   assert.deepEqual(objectsIn(emitted.with.files["edge/20-networkpolicy.yaml"]).map((o) => [o.metadata.name, o.spec.policyTypes, o.spec.ingress]), [
-    ["cloister-default-deny-ingress", ["Ingress"], undefined],
+    ["cloister-default-deny-ingress", ["Ingress"], [{ from: [{ podSelector: {} }] }]],
     ["cloister-admits-edge", ["Ingress"], undefined],
     ["cloister-calls-edge", ["Egress"], undefined],
   ]);

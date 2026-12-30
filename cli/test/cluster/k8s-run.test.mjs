@@ -236,8 +236,10 @@ test("leftovers.sh asks for the policies `cluster k8s` writes of this cluster an
     assert.deepEqual(more, []);
     // The caller's arguments come first, so the script's own stand.
     assert.deepEqual(call.splice(0, 5), ["get", "networkpolicies", "--context", "kind-cloister", "--all-namespaces"]);
-    const [l, selector, o, template, ...unread] = call;
-    assert.deepEqual([l, o, unread], ["-l", "-o", []]);
+    const [l, selector, ...output] = call;
+    assert.equal(l, "-l");
+    // A line for each policy, "<bundle>/<namespace>". kubectl reads a dot in a label's name as a step unless it is escaped.
+    assert.deepEqual(output, ["-o", 'jsonpath={range .items[*]}{.metadata.labels.cloister\\.art/bundle}{"/"}{.metadata.namespace}{"\\n"}{end}']);
 
     const policies = files.filter((path) => path.endsWith("/20-networkpolicy.yaml")).flatMap((path) => objectsIn(readFileSync(join(out, path), "utf8")));
     const selects = (labels) => selector.split(",").every((term) => { const [key, value] = term.split("="); return labels[key] === value; });
@@ -247,9 +249,7 @@ test("leftovers.sh asks for the policies `cluster k8s` writes of this cluster an
       assert.ok(!selects({ ...labels, "cloister.art/cluster": "another" }));
       assert.ok(!selects({ ...labels, "cloister.art/env": "prod" }));
     }
-    // What it prints of each is the label that names its bundle, and its namespace.
-    const [, label] = template.match(/^jsonpath=\{range \.items\[\*\]\}\{\.metadata\.labels\.(\S+?)\}\{"\/"\}\{\.metadata\.namespace\}\{"\\n"\}\{end\}$/);
-    const printed = policies.map(({ metadata }) => `${metadata.labels[label.replaceAll("\\.", ".")]}/${metadata.namespace}`);
+    const printed = policies.map(({ metadata }) => `${metadata.labels["cloister.art/bundle"]}/${metadata.namespace}`);
     assert.deepEqual([...new Set(printed)], applies.map(({ bundle, namespace }) => `${bundle}/${namespace}`));
   });
 });
@@ -283,7 +283,7 @@ test("a cluster's name, or an env, that is no label's value on Kubernetes is ref
       writeFileSync(join(dir, "cluster.toml"), editToml(BRIDGED_TOML, change));
       writeFileSync(join(dir, "published.yaml"), PUBLISHED);
     };
-    const why = "Each NetworkPolicy has the cluster's name and the env as labels, so that what is left of them can be found. Give it another name in cluster.toml";
+    const why = "Each NetworkPolicy has the cluster's name and the env as labels, by which its bundles are found on a Kubernetes cluster. Give it another name in cluster.toml";
     declare((doc) => { doc.metadata.name = "shop_"; });
     await assert.rejects(emitK8sDir({ root: dir, env: "local", out }), new Error(`cluster "shop_" is no value Kubernetes takes for a label: it ends with "_", not a letter or a digit. ${why}`));
     declare((doc) => { for (const row of [...doc.bundles.flatMap((b) => b.placements), ...doc.connections.flatMap((c) => c.targets)]) row.env = "my prod"; });

@@ -6,7 +6,7 @@ name: measure
 permissions:
   contents: read
 jobs:
-  knative:
+  check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -26,96 +26,35 @@ jobs:
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
       run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: Tools
-      run: |
-        kind version
-        kubectl version --client
-        docker version --format '{{.Server.Version}}'
-    - name: The clusters
-      run: |
-        mkdir -p /tmp/w && cat > /tmp/w/make.py <<'PY'
-        # make.py <directory> <cluster name> <bundle>...: each bundle on Kubernetes, with no connection.
-        import os, sys
-        where, name, bundles = sys.argv[1], sys.argv[2], sys.argv[3:]
-        def bundle(b):
-            return (f'\n[[bundles]]\nname = "{b}"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\n'
-                    'image = "registry.k8s.io/e2e-test-images/agnhost:2.53"\nentryPoint = "/agnhost"\nargs = ["pause"]\n'
-                    f'\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "{b}.yaml"\n')
-        os.makedirs(where, exist_ok=True)
-        open(where + "/cluster.toml", "w").write(f'[metadata]\nname = "{name}"\nversion = "0.0.1"\n' + "".join(map(bundle, bundles)))
-        PY
-        cat > /tmp/w/lib.sh <<'SH'
-        CTX=${CTX:-kind-cloister}
-        k() { kubectl --context "$CTX" "$@"; }
-        # write <checkout> <directory>: lower that directory with that checkout's cloister, and write what is applied.
-        write() {
-          node "$1/bin/cloister.mjs" cluster lower --dir "/tmp/w/$2" --env local > "/tmp/w/$2.log" 2>&1 || { cat "/tmp/w/$2.log"; return 1; }
-          node "$1/bin/cloister.mjs" cluster k8s --dir "/tmp/w/$2" --env local --out "/tmp/w/$2/k8s" > "/tmp/w/$2.log" 2>&1 || { cat "/tmp/w/$2.log"; return 1; }
-        }
-        apply() { sh "/tmp/w/$1/k8s/apply.sh" --context "$CTX" > "/tmp/w/$1.log" 2>&1 || { cat "/tmp/w/$1.log"; return 1; }; }
-        # put <checkout> <directory> <cluster name> <bundle>...
-        put() {
-          local checkout=$1 dir=$2 name=$3; shift 3
-          python3 -I /tmp/w/make.py "/tmp/w/$dir" "$name" "$@"
-          write "$checkout" "$dir" && apply "$dir" && echo "applied $dir: cluster $name, bundles $*"
-        }
-        # left <directory> [arguments]: what its leftovers.sh prints, how it ends, and what it says on stderr.
-        left() {
-          local dir=$1 status=0 out; shift
-          out=$(sh "/tmp/w/$dir/k8s/leftovers.sh" --context "$CTX" "$@" 2>/tmp/w/err) || status=$?
-          echo "RESULT leftovers of $dir${*:+ $*}: status $status: ${out:-nothing}"
-          [ ! -s /tmp/w/err ] || sed 's/^/RESULT    stderr: /' /tmp/w/err
-        }
-        SH
-    - name: knative
+    - name: the kind check
       run: |
         SECONDS=0
-        KEEP_CLUSTER=1 bash dev/lowered-kind.sh knative > /tmp/kn.log 2>&1 || { tail -80 /tmp/kn.log; exit 1; }
-        grep "^== \|^ok: \|^FAIL" /tmp/kn.log
-        export CTX=kind-cloister-lowered-knative
-        . /tmp/w/lib.sh
-        cat > /tmp/w/without.mjs <<'JS'
-        // without.mjs <directory> <bundle>: take the bundle out, with each connection it has an end of.
-        import { readFileSync, writeFileSync } from "node:fs";
-        import { createRequire } from "node:module";
-        const { parse, stringify } = createRequire(`${process.cwd()}/package.json`)("smol-toml");
-        const [dir, name] = process.argv.slice(2);
-        const doc = parse(readFileSync(`${dir}/cluster.toml`, "utf8"));
-        const stays = (c) => c.from !== name && !c.targets.some((t) => t.bundle === name);
-        const gone = new Set(doc.connections.filter((c) => !stays(c)).map((c) => `${c.from}/${c.name}`));
-        doc.connections = doc.connections.filter(stays);
-        doc.bundles = doc.bundles.filter((b) => b.name !== name);
-        for (const b of doc.bundles) if (b.external.env) b.external.env = b.external.env.filter((row) => !gone.has(`${b.name}/${row.connection}`));
-        writeFileSync(`${dir}/cluster.toml`, stringify(doc));
-        JS
-        NEW=$PWD
-        echo "== every bundle has a directory"
-        mkdir -p /tmp/w/all && cp test/e2e/lowered-knative/cluster.toml /tmp/w/all/ && write "$NEW" all && apply all; left all
-        echo "== web is applied in namespace platform now"
-        mkdir -p /tmp/w/moved && cp test/e2e/lowered-knative/cluster.toml /tmp/w/moved/
-        node bin/cloister.mjs cluster lower --dir /tmp/w/moved --env local > /dev/null
-        sed -i 's/^  namespace: web$/  namespace: platform/' /tmp/w/moved/web.yaml; sed -i 's/web\.web\.svc/web.platform.svc/' /tmp/w/moved/client.yaml
-        grep -n "namespace:\|platform" /tmp/w/moved/web.yaml /tmp/w/moved/client.yaml
-        write "$NEW" moved && apply moved; left moved
-        k wait ksvc/web -n platform --for=condition=Ready --timeout=180s
-        echo "== the one it left is deleted, as an operator would"
-        k delete -n web service.serving.knative.dev/web networkpolicy/cloister-calls-web
-        left moved
-        k get ksvc,deployments,networkpolicies --all-namespaces | grep -v "kube-system\|knative-serving\|kourier\|local-path" || true
-        echo "== web is declared no more"
-        mkdir -p /tmp/w/less && cp test/e2e/lowered-knative/cluster.toml /tmp/w/less/ && node /tmp/w/without.mjs /tmp/w/less web && write "$NEW" less && apply less; left less
-        k delete -n platform service.serving.knative.dev/web networkpolicy/cloister-calls-web
-        left less
-        echo "== every bundle cloister wrote a policy for"
-        k get networkpolicies --all-namespaces -l app.kubernetes.io/managed-by=cloister -L cloister.art/cluster,cloister.art/env,cloister.art/bundle
-        echo "== api is on Knative now, in the namespace it had"
-        mkdir -p /tmp/w/changed && cp test/e2e/lowered-knative/cluster.toml /tmp/w/changed/ && node /tmp/w/without.mjs /tmp/w/changed web
-        node -e '
-        const { readFileSync, writeFileSync } = require("node:fs"); const { parse, stringify } = require(process.cwd() + "/node_modules/smol-toml");
-        const file = "/tmp/w/changed/cluster.toml"; const doc = parse(readFileSync(file, "utf8"));
-        const row = doc.bundles.find((b) => b.name === "api").placements[0]; row.kind = "knative"; row.ports = [{ name: "http", port: 80 }];
-        writeFileSync(file, stringify(doc));'
-        write "$NEW" changed && { sh /tmp/w/changed/k8s/apply.sh --context "$CTX" 2>&1 | tail -4 || true; }; left changed
-        k get deployments,services,networkpolicies,ksvc -n api
-        k get all,networkpolicies -n platform; k get all,networkpolicies -n web
+        task smoke:lowered-kind
         echo "took $SECONDS s"
+  before:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: the kind check, over the code before
+      run: |
+        git fetch -q --depth=1 origin 27782b6893a2c20a050ee560ad5ccf1719b4cb99
+        git checkout -q FETCH_HEAD -- cli/lib
+        git status --short | head -20
+        if task smoke:lowered-kind; then echo 'PASSED OVER THE CODE BEFORE: the check sees nothing'; exit 1; fi
+        echo 'failed over the code before, as it must'

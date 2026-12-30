@@ -14,9 +14,9 @@
 //   kind.conf      a kind cluster that the directories can be applied to
 //
 // Cloister runs none of them. Forwarded means forwarded (ADR-0070, Out of scope).
-// What is here is exact or absent: a cluster's name, its images, Knative and
-// the Secrets a manifest refers to are not known to this command, so none of
-// them is written.
+// What is here is exact or absent: the Kubernetes cluster's name, its images,
+// Knative and the Secrets a manifest refers to are not known to this command, so
+// none of them is written.
 //
 // No file here has a name that a reader of manifests takes: kubectl reads a
 // directory's `.json`, `.yaml` and `.yml` files (`KUBECTL_READS`), and so does
@@ -44,8 +44,8 @@ export const KIND_CONFIG = "kind.conf";
  * The name is given with `--name` because nothing overrides that. A command
  * that named no cluster would make the one `KIND_CLUSTER_NAME` names wherever
  * that variable is set (`OverrideDefaultName`; kind takes it over a config's
- * `name` too), and the command after it would address another. Neither file
- * written here names a cluster.
+ * `name` too), and the command after it would address another. The config
+ * written here names none.
  */
 export const KIND_CLUSTER = "cloister";
 export const kindContext = (cluster) => `kind-${cluster}`;
@@ -124,8 +124,8 @@ export function applyScript(applies) {
  * this cluster and env was applied for, and that `applies` holds no more, or
  * holds in another namespace. Applying a directory removes nothing another left,
  * so such a bundle runs until somebody deletes it (ADR-0071). The script deletes
- * nothing: a namespace is deleted with all it holds, its bundle's state and what
- * an operator put there included.
+ * nothing: a namespace goes with all it holds, a volume it claims among it, so
+ * that is the operator's to do.
  *
  * It asks for NetworkPolicies by their labels, since every bundle has at least
  * one, and is POSIX sh that uses nothing but the shell and kubectl, as
@@ -133,8 +133,8 @@ export function applyScript(applies) {
  * the last `-o` it is given. Where it finds no policy at all it fails, since the
  * directories have not been applied to that cluster.
  *
- * A label's value and a namespace hold no space and nothing the shell or `case`
- * reads as a pattern, so what kubectl prints is split into words.
+ * A label's value and a namespace hold no space, and nothing the shell reads as
+ * a pattern, so what kubectl prints is split into words as it is.
  *
  * @param {{cluster: string, env: string, applies: Array<{bundle: string, namespace: string}>}} written
  */
@@ -156,7 +156,7 @@ export function leftoversScript({ cluster, env, applies }) {
     "# It deletes nothing. Arguments are given to `kubectl get`:",
     "#",
     `#   sh ${LEFTOVERS_SCRIPT} --context ${kindContext(KIND_CLUSTER)}`,
-    "set -ef",
+    "set -e",
     'found=$(kubectl get networkpolicies "$@" --all-namespaces \\',
     `  -l ${shellWord(`${WRITTEN_FOR.cluster}=${cluster},${WRITTEN_FOR.env}=${env}`)} \\`,
     `  -o ${shellWord(`jsonpath={range .items[*]}{.metadata.labels.${WRITTEN_FOR.bundle.replaceAll(".", "\\.")}}{"/"}{.metadata.namespace}{"\\n"}{end}`)})`,

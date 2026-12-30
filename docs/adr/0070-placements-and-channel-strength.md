@@ -976,8 +976,10 @@ and nothing has to be deleted.
 
 - A rule has no name of its own, so the annotation `cloister.art/admits` says
   which connection each is for, in their order.
-- Every policy has the label `cloister.art/bundle`, whose value is the bundle it
-  is written for.
+- Every policy says by its labels which cluster.toml, env and bundle it is written
+  for (`cloister.art/cluster`, `cloister.art/env`, `cloister.art/bundle`). What
+  is left on a cluster is found by them
+  ([ADR-0071](0071-who-owns-a-running-workload.md), amended 2026-12-30).
 - The default deny is still an object of its own. It selects every pod of the
   namespace, and this one the Service's alone.
 
@@ -1097,8 +1099,10 @@ code before this amendment the first of them still went through (tried on
   The operator's objects carry no namespace, so each bundle directory is
   applied with `kubectl apply -n <bundle>`. Beside the directories it writes
   `apply.sh`, which applies each one so, and `kind.conf`, a kind cluster to
-  apply them to (§4 amendment of 2026-12-08). The demo is
-  `tools/dolt-grpc-demo/k8s/`.
+  apply them to (§4 amendment of 2026-12-08), and `leftovers.sh`, which lists the
+  bundles left on the cluster that have none
+  ([ADR-0071](0071-who-owns-a-running-workload.md), amended 2026-12-30). The demo
+  is `tools/dolt-grpc-demo/k8s/`.
 - Across placements, a microvm bundle may dial a kubernetes bundle
   ([ADR-0072](0072-placements-are-realizers.md) §4, `cloister-55424e`).
   `runtime plan` lowers the edge to a `connections/v1` entry and a connect
