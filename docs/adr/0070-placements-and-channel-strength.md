@@ -1032,7 +1032,9 @@ would leave out the pods a controller makes for a custom resource, whose labels
 no manifest states.
 
 A knative bundle is held as before, by the label Knative puts on its Service's
-pods, since its namespace may hold what is no bundle's.
+pods, since its namespace may hold what is no bundle's. So a Job in its manifest
+is admitted by no kubernetes bundle, and no policy says what the Job may call.
+Such a Job can be a bundle of its own, placed `kubernetes`.
 
 The kind job starts a pod that no Service selects in the namespaces of two
 bundles, and each makes one of these calls (`dev/lowered-kind.sh`). Over the code

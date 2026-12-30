@@ -164,9 +164,9 @@ kubectl run probe -n intruder --rm -i --restart=Never --image=busybox:1.36.1 -- 
   nc -z -w3 dolt.dolt.svc.cluster.local 3306
 ```
 
-Control (optional): the same probe succeeds in the `orders` namespace, whose
-every pod is the `orders` bundle's. That shows the NetworkPolicy is what refused
-the intruder, not DNS or Dolt.
+Control (optional): the same probe succeeds in the `orders` namespace, since
+every pod there is the `orders` bundle's. That shows the NetworkPolicy is what
+refused the intruder, not DNS or Dolt.
 
 ```sh
 kubectl run probe -n orders --rm -i --restart=Never --image=busybox:1.36.1 -- \

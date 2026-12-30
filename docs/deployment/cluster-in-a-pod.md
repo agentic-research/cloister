@@ -123,10 +123,10 @@ applies anything. The
 `cluster k8s` checks and refuses.
 
 A bundle placed `kubernetes` is every pod its manifest runs, a Job or a
-second Deployment too. Its pods may call each other on any port, the pods
-the bundle's connections reach, and port 53 of any address, where names are
-looked up. One placed `knative` is its Knative Service's pods, which may
-call the last two. A bundle that calls anything else says so,
+second Deployment too. One placed `knative` is its Knative Service's pods. A
+bundle's pods may call the pods its connections reach, and port 53 of any
+address, where names are looked up. Those of a `kubernetes` bundle may call
+each other too, on any port. A bundle that calls anything else says so,
 `outside = "any"` under its `[bundles.external]`: a host outside the
 cluster, a node, the cluster's own API server, a cloud's metadata server, or
 a Service whose endpoints are no pods of its namespace, such as one of type

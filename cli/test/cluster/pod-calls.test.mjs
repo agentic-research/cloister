@@ -3,90 +3,24 @@
 // What a bundle's pods may call on Kubernetes (ADR-0078 §10): the one policy
 // `cluster k8s` writes on it for each bundle it places
 // (cli/lib/cluster/k8s-policies.mjs), and which calls go through with every
-// policy it writes in force, after a change to cluster.toml too. The second is
-// worked out here by the rules the API gives, as `kubectl explain
-// networkpolicy.spec` prints them. dev/lowered-kind.sh makes such calls on a
-// real cluster, whose network decides.
+// policy it writes in force, after a change to cluster.toml too
+// (cli/test/fixtures/kubernetes-cluster.mjs says how that is worked out).
 //
 //   node --test cli/test/cluster/pod-calls.test.mjs
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { stringify } from "smol-toml";
 
-import { checkableBundle, normalizeConnections, placementFor } from "../../lib/cluster/connections.mjs";
-import { lowerK8s } from "../../lib/cluster/emit-k8s.mjs";
-import { knativeWorkload, kubernetesWorkload } from "../../lib/cluster/emit-workload.mjs";
 import { ANY_HOST } from "../../lib/cluster/outside.mjs";
-import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
-import { editYaml, objectIn, objectsIn } from "../fixtures/parsed.mjs";
+import { CLUSTER, ENV, KNATIVE_POD, NAMES, OUTSIDE, applied, bundle, connection, goesThrough, guest, nodePort, selects, to, toService } from "../fixtures/kubernetes-cluster.mjs";
+import { objectIn } from "../fixtures/parsed.mjs";
 
-const CLUSTER = "pod-calls";
-const ENV = "prod";
-const KNATIVE_POD = "serving.knative.dev/service";
-
-/** A bundle placed `kind` that serves port 8080, which a Knative Service's peers dial on 80. */
-const bundle = (name, kind = "kubernetes", external = {}) => ({
-  name, kind: "external", tier: "cluster",
-  external: { image: `example.com/${name}:1`, ...external },
-  ports: [{ name: "http", port: 8080, appProtocol: "art.http", expose: "cluster" }],
-  placements: [{ env: ENV, kind, manifest: `${name}.yaml`, ...(kind === "knative" ? { ports: [{ name: "http", port: 80 }] } : {}) }],
-});
 const calling = (name, kind) => bundle(name, kind, { outside: ANY_HOST });
-const connection = (from, name, target) => ({ from, name, appProtocol: "art.http", targets: [{ env: ENV, ...target }] });
-/** A connection to another bundle, and one to a Service cloister does not place. */
-const to = (from, target, name = target) => connection(from, name, { bundle: target, port: "http" });
-const toService = (from, name, namespace) => connection(from, name, { kubernetesService: { name, namespace, port: 8080 } });
 
-/** A bundle placed microvm, which reaches a kubernetes one through the node port `nodePort` gives that one's Service. */
-const guest = (name) => ({
-  name, kind: "external", tier: "cluster", external: { image: `example.com/${name}:1`, executionMode: "microvm" }, placements: [{ env: ENV, kind: "microvm" }],
-});
-const nodePort = (name) => (docs) => {
-  const { spec } = objectIn(docs, "Service", name);
-  spec.type = "NodePort";
-  spec.ports[0].nodePort = 30080;
-};
-
-/** What the policies written for `name`'s calls admit: names looked up, the pods of a namespace, its own pods. */
-const NAMES = { ports: [{ protocol: "UDP", port: 53 }, { protocol: "TCP", port: 53 }] };
+/** Whom the policies written for a bundle's calls admit: the pods of a namespace, the bundle's own, every pod. */
 const podsOf = (namespace) => ({ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": namespace } } });
 const OWN = { podSelector: {} };
 const EVERY_POD = { namespaceSelector: {} };
-
-/**
- * What `cluster k8s` writes for a cluster, from the manifests `cluster lower`
- * writes of it: its NetworkPolicies, and a pod of each bundle. `edit` changes a
- * bundle's manifest first, as its operator would.
- */
-async function applied(bundles, connections = [], edit = {}) {
-  const cluster = await parseTomlToCluster(stringify({ metadata: { name: CLUSTER, version: "0.0.1" }, bundles, connections }));
-  const opts = { bundles: cluster.bundles, connections: cluster.connections, env: ENV, declared: cluster };
-  const placed = cluster.bundles.filter((b) => ["kubernetes", "knative"].includes(placementFor(b, ENV)));
-  const manifests = new Map(placed.map((b) => {
-    const text = placementFor(b, ENV) === "knative" ? knativeWorkload(b, opts) : kubernetesWorkload(b, opts);
-    return [b.name, edit[b.name] === undefined ? text : editYaml(text, edit[b.name])];
-  }));
-  const { files } = lowerK8s({
-    cluster: cluster.metadata.name, bundles: cluster.bundles.map(checkableBundle), connections: normalizeConnections(cluster.connections), env: ENV,
-    readManifest: (path) => manifests.get(path.replace(/\.yaml$/, "")),
-  });
-  const written = files.filter(({ path }) => path.endsWith("/20-networkpolicy.yaml"));
-  assert.deepEqual(written.map(({ path }) => path.split("/")[0]).sort(), placed.map((b) => b.name).sort(), "each bundle's directory holds its policies");
-  const policies = written.flatMap(({ content }) => objectsIn(content));
-  // A rule that names no peer "matches all destinations", an empty list of them
-  // too. So each names one, but for the rule on port 53.
-  for (const { metadata, spec } of policies) for (const rule of spec.egress ?? []) if ((rule.to ?? []).length === 0) assert.deepEqual(rule, NAMES, metadata.name);
-  const pods = Object.fromEntries(placed.map((b) => {
-    const objects = objectsIn(manifests.get(b.name));
-    if (placementFor(b, ENV) === "knative") {
-      const { metadata } = objectIn(objects, "Service", b.name);
-      return [b.name, { namespace: metadata.namespace, labels: { [KNATIVE_POD]: metadata.name } }];
-    }
-    return [b.name, { namespace: b.name, labels: objectIn(objects, "Deployment", b.name).spec.template.metadata.labels }];
-  }));
-  return { policies, pods };
-}
 
 /** The labels of each policy written for `bundle`: by whom, and for what. */
 const writtenFor = (bundle) => ({
@@ -98,44 +32,6 @@ function callsOf({ policies }, name) {
   const found = policies.filter((p) => p.spec.policyTypes.includes("Egress") && p.metadata.name === `cloister-calls-${name}`);
   assert.equal(found.length, 1, name);
   return found[0];
-}
-
-/** Whether a label selector selects what has `labels`. */
-function selects({ matchLabels = {}, matchExpressions = [], ...unread }, labels) {
-  assert.deepEqual(unread, {});
-  return Object.entries(matchLabels).every(([key, value]) => labels[key] === value) &&
-    matchExpressions.every(({ key, operator }) => {
-      assert.ok(["Exists", "DoesNotExist"].includes(operator), operator);
-      return Object.hasOwn(labels, key) === (operator === "Exists");
-    });
-}
-
-/** An address that is no pod's. */
-const OUTSIDE = null;
-
-/** Whether a rule's `peer`, in a policy of namespace `own`, names `pod`. */
-function names({ namespaceSelector, podSelector, ...unread }, own, pod) {
-  assert.deepEqual(unread, {});
-  return (namespaceSelector === undefined ? pod.namespace === own : selects(namespaceSelector, { "kubernetes.io/metadata.name": pod.namespace })) &&
-    (podSelector === undefined || selects(podSelector, pod.labels));
-}
-
-/**
- * Whether pod `from` gets through to `other`, a pod or OUTSIDE, at the TCP port
- * `port`, with `policies` in force. Each end is held by the policies that select
- * its pod: with none it admits everything, and else what a rule of any of them
- * admits.
- */
-function goesThrough(policies, from, other, port) {
-  const admits = (pod, type, theOther) => {
-    const [rules, peers] = type === "Egress" ? ["egress", "to"] : ["ingress", "from"];
-    const holding = policies.filter((p) => p.spec.policyTypes.includes(type) && p.metadata.namespace === pod.namespace && selects(p.spec.podSelector, pod.labels));
-    if (holding.length === 0) return true;
-    return holding.some(({ metadata, spec }) => (spec[rules] ?? []).some(({ [peers]: named = [], ports = [] }) =>
-      (named.length === 0 || (theOther !== OUTSIDE && named.some((peer) => names(peer, metadata.namespace, theOther)))) &&
-      (ports.length === 0 || ports.some((at) => at.protocol === "TCP" && at.port === port))));
-  };
-  return admits(from, "Egress", other) && (other === OUTSIDE || admits(other, "Ingress", from));
 }
 
 test("a call goes through where a connection declares it, and an undeclared one is refused at the bundle that makes it", async () => {
