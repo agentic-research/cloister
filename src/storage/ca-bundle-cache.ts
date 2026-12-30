@@ -53,8 +53,7 @@ export interface CABundle {
   /**
    * The authority's sequence number for its bundles: each it issues has one
    * higher than the last (notme `SigningAuthority.generateBundle`), so a
-   * lower one is an older bundle. signet writes a uint64; the gateway reads
-   * the whole numbers JSON and the language carry exactly (`seqnoProblem`).
+   * lower one is an older bundle.
    */
   seqno: number;
   /** kid → base64-standard raw Ed25519 public key (32 bytes). */
@@ -90,10 +89,10 @@ export type BundleFetcher = () => Promise<CABundle | null>;
 /**
  * Where the gateway keeps the newest CA bundle it has accepted from each
  * root: the trust store (`TrustStore.admitAuthorityBundle`). `admit` is
- * offered a current bundle with a whole seqno that is the root's `anchor`
- * names (`bundleRootProblem`, `rootAnchor`), and answers with the bundle it holds from
- * that root afterward: one with a higher seqno, which it keeps, or else the
- * one offered, which it keeps in place of any it held.
+ * offered a current bundle of the root `anchor` names (`bundleRootProblem`,
+ * `rootAnchor`), and answers with the bundle it holds from that root afterward:
+ * one with a higher seqno, which it keeps, or else the one offered, which it
+ * keeps in place of any it held.
  */
 export interface BundleLedger {
   admit(anchor: string, bundle: CABundle): Promise<CABundle>;
@@ -115,12 +114,12 @@ export const BUNDLE_REFRESH_MS = 4 * 60 * 1000;
 export const BUNDLE_MAX_AGE_MS = 5 * 60 * 1000;
 
 /**
- * Why `bundle` is not current at `nowMs`, or null when it is.
+ * Why `bundle`, one of the root's (`bundleRootProblem`), is not current at
+ * `nowMs`, or null when it is.
  *
  * A bundle is current from when the authority issued it until
- * `BUNDLE_MAX_AGE_MS` after, as notme reads it (`isBundleStale`): an
- * `issuedAt` that is no positive finite number of seconds, or one more than
- * that long before the clock, is stale. One more than `MAX_CLOCK_SKEW_MS`
+ * `BUNDLE_MAX_AGE_MS` after, as notme reads it (`isBundleStale`): one issued
+ * longer than that before the clock is stale. One more than `MAX_CLOCK_SKEW_MS`
  * after the clock is refused too, as RFC 6960 §4.2.2.1 has a client treat an
  * OCSP response whose thisUpdate is later than its own time: the leeway is
  * the bound the gateway already holds another party's clock to (step 1b of
@@ -129,9 +128,6 @@ export const BUNDLE_MAX_AGE_MS = 5 * 60 * 1000;
  */
 export function bundleAgeProblem(bundle: CABundle, nowMs: number): string | null {
   const { issuedAt } = bundle;
-  if (!Number.isFinite(issuedAt) || issuedAt <= 0) {
-    return `its issuedAt, ${String(issuedAt)}, is no positive number of seconds`;
-  }
   const issuedMs = issuedAt * 1000;
   if (nowMs - issuedMs > BUNDLE_MAX_AGE_MS) {
     return `it was issued at ${issuedAt} s, more than ${BUNDLE_MAX_AGE_MS} ms before the gateway's clock, ${nowMs} ms`;
@@ -140,17 +136,6 @@ export function bundleAgeProblem(bundle: CABundle, nowMs: number): string | null
     return `it was issued at ${issuedAt} s, more than ${MAX_CLOCK_SKEW_MS} ms after the gateway's clock, ${nowMs} ms`;
   }
   return null;
-}
-
-/**
- * Why `bundle`'s seqno cannot be compared, or null when it can. The ledger
- * compares whole numbers, and of signet's uint64 JSON and the language carry
- * exactly those up to `Number.MAX_SAFE_INTEGER`.
- */
-function seqnoProblem(bundle: CABundle): string | null {
-  const { seqno } = bundle;
-  if (Number.isSafeInteger(seqno) && seqno >= 0) return null;
-  return `its seqno, ${String(seqno)}, is no whole number from 0 to ${Number.MAX_SAFE_INTEGER}`;
 }
 
 interface CacheEntry {
@@ -197,16 +182,16 @@ type BundleRead = { bundle: CABundle } | { reason: string; threw?: { readonly ca
 
 /**
  * The authority's current bundle: the one `fetcher` gives, held to the root
- * key, its age and its seqno, and offered to the ledger. The ledger answers
- * with the one offered unless it holds a newer one from that root, which is
- * held to the same and read in its place: the gateway takes no bundle older
- * than one it has accepted, as notme's and signet's verifiers take none older
- * than the highest seqno they have seen (ADR-0007, amended 2026-12-23).
+ * key and its age, and offered to the ledger. The ledger answers with the one
+ * offered unless it holds a newer one from that root, which is held to the same
+ * and read in its place: the gateway takes no bundle older than one it has
+ * accepted, as notme's and signet's verifiers take none older than the highest
+ * seqno they have seen (ADR-0007, amended 2026-12-23).
  */
 async function readBundle(fetcher: BundleFetcher, nowMs: number, options: GetBundleOptions): Promise<BundleRead> {
   const { root, ledger } = options;
   const problemOf = async (bundle: CABundle) =>
-    (await bundleRootProblem(bundle, root)) ?? bundleAgeProblem(bundle, nowMs) ?? seqnoProblem(bundle);
+    (await bundleRootProblem(bundle, root)) ?? bundleAgeProblem(bundle, nowMs);
 
   let fetched: CABundle | null;
   try {

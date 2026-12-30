@@ -262,14 +262,13 @@ describe("getCABundle — a bundle's age", () => {
     await expect(getCABundle(async () => bundle, now, pinned())).rejects.toEqual(thrown);
   });
 
-  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
-    "refuses a bundle whose issuedAt is %s, which is no positive number of seconds",
-    async (issuedAt) => {
-      const bundle = await rootSigned({ issuedAt });
-      const { thrown } = unavailable(`the fetched bundle is refused: its issuedAt, ${String(issuedAt)}, is no positive number of seconds`);
-      await expect(getCABundle(async () => bundle, T0, pinned())).rejects.toEqual(thrown);
-    },
-  );
+  it("refuses a bundle issued at 0, which is long before any clock of the gateway's", async () => {
+    const bundle = await rootSigned({ issuedAt: 0 });
+    const { thrown } = unavailable(
+      `the fetched bundle is refused: it was issued at 0 s, more than ${BUNDLE_MAX_AGE_MS} ms before the gateway's clock, ${T0} ms`,
+    );
+    await expect(getCABundle(async () => bundle, T0, pinned())).rejects.toEqual(thrown);
+  });
 });
 
 // ── A bundle older than one accepted (ADR-0007, amended 2026-12-23) ─────
@@ -343,7 +342,7 @@ describe("getCABundle — a bundle older than one accepted", () => {
     for (const [held, why] of [
       [await rootSigned({ seqno, keys: { active: other.publicKeyB64 } }), notActive(other)],
       [await signedBundle(other, { ...BASE, seqno, keys: { active: root.publicKeyB64 } }), NOT_SIGNED],
-      [await rootSigned({ seqno: seqno + 0.5 }), `its seqno, ${seqno + 0.5}, is no whole number from 0 to ${Number.MAX_SAFE_INTEGER}`],
+      [{ ...(await rootSigned()), seqno: seqno + 0.5 }, `its seqno, ${seqno + 0.5}, is no whole number from 0 to ${Number.MAX_SAFE_INTEGER}`],
     ] as const) {
       const ledger: BundleLedger = { admit: async () => held };
       const { thrown } = unavailable(
@@ -372,7 +371,7 @@ describe("getCABundle — a bundle older than one accepted", () => {
       await signedBundle(other, BASE), // another root's
       await rootSigned({ keys: { active: other.publicKeyB64 } }), // the root signed it, and its active key is another
       await rootSigned({ issuedAt: 1 }), // not current
-      await rootSigned({ seqno: -1 }), // no whole seqno
+      { ...(await rootSigned()), seqno: -1 }, // no whole seqno
     ]) {
       _resetCache();
       await expect(getCABundle(async () => fetched, T0, verifiedBy(root.publicKey, ledger))).rejects.toBeInstanceOf(
@@ -404,17 +403,6 @@ describe("getCABundle — a bundle older than one accepted", () => {
       },
     ]);
   });
-
-  it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1])(
-    "refuses a bundle whose seqno is %s, which is no whole number the ledger compares exactly",
-    async (seqno) => {
-      const bundle = await rootSigned({ seqno });
-      const { thrown } = unavailable(
-        `the fetched bundle is refused: its seqno, ${String(seqno)}, is no whole number from 0 to ${Number.MAX_SAFE_INTEGER}`,
-      );
-      await expect(getCABundle(async () => bundle, T0, pinned())).rejects.toEqual(thrown);
-    },
-  );
 
   it.each([0, Number.MAX_SAFE_INTEGER])("serves a bundle whose seqno is %s", async (seqno) => {
     const bundle = await rootSigned({ seqno });

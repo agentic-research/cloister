@@ -11,6 +11,8 @@
 // one it admits is, byte for byte, the one its authority made (ADR-0007,
 // amended 2026-12-26).
 
+import { joined } from "./bytes.ts";
+
 const BIT_STRING = 0x03;
 const SEQUENCE = 0x30;
 
@@ -29,15 +31,7 @@ export function der(tag: number, ...contents: readonly Uint8Array[]): Uint8Array
   const octets: number[] = [];
   for (let rest = length; rest > 0; rest = Math.floor(rest / 0x100)) octets.unshift(rest % 0x100);
   const header = length < 0x80 ? [tag, length] : [tag, 0x80 | octets.length, ...octets];
-
-  const element = new Uint8Array(header.length + length);
-  element.set(header);
-  let at = header.length;
-  for (const each of contents) {
-    element.set(each, at);
-    at += each.length;
-  }
-  return element;
+  return joined([Uint8Array.from(header), ...contents]);
 }
 
 /** The certificate of `signed`, the TBSCertificate its authority signed, and that signature. */
