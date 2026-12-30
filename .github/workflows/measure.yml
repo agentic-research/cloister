@@ -5,14 +5,14 @@ on:
 permissions:
   contents: read
 jobs:
-  room:
+  hold:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
         engine: [docker, podman]
-        what: [check, sixteen]
+        what: [as it is, upgrade]
     env:
       ENGINE: ${{ matrix.engine }}
       WHAT: ${{ matrix.what }}
@@ -22,10 +22,12 @@ jobs:
         with:
           ref: main
           path: old
+
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
+
       - name: Install pnpm (the version package.json pins)
         uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
@@ -33,64 +35,169 @@ jobs:
           node-version-file: false
           cache: true
           save-cache: false
-      - run: pnpm install --frozen-lockfile && (cd old && pnpm install --frozen-lockfile)
+
+      - name: Install Task
+        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
+        with:
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Node dependencies
+        run: task deps:node && (cd old && task deps:node)
+
       - name: The engine
         run: |
           if [ "$ENGINE" = podman ]; then systemctl --user start podman.socket; fi
-          echo "COMPOSE_CMD=$ENGINE compose" >> "$GITHUB_ENV"
-          $ENGINE version | grep -iE "^ *version" | head -2
-          $ENGINE compose version 2>/dev/null
-      - name: The check, on this tree
-        if: matrix.what == 'check'
+          $ENGINE version | head -12
+          $ENGINE compose version
+      - name: As it is
+        if: matrix.what == 'as it is'
         run: |
-          status=0
-          time node dev/compose-up-images.mjs "$ENGINE" > /tmp/check.log 2>&1 || status=$?
-          grep -cE "compose-up-images: ok" /tmp/check.log || true
-          grep -E "FAIL|PASS|taken out|first stops|run anew|names, and no other|though its bundle" /tmp/check.log | cut -c1-420
-          if [ "$status" != 0 ]; then tail -60 /tmp/check.log | cut -c1-260; fi
-          exit "$status"
-      - name: Sixteen networks that all go, on main's code and on this tree's
-        if: matrix.what == 'sixteen'
+          time task smoke:compose-hold -- "$ENGINE"
+          time task smoke:compose-up-images -- "$ENGINE"
+      - name: main's cluster up, then this one's, over one cluster
+        if: matrix.what == 'upgrade'
         run: |
-          cat > /tmp/declare.py <<'PY'
-          import sys
-          name, prefix, joined = sys.argv[1], sys.argv[2], sys.argv[3] == "joined"
-          out = ["[metadata]", f'name = "{name}"', 'version = "0.1.0"', ""]
-          names = [f"{prefix}{i:02}" for i in range(17 if joined else 16)]
-          for i, n in enumerate(names):
-              out += ["[[bundles]]", f'name = "{n}"', 'kind = "external"', 'tier = "cluster"', "",
-                      "[bundles.external]", 'image = "app:1"', 'args = ["sleep", "600"]', ""]
-              if joined and i == 0:
-                  for m in names[1:]:
-                      out += ["[[bundles.external.env]]", f'name = "{m.upper()}"', f'connection = "to-{m}"', ""]
-              if joined and i > 0:
-                  out += ["[[bundles.ports]]", 'name = "http"', "port = 8080", 'appProtocol = "art.http"', 'expose = "cluster"', ""]
-          if joined:
-              for m in names[1:]:
-                  out += ["[[connections]]", f'name = "to-{m}"', f'from = "{names[0]}"', 'appProtocol = "art.http"', "",
-                          "[[connections.targets]]", 'env = "compose"', f'bundle = "{m}"', 'port = "http"', ""]
-          open(sys.argv[4], "w").write("\n".join(out))
+          cat > /tmp/look.py <<'PY'
+          import json, os, subprocess, sys
+          E = os.environ["ENGINE"]
+          run = lambda *a: subprocess.run([E, *a], capture_output=True, text=True)
+          LEAVE = ("import socket\ns=socket.socket()\ns.settimeout(4)\n"
+                   "try:\n    s.connect((%r,443)); a='connected'\nexcept OSError as e: a=str(e)\n"
+                   "try:\n    socket.getaddrinfo('mcr.microsoft.com',443); n='found'\nexcept OSError as e: n='not found'\nprint(a+', '+n)")
+          import socket
+          ip = socket.gethostbyname("mcr.microsoft.com")
+          P = "label=com.docker.compose.project=compose-hold"
+          ids = run("ps", "--quiet", "--filter", P).stdout.split()
+          for i in ids:
+              c = json.loads(run("container", "inspect", i).stdout)[0]
+              s = c["Config"]["Labels"]["com.docker.compose.service"]
+              nets = sorted(c["NetworkSettings"]["Networks"])
+              out = run("exec", i, "python3", "-c", LEAVE % ip)
+              print(f"{s:14} {(out.stdout or out.stderr).strip():34} {' '.join(n.replace('compose-hold_', '') for n in nets)}")
+          names = run("network", "ls", "--filter", P, "--format", "{{.Name}}").stdout.split()
+          print(len(names), "networks:", " ".join(sorted(n.replace("compose-hold_", "") for n in names)))
           PY
-          mkdir -p /tmp/image /tmp/main /tmp/this
-          printf 'FROM docker.io/library/busybox\nCMD ["sleep", "600"]\n' > /tmp/image/Containerfile
-          $ENGINE build -q -t app:1 -f /tmp/image/Containerfile /tmp/image
-          up() { # <checkout> <cluster> <prefix> <joined|alone>
-            python3 -I /tmp/declare.py "room-$2" "$3" "$4" "/tmp/$2/cluster.toml"
-            node "$1/bin/cloister.mjs" cluster generate --dir "/tmp/$2" > /tmp/gen.log 2>&1 || { cat /tmp/gen.log; exit 1; }
-            before=$(date +%s); status=0
-            node "$1/bin/cloister.mjs" cluster up --detach --dir "/tmp/$2" > /tmp/up.log 2>&1 || status=$?
-            echo "== $2, $3 $4: up ended $status after $(( $(date +%s) - before )) s; $($ENGINE network ls --filter "label=com.docker.compose.project=room-$2" --format '{{.Name}}' | wc -l) networks, $($ENGINE ps -q --filter "label=com.docker.compose.project=room-$2" | wc -l) containers run"
-            grep -vE "Creating|Created|Starting|Started|runs as|removed network|: running$|: exit 137$|Executing external" /tmp/up.log | cut -c1-300 | tail -8
+          X=/tmp/upgrade/hold; mkdir -p $X
+          if [ "$ENGINE" = podman ]; then export COMPOSE_CMD="podman compose"; else export COMPOSE_CMD="docker compose"; fi
+          IMG=$(grep -m1 -oE 'mcr[^"]+' test/e2e/compose-hold/cluster.toml); $ENGINE pull -q "$IMG"
+          up() { # <checkout> <words>
+            cp "$1/test/e2e/compose-hold/cluster.toml" $X/cluster.toml
+            node "$1/bin/cloister.mjs" cluster generate --dir $X > /tmp/gen.log 2>&1 || { cat /tmp/gen.log; exit 1; }
+            status=0; SECONDS=0; node "$1/bin/cloister.mjs" cluster up --detach --dir $X > /tmp/up.log 2>&1 || status=$?; echo "$SECONDS s"
+            echo "== $2: cluster up ended $status"
+            if [ "$status" = 0 ]; then grep -vE "Creating|Created|Starting|Started|Waiting|Healthy|Running|Recreate|Stopping|Stopped" /tmp/up.log | cut -c1-220 | tail -60; else cat /tmp/up.log; fi
           }
-          down() { node "$1/bin/cloister.mjs" cluster down --dir "/tmp/$2" > /tmp/down.log 2>&1 || cat /tmp/down.log; }
-          up old main a alone
-          up old main b alone
-          down . main
-          up . this a alone
-          up . this b alone
-          down . this
-          up . this a joined
-          up . this a alone
-          up . this a alone
-          down . this
-          $ENGINE network ls | wc -l
+          up old "main's"; python3 -I /tmp/look.py
+          up . "this one's"; python3 -I /tmp/look.py
+          up . "this one's again"; python3 -I /tmp/look.py | tail -1
+          status=0; node bin/cloister.mjs cluster down --dir $X > /tmp/down.log 2>&1 || status=$?; echo "cluster down ended $status"; python3 -I /tmp/look.py
+
+  compose-serves:
+    name: compose-serves (start the default cluster and each recipe from the images they pin, and call their tools)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Install pnpm (the version package.json pins)
+        # As in the lint job, which saves the store this one restores.
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
+
+      - name: Install Task
+        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
+        with:
+          # One exact release, the same in every job and in the install image
+          # (lint/test/task-pin.test.mjs). Without it the action installs the
+          # newest 3.x, and CI changes Task with no commit to show for it.
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
+        # The image carries the wasm modules the Worker imports, and one of
+        # them is built from rs/. Same pin as the lint job.
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.95.0
+          targets: wasm32-unknown-unknown
+
+      - name: Cache the cargo registry and the Rust build
+        # See the lint job's matching step.
+        uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
+        with:
+          workspaces: rs
+
+      - name: Setup Go, for the image's two build tools
+        # SHA-pinned: actions/setup-go@v6.4.0, as cloister-schema-go.yml has it.
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Install melange and apko
+        run: task image:tools
+
+      - name: Parse the image's two recipes
+        run: task image:check
+
+      - name: Install Node dependencies
+        run: task deps:node
+
+      - name: Show the container tooling
+        run: |
+          docker version
+          docker compose version
+
+      - name: Build the gateway's image from this checkout
+        run: task image:load
+
+      - name: Start the default cluster, have its gateway serve every tool it declares, and start each container again once it is killed
+        run: task smoke:compose-serves
+
+      - name: Scaffold each recipe that declares an input, and do the same with it
+        run: |
+          task smoke:compose-serves -- agent-cluster
+          task smoke:compose-serves -- oss-launch-minimal
+          task smoke:compose-serves -- rosary-dev
+
+
+  modes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: What an internal network leaves reachable of the engine's host, with the isolated mode and without
+        run: |
+          IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
+          mkdir -p /tmp/www; (cd /tmp/www && python3 -m http.server 8123 --bind 0.0.0.0 > /dev/null 2>&1 &)
+          cat > /tmp/ask.py <<'PY'
+          import socket, struct, sys
+          def ask(ip):
+              s = socket.socket(); s.settimeout(4)
+              try: s.connect((ip, 8123)); return "connected"
+              except OSError as e: return str(e)
+          me = socket.gethostbyname(socket.gethostname())
+          first = ".".join(me.split(".")[:3] + ["1"])
+          print("me", me, "| first address", first, "→", ask(first), "| host's own", sys.argv[1], "→", ask(sys.argv[1]))
+          PY
+          HOST=$(hostname -I | cut -d' ' -f1)
+          for E in docker podman; do
+            echo "── $E $($E version --format '{{.Server.Version}}' 2>&1 | tail -1)"
+            $E pull -q $IMG > /dev/null 2>&1 || echo "no image"
+            $E network create --internal plain-net 2>&1 | tail -1 | cut -c1-300
+            $E network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated iso-net 2>&1 | tail -1 | cut -c1-300
+            for n in plain-net iso-net; do
+              echo "$n: $($E run --rm --network $n -v /tmp/ask.py:/ask.py:ro $IMG python3 /ask.py $HOST 2>&1 | tail -2 | tr '\n' ' ')"
+            done
+            $E network inspect iso-net 2>/dev/null | grep -iE "gateway|subnet" | tr -d '\n'; echo
+          done

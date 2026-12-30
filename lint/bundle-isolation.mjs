@@ -179,6 +179,11 @@
 // the config declared it with no `tlsOptions`, and a network service without
 // them has no TLS: every https:// URL the gateway asked for failed before it
 // was dialled. lint/test/workerd-outbound-tls.test.mjs runs workerd both ways.
+// Where the bundle whose workerd the config is does not declare that it calls
+// hosts outside the cluster (ADR-0078 §10), nothing in the config names a
+// `network` service: no global outbound, no binding and no other field, and
+// no list of them is kept here. So what `cloister cluster graph` says of a
+// gateway that declares none is held.
 //
 // ── Scope: structural, not semantic ───────────────────────────────────────
 //
@@ -244,6 +249,7 @@ import { envSource, isServiceTarget, isSocketPort } from "../cli/lib/cluster/con
 import { STATE_PATH, stateName } from "../cli/lib/cluster/state.mjs";
 import { GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_WORKER, gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
+import { ANY_HOST, callsOutside } from "../cli/lib/cluster/outside.mjs";
 import { lockedGeneratedBackends } from "../cli/lib/cluster/emit-gateway.mjs";
 import { clusterLock } from "../cli/lib/cluster/cluster-lock.mjs";
 import { readLock } from "../cli/lib/cluster/lockfile.mjs";
@@ -443,6 +449,28 @@ function stringsIn(value, path = "", out = []) {
 }
 
 /**
+ * Where `config` names the service `name` other than as a service's own name:
+ * the path of each, that path in words, and the service entry it is in, or
+ * null. The name is read wherever it is, so there is no list of the fields
+ * that designate a service to fall short.
+ *
+ * @param {object} config a workerd config, evaluated
+ * @param {string} name
+ * @returns {{path: string, at: string, within: object | null}[]}
+ */
+function namedAt(config, name) {
+  const services = config.services ?? [];
+  const own = new Set(services.map((_, i) => `services[${i}].name`));
+  return stringsIn(config).filter((s) => s.value === name && !own.has(s.path)).map(({ path }) => {
+    const index = /^services\[(\d+)\]/.exec(path)?.[1];
+    const within = index === undefined ? null : services[Number(index)];
+    return { path, at: within === null ? path : `${path}, in service "${within.name}"`, within };
+  });
+}
+/** What is said of a text that is a service's name and designates none, by a rule that reads it wherever it is. */
+const NAMES_NOTHING = "If this text designates nothing, rename one of the two: the rail reads the name wherever it is.";
+
+/**
  * What a socket's address names, of the forms workerd's schema lists for
  * `Socket.address`: a unix socket's path, or a TCP port. An address with no
  * port ("the default port for the protocol"), an abstract socket, and no
@@ -505,29 +533,25 @@ function checkInvariant19(cluster, host, template, config, violations) {
   // (a) a hosted Worker is named once, as its service. The render replaces
   // the template's sockets with the host's own (b), so a socket there serves
   // nothing that runs, and is not read.
-  const strings = stringsIn(template);
   const isSocketService = (path) => (template.sockets ?? []).some((_, i) => path === `sockets[${i}].service.name`);
-  const isServiceName = (path) => (template.services ?? []).some((_, i) => path === `services[${i}].name`);
   const hostedBundles = (cluster.bundles ?? []).filter((b) => isHosted(b) && (b.workerdServiceName ?? "") !== "" && hostNameIn(b, byName) === host);
   for (const b of hostedBundles) {
     const worker = b.workerdServiceName;
-    const named = strings.filter((s) => s.value === worker);
-    const entries = named.filter((s) => isServiceName(s.path));
+    const entries = (template.services ?? []).flatMap((s, i) => (s.name === worker ? [`services[${i}].name`] : []));
     if (entries.length > 1) {
       violations.push(
         `lint-bundle-isolation: config.capnp declares ${entries.length} services named "${worker}", the Worker of bundle "${b.name}" ` +
-        `(${entries.map((s) => s.path).join(", ")}). A binding to that name would not say which ${cite}. Declare it once.`,
+        `(${entries.join(", ")}). A binding to that name would not say which ${cite}. Declare it once.`,
       );
     }
     // A socket's service is held to one value below, and said once, there.
-    for (const s of named.filter((x) => !isServiceName(x.path) && !isSocketService(x.path))) {
-      const index = /^services\[(\d+)\]/.exec(s.path)?.[1];
-      const within = index === undefined ? "" : `, in service "${template.services[Number(index)].name}"`;
+    for (const { path, at } of namedAt(template, worker)) {
+      if (isSocketService(path)) continue;
       violations.push(
-        `lint-bundle-isolation: config.capnp names "${worker}", the Worker "${host}" runs for bundle "${b.name}", at ${s.path}${within} ` +
+        `lint-bundle-isolation: config.capnp names "${worker}", the Worker "${host}" runs for bundle "${b.name}", at ${at} ` +
         `${cite}. A Worker inside a host is reached through the bindings generated from the connections declared to it, and ` +
         `through nothing else, so config.capnp names it once, as its service. Declare a connection to "${b.name}" and ` +
-        `remove this reference. If this text designates nothing, rename one of the two: the rail reads the name wherever it is.`,
+        `remove this reference. ${NAMES_NOTHING}`,
       );
     }
   }
@@ -680,6 +704,11 @@ function differingPaths(a, b, at = "") {
     .flatMap((key) => differingPaths(a[key], b[key], at === "" ? key : `${at}.${key}`));
 }
 
+/** What is said of the gateway's own Worker sent somewhere the render does not send it. */
+const RENDER_WRITES =
+  `The render writes where the gateway's Worker is sent, from whether its bundle declares that it calls hosts outside the cluster ` +
+  `(outside = "${ANY_HOST}" in [bundles.external]): run \`cloister cluster generate\`.`;
+
 /**
  * Inv 22 — what a hypervisor-tier Worker requests without a binding goes to
  * one service, and that service is read (ADR-0013, amended 2026-12-20).
@@ -697,12 +726,18 @@ function differingPaths(a, b, at = "") {
  * (b) A hypervisor-tier Worker's global outbound is that service, named with
  *     no entrypoint and no props, or the no-network Worker. So what (a)
  *     reads is what the Worker's fetch() reaches.
+ * (c) Where the bundle whose workerd serves the config does not declare that
+ *     it calls hosts outside the cluster (ADR-0078 §10), nothing in the config
+ *     names a `network` service, whatever that service allows: a Worker's
+ *     global outbound, a binding, or any other field. A cluster-tier Worker
+ *     names none in any config, which Inv 1, Inv 4 and Inv 16 (b) hold.
  *
  * The service is declared, and not left to workerd, which defines the same
  * one for a config that declares none: what the gateway reaches is then
  * written in the file its host serves.
  *
  * @param {object} config gateway/config.capnp, evaluated
+ * @param {object} host the bundle whose workerd serves it, as declared
  * @param {{wsvc: {name: string, worker: object}, tier: string}[]} walked each
  *   Worker of the config that is a bundle's, with its tier
  * @param {object} template config.capnp as written, evaluated: what it
@@ -714,7 +749,7 @@ function differingPaths(a, b, at = "") {
  *   service entry, evaluated
  * @returns {number} the hypervisor-tier Workers whose global outbound it held
  */
-function checkInvariant22(config, walked, template, internet, plainly, noNetwork, violations) {
+function checkInvariant22(config, host, walked, template, internet, plainly, noNetwork, violations) {
   const cite = "(Inv 22, ADR-0013 as amended 2026-12-20)";
   const declared = (config.services ?? []).filter((s) => s.name === IMPLICIT_SERVICE);
   const byHand = (template.services ?? []).filter((s) => s.name === IMPLICIT_SERVICE);
@@ -753,17 +788,39 @@ function checkInvariant22(config, walked, template, internet, plainly, noNetwork
   for (const { wsvc, tier } of walked) {
     if (tier !== "hypervisor") continue;
     const gob = globalOutboundOf(wsvc);
-    if (isDeepStrictEqual(gob, plainly) || isDeepStrictEqual(gob, noNetwork.worker.globalOutbound)) {
+    if (isDeepStrictEqual(gob, noNetwork.worker.globalOutbound) || isDeepStrictEqual(gob, plainly)) {
       held += 1;
       continue;
     }
+    // The gateway's own is the render's to write, and any other Worker's is
+    // config.capnp's.
+    const fix = wsvc.name === host.workerdServiceName
+      ? RENDER_WRITES
+      : `Set globalOutbound = "${noNetwork.name}" in config.capnp, or, for a Worker that asks for URLs of its own, "${IMPLICIT_SERVICE}", ` +
+        `with no entrypoint and no props.`;
     violations.push(
       `lint-bundle-isolation: Worker "${wsvc.name}" (tier=hypervisor) sends what it requests without a binding to ` +
       `${JSON.stringify(gob)} ${cite}. Inv 1 leaves a hypervisor-tier Worker's global outbound to the Worker, and this invariant ` +
-      `holds it to a service that is read: set globalOutbound = "${IMPLICIT_SERVICE}", with no entrypoint and no props, which the ` +
-      `config declares as workerd's schema writes the service it defines itself, or "${noNetwork.name}" for a Worker that asks ` +
-      `for no URL of its own. A peer is reached through a service binding bound to a connection.`,
+      `holds it to a service that is read. ${fix} A peer is reached through a service binding bound to a connection.`,
     );
+  }
+
+  // (c) nothing names a service that goes outside where the host declares none.
+  if (callsOutside(host)) return held;
+  const clusterTier = new Set(walked.filter(({ tier }) => tier !== "hypervisor").map(({ wsvc }) => wsvc));
+  for (const name of new Set((config.services ?? []).filter((s) => s.network !== undefined).map((s) => s.name))) {
+    for (const { path, at, within } of namedAt(config, name)) {
+      if (clusterTier.has(within)) continue;
+      violations.push(
+        `lint-bundle-isolation: ${GATEWAY_CONFIG_FILE} names "${name}", a network service, at ${at}, and "${host.name}", whose ` +
+        `workerd serves that file, does not declare that it calls hosts outside the cluster (Inv 22, ADR-0078 §10). ` +
+        (within?.name === host.workerdServiceName && path.endsWith("].worker.globalOutbound.name")
+          ? RENDER_WRITES
+          : `Write outside = "${ANY_HOST}" in its [bundles.external] table if it calls them. If it calls none, take this out of ` +
+            `config.capnp: a Worker that asks for no URL of its own sets globalOutbound = "${noNetwork.name}", and a peer is reached ` +
+            `through a service binding bound to a connection. ${NAMES_NOTHING}`),
+      );
+    }
   }
   return held;
 }
@@ -2221,7 +2278,7 @@ async function checkDirectory(directory, shared) {
   const claimedWorkers = checkInvariant18(cluster, host, template, config, violations);
   const insideHeld = checkInvariant19(cluster, host, template, config, violations);
   const disksHeld = checkInvariant20(cluster, host, template, config, violations);
-  const outboundsHeld = checkInvariant22(config, walked, template, shared.internet, shared.internetOutbound, shared.noNetwork, violations);
+  const outboundsHeld = checkInvariant22(config, gateway, walked, template, shared.internet, shared.internetOutbound, shared.noNetwork, violations);
 
   const workerCount = bundleWorkers.length;
   held.unshift(`${workerCount} workerd Worker(s) in ${GATEWAY_CONFIG_FILE}, the config "${host}" serves`);
@@ -2245,9 +2302,12 @@ async function checkDirectory(directory, shared) {
       (disksHeld === 0
         ? `for Inv 20 (ADR-0078 §4)`
         : `where "${host}" is given the state it declares, ${JSON.stringify(stateName(bundles.find((b) => b.name === host)))}, for Inv 20 (ADR-0078 §4)`),
-    `${outboundsHeld} hypervisor-tier Worker(s), each sending what it requests without a binding to "${IMPLICIT_SERVICE}" or to the no-network Worker, and ` +
-      `"${IMPLICIT_SERVICE}" declared once, as workerd's schema writes the service it defines itself: public addresses, over TLS that trusts the ` +
-      `authorities of the place it runs in, for Inv 22 (ADR-0013, amended 2026-12-20)`,
+    `${outboundsHeld} hypervisor-tier Worker(s), each sending what it requests without a binding to the no-network Worker` +
+      (callsOutside(gateway)
+        ? ` or, as "${host}" declares that it calls hosts outside the cluster, to "${IMPLICIT_SERVICE}"`
+        : `, no network service named anywhere in the config, as "${host}" does not declare that it calls hosts outside the cluster`) +
+      `, and "${IMPLICIT_SERVICE}" declared once, as workerd's schema writes the service it defines itself: public addresses, over TLS that trusts the ` +
+      `authorities of the place it runs in, for Inv 22 (ADR-0013, amended 2026-12-20, and ADR-0078 §10)`,
   );
   // Workers this rail does not see: each is in the config of another bundle's
   // workerd, which nothing renders (ADR-0089, "Not decided here").

@@ -428,15 +428,18 @@ export const COMMANDS = [
       "What a bundle keeps from one run to the next is the `state` it declares. So a " +
       "container that has ended is removed, and compose makes a new one (ADR-0078 " +
       "§8): `up` says how it ended, and prints the last lines of its log if it " +
-      "failed. A container that runs is left running, unless its relay has ended, or " +
-      "was started again, since the two last started together, or compose is about to " +
-      "replace the relay: it is stopped, and made anew as well (ADR-0091 §3).\n\n" +
-      "What cluster.toml no longer declares does not go on running (ADR-0071): the " +
-      "container of a bundle that has left, or has another name, and a relay its " +
-      "bundle no longer needs, are stopped and removed before compose starts, and the " +
-      "networks they were on once it has ended. Such a bundle's state is kept, and " +
-      "`up` says where it is. A container you added to the cluster's project yourself " +
-      "is left.\n\n" +
+      "failed. A container that runs is left running, unless a network it is on goes " +
+      "(below), or its relay has ended, or was started again, since the two last " +
+      "started together, or compose is about to replace the relay: it is stopped, and " +
+      "made anew as well (ADR-0091 §3).\n\n" +
+      "What cluster.toml no longer declares does not go on running (ADR-0071). Before " +
+      "compose starts, `up` stops and removes the container of a bundle that has left, " +
+      "or has another name, and a relay its bundle no longer needs. It removes each " +
+      "network the cluster no longer has, once it has done the same with each " +
+      "container on it, which compose then makes anew. The state of a bundle that has " +
+      "left is kept, and `up` says where it is. A container you added to the cluster's " +
+      "project yourself is left. Compose has read the run's files by then, so what it " +
+      "refuses, such as a secret it is not given, leaves the last run as it was.\n\n" +
       "Compose runs in the foreground, in the terminal's process group, so its keys and " +
       "its Ctrl-C work as compose has them: on Ctrl-C compose stops the cluster, `up` " +
       "waits for it, then runs `compose stop` for anything left. SIGTERM, SIGHUP, " +
@@ -566,7 +569,7 @@ export const COMMANDS = [
     name: "cluster graph",
     standalone: true,
     usage: "cloister cluster graph [--env <name>] [--dir <path>] [--json]",
-    summary: "Show every declared edge, what carries it, and what holds it",
+    summary: "Show every declared edge, what leaves the cluster, and what holds each",
     detail:
       "Reads cluster.toml and prints one graph: every [[connections]] row that has a target " +
       "in --env. For each edge it says what carries it where it " +
@@ -583,8 +586,11 @@ export const COMMANDS = [
       "from the tiers of its two ends: a wire runs from the hypervisor tier to the " +
       "cluster tier, a peer joins two bundles of one tier, and an upward edge runs from " +
       "the cluster tier to the hypervisor tier (ADR-0075 §9, §10). A " +
-      "connection with no target in --env is listed, not dropped. Nothing is written or " +
-      "started. ADR-0075.",
+      "connection with no target in --env is listed, not dropped. After the edges comes " +
+      "each bundle that --env places, and whether it leaves the cluster: one that declares " +
+      "outside in [bundles.external] is given a way out, and any other is shown with the " +
+      "strength of what keeps it from one (ADR-0078 §10). Nothing is written or started. " +
+      "ADR-0075.",
     flags: [
       { flag: "--env", value: "<name>", default: "local", summary: "environment whose connection targets and placements are read" },
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory holding cluster.toml" },
