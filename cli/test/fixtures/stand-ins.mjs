@@ -9,12 +9,14 @@
 // (`nodeProgram`), and reads whether that program still runs (`stillRuns`).
 // A test waits on the code it tests for a time it states, on a promise
 // (`within`) or on what it can only look at (`eventually`): the run gives a
-// test no limit of its own, and code that is wrong may never end.
+// test no limit of its own, and code that is wrong may never end. What a
+// process says in a file is waited for by what the file holds
+// (`writtenObject`), since the file is there first.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 
 import { shellWord } from "../../lib/printed-text.mjs";
 
@@ -152,5 +154,23 @@ export async function eventually(found, what, ms = 10_000) {
     if (answer) return answer;
     if (Date.now() > deadline) throw new Error(`after ${ms} ms: ${what()}`);
     await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+/**
+ * The object a process writes at `path` as JSON, or null until it has written
+ * all of it. A process makes the file and then writes to it, so a file that is
+ * there may hold nothing yet. The beginning of an object's JSON is no JSON, so
+ * what can be read is all of it.
+ *
+ * @param {string} path
+ * @returns {any}
+ */
+export function writtenObject(path) {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch (err) {
+    if (/** @type {NodeJS.ErrnoException} */ (err).code === "ENOENT" || err instanceof SyntaxError) return null;
+    throw err;
   }
 }

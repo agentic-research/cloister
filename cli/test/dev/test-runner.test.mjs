@@ -23,7 +23,7 @@ import {
   NODE_COMPILE_CACHE_NAME, REMOVAL_TRIES, SUN_PATH_BYTES, failedTests, runNodeTests, toolCacheNames,
 } from "../../lib/dev/test-runner.mjs";
 import { STOP_SIGNALS } from "../../lib/stop-signals.mjs";
-import { eventually, stillRuns } from "../fixtures/stand-ins.mjs";
+import { eventually, stillRuns, writtenObject } from "../fixtures/stand-ins.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
@@ -571,9 +571,9 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
       cli.once("close", (status, by) => resolveOver({ status, signal: by }));
     });
 
-    await eventually(() => existsSync(seen) || cli.exitCode !== null, () => `the run's test did not start:\n${stderr}`, 120_000);
+    const said = await eventually(() => writtenObject(seen) ?? (cli.exitCode !== null), () => `the run's test did not start:\n${stderr}`, 120_000);
     assert.equal(cli.exitCode, null, `the run ended before its test had started:\n${stderr}`);
-    const { runner, file, started, made } = JSON.parse(readFileSync(seen, "utf8"));
+    const { runner, file, started, made } = said;
     for (const pid of [runner, file, started]) assert.equal(stillRuns(pid), true, `process ${pid} is running before the signal`);
     assert.equal(existsSync(made), true);
 
