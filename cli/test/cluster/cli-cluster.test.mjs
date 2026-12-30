@@ -18,12 +18,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse as parseYaml } from "yaml";
 
 import {
-  NOT_READ_BY_DOWN, parseArgs, clusterComposePath, resolveComposeCmd, main, ClusterUsageError,
+  parseArgs, clusterComposePath, resolveComposeCmd, main, ClusterUsageError,
 } from "../../commands/cluster.mjs";
 import { main as cliMain } from "../../index.mjs";
 import { SHARED_FILES } from "../../commands/init.mjs";
+import { NOT_READ_BY_DOWN } from "../../lib/cluster/compose-down.mjs";
 import { GATEWAY_DECLARATION } from "../../lib/cluster/emit-gateway.mjs";
 import { readLock } from "../../lib/cluster/lockfile.mjs";
+import { engine } from "../fixtures/container-engine.mjs";
 import { bundleIn, editToml, named } from "../fixtures/parsed.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -269,7 +271,7 @@ test("down takes down the project the cluster's file names, whatever COMPOSE_PRO
       return { on: (e, cb) => { if (e === "close") queueMicrotask(() => cb(0)); } };
     };
     const lines = [];
-    assert.equal(await main(["down", "--dir", d], { spawn: fake, composeCmd: ["docker", "compose"], log: (l) => lines.push(l), env: { COMPOSE_PROJECT_NAME: "another" } }), 0);
+    assert.equal(await main(["down", "--dir", d], { spawn: fake, exec: engine().exec, composeCmd: ["docker", "compose"], log: (l) => lines.push(l), env: { COMPOSE_PROJECT_NAME: "another" } }), 0);
     assert.equal(lines[0], `cloister cluster down: ${seen.join(" ")}`);
     return seen;
   };

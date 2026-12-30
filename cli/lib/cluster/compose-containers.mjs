@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // cli/lib/cluster/compose-containers.mjs — what the last run of a compose
-// cluster left, and what `cloister cluster up` clears of it before it starts
-// compose.
+// cluster left, and what `cloister cluster up` and `cloister cluster down`
+// clear of it.
 //
 // A run starts from its bundle's image and the state its bundle declares, on
 // every placement (ADR-0078 §4, §8). Compose starts a container that has ended
@@ -13,11 +13,19 @@
 //
 // A container that runs is left running, but for one in a network namespace
 // its bundle no longer has, or will not have once compose has made the
-// container that holds it anew (`leftBehind`, ADR-0091 §3).
+// container that holds it anew (`leftBehind`, ADR-0091 §3), and for one of a
+// service the file names no more: of a bundle that has left cluster.toml, or a
+// relay its bundle needs no longer. Compose leaves that one running, under the
+// name its bundle has on the cluster's networks. `up` and `down` remove it, and
+// each network the file names no more (`removeUndeclared`,
+// `removeUndeclaredNetworks`, ADR-0071).
 
 import { asciiText } from "../printed-text.mjs";
 import { signalStatus } from "../stop-signals.mjs";
+import { STATE_PATH } from "./state.mjs";
 
+/** Cloister's label on each container its compose file makes: the bundle that runs in it, or whose port it presents. */
+export const BUNDLE_LABEL = "cloister.bundle";
 /** Compose's own labels, which every implementation here writes: a container's project, and its service. */
 const PROJECT_LABEL = "com.docker.compose.project";
 export const SERVICE_LABEL = "com.docker.compose.service";
@@ -80,8 +88,12 @@ function startedAt({ State: { StartedAt } }) {
 
 /** Whether an operator made a container themselves, with `compose run`: it is theirs to stop, and to remove. */
 const isOneOff = (row) => labelsOf(row)[ONE_OFF_LABEL] === "True";
-/** Whether a service's container runs in the network namespace of another. */
-const runsInAnothers = (row) => row.State.Running && joinedId(row) !== null && !isOneOff(row);
+/** Whether a compose file of cloister's made a container. One an operator added to the cluster's project carries no label of cloister's. */
+const isCloisters = (row) => labelsOf(row)[BUNDLE_LABEL] !== undefined && !isOneOff(row);
+/** The order containers are removed in: podman removes none whose network namespace another has joined. */
+const joinedFirst = (a, b) => Number(joinedId(a) === null) - Number(joinedId(b) === null);
+/** Whether a bundle's container runs in the network namespace of another. */
+const runsInAnothers = (row) => row.State.Running && joinedId(row) !== null && isCloisters(row);
 
 /**
  * The hash compose gives each service as the run's files say it, by the
@@ -110,10 +122,9 @@ async function serviceHashes(compose) {
  * Where the container that holds the namespace is not what the run's files say,
  * compose is about to replace it, and podman removes no container whose
  * namespace another has joined: `compose up` stops the one that holds it, and
- * fails. So the one that joined goes first, on every engine alike. One of a
- * service the files do not name is not replaced.
+ * fails. So the one that joined goes first, on every engine alike.
  *
- * One an operator made with `compose run` is not among them.
+ * One an operator added to the cluster's project is not among them.
  *
  * @param {object[]} rows the project's containers (projectContainers)
  * @param {Map<string, string> | null} hashes each service's, as the run's files say it (serviceHashes)
@@ -132,17 +143,110 @@ export function leftBehind(rows, hashes) {
     if (first === null || then === null || first === then) return left(`the engine does not say whether ${name} was started after it`);
     if (first > then) return left(`${name} was started after it`);
     if (hashes === null) return left(`compose does not say whether ${name} is what this run starts`);
-    return !hashes.has(holder) || hashes.get(holder) === labelsOf(joined)[CONFIG_HASH_LABEL] ? [] : left(`${name} is not what this run starts, and is replaced`);
+    return hashes.get(holder) === labelsOf(joined)[CONFIG_HASH_LABEL] ? [] : left(`${name} is not what this run starts, and is replaced`);
   });
 }
 
+/** How a container that does not run ended, and whether it failed. */
+function ending({ State: { Status, ExitCode, OOMKilled, Error: error } }) {
+  return {
+    how: [Status === "created" ? "it never started" : `exit ${ExitCode}`, OOMKilled ? "out of memory" : "", asciiText(error ?? "")].filter(Boolean).join(", "),
+    failed: !ASKED_TO_END.includes(ExitCode),
+  };
+}
+
+/** Print the end of a container's log, which goes with it. */
+async function printLastLines(id, { exec, engine, log }) {
+  const { stdout, stderr } = await exec(engine, ["logs", "--tail", String(LAST_LINES), id]);
+  for (const line of `${stdout}${stderr}`.split("\n").filter(Boolean)) log(`    | ${asciiText(line)}`);
+}
+
+/** Stop a container: why it could not be, or null. */
+async function stopContainer(id, service, { exec, engine }) {
+  const stopped = await exec(engine, ["stop", id]);
+  return stopped.status === 0 ? null : `${service} could not be stopped${said(stopped)}`;
+}
+
+/** Remove a container that has ended, with its anonymous volumes: why it could not be, or null. */
+async function removeContainer(id, service, { exec, engine }) {
+  const removed = await exec(engine, ["rm", "--volumes", id]);
+  return removed.status === 0 ? null : `${service}'s container could not be removed${said(removed)}`;
+}
+
+/** Where a container has the state its bundle declares, or null when it has none: an image's own volume there is anonymous, and goes with the container. */
+function stateOf(row, project) {
+  const mount = row.Mounts?.find(({ Destination }) => Destination === STATE_PATH);
+  if (mount === undefined) return null;
+  if (mount.Type !== "volume") return mount.Source;
+  return mount.Name.startsWith(`${project}_`) ? `the volume ${mount.Name}` : null;
+}
+
 /**
- * The containers of the file's services that do not run, with how each ended.
- * One that joined another's network namespace comes before that one, which
- * podman does not remove while another depends on it.
+ * Stop and remove each container a compose file of cloister's made for this
+ * cluster whose service the file names no more, and first each that joined the
+ * network namespace of one. One of those the file still names, compose makes
+ * anew.
  *
- * Neither a container of a service the file does not name, which compose says
- * it leaves, nor one an operator made with `compose run` is among them.
+ * What an operator added to the cluster's project is theirs, and is left
+ * (`isCloisters`). So is a declared state, and `up` or `down` says where it is:
+ * no file names it now.
+ *
+ * @param {object[]} rows the project's containers (projectContainers)
+ * @param {string[]} services the names of the file's services
+ * @param {{exec: Function, engine: string, project: string, command: "up" | "down", log: (line: string) => void}} run
+ * @returns {Promise<{rows: object[], failures: string[]}>} the containers that
+ *   are left, and why, for each it was to remove that is among them
+ */
+export async function removeUndeclared(rows, services, { exec, engine, project, command, log }) {
+  const undeclared = new Map(rows.filter((row) => isCloisters(row) && !services.includes(labelsOf(row)[SERVICE_LABEL])).map((row) => [row.Id, row]));
+  const going = rows.filter((row) => undeclared.has(row.Id) || (undeclared.has(joinedId(row)) && isCloisters(row))).sort(joinedFirst);
+  if (going.length > 0) log(`cloister cluster ${command}: removing each container of a service cluster.compose.yaml names no more, and what it wrote outside a declared state (ADR-0071):`);
+  const failures = [];
+  const gone = new Set();
+  for (const row of going) {
+    const service = labelsOf(row)[SERVICE_LABEL];
+    const { how, failed } = row.State.Running ? { how: "running", failed: false } : ending(row);
+    const why = undeclared.has(row.Id) ? "" : `, in the network namespace of ${labelsOf(undeclared.get(joinedId(row)))[SERVICE_LABEL]}`;
+    const state = undeclared.has(row.Id) ? stateOf(row, project) : null;
+    log(`  ${service}: ${how}${why}${state === null ? "" : `; its state stays, in ${state}`}`);
+    if (failed) await printLastLines(row.Id, { exec, engine, log });
+    const failure = (row.State.Running ? await stopContainer(row.Id, service, { exec, engine }) : null) ?? await removeContainer(row.Id, service, { exec, engine });
+    if (failure === null) gone.add(row.Id);
+    else failures.push(failure);
+  }
+  return { rows: rows.filter((row) => !gone.has(row.Id)), failures };
+}
+
+/**
+ * Remove each network compose made for the cluster's project that the file
+ * names no more. One that a container an operator added is on is left, though
+ * that container has ended: docker removes a network no running container is
+ * on. The engine keeps any other that is in use, and `up` or `down` says so.
+ *
+ * @param {object[]} rows the project's containers (projectContainers)
+ * @param {string[]} networks the file's, by the names the engine has them by
+ * @param {{exec: Function, engine: string, project: string, command: "up" | "down", log: (line: string) => void}} run
+ */
+export async function removeUndeclaredNetworks(rows, networks, { exec, engine, project, command, log }) {
+  const listed = await exec(engine, ["network", "ls", "--filter", `label=${PROJECT_LABEL}=${project}`, "--format", "{{.Name}}"]);
+  if (listed.status !== 0) {
+    log(`cloister cluster ${command}: the engine does not say which networks ${project} has${said(listed)}`);
+    return;
+  }
+  const left = new Set([...networks, ...rows.filter((row) => !isCloisters(row)).flatMap((row) => Object.keys(row.NetworkSettings?.Networks ?? {}))]);
+  for (const network of listed.stdout.split(/\s+/).filter((name) => name !== "" && !left.has(name)).sort()) {
+    const removed = await exec(engine, ["network", "rm", network]);
+    log(`cloister cluster ${command}: ${removed.status === 0 ? "removed" : "kept"} network ${network}, which cluster.compose.yaml names no more${removed.status === 0 ? "" : said(removed)}`);
+  }
+}
+
+/**
+ * The containers of the file's services that do not run, with how each ended,
+ * in the order they are removed in.
+ *
+ * Neither a container of a service the file does not name
+ * (`removeUndeclared`), nor one an operator made with `compose run` is among
+ * them.
  *
  * @param {object[]} rows the project's containers (projectContainers)
  * @param {Array<{service: string}>} services the file's
@@ -152,16 +256,8 @@ export function endedRuns(rows, services) {
   const named = new Set(services.map(({ service }) => service));
   return rows
     .filter((row) => !row.State.Running && named.has(labelsOf(row)[SERVICE_LABEL]) && !isOneOff(row))
-    .sort((a, b) => Number(joinedId(a) === null) - Number(joinedId(b) === null))
-    .map((row) => {
-      const { Status, ExitCode, OOMKilled, Error: error } = row.State;
-      return {
-        id: row.Id,
-        service: labelsOf(row)[SERVICE_LABEL],
-        how: [Status === "created" ? "it never started" : `exit ${ExitCode}`, OOMKilled ? "out of memory" : "", asciiText(error ?? "")].filter(Boolean).join(", "),
-        failed: !ASKED_TO_END.includes(ExitCode),
-      };
-    });
+    .sort(joinedFirst)
+    .map((row) => ({ id: row.Id, service: labelsOf(row)[SERVICE_LABEL], ...ending(row) }));
 }
 
 /**
@@ -181,8 +277,8 @@ export async function clearLastRun(rows, services, { exec, compose, engine, proj
   const left = leftBehind(rows, rows.some(runsInAnothers) ? await serviceHashes(compose) : null);
   for (const { id, service, why } of left) {
     log(`cloister cluster up: stopping ${service}: ${why} (ADR-0091 §3)`);
-    const stopped = await exec(engine, ["stop", id]);
-    if (stopped.status !== 0) return [`${service} could not be stopped${said(stopped)}`];
+    const failure = await stopContainer(id, service, { exec, engine });
+    if (failure !== null) return [failure];
   }
   // What was just stopped has ended since the rows were read.
   const now = left.length === 0 ? { rows } : await projectContainers({ exec, engine, project });
@@ -191,12 +287,9 @@ export async function clearLastRun(rows, services, { exec, compose, engine, proj
   if (ended.length > 0) log("cloister cluster up: removing each container that does not run, and what it wrote outside a declared state, for compose to make a new one (ADR-0078 §8):");
   for (const { id, service, how, failed } of ended) {
     log(`  ${service}: ${how}`);
-    if (failed && !left.some((stopped) => stopped.id === id)) {
-      const { stdout, stderr } = await exec(engine, ["logs", "--tail", String(LAST_LINES), id]);
-      for (const line of `${stdout}${stderr}`.split("\n").filter(Boolean)) log(`    | ${asciiText(line)}`);
-    }
-    const removed = await exec(engine, ["rm", "--volumes", id]);
-    if (removed.status !== 0) return [`${service}'s container could not be removed${said(removed)}`];
+    if (failed && !left.some((stopped) => stopped.id === id)) await printLastLines(id, { exec, engine, log });
+    const failure = await removeContainer(id, service, { exec, engine });
+    if (failure !== null) return [failure];
   }
   return [];
 }

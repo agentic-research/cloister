@@ -9,8 +9,8 @@
   §7).
 
 **Upgrade.** A cluster started without that variable needs nothing. One started
-with it is a project of the variable's name, and the volumes that keep its state
-are named for that project. Take it down before you upgrade, with `cloister
-cluster down` and the variable set, which keeps its state. To go on with that
-state, give the cluster the same name in `cluster.toml`'s `[metadata]` table and
-run `cloister cluster generate`.
+with it runs as the project the variable names, and the volumes that keep its
+state are named for that project. Before you upgrade, take it down with the
+variable still set: `cloister cluster down` keeps its state. To go on with that
+state, give the cluster the variable's name in `cluster.toml`'s `[metadata]`
+table and run `cloister cluster generate`.
