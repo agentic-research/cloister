@@ -41,9 +41,8 @@ import {
   type UpstreamFetcher,
   type VaultProxyService,
 } from "./vault-proxy.ts";
-import type { CredentialStore } from "./vault-proxy-credential-store.ts";
+import type { CredentialStore, DeclaredService } from "./vault-proxy-credential-store.ts";
 import { VaultDoCredentialStore } from "./vault-do-credential-store.ts";
-import type { DeclaredService } from "../../vault/src/inject.ts";
 import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 
 /**
@@ -242,11 +241,11 @@ export class VaultProxyRoute implements EdgeRoute {
     const { service, upstreamPath } = parsed;
 
     // Manifest defaultAllowedSubs gate (Bundle F1 / cloister-6ed9ae —
-    // 2026-05-18 cycle), at the route, for every call: the vault's per-row
-    // allowedSubs (stored at putCredential time) is a different gate, and
-    // defense-in-depth on top of this one. Collapses to the same Shape R /
-    // 404 constant-shape body the rest of the access-failure outcomes use
-    // (X-2 invariant from PR #51).
+    // 2026-05-18 cycle), at the route, for every call. The vault holds the
+    // caller again, to this list for a credential the declaration names, and
+    // to its own row's allowedSubs for one it stores: defense-in-depth on top
+    // of this one. Collapses to the same Shape R / 404 constant-shape body the
+    // rest of the access-failure outcomes use (X-2 invariant from PR #51).
     if (!checkAccess(serviceConfig.defaultAllowedSubs, verifiedLease.peerFp)) {
       console.log(JSON.stringify(buildDenialAuditEntry({
         event: "manifest_deny",
@@ -297,14 +296,10 @@ export class VaultProxyRoute implements EdgeRoute {
     }
 
     // What the declaration says about this service; the vault applies it to
-    // the credential it holds (ADR-0082 §2), and its declared rate to the
+    // the credential (ADR-0082 §2), which it finds where the declaration
+    // says (ADR-0058, amended 2026-12-29), and its declared rate to the
     // caller (ADR-0082, amended 2026-12-23).
-    const declared: DeclaredService = {
-      injection:          serviceConfig.injection,
-      upstreamBaseUrl:    serviceConfig.upstreamBaseUrl,
-      upstreamPath,
-      rateLimitPerMinute: serviceConfig.rateLimitPerMinute,
-    };
+    const declared: DeclaredService = { ...serviceConfig, injection: serviceConfig.injection, upstreamPath };
     // The vault's Durable Object says what the call came to
     // (`VaultOutcome`), and `proxiedResponse` writes from it the call's
     // receipt and metric (X-1, cloister-6e888b) and the wire's response: the

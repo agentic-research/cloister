@@ -112,7 +112,7 @@ test("a workerd config that binds a DEV_ key is refused, whatever its value", ()
   const evaluated = evalSource(config([
     ["placeholder", `( name = "DEV_CA_MASTER", text = "" )`],
     ["passthrough", `( name = "DEV_PASSTHROUGH_SERVICES", text = "svc" )`],
-    ["environment", `( name = "DEV_VAULT_SEED", fromEnvironment = "DEV_VAULT_SEED" )`],
+    ["environment", `( name = "DEV_RECEIPT_SIGNER_TOKEN", fromEnvironment = "DEV_RECEIPT_SIGNER_TOKEN" )`],
     ["clean", `( name = "INTERLACE_ROOT_PUBKEY", text = "" )`],
   ]));
   const problems = workerdProblems(evaluated, "c.capnp");
@@ -142,7 +142,7 @@ CLOISTER_MODE = { mode = "prod" }
 keep_vars = true
 
 [env.seed.vars]
-DEV_VAULT_SEED = ""
+DEV_RECEIPT_SIGNER_TOKEN = ""
 
 [env.text]
 vars = "CLOISTER_MODE=dev"
@@ -151,7 +151,7 @@ vars = "CLOISTER_MODE=dev"
     'w.toml: [env.staging] vars sets CLOISTER_MODE to something other than the string "prod"',
     'w.toml: [env.object] vars sets CLOISTER_MODE to something other than the string "prod"',
     "w.toml: [env.dashboard] keep_vars = true keeps the vars set in Cloudflare's dashboard on each deploy, CLOISTER_MODE among them",
-    "w.toml: [env.seed] vars sets DEV_VAULT_SEED, a dev seam's input, which only a dev run supplies",
+    "w.toml: [env.seed] vars sets DEV_RECEIPT_SIGNER_TOKEN, a dev seam's input, which only a dev run supplies",
     "w.toml: [env.text] vars is not a table, so its vars cannot be read",
   ]);
   assert.deepEqual(wranglerProblems(parseToml(`keep_vars = true\n[vars]\nCLOISTER_MODE = "dev"\n`), "w.toml"), [

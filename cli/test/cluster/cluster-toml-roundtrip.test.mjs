@@ -1916,6 +1916,7 @@ kind                = "external"
 [[gateway.vaultProxyServices]]
 name = "anthropic"
 upstreamBaseUrl = "https://api.anthropic.com"
+credentialBinding = "ANTHROPIC_API_KEY"
 defaultAllowedSubs = ["sha256:harness:*"]
 rateLimitPerMinute = 120
 injection = "headerNamed"
@@ -1938,6 +1939,7 @@ injection = "authorizationBearer"
       defaultAllowedSubs: ["sha256:harness:*"],
       rateLimitPerMinute: 120,
       injection: { headerNamed: { name: "x-api-key" } },
+      credentialBinding: "ANTHROPIC_API_KEY",
     },
     {
       name: "anthropic-compatible",
@@ -1945,6 +1947,7 @@ injection = "authorizationBearer"
       defaultAllowedSubs: [],
       rateLimitPerMinute: 60,
       injection: { authorizationBearer: null },
+      credentialBinding: "",
     },
   ]);
 
@@ -1956,6 +1959,11 @@ injection = "authorizationBearer"
   assert.ok(emitted.includes('name = "x-api-key"'));
   assert.ok(emitted.includes('name = "anthropic-compatible"'));
   assert.ok(emitted.includes('injection = "authorizationBearer"'));
+  assert.deepEqual(
+    parseToml(emitted).gateway.vaultProxyServices.map((service) => service.credentialBinding),
+    ["ANTHROPIC_API_KEY", undefined],
+    "a service that names no binding is written with none",
+  );
 
   const reparsed = await parseTomlToCluster(emitted);
   assert.deepEqual(reparsed.gateway.vaultProxyServices, parsed.gateway.vaultProxyServices);

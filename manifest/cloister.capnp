@@ -107,6 +107,14 @@ struct VaultProxyService {
   # vault (`declaredRate`, vault/src/rate-bucket.ts). 0 = unlimited (NOT recommended).
   rateLimitPerMinute @3 :UInt32;
 
+  # The name of the binding that holds the service's credential, a secret the
+  # deployment gives the gateway, which the vault reads at each call (ADR-0058,
+  # amended 2026-12-29). The reader refuses the name of a secret the gateway
+  # reads for itself (SECRET_BINDINGS, src/core-env.ts), and one beside
+  # `passthrough`, which carries the caller's own credential. Empty: the vault
+  # looks for one it stored for the caller.
+  credentialBinding @10 :Text;
+
   # Where + how the credential is injected into the upstream request.
   # Discriminated union — the route handler dispatches on `kind`.
   # Closed-by-design in v1; adding a strategy requires a spec extension.

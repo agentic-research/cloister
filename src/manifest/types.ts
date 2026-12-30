@@ -16,6 +16,7 @@
 
 import type { BindingName } from "../core-env.ts";
 import type { ProtocolMode } from "../generated/cloister.zod.ts";
+import type { VaultService } from "../routes/vault-service.ts";
 
 /**
  * The revisions of MCP the gateway speaks to an mcpProxy upstream: the
@@ -74,11 +75,8 @@ export interface Gateway {
  * that parse can lack it, so `buildServiceRegistry` treats `undefined` as
  * `[]` (the safe-closed default — deny-all).
  */
-export interface VaultProxyServiceConfig {
-  name:                string;
-  upstreamBaseUrl:     string;
+export interface VaultProxyServiceConfig extends VaultService {
   defaultAllowedSubs?: readonly string[];
-  rateLimitPerMinute:  number;
   injection:           VaultProxyInjection;
 }
 

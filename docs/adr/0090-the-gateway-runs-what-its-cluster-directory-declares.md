@@ -601,6 +601,20 @@ the fields that hold them, since the CLI ships with no TypeScript checker.
 `cli/test/cluster/gateway-config.test.mjs` holds that list to the one the rail
 reads by type, over a declaration of every kind and each one shipped here.
 
+**Amended 2026-12-29: a name the declaration gives may be a secret's.** A
+service of the vault's names the binding that holds its credential
+(`credentialBinding`, [ADR-0058](0058-vault-credential-source.md), amended the
+same day). The field is typed `BindingName<"secret">`, and the rail holds each
+name it gives as it holds a secret the code names (§5): bound as a text in the
+config the gateway's host serves, and written in no `wrangler.toml`. The render
+binds it from the environment when the host declares an env row of it, and as
+the empty text when the host declares none, and it refuses a row that writes
+the value as a literal. A text the declaration names may be one the template
+binds too. A secret is a binding of its own, since the vault sends what it
+holds to an upstream: a name that a binding of the template's, a generated
+one, the vault's key or the actor's public key has is refused, and the refusal
+says which.
+
 ## Not decided here
 
 - **A Worker that a host runs for another bundle** has no code in any image

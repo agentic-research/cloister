@@ -40,9 +40,9 @@ task dev:bootstrap    # generates .env.local with DEV_VAULT_KEK (gitignored)
 The bootstrap step is one-time and idempotent: it adds to `.env.local` only
 what the file does not set, and changes nothing it sets. It writes a per-user
 dev KEK to `.env.local` per [ADR-0014 v2](docs/adr/0014-pluggable-kek-source.md);
-without it `task dev` will refuse to start (the vault DO requires
-`VAULT_KEK_SOURCE` to resolve to real key material — no plaintext
-fallback in committed config). The file stays out of git.
+without the file `task dev` will refuse to start (the vault seals what it
+stores under the key `VAULT_KEK_SOURCE` names — no plaintext fallback in
+committed config). The file stays out of git.
 
 Run the test suite to confirm everything compiles:
 
@@ -937,8 +937,9 @@ node -e '
 
 A deployment on Cloudflare reads no `.env.local`. It gives each setting its
 value in `wrangler.toml`'s `[vars]`, or on the deploy's command line, as
-`--var NAME:value`. It gives each secret (`RECEIPT_SIGNING_KEY`, and the
-variable an `env://` key source names) with `wrangler secret put NAME`. Give no
+`--var NAME:value`. It gives each secret (`RECEIPT_SIGNING_KEY`, the binding
+each vault service names for its key, and the variable an `env://` key source
+names) with `wrangler secret put NAME`. Give no
 setting that way: a deploy replaces a secret with the `[vars]` entry of its
 name, an empty one too
 ([ADR-0090 §5](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
@@ -973,13 +974,56 @@ in the gateway's own store. Look for it in the gateway's log, or with
   where the apko image keeps the DO SQLite files (ADR-0078 §4). A volume
   mounted at `/data/do`, as before ADR-0078 §4, fails to start: the
   image makes that path a file
-- give the vault its key (below): where the image runs, only an
-  `env://` key source reaches it, since only `task serve:local` gives
-  the key helper an address
+- give each vault service its key, as a secret (below)
 - terminate TLS at a reverse proxy (cloister speaks HTTP at the
   workerd boundary; TLS is upstream of the substrate)
 
+### A vault service's key
+
+`/vault/proxy/<service>` sends a call to the upstream its service declares,
+with the service's key in it. `cluster.toml` names the callers the service
+admits and the binding that holds the key, and never the key
+([ADR-0058](docs/adr/0058-vault-credential-source.md), amended 2026-12-29).
+This repository declares `anthropic` and `openai`, and names the binding of
+each. They admit no caller until you name one, in the service's
+`[[gateway.vaultProxyServices]]` table:
+
+```toml
+credentialBinding = "ANTHROPIC_API_KEY"
+defaultAllowedSubs = ["sha256:<64 lowercase hex>"]  # the peer a caller's lease names, or a glob
+```
+
+Where workerd runs the gateway (the image, `task serve:local`, compose,
+Kubernetes), declare the binding on the gateway's host as a secret, and list
+it in that bundle's `holdsCredential`:
+
+```toml
+[[bundles.external.env]]
+name = "ANTHROPIC_API_KEY"
+secret = "ANTHROPIC_API_KEY"
+```
+
+Then run `cloister cluster generate`. The placement sets the binding from its
+own store: compose and `task serve:local` from the variable the secret names,
+Kubernetes from a `Secret`, whose name there a
+`[[bundles.placements.secrets]]` row gives
+([ADR-0074 §4](docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md)).
+A row that writes the key as a literal is refused. On Cloudflare, give the
+Worker the secret: `wrangler secret put ANTHROPIC_API_KEY`.
+
+The vault reads the binding at each call and stores nothing of it, so a key is
+changed where the deployment keeps it. A service that admits callers and whose
+key is not given refuses each call with a 404: the gateway's log names the
+binding, and `cloister cluster generate` names the service.
+
 ### Vault KEK — never in committed config
+
+The vault can also store a credential for one caller, sealed under a key of its
+own, the KEK. Nothing in the gateway stores one yet, so a gateway whose
+services each name a binding asks for no KEK, and this section is for one that
+does (ADR-0058, "What is still open"). Where the image runs, only an `env://`
+key source reaches the vault, since only `task serve:local` gives the key
+helper an address.
 
 The credential vault DO derives its envelope-encryption KEK from a
 secret it resolves when it first needs it. Per [ADR-0014 v2](docs/adr/0014-pluggable-kek-source.md)

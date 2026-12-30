@@ -17,7 +17,7 @@ operational shape.
   workerd can't contain compute, and cloister doesn't pretend to
   (ADR-0040 "Boundary").
 - **Credentials** — the harness points its API base at cloister; the
-  vaulted key is injected inside the `CredentialVault` DO and never
+  key is read and injected inside the `CredentialVault` DO and never
   crosses back. Two services ship today:
 
   | Harness | Base-URL env | cloister route | Injection |
@@ -52,10 +52,14 @@ The host is one the gateway answers to: `localhost`, an IP address, or a name
 `ALLOWED_HOSTS` holds
 ([GETTING-STARTED §10](../../GETTING-STARTED.md#10-hardening-for-prod)).
 
-The API key itself is **not** an env var on the harness — it is stored in
-the vault (`cloister/credential-isolation/v1`, keyed by the service name).
-On each call cloister decrypts inside the DO, injects it into the upstream
-request per the table above, and streams the response back as it arrives, an
+The API key itself is **not** an env var on the harness. The deployment gives
+it to the gateway as a secret, under the binding the service names
+(`credentialBinding`,
+[GETTING-STARTED §10](../../GETTING-STARTED.md#10-hardening-for-prod)), and a
+`cloister run` in custody gives the one it was started with. On each call the
+vault (`cloister/credential-isolation/v1`) reads it inside the DO, injects it
+into the upstream request per the table above, and streams the response back as
+it arrives, an
 event stream included. It then writes a receipt: the service, the path asked
 and the upstream's status, how many bytes went each way, when, and the peer
 whose lease it was.
@@ -134,5 +138,7 @@ issues or holds the credential.
   (L0 orchestration mediation, L1 credential proxy, host-side boundary).
 - [`docs/reference/backend-kinds.md`](../reference/backend-kinds.md) — how
   the `/mcp` tooling backends are declared.
-- [ADR-0039](../adr/0039-local-do-sqlite-security.md) — securing the
-  vaulted key at rest for a local deployment.
+- [ADR-0058](../adr/0058-vault-credential-source.md) — where a service's
+  key comes from.
+- [ADR-0039](../adr/0039-local-do-sqlite-security.md) — securing what the
+  gateway's Durable Objects store at rest for a local deployment.

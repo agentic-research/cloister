@@ -282,9 +282,9 @@ export const workerConfig = {
       // off" ONLY under an explicit CLOISTER_MODE=dev opt-out — otherwise the
       // resolver enforces + fails closed (rule 5, the empty-value fix). The
       // test suite's default is exactly that dev opt-out, so make it explicit
-      // here. The DEV_* seams (static bundle, vault seed, authz overlay) stay
-      // inactive because their own vars (DEV_CA_MASTER, DEV_VAULT_SEED, …) are
-      // unset — CLOISTER_MODE=dev alone only enables the gate-off opt-out.
+      // here. The DEV_* seams (static bundle, authz overlay) stay inactive
+      // because their own vars (DEV_CA_MASTER, DEV_ALLOWED_SUBS, …) are unset
+      // — CLOISTER_MODE=dev alone only enables the gate-off opt-out.
       CLOISTER_MODE: "dev",
       INTERLACE_ROOT_PUBKEY: "",
       INTERLACE_MASTER_PUBKEY: "",

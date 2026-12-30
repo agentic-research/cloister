@@ -21,7 +21,7 @@ import { describe, expect, it } from "vitest";
 import { VaultDoCredentialStore } from "../../src/routes/vault-do-credential-store.ts";
 import type { VaultOutcome } from "../../src/routes/vault-proxy.ts";
 import type { Env } from "../../src/types.ts";
-import type { DeclaredService } from "../../vault/src/inject.ts";
+import type { DeclaredService } from "../../src/routes/vault-proxy-credential-store.ts";
 import { answer, refusal } from "../helpers/vault-outcome.ts";
 
 const TEST_PEER_FP = "sha256:test-peer-d1";

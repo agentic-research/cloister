@@ -727,6 +727,7 @@ export const cluster: Cluster = {
         "upstreamBaseUrl": "https://api.anthropic.com",
         "defaultAllowedSubs": [],
         "rateLimitPerMinute": 120,
+        "credentialBinding": "ANTHROPIC_API_KEY",
         "injection": {
           "headerNamed": {
             "name": "x-api-key"
@@ -738,6 +739,7 @@ export const cluster: Cluster = {
         "upstreamBaseUrl": "https://api.openai.com",
         "defaultAllowedSubs": [],
         "rateLimitPerMinute": 120,
+        "credentialBinding": "OPENAI_API_KEY",
         "injection": {
           "authorizationBearer": null
         }

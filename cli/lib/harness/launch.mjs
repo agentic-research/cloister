@@ -393,7 +393,7 @@ export async function resolvePlan(request, deps = {}) {
   // literals (lint:harness-target-literals enforces it). Cross-checked against
   // cluster.toml's vaultProxyServices before anything is minted, so a
   // disagreement is a named error here rather than a provider 401 later.
-  const { target, service, skills, certificateLifetimeSeconds } = await readDeclared(request, deps);
+  const { target, service, services, skills, certificateLifetimeSeconds } = await readDeclared(request, deps);
 
   // The port the shim listens on, which the run's base URL and its manifest
   // name. Every run reads it, confined or not, as its dry run does.
@@ -412,7 +412,7 @@ export async function resolvePlan(request, deps = {}) {
   // signer's an origin and hex, which it carries as written.
   try {
     envFileText(runVariables(
-      { target, service, auth },
+      { service, services, auth },
       { masterPubB64Std: "", epoch: 0, issuedAtMs: 0, peerFp: "" },
       { origin: "", token: "" },
     ));
@@ -442,6 +442,7 @@ export async function resolvePlan(request, deps = {}) {
     root,
     target,
     service,
+    services,
     auth,
     sandbox,
     companions,
@@ -486,6 +487,7 @@ async function readDeclared(request, deps) {
     return {
       target,
       service: serviceFor(target, cfg.services),
+      services: cfg.services,
       skills: cfg.skills ?? [],
       certificateLifetimeSeconds: runCertificateLifetime(cfg.policy.maxCertLifetimeSeconds),
     };
@@ -881,20 +883,20 @@ export const WRANGLER_REGISTRY = "registry";
 
 /**
  * What a run gives the gateway's Worker (ADR-0042): each name of dev mode the
- * gateway reads, every one of them written, empty where this run uses none.
+ * gateway reads, and each binding the declaration names for a vault service's
+ * credential, every one of them written, empty where this run uses none.
  * wrangler binds the run's file after `.env.local`, a later file's value over
  * an earlier one's, so no value `.env.local` holds for one of them reaches a
  * run. `cli/test/harness/run-variables.test.mjs` holds the names to the ones
- * the gateway's code reads.
+ * the gateway's code reads and its declaration gives.
  *
- * @param {Pick<import("./types.mjs").LaunchPlan, "target" | "service" | "auth">} plan
+ * @param {Pick<import("./types.mjs").LaunchPlan, "service" | "services" | "auth">} plan
  * @param {Pick<import("./dev-authority.mjs").DevAuthority, "masterPubB64Std" | "epoch" | "issuedAtMs" | "peerFp">} authority
  * @param {Pick<import("./receipt-signer.mjs").ReceiptSignerServer, "origin" | "token">} signer  the
  *   run's receipt signer
  * @returns {Record<string, string>}
  */
 export function runVariables(plan, authority, signer) {
-  const service = plan.target.service;
   return {
     CLOISTER_MODE: "dev",
     // The master the run's certificates are issued under, which the lease
@@ -912,19 +914,13 @@ export function runVariables(plan, authority, signer) {
     // (`runReceiptSigner`, src/routes/receipt-emitter.ts).
     DEV_RECEIPT_SIGNER: signer.origin,
     DEV_RECEIPT_SIGNER_TOKEN: signer.token,
-    // Audit: the service is passed through, and the vault holds no key.
-    DEV_PASSTHROUGH_SERVICES: plan.auth.mode === "audit" ? service : "",
-    // Custody: the vault holds the key, as JSON its seed reads
-    // (`#maybeDevSeed`), and presents it as the service declares (ADR-0082).
-    DEV_VAULT_SEED: plan.auth.mode === "custody"
-      ? JSON.stringify({
-        peerFp: authority.peerFp,
-        service,
-        upstream: plan.service.upstreamBaseUrl,
-        credential: plan.auth.apiKey,
-        allowedSubs: [authority.peerFp],
-      })
-      : "",
+    // Audit: the service is passed through, and the vault reads no key.
+    DEV_PASSTHROUGH_SERVICES: plan.auth.mode === "audit" ? plan.service.name : "",
+    // Custody: the key, under the name its service's declaration gives, where
+    // the vault reads it (ADR-0058, amended 2026-12-29). Each other service's
+    // is empty, since the run's peer is admitted to every service above.
+    ...Object.fromEntries(plan.services.map((s) => [s.credentialBinding, ""]).filter(([name]) => name !== "")),
+    ...(plan.auth.mode === "custody" ? { [plan.service.credentialBinding]: plan.auth.apiKey } : {}),
   };
 }
 

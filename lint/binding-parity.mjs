@@ -356,14 +356,15 @@ function namesGiven(root, directory, paths, declaredNames) {
 
 /**
  * What each cluster directory's declaration names, held on each of its paths
- * that the name's field's type names, as the kind its reader takes. A name
- * given at several places is reported once, at the first.
+ * that the name's field's type names, as the kind its reader takes. A secret
+ * is held as each secret is (`secretProblem`). A name given at several places
+ * is reported once, at the first.
  *
  * @param {string} root
  * @param {ReturnType<typeof directoryPaths>} directories
  * @param {(value: unknown, file: string) => import("./lib/env-reads.mjs").DeclaredName[]} declaredNames
  * @returns {{ violations: { name: string, problem: string }[], held: number }} `held` counts each
- *   name once on each path's file that declares it as its kind
+ *   name once on each path's file that has it as its kind asks
  */
 export function declaredNameViolations(root, directories, declaredNames) {
   const violations = [];
@@ -385,6 +386,13 @@ export function declaredNameViolations(root, directories, declaredNames) {
           if (given.leftOut) continue;
           problem = `gives ${given.field} no name, which ${path.path} reads as a ${given.kind}: ${path.file} can bind none, so its reader there reads nothing, ` +
             `and its type does not admit leaving it out (\`| ""\`)`;
+        } else if (given.kind === "secret") {
+          const wrong = secretProblem(path, given.name);
+          if (wrong === null) {
+            held.add(`${path.file}\0${given.name}`);
+            continue;
+          }
+          problem = `names ${given.name} as ${given.field}, a secret, and it is ${wrong}`;
         } else if (!path.bindings.has(given.name)) {
           problem = `names ${given.name} as ${given.field}, which ${path.path} reads as a ${given.kind}, and ${path.file} declares no binding of that name`;
         } else if (path.bindings.get(given.name) !== given.kind) {
@@ -670,11 +678,11 @@ async function main() {
     const unread = unreadBindingViolations(ROOT, directories, reads, declaredNames, keys);
     const classes = namespaceClassViolations(directories, reads, exportedClass);
     console.log("lint-binding-parity: clean ✓");
-    console.log(`  ${reads.size - devMode.length} binding(s) the code reads by name resolve on both deployment paths, as the kind they are read as, or carry a declared asymmetry`);
+    console.log(`  ${reads.size - devMode.length} binding(s) the code reads by name are held on both deployment paths: each declared as the kind it is read as, a secret on workerd's alone, or under a declared asymmetry`);
     console.log(`  ${Object.keys(DECLARED_ASYMMETRY).length} declared asymmetr(ies), each read and declared on one path`);
     console.log(`  ${devMode.length} name(s) of dev mode read and declared on neither path, which only a dev run supplies`);
     console.log(`  ${erasures.length} place(s) a value of CoreEnv or Env loses their properties, each in ${COMPUTED_READER.name}`);
-    console.log(`  ${held} binding(s) the declarations of ${directories.length} cluster director(ies) name, each declared on each path that binds it, as the kind it is read as`);
+    console.log(`  ${held} binding(s) the declarations of ${directories.length} cluster director(ies) name, each declared on each path that binds it as the kind it is read as, a secret on workerd's alone`);
     console.log(`  ${unread.held} binding(s) those directories' paths declare, each read by name, named by its directory's declaration for that path, or the variable its gateway's key source names (${keys.size})`);
     console.log(`  ${classes.held} Durable Object binding(s) on those paths, each binding the class the code's type writes, or one class on every path where it writes none`);
     console.log(`  ${configured.length} read(s) of a name a configuration value gives (${NAME_TYPES.configured}), each in ${CONFIGURED_READS.join(", ")}`);

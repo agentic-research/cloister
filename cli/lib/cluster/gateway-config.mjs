@@ -333,17 +333,19 @@ export function gatewayServiceBindings(template, cluster) {
 
 /**
  * The text bindings `declaration` names that the gateway's Worker reads under
- * workerd, each as the field that names it and the name (ADR-0090 §8,
- * amended a third time): the fields typed `BindingName<"text", P>` with
- * "workerd" in `P` (src/core-env.ts). The actor's public key is the one. A
- * field of that type this leaves out is refused by lint:binding-parity, which
- * holds each name such a field gives to the config the render writes.
+ * workerd, each as the field that names it, the name, and whether what it
+ * holds is a secret (ADR-0090 §8, amended a third time and 2026-12-29): the
+ * fields typed `BindingName<"text", P>` or `BindingName<"secret", P>` with
+ * "workerd" in `P` (src/core-env.ts). They are the actor's public key, and
+ * the credential of each of the vault's services, a secret. A field of those
+ * types this leaves out is refused by lint:binding-parity, which holds each
+ * name such a field gives to the config the render writes.
  *
  * Throws for a declaration that is not an object, and for a name that is not
  * a string a binding can have.
  *
  * @param {unknown} declaration gateway/gateway.json, parsed
- * @returns {Array<{field: string, name: string}>}
+ * @returns {Array<{field: string, name: string, secret: boolean}>} a name two services give is given twice
  */
 function declaredTextNames(declaration) {
   if (!isRecord(declaration)) {
@@ -352,11 +354,15 @@ function declaredTextNames(declaration) {
         `it was given ${declaration === null ? "null" : Array.isArray(declaration) ? "an array" : typeof declaration} (ADR-0090 §8)`,
     );
   }
-  const name = declaration.actor?.pubkeyBinding ?? "";
-  if (name === "") return [];
-  const problem = typeof name === "string" ? bindingNameProblem(name) : `it is ${JSON.stringify(name)}, not a string`;
-  if (problem) throw new Error(`gateway.json names ${JSON.stringify(name)} as actor.pubkeyBinding, and a binding is read as env.<name>, and ${problem} (ADR-0090 §8)`);
-  return [{ field: "actor.pubkeyBinding", name }];
+  const named = [
+    { field: "actor.pubkeyBinding", name: declaration.actor?.pubkeyBinding ?? "", secret: false },
+    ...(declaration.vaultProxyServices ?? []).map((s) => ({ field: `the credentialBinding of the vault's service "${s.name}"`, name: s.credentialBinding ?? "", secret: true })),
+  ].filter(({ name }) => name !== "");
+  for (const { field, name } of named) {
+    const problem = typeof name === "string" ? bindingNameProblem(name) : `it is ${JSON.stringify(name)}, not a string`;
+    if (problem) throw new Error(`gateway.json names ${JSON.stringify(name)} as ${field}, and a binding is read as env.<name>, and ${problem} (ADR-0090 §8)`);
+  }
+  return named;
 }
 
 /** The field each kind of backend that asks a peer names its service in, and the one it names a URL var in, if it has one. */
@@ -625,18 +631,22 @@ export function renderGatewayConfig(template, cluster, declaration) {
       ...inputBindings(cluster, [built.worker]).map((r) => [r.name, `the binding of ${r.inputs.length === 1 ? "input" : "inputs"} ${r.inputs.map((i) => `"${i}"`).join(", ")}, a service (ADR-0075 §17)`]),
     ]);
   }
-  if (textNames.length > 0) {
-    for (const { field, name } of textNames) {
-      const where = `gateway.json names "${name}" as ${field}, which the gateway's Worker reads as a text`;
-      const other = bound.find((b) => b.name === name && b.member !== "text" && b.member !== "fromEnvironment");
-      if (generated.has(name) || other !== undefined) {
-        throw new Error(
-          `${where}, and "${name}" is ${generated.get(name) ?? `a binding config.capnp writes as ${other.member}`}. ` +
-            `Name another in cluster.toml's [gateway.actor] (ADR-0090 §8)`,
-        );
-      }
-      if (!bound.some((b) => b.name === name)) written.push({ field, name });
+  for (const { field, name, secret } of textNames) {
+    // A text may be one the template binds. A secret is a binding of its own:
+    // the vault sends what it holds to an upstream (ADR-0058).
+    const inTemplate = bound.find((b) => b.name === name && (secret || (b.member !== "text" && b.member !== "fromEnvironment")));
+    const text = secret ? textNames.find((t) => t.name === name && !t.secret) : undefined;
+    const taken =
+      generated.get(name) ??
+      (inTemplate === undefined ? undefined : `a binding config.capnp writes as ${inTemplate.member}`) ??
+      (text === undefined ? undefined : `the text it names as ${text.field}`);
+    if (taken !== undefined) {
+      throw new Error(
+        `gateway.json names "${name}" as ${field}, which the gateway's Worker reads as a ${secret ? "secret" : "text"}, and "${name}" is ${taken}. ` +
+          `Name another in cluster.toml's ${secret ? "[[gateway.vaultProxyServices]]" : "[gateway.actor]"} (ADR-0090 §8)`,
+      );
     }
+    if (![...bound, ...written].some((b) => b.name === name)) written.push({ field, name });
   }
 
   // §5, amended 2026-12-20: the vault's key is the variable a literal env://
@@ -650,7 +660,7 @@ export function renderGatewayConfig(template, cluster, declaration) {
     const taken =
       generated.get(keyVariable) ??
       (inTemplate === undefined ? undefined : `a binding config.capnp writes as ${inTemplate.member}`) ??
-      (declared === undefined ? undefined : `the text gateway.json names as ${declared.field}`);
+      (declared === undefined ? undefined : `the ${declared.secret ? "secret" : "text"} gateway.json names as ${declared.field}`);
     if (taken !== undefined) {
       throw new Error(`${where}, and "${keyVariable}" is ${taken}. The key is a binding of its own: name another variable (ADR-0014, ADR-0090 §5)`);
     }
@@ -669,8 +679,10 @@ export function renderGatewayConfig(template, cluster, declaration) {
     }
   }
 
-  // §5, amended 2026-12-29: so is each secret the code reads by its own name.
-  for (const { name } of rows.filter((r) => SECRET_BINDINGS.includes(r.name) && envSource(r) !== "secret")) {
+  // §5, amended 2026-12-29: so is each secret the code reads by its own name,
+  // and the credential of each of the vault's services (ADR-0058).
+  const secrets = new Set([...SECRET_BINDINGS, ...textNames.filter((t) => t.secret).map((t) => t.name)]);
+  for (const { name } of rows.filter((r) => secrets.has(r.name) && envSource(r) !== "secret")) {
     throw new Error(
       `bundle "${host.name}" declares ${name} as a literal, and it is a secret, so it would be written in cluster.toml and in ` +
         `what is rendered from it. Declare the row as a secret, \`name = "${name}"\` with \`secret\` naming the secret that ` +
@@ -732,8 +744,8 @@ export function renderGatewayConfig(template, cluster, declaration) {
         `# A binding the template takes from the environment is a value of the`,
         `# gateway's configuration (ADR-0090 §5). It is taken \`fromEnvironment\` here`,
         `# when "${host.name}" declares the value, which the placement sets in its`,
-        `# environment, and is the empty text when it does not.${written.length === 0 ? "" : " So is a text"}`,
-        ...(written.length === 0 ? [] : [`# binding gateway.json names, the actor's public key (§8).`]),
+        `# environment, and is the empty text when it does not.${written.length === 0 ? "" : " So is each"}`,
+        ...(written.length === 0 ? [] : [`# text gateway.json names: the actor's public key, or a vault service's credential (§8).`]),
         ...(keyVariable === null
           ? []
           : [
@@ -778,7 +790,7 @@ export function renderGatewayConfig(template, cluster, declaration) {
         `${bindingIndent}# sets there too, and the gateway answers to (ADR-0002, ADR-0075 §18).`,
         `${bindingIndent}( name = "${GATEWAY_BINDINGS.names}", fromEnvironment = "${GATEWAY_BINDINGS.names}" ),`,
         ...written.flatMap(({ field, name }) => [
-          `${bindingIndent}# Named by gateway.json's ${field} (ADR-0090 §8).`,
+          `${bindingIndent}# Named by gateway.json as ${field} (ADR-0090 §8).`,
           `${bindingIndent}# ${given.has(name) ? `"${host.name}" declares its value, which the placement sets (§5).` : `"${host.name}" declares no value of that name, so it is empty (§5).`}`,
           `${bindingIndent}( name = ${capnpString(name)}, ${given.has(name) ? `fromEnvironment = ${capnpString(name)}` : 'text = ""'} ),`,
         ]),
