@@ -528,6 +528,7 @@
       "name": "anthropic",
       "upstreamBaseUrl": "https://api.anthropic.com",
       "rateLimitPerMinute": 120,
+      "credentialBinding": "ANTHROPIC_API_KEY",
       "injection": {
         "headerNamed": {
           "name": "x-api-key"
@@ -538,6 +539,7 @@
       "name": "openai",
       "upstreamBaseUrl": "https://api.openai.com",
       "rateLimitPerMinute": 120,
+      "credentialBinding": "OPENAI_API_KEY",
       "injection": {
         "authorizationBearer": null
       }

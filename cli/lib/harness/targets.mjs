@@ -238,8 +238,11 @@ export function harnessConfigFile(stateDir) {
  * The vault service a target authenticates through.
  *
  * This is the only cross-reference left: the target names a service, the
- * service owns upstream + injection. There is nothing to reconcile because
- * nothing is stated twice.
+ * service owns upstream, injection and the binding that holds its key. There
+ * is nothing to reconcile because nothing is stated twice. A run in custody
+ * gives the vault the key under that binding (`runVariables`, ./launch.mjs),
+ * so a target that declares custody needs its service to name one, whichever
+ * mode the run at hand takes.
  *
  * @param {HarnessTarget} target
  * @param {readonly VaultProxyService[]} services
@@ -251,6 +254,12 @@ export function serviceFor(target, services) {
       `harness target ${JSON.stringify(target.name)} names service ` +
         `${JSON.stringify(target.service)}, which no [[gateway.vaultProxyServices]] ` +
         `entry declares (available: ${services.map((s) => s.name).sort().join(", ") || "none"})`,
+    );
+  }
+  if (svc.credentialBinding === "" && declaredModes(target).includes("custody")) {
+    throw new UsageError(
+      `harness target ${JSON.stringify(target.name)} declares custody, and its service ${JSON.stringify(svc.name)} names no ` +
+        `credentialBinding, the binding the vault reads its key from: name one in its [[gateway.vaultProxyServices]] entry (ADR-0058)`,
     );
   }
   return svc;

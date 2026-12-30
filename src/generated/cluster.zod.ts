@@ -861,6 +861,8 @@ export const VaultProxyServiceSchema: z.ZodType<VaultProxyService> = z.lazy(() =
     upstreamBaseUrl: z.string().default(""),
     defaultAllowedSubs: z.array(z.string()).readonly().default([]),
     rateLimitPerMinute: z.number().int().nonnegative().default(0),
+    /** The name of the binding that holds the service's credential: an env row of the bundle that runs the gateway, which names a secret, or a secret of the Worker on Cloudflare. Empty means the service has none, and its calls are refused. */
+    credentialBinding: z.string().default(""),
     injection: z.union([
       z.object({ authorizationBearer: z.null() }).strict(),
       z.object({ authorizationBasic: z.null() }).strict(),
@@ -875,6 +877,7 @@ export interface VaultProxyService {
   upstreamBaseUrl: string;
   defaultAllowedSubs: readonly string[];
   rateLimitPerMinute: number;
+  credentialBinding: string;
   injection: { authorizationBearer: null } | { authorizationBasic: null } | { headerNamed: HeaderNamedSpec } | { queryParam: QueryParamSpec } | { bodyField: BodyFieldSpec };
 }
 

@@ -91,19 +91,23 @@ times as long as the second
 ## A bundle holds no credential (ADR-0013, ADR-0082)
 
 **Claim.** Taking over a tool's server gives nobody a credential. The vault
-keeps each one sealed and makes the upstream request itself, and it decides who
-may use one before it opens it.
+makes the upstream request itself, and it decides who may use a credential
+before it reads it.
 
-- The vault's Durable Object keeps each credential encrypted (AES-256-GCM,
-  under a key HKDF derives). It opens one inside the object, writes it into the
-  upstream request as the service's declaration says (`W.1`), and hands back
-  what the upstream answered (`W.9`). No method of it gives out a credential.
-- A caller the credential's `allowedSubs` does not name is refused before the
-  credential is opened, with the answer a credential that is not there gets
-  (`W.10`). Two bundles that share a vault by mistake still have rows of their
-  own (`V.1`).
-- A credential goes to the upstream it was stored for, over TLS, and the
-  request follows no redirect (`W.2`, `W.5`, `W.8`).
+- A service names the binding that holds its credential, a secret the
+  deployment gives the gateway, which no file this repository renders holds
+  (`W.18`). The vault's Durable Object reads it, writes it into the upstream
+  request as the service's declaration says (`W.1`), and hands back what the
+  upstream answered (`W.9`). No method of it gives out a credential.
+- A caller the service does not admit is refused before the credential is read,
+  with the answer a credential that is not there gets (`W.10`, `W.17`, `W.20`).
+- A credential goes to the upstream its service declares, over TLS, and the
+  request follows no redirect (`W.17`, `W.5`, `W.8`).
+- The vault can also store a credential for one caller, encrypted (AES-256-GCM,
+  under a key HKDF derives), and sends it only to the upstream it was stored for
+  (`W.2`). Two bundles that share a vault by mistake still have rows of their
+  own (`V.1`). Nothing in the gateway stores one yet
+  ([ADR-0058](../adr/0058-vault-credential-source.md)).
 - A Worker of a tool's that runs inside the gateway's workerd has an isolate of
   its own, and no way out but the service bindings its cluster declares.
   `lint:bundle-isolation` holds every rendered config to that (Inv 1, 4 and

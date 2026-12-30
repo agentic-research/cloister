@@ -31,7 +31,10 @@ What's **still open** under this ADR:
    *manifest hint* (tooling support — e.g. `task cluster:emit`
    generates the right service bindings + records the slice
    association in container labels). NOT for enforcement — workerd
-   bindings + vault `allowedSubs` enforce.
+   bindings + vault `allowedSubs` enforce. *Answered 2026-12-29: it does
+   not. A vault service names the binding that holds its credential, a secret
+   of the deployment's
+   ([ADR-0058](0058-vault-credential-source.md), amended that day).*
 2. Multi-cluster vault federation. Today vault is single-cluster
    per ADR-0011 tier-classification.
 
@@ -345,7 +348,10 @@ calls notme) and adds a runtime hop. Defer until there's a use case.
   radius of any bundle is readable in capnp.
 - **No env-var bearer tokens on the hot path.** `urlBinding`,
   `pubkeyBinding`, `companionUrlBinding` all become `vaultSlice`
-  paths in their declaring bundle's grant.
+  paths in their declaring bundle's grant. *(Amended 2026-12-29: none did. A
+  binding's address is its placement's to give (ADR-0075 §14), and a
+  credential for an upstream is a secret that the vault alone reads, by the
+  name its service gives (ADR-0058).)*
 - **Substrate portability is concrete.** A bundle is the unit of
   isolation. Today bundles run in workerd; tomorrow some run in
   Firecracker microVMs (per ADR-0009). The capability surface stays

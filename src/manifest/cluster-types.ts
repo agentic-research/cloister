@@ -1016,6 +1016,12 @@ export interface VaultProxyServiceConfig {
   defaultAllowedSubs:  readonly string[];
   rateLimitPerMinute:  number;
   injection:           VaultProxyInjection;
+  /**
+   * The binding that holds the service's credential: an env row of the bundle
+   * that runs the gateway, which names a secret, or a secret of the Worker on
+   * Cloudflare (ADR-0058, amended 2026-12-29). Empty ⇒ the service has none.
+   */
+  credentialBinding:   string;
 }
 
 export type VaultProxyInjection =

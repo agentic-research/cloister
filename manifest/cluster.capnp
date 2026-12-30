@@ -1436,9 +1436,9 @@ struct HarnessTarget {
   # confinement.
   entryPoint @2 :Text;
 
-  # Env var the operator sets to supply an API key (custody mode). The key is
-  # written to the vault seed and injected inside the vault DO; it never enters
-  # the harness environment.
+  # Env var the operator sets to supply an API key (custody mode). A run gives
+  # the key to the gateway under its service's `credentialBinding`, and it is
+  # injected inside the vault DO; it never enters the harness environment.
   apiKeyEnv @3 :Text;
 
   # Env var the harness reads to find the vault proxy.
@@ -1572,18 +1572,36 @@ struct VaultProxyService {
   # vault (`declaredRate`, vault/src/rate-bucket.ts). 0 = unlimited.
   rateLimitPerMinute @3 :UInt32;
 
+  # The binding that holds the service's credential, a secret the deployment
+  # gives the gateway (ADR-0058, amended 2026-12-29). Where a bundle runs the
+  # gateway, it is that bundle's env row of this name, which names a secret
+  # its placement sets from its own store (ADR-0074 §4). On Cloudflare it is
+  # the secret `wrangler secret put` gives the Worker under this name.
+  #
+  # The vault reads it at each call, for a caller `defaultAllowedSubs` names,
+  # and sends it to `upstreamBaseUrl` as `injection` says. So it is a binding
+  # of its own: the name of a secret the gateway reads for itself is refused.
+  # The value is never written here: `cloister cluster generate` refuses an
+  # env row that writes one as a literal.
+  #
+  # Empty: the vault looks for a credential it stored for the caller, which
+  # nothing stores yet, so each call is refused.
+  # Append-only ordinal per ADR-0004.
+  credentialBinding @9 :Text $Traits.doc("The name of the binding that holds the service's credential: an env row of the bundle that runs the gateway, which names a secret, or a secret of the Worker on Cloudflare. Empty means the service has none, and its calls are refused.");
+
   injection :union {
     authorizationBearer @4 :Void;
     authorizationBasic  @5 :Void;
     headerNamed         @6 :HeaderNamedSpec;
     queryParam          @7 :QueryParamSpec;
     bodyField           @8 :BodyFieldSpec;
-    # NOTE (ADR-0040 amendment): `passthrough @9` exists in the CONSUMER
+    # NOTE (ADR-0040 amendment): `passthrough` exists in the CONSUMER
     # schema (manifest/cloister.capnp) + runtime, and is reachable in dev via
     # the DEV_PASSTHROUGH_SERVICES overlay. Declaring it here — so operators
     # can set `injection = "passthrough"` in cluster.toml for a production
     # Max/audit deployment — is a follow-up (needs the zod/Go schema-bridge
-    # regen). Keep the ordinal reserved as @9 when it lands.
+    # regen). It takes the next ordinal free here when it lands: the gateway's
+    # declaration is JSON, read by name, so the two schemas' need not agree.
   }
 }
 

@@ -6,7 +6,7 @@ lease gate off (cloister-d2db6d). This doc is the source of truth for **which
 source wins**, and which one should *own* each binding.
 
 Related: ADR-0053 (lease-gate authority resolution), ADR-0042 (dev-mode seams),
-ADR-0010 (vault slices as the eventual binding substrate). Enforcement:
+ADR-0058 (a vault service names the secret that holds its key). Enforcement:
 `task config:check` (`cli/lib/dev/config-sources.mjs`), part of `task lint`.
 
 ## The sources
@@ -16,8 +16,8 @@ ADR-0010 (vault slices as the eventual binding substrate). Enforcement:
 | `wrangler.toml [vars]` | yes | Cloudflare (prod), `wrangler dev` **and** the worker tests | each setting of the gateway, empty where a deployment gives the value; no secret |
 | `config.capnp` bindings | yes | `cloister cluster generate` (`task cluster:toml`), which renders `gateway/config.capnp` from it and `cluster.toml`, the config `workerd serve` serves (the image, `task serve:local`) | the workerd launch surface: every binding the gateway's code reads whatever the cluster, with no address or URL in it (the placement gives each address at launch, ADR-0075 §14); a connection's binding is written from `cluster.toml` |
 | `.env.local` | no (gitignored) | `wrangler dev`, named it by every launch (`task dev`, `cloister run`, `task cluster:dev`) | dev `VAULT_KEK_SOURCE` + `DEV_VAULT_KEK`, optional `INTERLACE_ROOT_PUBKEY`, and any other value of yours |
-| a run's `gateway.env` | no (outside the checkout) | `wrangler dev`, named it after `.env.local` by `cloister run` | the ADR-0042 dev-mode seams (`CLOISTER_MODE=dev`, `DEV_CA_MASTER`, `DEV_VAULT_SEED`, …), every one, an unused one empty |
-| prod secrets | no | Cloudflare (prod), given each by `wrangler secret put` or the dashboard | `RECEIPT_SIGNING_KEY`, and the variable an `env://` `VAULT_KEK_SOURCE` names |
+| a run's `gateway.env` | no (outside the checkout) | `wrangler dev`, named it after `.env.local` by `cloister run` | the ADR-0042 dev-mode seams (`CLOISTER_MODE=dev`, `DEV_CA_MASTER`, …), and the binding each vault service names for its key (`ANTHROPIC_API_KEY`, …), every one, an unused one empty |
+| prod secrets | no | Cloudflare (prod), given each by `wrangler secret put` or the dashboard | `RECEIPT_SIGNING_KEY`, the binding each vault service names for its key, and the variable an `env://` `VAULT_KEK_SOURCE` names |
 
 No launch reads a `.dev.vars`, and the checkout holds none: see below.
 
@@ -130,20 +130,20 @@ secret, and `lint:binding-parity` refuses one (ADR-0090 §5, amended
 ## Ownership: one source of truth per binding (cloister-21f273)
 
 The requirement is that **each binding has one owner** — no silent
-config-vs-env override dups. Until ADR-0010 vault slices become the single
-binding substrate, the interim rule is:
+config-vs-env override dups:
 
-- **Dev mode is a run's.** A run's file sets every dev-mode name the gateway
-  reads (`CLOISTER_MODE` and each `DEV_*`), an unused one empty, which the
-  gateway reads as unset, so a value of one in `.env.local` never reaches a
-  run. Every other key is `.env.local`'s. `cli/test/harness/run-variables.test.mjs`
-  holds the names to the ones TypeScript's checker finds the gateway reading.
+- **Dev mode is a run's, and so are its vault services' keys.** A run's file
+  sets every dev-mode name the gateway reads (`CLOISTER_MODE` and each
+  `DEV_*`), and the binding each vault service names for its key, an unused
+  one empty, which the gateway reads as unset, so a value of one in
+  `.env.local` never reaches a run. Every other key is `.env.local`'s.
+  `cli/test/harness/run-variables.test.mjs` holds the names to the ones
+  TypeScript's checker finds the gateway reading, and to the declaration's.
 - **The `= ""` entries of `wrangler.toml [vars]` are settings a deployment
   gives a value**, there or as `--var`. An empty value never means "off" on a
   gated path — ADR-0053 makes the lease gate fail **closed** unless
   `CLOISTER_MODE=dev` is explicit (cloister-21e42e).
 
-The end state (ADR-0010) moves secrets/config into vault slices so there is a
-single authoritative place, retiring the multi-file overlap entirely. That
-migration is tracked separately; this doc + `config:check` are the guardrail
-until then.
+- **A secret is the deployment's store's**: `wrangler secret put` on
+  Cloudflare, and under workerd the store of the placement, which an env row
+  of the gateway's host names (ADR-0074 §4). No committed file holds one.

@@ -22,7 +22,7 @@
 
 import { env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import type { DeclaredService } from "../vault/src/inject.ts";
+import type { DeclaredService } from "../src/routes/vault-proxy-credential-store.ts";
 import { RATE_LIMITS } from "../vault/src/rate-bucket.ts";
 import { Router } from "../src/router.ts";
 import type { VaultOutcome, VaultProxyService } from "../src/routes/vault-proxy.ts";

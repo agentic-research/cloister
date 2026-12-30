@@ -1328,10 +1328,10 @@ const keyed = (holdsCredential, spec) => ({ ...GATEWAY, holdsCredential, env: ke
 const TOKEN_ENV = { name: "KEK_HELPER_TOKEN", capnp: 'fromEnvironment = "KEK_HELPER_TOKEN"' };
 const TOKEN_ROW = { name: "KEK_HELPER_TOKEN", secret: "kek-helper-token" };
 
-test("Inv 2 — the variable the gateway host's key source names is a credential binding, which the host lists", () => {
-  const run = (bundles) => {
+test("Inv 2 — each secret the gateway's host declares is a credential binding, which the host lists", () => {
+  const run = (host) => {
     const scenario = makeScenario({
-      clusterTs: clusterTs({ bundles }),
+      clusterTs: clusterTs({ bundles: [host] }),
       configCapnp: configCapnp({ workers: [{ name: GATEWAY_WORKER, bindings: [KEY_SOURCE_ENV, TOKEN_ENV] }] }),
     });
     try {
@@ -1340,56 +1340,28 @@ test("Inv 2 — the variable the gateway host's key source names is a credential
       scenario.cleanup();
     }
   };
-  const listed = run([keyed(["VAULT_KEK_SOURCE", "VAULT_KEK"])]);
-  assert.equal(listed.status, 0, `expected clean lint, got status=${listed.status}\nstderr:${listed.stderr}\nstdout:${listed.stdout}`);
-  assert.match(listed.stdout, /"VAULT_KEK", the variable "cloister-router"'s VAULT_KEK_SOURCE names, a credential binding "cloister-router" lists, for Inv 2 \(ADR-0014\)/);
-  const unlisted = run([keyed(["VAULT_KEK_SOURCE"])]);
-  assert.equal(unlisted.status, 1, `expected violation, got status=${unlisted.status}\nstderr:${unlisted.stderr}`);
-  assert.match(
-    unlisted.stderr,
-    /bundle "cloister-router" runs the gateway, and its VAULT_KEK_SOURCE names "VAULT_KEK", the variable the vault reads its key from, which the render binds on its Worker \(ADR-0014, ADR-0090 §5\)\. "VAULT_KEK" is a credential binding: add it to the bundle's holdsCredential list in cluster\.toml \(Inv 2, ADR-0013\)\./,
-  );
-  // A host that names no key variable is told so. Its key source is one the
-  // helper reads, so it declares the caller token the vault sends it too.
-  const none = run([
-    { ...GATEWAY, holdsCredential: ["VAULT_KEK_SOURCE", "KEK_HELPER_TOKEN"], env: [{ name: "VAULT_KEK_SOURCE", value: "keychain://cloister/kek" }, TOKEN_ROW] },
-  ]);
-  assert.equal(none.status, 0, `expected clean lint, got status=${none.status}\nstderr:${none.stderr}`);
-  assert.match(none.stdout, /no variable named by "cloister-router"'s VAULT_KEK_SOURCE, so no key binding to hold for Inv 2/);
-});
-
-test("Inv 2 — the caller token the gateway's host declares for the key helper is a credential binding, which the host lists", () => {
-  const run = (bundles) => {
-    const scenario = makeScenario({
-      clusterTs: clusterTs({ bundles }),
-      configCapnp: configCapnp({ workers: [{ name: GATEWAY_WORKER, bindings: [TOKEN_ENV] }] }),
-    });
-    try {
-      return runLint(scenario.workDir, scenario.clusterTsPath);
-    } finally {
-      scenario.cleanup();
-    }
-  };
-  const listed = run([{ ...GATEWAY, holdsCredential: ["KEK_HELPER_TOKEN"], env: [TOKEN_ROW] }]);
+  // The vault's key and the caller token it sends the helper are secrets. The
+  // key source is a literal, which names the key and holds none.
+  const both = { ...keyed(["VAULT_KEK_SOURCE", "VAULT_KEK", "KEK_HELPER_TOKEN"]), env: [...keyRows(), TOKEN_ROW] };
+  const listed = run(both);
   assert.equal(listed.status, 0, `expected clean lint, got status=${listed.status}\nstderr:${listed.stderr}\nstdout:${listed.stdout}`);
   assert.ok(
-    listed.stdout.includes(`KEK_HELPER_TOKEN, the caller token the vault sends the key helper, a credential binding "cloister-router" lists, for Inv 2 (ADR-0019)`),
+    listed.stdout.includes('2 secret(s) "cloister-router" declares (VAULT_KEK, KEK_HELPER_TOKEN), each a credential binding it lists, for Inv 2'),
     listed.stdout,
   );
-  const unlisted = run([{ ...GATEWAY, env: [TOKEN_ROW] }]);
-  assert.equal(unlisted.status, 1, `expected violation, got status=${unlisted.status}\nstderr:${unlisted.stderr}`);
-  assert.ok(
-    unlisted.stderr.includes(
-      `bundle "cloister-router" runs the gateway and declares KEK_HELPER_TOKEN, the caller token the vault sends the key helper, ` +
-        `which the render binds on its Worker (ADR-0019, amended 2026-12-23). KEK_HELPER_TOKEN is a credential binding: add it ` +
-        `to the bundle's holdsCredential list in cluster.toml (Inv 2, ADR-0013).`,
-    ),
-    unlisted.stderr,
-  );
-  // A host that declares no token binds the empty text, and is told so.
-  const none = run([{ ...GATEWAY }]);
+  const unlisted = (name) =>
+    `bundle "cloister-router" runs the gateway and declares ${name} as a secret, which the render binds on its Worker ` +
+    `(ADR-0074 §4, ADR-0090 §5), so ${name} is a credential binding: add it to the bundle's holdsCredential list in cluster.toml (Inv 2, ADR-0013).`;
+  for (const name of ["VAULT_KEK", "KEK_HELPER_TOKEN"]) {
+    const r = run({ ...both, holdsCredential: both.holdsCredential.filter((held) => held !== name) });
+    assert.equal(r.status, 1, `${name}: expected violation, got status=${r.status}\nstderr:${r.stderr}`);
+    assert.ok(r.stderr.includes(unlisted(name)), r.stderr);
+    assert.equal(r.stderr.split(" as a secret, which the render binds").length, 2, `${name} alone is refused:\n${r.stderr}`);
+  }
+  // A host that declares none is told so.
+  const none = run({ ...GATEWAY });
   assert.equal(none.status, 0, `expected clean lint, got status=${none.status}\nstderr:${none.stderr}`);
-  assert.ok(none.stdout.includes(`no KEK_HELPER_TOKEN row declared by "cloister-router", so no caller token to hold for Inv 2`), none.stdout);
+  assert.ok(none.stdout.includes('0 secret(s) "cloister-router" declares, each a credential binding it lists, for Inv 2'), none.stdout);
 });
 
 test("Inv 2 — once the gateway's host lists the caller token, another bundle's Worker that binds it is refused", () => {
@@ -1435,23 +1407,6 @@ test("Inv 2 — once the gateway's host lists its key variable, another bundle's
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
     assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstderr:${r.stderr}`);
     assert.match(r.stderr, /Worker "rogue" \(bundle "rogue"\) has binding "VAULT_KEK" but is not on the credential-binding allow-list \(allowed: cloister-router\) — Inv 2, ADR-0013/);
-  } finally {
-    scenario.cleanup();
-  }
-});
-
-test("Inv 2 — a key source whose variable the vault refuses is refused, though a config rendered before it was declared is there", () => {
-  // The config was rendered from a declaration whose key source the vault
-  // reads; cluster.toml now declares one it refuses, which renders nothing.
-  const scenario = makeScenario({
-    clusterTs: clusterTs({ bundles: [keyed(["VAULT_KEK_SOURCE", "VAULT_KEK"], "env://VAULT-KEK")] }),
-    renderedFromTs: clusterTs({ bundles: [keyed(["VAULT_KEK_SOURCE", "VAULT_KEK"])] }),
-    configCapnp: configCapnp({ workers: [{ name: GATEWAY_WORKER, bindings: [KEY_SOURCE_ENV] }] }),
-  });
-  try {
-    const r = runLint(scenario.workDir, scenario.clusterTsPath);
-    assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstderr:${r.stderr}`);
-    assert.match(r.stderr, /bundle "cloister-router" declares VAULT_KEK_SOURCE as "env:\/\/VAULT-KEK", a key source the vault reads from the variable it names \(ADR-0014\), and the vault refuses "VAULT-KEK": a name is letters, digits and "_" \(vault\/src\/kek-source\.ts\) \(Inv 2\)/);
   } finally {
     scenario.cleanup();
   }

@@ -121,8 +121,9 @@ macOS Keychain, and a confined process cannot reach the Keychain:
 Two independent lines of reasoning land in the same place: Anthropic's seat
 token is harness-bound by policy, and the sandbox denies keychains by design.
 
-With a key set, cloister uses the **custody lane**: the key is vaulted and
-injected at the proxy, and never enters the harness's environment. Without one,
+With a key set, cloister uses the **custody lane**: the key goes to the run's
+gateway, whose vault puts it in each call to the provider, and never enters the
+harness's environment. Without one,
 the run launches and the harness reports *"Not logged in"* — cloister warns
 about this before minting anything.
 
@@ -243,9 +244,11 @@ Both are useful for checking your setup before a demo.
 over an earlier one's: the checkout's `.env.local`, then a file of the run's
 own, `gateway.env`. That file holds dev mode and its inputs: `CLOISTER_MODE`,
 the dev CA's master and epoch, the peer the run's cert names, and in audit
-mode the service passed through, or in custody mode the key, inside the
-vault's seed. The run writes every one of them, empty when its mode does not
-use it, so a value in `.env.local` never reaches a run's dev mode. It writes
+mode the service passed through, or in custody mode the key, as the binding
+its service names (`credentialBinding` in `cluster.toml`). The run writes every
+one of them, and each other service's binding, empty when its mode does not
+use it, so a value in `.env.local` reaches neither a run's dev mode nor its
+vault's services. It writes
 each value as wrangler reads it, and refuses, before anything is minted, one
 wrangler would read as something else, naming the variable and not the value.
 

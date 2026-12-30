@@ -24,7 +24,7 @@ import { main as cliMain } from "../../index.mjs";
 import { SHARED_FILES } from "../../commands/init.mjs";
 import { GATEWAY_DECLARATION } from "../../lib/cluster/emit-gateway.mjs";
 import { readLock } from "../../lib/cluster/lockfile.mjs";
-import { bundleIn, editToml } from "../fixtures/parsed.mjs";
+import { bundleIn, editToml, named } from "../fixtures/parsed.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -66,8 +66,10 @@ test("generate and up say what the cluster lacks, up before it starts anything; 
   const LEASE = "the gateway refuses every request that needs a lease (";
   // This repository's cluster declares one input that runs in no bundle.
   const UNPLACED = 'input "canonical-hours" runs in no bundle: ';
-  /** Which of the two `command` said in `lines`, in order. */
-  const said = (command, lines = events) => lines.flatMap((line) => [LEASE, UNPLACED].filter((start) => String(line).startsWith(`cloister cluster ${command}: ${start}`)));
+  // Said once a service of its vault's admits a caller.
+  const UNKEYED = 'vault service "anthropic" admits callers and has no credential';
+  /** Which of these `command` said in `lines`, in order. */
+  const said = (command, lines = events) => lines.flatMap((line) => [LEASE, UNPLACED, UNKEYED].filter((start) => String(line).startsWith(`cloister cluster ${command}: ${start}`)));
 
   assert.equal(await run("generate"), 0);
   assert.deepEqual(said("generate"), [LEASE, UNPLACED]);
@@ -80,17 +82,19 @@ test("generate and up say what the cluster lacks, up before it starts anything; 
   assert.deepEqual(said("up"), [LEASE, UNPLACED]);
   assert.deepEqual(said("up", events.slice(0, 2)), [LEASE, UNPLACED], "before the engine is asked for anything");
 
-  // Given the key, neither says that it lacks one.
+  // Given the authority's key, neither says that it lacks one. A service of
+  // the vault's that admits a caller has no credential yet.
   const toml = join(root, "cluster.toml");
   writeFileSync(toml, editToml(readFileSync(toml, "utf8"), (doc) => {
     bundleIn(doc, "cloister-router").external.env.push({ name: "INTERLACE_ROOT_PUBKEY", value: randomBytes(32).toString("base64") });
+    named(doc.gateway.vaultProxyServices, "anthropic").defaultAllowedSubs = ["sha256:a-peer"];
   }));
   events.length = 0;
   assert.equal(await run("generate"), 0);
-  assert.deepEqual(said("generate"), [UNPLACED]);
+  assert.deepEqual(said("generate"), [UNPLACED, UNKEYED]);
   events.length = 0;
   assert.equal(await run("up"), 1);
-  assert.deepEqual(said("up"), [UNPLACED]);
+  assert.deepEqual(said("up"), [UNPLACED, UNKEYED]);
 });
 
 test("generate makes what a cluster directory runs from, from cluster.toml, and is byte-idempotent", async (t) => {

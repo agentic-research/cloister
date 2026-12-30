@@ -83,6 +83,7 @@ export const VaultProxyServiceSchema: z.ZodType<VaultProxyService> = z.lazy(() =
     upstreamBaseUrl: z.string().default(""),
     defaultAllowedSubs: z.array(z.string()).readonly().default([]),
     rateLimitPerMinute: z.number().int().nonnegative().default(0),
+    credentialBinding: z.string().default(""),
     injection: z.union([
       z.object({ authorizationBearer: z.null() }).strict(),
       z.object({ authorizationBasic: z.null() }).strict(),
@@ -98,6 +99,7 @@ export interface VaultProxyService {
   upstreamBaseUrl: string;
   defaultAllowedSubs: readonly string[];
   rateLimitPerMinute: number;
+  credentialBinding: string;
   injection: { authorizationBearer: null } | { authorizationBasic: null } | { headerNamed: HeaderNamedSpec } | { queryParam: QueryParamSpec } | { bodyField: BodyFieldSpec } | { passthrough: null };
 }
 

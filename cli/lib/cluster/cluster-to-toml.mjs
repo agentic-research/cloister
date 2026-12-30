@@ -329,6 +329,9 @@ function canonicalizeVaultProxyService(svc) {
   if (typeof svc.rateLimitPerMinute === "number") {
     body.rateLimitPerMinute = svc.rateLimitPerMinute;
   }
+  if (typeof svc.credentialBinding === "string" && svc.credentialBinding !== "") {
+    body.credentialBinding = svc.credentialBinding;
+  }
 
   const injection = isRecord(svc.injection)
     ? svc.injection

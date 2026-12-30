@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import { buildServiceRegistry } from "../../src/manifest/vault-proxy-services.ts";
 import type { Gateway, VaultProxyServiceConfig } from "../../src/manifest/types.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
+import { SECRET_BINDINGS } from "../../src/core-env.ts";
 import { clusterGateways } from "../helpers/shipped-gateway.ts";
 import { admitsAs } from "../helpers/vault-caller.ts";
 
@@ -171,6 +172,40 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
           injection: { authorizationBearer: null } },
       ])).toThrow(/rateLimitPerMinute must be a non-negative integer/);
     }
+  });
+
+  it("takes the binding a service names for its credential as it is written", () => {
+    const row = { name: "x", upstreamBaseUrl: "https://x.test", injection: { authorizationBearer: null } } as const;
+    expect(buildServiceRegistry([{ ...row, rateLimitPerMinute: 0, credentialBinding: "X_API_KEY" }]).get("x")!.credentialBinding).toBe("X_API_KEY");
+    // Left out, or empty, as capnp's JSON may give it: the service names none.
+    expect(buildServiceRegistry([{ ...row, rateLimitPerMinute: 0 }]).get("x")!.credentialBinding).toBeUndefined();
+    expect(buildServiceRegistry([{ ...row, rateLimitPerMinute: 0, credentialBinding: "" }]).get("x")!.credentialBinding).toBe("");
+  });
+
+  it("rejects a credentialBinding that names a secret the gateway reads for itself, whose text no upstream is sent", () => {
+    for (const name of SECRET_BINDINGS) {
+      expect(() => buildServiceRegistry([
+        { name: "x", upstreamBaseUrl: "https://x.test", rateLimitPerMinute: 0, injection: { authorizationBearer: null }, credentialBinding: name },
+      ])).toThrow(new TypeError(
+        `manifest: vaultProxyService "x".credentialBinding is ${name}, a secret the gateway reads for itself, ` +
+        `and the vault sends a service's credential to its upstream: name a binding of the service's own`,
+      ));
+    }
+  });
+
+  it("rejects a credentialBinding beside an audit passthrough, which carries the caller's own credential", () => {
+    expect(() => buildServiceRegistry([
+      { name: "x", upstreamBaseUrl: "https://x.test", rateLimitPerMinute: 0, injection: { passthrough: null }, credentialBinding: "X_API_KEY" },
+    ])).toThrow(new TypeError(
+      `manifest: vaultProxyService "x".credentialBinding names "X_API_KEY", and its injection is passthrough, ` +
+      `which carries the caller's own credential, so nothing would read it: leave one of the two out`,
+    ));
+  });
+
+  it("rejects a credentialBinding that is no text", () => {
+    expect(() => buildServiceRegistry([
+      { name: "x", upstreamBaseUrl: "https://x.test", rateLimitPerMinute: 0, injection: { authorizationBearer: null }, credentialBinding: 7 as unknown as string },
+    ])).toThrow(new TypeError(`manifest: vaultProxyService "x".credentialBinding must be a string; got 7`));
   });
 
   it("rejects empty payload string in headerNamed / queryParam / bodyField (Copilot low-confidence)", () => {
@@ -392,6 +427,7 @@ describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", 
         upstreamBaseUrl: "https://upstream.test",
         defaultAllowedSubs: ["sha256:integration-peer:*", "sha256:integration-peer"],
         rateLimitPerMinute: 60,
+        credentialBinding: "TEST_SVC_KEY",
         injection: { headerNamed: { name: "x-manifest-key" } } as const,
       },
     ];
@@ -424,18 +460,22 @@ describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", 
 
     // The call reached the vault → service config flowed through, as
     // the manifest declares it: the injection (headerNamed x-manifest-key,
-    // not authorizationBearer), the base, the parsed path and the rate. A
-    // regression that always returned null from the resolver, OR a bug
-    // that picked a different injection, would fail here.
+    // not authorizationBearer), the base, the callers, the rate and the
+    // credential's binding, with the parsed path. A regression that always
+    // returned null from the resolver, OR a bug that picked a different
+    // injection, would fail here.
     expect(res.status).toBe(200);
     expect(handed).toEqual([{
       peerFp:   "sha256:integration-peer",
       service:  "test-svc",
       declared: {
+        name:               "test-svc",
         injection:          { kind: "headerNamed", name: "x-manifest-key" },
         upstreamBaseUrl:    "https://upstream.test",
         upstreamPath:       "/v1/echo",
+        defaultAllowedSubs: ["sha256:integration-peer:*", "sha256:integration-peer"],
         rateLimitPerMinute: 60,
+        credentialBinding:  "TEST_SVC_KEY",
       },
     }]);
   });

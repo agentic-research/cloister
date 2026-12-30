@@ -247,6 +247,15 @@ test("a target naming an undeclared service is caught", () => {
   assert.throws(() => serviceFor({ name: "x", service: "nowhere" }, SERVICES), UsageError);
 });
 
+test("a target that declares custody is refused where its service names no binding for its key; one that declares audit alone is not", () => {
+  const services = SERVICES.map((service) => ({ ...service, credentialBinding: "" }));
+  const custody = byName("codex");
+  assert.throws(() => serviceFor(custody, services), (error) => error instanceof UsageError && error.message ===
+    `harness target "codex" declares custody, and its service "${custody.service}" names no credentialBinding, the binding the vault ` +
+    "reads its key from: name one in its [[gateway.vaultProxyServices]] entry (ADR-0058)");
+  assert.equal(serviceFor({ ...custody, authModes: ["audit"] }, services).name, custody.service);
+});
+
 // ── Credential shape follows the SERVICE's declaration ────────────────────
 
 // ── Auth modes are declared, not assumed ──────────────────────────────────

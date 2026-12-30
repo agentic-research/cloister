@@ -13,6 +13,7 @@ import { ociPins } from "../oci-artifact.mjs";
 import { GATEWAY_CONFIG_FILE, renderGatewayConfig } from "./gateway-config.mjs";
 import { gatewayHost } from "./gateway-host.mjs";
 import { noLeaseAdmitted } from "./lease-authority.mjs";
+import { servicesWithNoCredential } from "./vault-credentials.mjs";
 import { unplacedInputs } from "./workerd-bindings.mjs";
 
 export class ClusterGenerationError extends Error {}
@@ -136,9 +137,10 @@ export async function generateClusterArtifacts({
     cluster,
     // What the operator is told that the cluster these files start lacks, a
     // sentence each: what its gateway checks a lease with (ADR-0053, amended
-    // 2026-12-27), and each input nothing starts (ADR-0075 §17). None of it is
-    // a reason to refuse them. A caller says it.
-    notes: [noLeaseAdmitted(cluster, JSON.parse(gateway)), ...unplacedInputs(cluster)].filter((note) => note !== null),
+    // 2026-12-27), each input nothing starts (ADR-0075 §17), and each service
+    // of the vault's that has callers and no credential (ADR-0058). None of it
+    // is a reason to refuse them. A caller says it.
+    notes: [noLeaseAdmitted(cluster, JSON.parse(gateway)), ...unplacedInputs(cluster), ...servicesWithNoCredential(cluster)].filter((note) => note !== null),
     files: {
       toml: paths.toml,
       gateway: paths.gateway,

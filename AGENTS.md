@@ -61,10 +61,13 @@ If you're a fresh agent, read these first:
   request.
 - **CredentialVault is wired** as a hypervisor-tier DO (`env.VAULT_STORE`), one
   object for each vault a route names (ADR-0021), per ADR-0013 (slice-grant
-  enforcement via V8 isolate + service-binding-as-syscall). Envelope encryption
-  + per-credential `allowedSubs` glob enforcement; the object makes the request
-  to the upstream itself, so no caller is given a stored credential. Library
-  lifted from notme/vault (cloister-9ad9eb); DO wrapper at `src/vault-store.ts`.
+  enforcement via V8 isolate + service-binding-as-syscall). A service's
+  credential is the binding its declaration names, a secret of the deployment's
+  (ADR-0058). One stored for a caller is sealed (envelope encryption), and
+  nothing in the gateway stores one yet. Each is held to its list of callers
+  (`allowedSubs` globs), and the object makes the request to the upstream
+  itself, so no caller is given a credential. Library lifted from notme/vault
+  (cloister-9ad9eb); DO wrapper at `src/vault-store.ts`.
   Open: a bundle that proves who it is to the vault with a token of its own
   (ADR-0047, `cloister-2b98c0`).
 - **`leyline-sign` lives upstream in LLO** at `rs/ll-open/sign/` as of

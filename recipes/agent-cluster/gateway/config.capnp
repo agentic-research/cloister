@@ -12,8 +12,8 @@
 # A binding the template takes from the environment is a value of the
 # gateway's configuration (ADR-0090 §5). It is taken `fromEnvironment` here
 # when "cloister-router" declares the value, which the placement sets in its
-# environment, and is the empty text when it does not. So is a text
-# binding gateway.json names, the actor's public key (§8).
+# environment, and is the empty text when it does not. So is each
+# text gateway.json names: the actor's public key, or a vault service's credential (§8).
 
 using Workerd = import "/workerd/workerd.capnp";
 using Code = import "/cloister/code.capnp";
@@ -305,7 +305,7 @@ const cloisterWorker :Workerd.Worker = (
     # The name the host has on its placement's network, which the placement
     # sets there too, and the gateway answers to (ADR-0002, ADR-0075 §18).
     ( name = "CLOISTER_NAMES", fromEnvironment = "CLOISTER_NAMES" ),
-    # Named by gateway.json's actor.pubkeyBinding (ADR-0090 §8).
+    # Named by gateway.json as actor.pubkeyBinding (ADR-0090 §8).
     # "cloister-router" declares no value of that name, so it is empty (§5).
     ( name = "INTERLACE_MASTER_PUBKEY", text = "" ),
     # Generated from cluster.toml (ADR-0075 §14): connection "mache-bundle".

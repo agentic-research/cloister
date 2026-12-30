@@ -8,7 +8,8 @@
 //   2. write the gateway's variables in a directory of the run's own, outside
 //      the checkout, which `wrangler dev` is named after .env.local, so it
 //      binds the dev-mode seams: CLOISTER_MODE=dev + DEV_CA_MASTER/EPOCH +
-//      DEV_ALLOWED_SUBS + DEV_PASSTHROUGH_SERVICES + DEV_VAULT_SEED
+//      DEV_ALLOWED_SUBS + DEV_PASSTHROUGH_SERVICES, and in custody the
+//      service's credential, under the name its declaration gives
 //   3. launch cloister (`task dev`, :8787) + the lease shim (:8799)
 //   4. print the target's base-URL export — point the harness at it
 //
@@ -31,14 +32,14 @@
 // enforces it, so adding a third harness is a new row and no edit to this path.
 // Per cloister-742e19 + ADR-0057.
 //
-// The API key comes from the target's declared key env var. It is written in
-// the vault seed, to that file, readable by the operator alone, and injected
-// INSIDE the vault DO — never into the harness's environment. Everything here
-// is dev-only + runtime-only; lint:no-dev-mode forbids any of it in committed
-// config.
+// The API key comes from the target's declared key env var. It is written to
+// that file, readable by the operator alone, and injected INSIDE the vault DO
+// — never into the harness's environment. Everything here is dev-only +
+// runtime-only; lint:no-dev-mode forbids any dev-mode name in committed config,
+// and the render a credential written as a literal.
 //
-// Prereq: run `task dev:bootstrap` once (writes .env.local with VAULT_KEK_SOURCE
-// for the local vault). `--setup-only` makes the run's authority, has it issue
+// Prereq: run `task dev:bootstrap` once (writes .env.local, which the local
+// Worker is started with). `--setup-only` makes the run's authority, has it issue
 // a cert and writes the variables, then removes what it wrote, without
 // launching: a check of the setup.
 

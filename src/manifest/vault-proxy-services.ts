@@ -14,6 +14,7 @@ import type { VaultProxyServiceConfig, VaultProxyInjection } from "./types.ts";
 import type { VaultProxyService as RouteVaultProxyService } from "../routes/vault-proxy.ts";
 import { bodyFieldPathRefusal, upstreamBaseRefusal } from "../../vault/src/inject.ts";
 import { serviceNameRefusal } from "../../vault/src/vault.ts";
+import { SECRET_BINDINGS } from "../core-env.ts";
 
 /**
  * Build a Map-backed service registry from the manifest's
@@ -56,6 +57,11 @@ export function buildServiceRegistry(
  *   - Injection-union payload strings (`headerNamed.name`,
  *     `queryParam.name`, `bodyField.path`) MUST be non-empty —
  *     undefined would inject the credential into an `undefined` field.
+ *   - `credentialBinding` MUST be the service's own: what it holds is sent to
+ *     the upstream, so it names no secret the gateway reads for itself.
+ *
+ * What the declaration and the route say alike (`VaultService`) is handed on
+ * as the row has it, its `credentialBinding` with the rest.
  */
 function toRouteVaultProxyService(
   cfg: VaultProxyServiceConfig,
@@ -83,8 +89,6 @@ function toRouteVaultProxyService(
   if (refusal !== null) {
     throw new TypeError(`manifest: vaultProxyService "${name}".upstreamBaseUrl ${refusal}`);
   }
-  const upstreamBaseUrl = cfg.upstreamBaseUrl;
-
   // ── rateLimitPerMinute: non-negative integer ─────────────────────
   if (
     typeof cfg.rateLimitPerMinute !== "number"
@@ -97,16 +101,31 @@ function toRouteVaultProxyService(
     );
   }
 
+  // ── credentialBinding: a secret of the service's own ─────────────
+  // The vault sends what the binding holds to the upstream (ADR-0058, amended
+  // 2026-12-29). A secret the gateway reads for itself goes nowhere, and an
+  // audit passthrough carries the caller's own credential, so nothing would
+  // read a binding beside it.
+  const injection = toRouteInjection(cfg.injection, name);
+  if (typeof (cfg.credentialBinding ?? "") !== "string") {
+    throw new TypeError(`manifest: vaultProxyService "${name}".credentialBinding must be a string; got ${JSON.stringify(cfg.credentialBinding)}`);
+  }
+  if ((SECRET_BINDINGS as readonly (string | undefined)[]).includes(cfg.credentialBinding)) {
+    throw new TypeError(
+      `manifest: vaultProxyService "${name}".credentialBinding is ${cfg.credentialBinding}, a secret the gateway reads for itself, ` +
+        `and the vault sends a service's credential to its upstream: name a binding of the service's own`,
+    );
+  }
+  if ((cfg.credentialBinding ?? "") !== "" && injection.kind === "passthrough") {
+    throw new TypeError(
+      `manifest: vaultProxyService "${name}".credentialBinding names ${JSON.stringify(cfg.credentialBinding)}, and its injection is ` +
+        `passthrough, which carries the caller's own credential, so nothing would read it: leave one of the two out`,
+    );
+  }
+
   // ── defaultAllowedSubs: capnp omits default-empty pointer fields ──
   // (Copilot #5). `undefined` is the common shape, not [].
-  const subs = cfg.defaultAllowedSubs ?? [];
-  return {
-    name,
-    upstreamBaseUrl,
-    defaultAllowedSubs: [...subs],
-    rateLimitPerMinute: cfg.rateLimitPerMinute,
-    injection:          toRouteInjection(cfg.injection, name),
-  };
+  return { ...cfg, defaultAllowedSubs: [...(cfg.defaultAllowedSubs ?? [])], injection };
 }
 
 /**

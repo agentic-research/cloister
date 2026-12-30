@@ -29,6 +29,14 @@
 //   through the helper, keychain:// and http(s)://), and exposes the methods
 //   callers need. See ADR-0014 for the KEK-source design.
 //
+// Where a service's credential comes from (ADR-0058, amended 2026-12-29):
+//
+//   A service whose declaration names a binding (`credentialBinding`) has the
+//   secret the deployment gives the gateway under that name. Every caller the
+//   declaration admits uses that one. The vault reads it at each call and
+//   stores nothing of it, so it needs no KEK. Any other service has a row for
+//   each caller, which `putCredential` writes and nothing in the gateway calls.
+//
 // What this file does NOT wrap (deliberate):
 //
 //   - **No HTTP route surface** — vault is not addressable at /vault on
@@ -133,13 +141,12 @@ import {
   validateCredentialPayload,
   type StoredCredential,
 } from "../vault/src/vault.ts";
-import { buildDenialAuditEntry } from "../vault/src/handler.ts";
+import { buildDenialAuditEntry, type VaultDenialEvent } from "../vault/src/handler.ts";
 import {
   InjectionRefused,
   injectCredential,
   outboundRequest,
   sameUpstream,
-  type DeclaredService,
 } from "../vault/src/inject.ts";
 import {
   decrypt,
@@ -165,6 +172,7 @@ import {
   SHAPE_U_ERROR_BODY,
   type VaultOutcome,
 } from "./routes/vault-proxy.ts";
+import type { DeclaredService } from "./routes/vault-proxy-credential-store.ts";
 
 /**
  * SQLite row shape. `sealed_secret` is the JSON-serialized SealedCredential
@@ -176,14 +184,19 @@ interface StoredRow {
   allowed_subs_json: string;
 }
 
+/** The credential of a call, found for its caller: the secret, and the username stored with it, if one was. */
+interface FoundSecret {
+  readonly kind: "found";
+  readonly secret: Pick<StoredCredential, "credential" | "username">;
+}
 
 /**
  * Public RPC surface for VaultStore.
  *
  * The DO RPC contract intentionally omits a "get the decrypted credential"
  * method. Plaintext credential bytes never cross the RPC boundary —
- * `proxyRequest` decrypts inside the DO and performs the upstream fetch
- * from here. Callers see what the call came to (`VaultOutcome`): the
+ * `proxyRequest` finds the credential inside the DO and performs the upstream
+ * fetch from here. Callers see what the call came to (`VaultOutcome`): the
  * vault's refusal or the upstream's answer, never the credential.
  *
  * Every method takes a `subjectFp` argument — the verified caller's cert
@@ -342,8 +355,8 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     // ready-made headers in `sealed_headers` (ADR-0082: a row now holds the
     // secret, and the declaration decides how it is presented). Detect either
     // via PRAGMA table_info and recreate destructively. Pre-1.0; nothing in
-    // production writes credentials yet, and the dev seed writes its one
-    // again on first use. Runs once per DO lifetime so the cost is negligible.
+    // the gateway writes credentials yet. Runs once per DO lifetime so the
+    // cost is negligible.
     const cols = ctx.storage.sql
       .exec("PRAGMA table_info(credentials)")
       .toArray() as unknown as Array<{ name: string }>;
@@ -553,65 +566,6 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     return this.#listRows(subjectFp);
   }
 
-  /**
-   * The try at storing the dev seed that is under way, or the one that stored
-   * it. Null before the first, and after one that failed.
-   */
-  #seeding: Promise<void> | null = null;
-
-  /**
-   * Dev boot-seed (ADR-0042). When `CLOISTER_MODE === "dev"` and
-   * `DEV_VAULT_SEED` is set, the vault stores that credential through its own
-   * `putCredential` before it serves its first `proxyRequest`: in-boundary, no
-   * external write route. Calls made meanwhile wait for the same try, so each
-   * finds what it stored. A try that fails is logged, never thrown, since a
-   * bad seed must not stop the calls for a credential the vault holds, and the
-   * next call tries again. A no-op outside dev mode, so production is
-   * untouched.
-   */
-  async #maybeDevSeed(): Promise<void> {
-    const env = this.env;
-    if (env.CLOISTER_MODE !== "dev" || !env.DEV_VAULT_SEED) return;
-    this.#seeding ??= this.#storeSeed(env.DEV_VAULT_SEED).then((stored) => {
-      if (!stored) this.#seeding = null;
-    });
-    await this.#seeding;
-  }
-
-  /** Store the credential `text` writes. Answers whether it did, and logs which; throws nothing. */
-  async #storeSeed(text: string): Promise<boolean> {
-    let seed: {
-      peerFp: string;
-      service: string;
-      upstream: string;
-      credential: string;
-      username?: string;
-      allowedSubs?: string[];
-    };
-    try {
-      seed = JSON.parse(text) as typeof seed;
-    } catch {
-      // lint-allow-silent: JSON.parse's message quotes the text where it
-      // stopped, and the seed holds a credential. What it throws is always a
-      // SyntaxError, so the outcome says all the error does but the quote.
-      logEvent("error", { target: "vault", op: "dev_seed", outcome: "not_json" });
-      return false;
-    }
-    try {
-      await this.putCredential(seed.peerFp, seed.service, {
-        upstream: seed.upstream,
-        credential: seed.credential,
-        ...(seed.username !== undefined ? { username: seed.username } : {}),
-        allowedSubs: seed.allowedSubs ?? [],
-      });
-      logEvent("info", { target: "vault", op: "dev_seed", outcome: "seeded", service: seed.service, peer_fp: seed.peerFp });
-      return true;
-    } catch (e) {
-      logEvent("error", { target: "vault", op: "dev_seed", outcome: "failed", err: e });
-      return false;
-    }
-  }
-
   async proxyRequest(
     subjectFp: string,
     service: string,
@@ -627,10 +581,6 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     const caller = new Request(incomingRequest, {
       signal: lifelineSignal(lifeline, (watch) => this.ctx.waitUntil(watch)),
     });
-
-    // In dev mode, the credential DEV_VAULT_SEED gives is stored before any
-    // call is served (ADR-0042). No-op outside it.
-    await this.#maybeDevSeed();
 
     // F1 burst gate: concurrent in-flight proxies are capped because
     // each one holds the DO during upstream fetch. Refuse overflow with
@@ -710,6 +660,79 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     }
   }
 
+  /**
+   * The credential the declaration names for the service: the text its binding
+   * holds, a secret the deployment gives the gateway (ADR-0058, amended
+   * 2026-12-29). It is read at each call and kept nowhere, so the one in use
+   * is the one the deployment gave last. The declaration's row says who may use
+   * it, where it goes and how it is presented.
+   */
+  #declaredSecret(subjectFp: string, service: string, callerSub: string, declared: DeclaredService): FoundSecret | VaultOutcome {
+    if (!checkAccess(declared.defaultAllowedSubs ?? [], callerSub)) {
+      return this.#noCredential("credential_denied", subjectFp, callerSub, service);
+    }
+    // The vault's own key is sent to no upstream. Its variable is one a
+    // deployment's setting names, so no reader of the declaration sees it.
+    if (kekSourceSpec(this.env) === `env://${declared.credentialBinding}`) {
+      return this.#noCredential("credential_missing", subjectFp, callerSub, service, `${declared.credentialBinding} is the variable VAULT_KEK_SOURCE names, the vault's own key`);
+    }
+    const credential = bindingText(this.env, declared.credentialBinding);
+    if (credential === undefined) {
+      return this.#noCredential("credential_missing", subjectFp, callerSub, service, `the binding ${declared.credentialBinding} holds no text`);
+    }
+    return { kind: "found", secret: { credential } };
+  }
+
+  /** The credential the vault stores for this caller of the service, unsealed. */
+  async #storedSecret(subjectFp: string, service: string, callerSub: string, declared: DeclaredService): Promise<FoundSecret | VaultOutcome> {
+    const row = this.ctx.storage.sql.exec(
+      "SELECT upstream, sealed_secret, allowed_subs_json FROM credentials WHERE subject_fp = ? AND service = ?",
+      subjectFp,
+      service,
+    ).toArray() as unknown as StoredRow[];
+
+    if (row.length === 0) {
+      // Run the same shape of work as the row-present path so timing
+      // doesn't leak existence. checkAccess against [] is always false;
+      // result is intentionally discarded.
+      void checkAccess([], callerSub);
+      return this.#noCredential("credential_missing", subjectFp, callerSub, service);
+    }
+
+    const allowedSubs = JSON.parse(row[0].allowed_subs_json) as string[];
+    if (!checkAccess(allowedSubs, callerSub)) {
+      return this.#noCredential("credential_denied", subjectFp, callerSub, service);
+    }
+
+    // A stored credential is only ever sent to the upstream it was stored for
+    // (ADR-0082 §2). A declaration that names another base, from a changed
+    // manifest or a forged one, gets the same constant-shape 404.
+    if (!sameUpstream(row[0].upstream, declared.upstreamBaseUrl)) {
+      return this.#noCredential("credential_upstream_mismatch", subjectFp, callerSub, service);
+    }
+
+    const sealed = JSON.parse(row[0].sealed_secret) as SealedCredential;
+    const { credential, username } = await decrypt(sealed, await this.#getKEK());
+    return { kind: "found", secret: { credential, username } };
+  }
+
+  /**
+   * The answer of a caller the vault has no credential for, whatever the
+   * reason: a constant-shape 404 (cloister-aa9376; mirrors disclosure
+   * §9.4.b). A status or a body that told the reasons apart would list the
+   * services a caller is kept from. Each is written here, from the kind of
+   * refusal and the service's name alone, so their bytes are the same. The
+   * reason is the audit's (cloister-fb1ea2), which names a binding and never
+   * what it holds.
+   */
+  #noCredential(event: VaultDenialEvent, subjectFp: string, callerSub: string, service: string, reason?: string): VaultOutcome {
+    console.log(JSON.stringify(buildDenialAuditEntry({ event, subjectFp, callerSub, service, reason })));
+    return {
+      kind:     "refused",
+      response: errorResponse(404, JSON.stringify(buildErrorResponse("not_found", service))),
+    };
+  }
+
   async #proxyRequestInner(
     subjectFp: string,
     service: string,
@@ -717,114 +740,31 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     caller: Request,
     declared: DeclaredService,
   ): Promise<VaultOutcome> {
-    const row = this.ctx.storage.sql.exec(
-      "SELECT upstream, sealed_secret, allowed_subs_json FROM credentials WHERE subject_fp = ? AND service = ?",
-      subjectFp,
-      service,
-    ).toArray() as unknown as StoredRow[];
+    // A service that names its credential has that one alone, and the rows say
+    // nothing of it (ADR-0058, amended 2026-12-29).
+    const named = (declared.credentialBinding ?? "") !== "";
+    const found = named
+      ? this.#declaredSecret(subjectFp, service, callerSub, declared)
+      : await this.#storedSecret(subjectFp, service, callerSub, declared);
+    if (found.kind !== "found") return found;
+    const { secret } = found;
 
-    // ── cloister-aa9376: constant-shape rejection (mirrors disclosure §9.4.b) ─
-    //
-    // Two rejection paths used to distinguish — 403 for "row exists but
-    // callerSub not in allowedSubs," 404 for "no row at all." That status
-    // code split is a single-bit oracle that enumerates the service-name
-    // namespace under a verified subject_fp (compromised in-cluster bundle
-    // holding A's lease but excluded from A's allowedSubs for every
-    // service). The bit composes with the planned in-cluster bundle Worker
-    // future — P2 today, P1 the moment the first such bundle ships.
-    //
-    // Closure: collapse both rejections to a byte-identical 404
-    // (`buildErrorResponse("not_found", ...)`) with the same wire shape.
-    // Internal audit still distinguishes via structured logs at the call
-    // site (proxyRequest's pre-#proxyRequestInner emit captures
-    // callerSub + service + outcome) — only the wire collapses.
-    //
-    // Timing equalizer: both branches now run `checkAccess` so the per-
-    // branch CPU profile matches at workerd's 1ms quantization floor.
-
-    if (row.length === 0) {
-      // Run the same shape of work as the row-present path so timing
-      // doesn't leak existence. checkAccess against [] is always false;
-      // result is intentionally discarded.
-      void checkAccess([], callerSub);
-      // denial-audit emit (cloister-fb1ea2): structured log distinguishes
-      // missing-credential from ACL-deny INTERNALLY; the wire body
-      // stays byte-identical per §9.4.b.
-      console.log(JSON.stringify(buildDenialAuditEntry({
-        event: "credential_missing",
-        subjectFp,
-        callerSub,
-        service,
-      })));
-      return {
-        kind:     "refused",
-        response: errorResponse(
-          404,
-          JSON.stringify(buildErrorResponse("not_found", service)),
-        ),
-      };
-    }
-
-    const sealedJson = row[0].sealed_secret;
-    const upstream   = row[0].upstream;
-    const allowedSubs = JSON.parse(row[0].allowed_subs_json) as string[];
-
-    if (!checkAccess(allowedSubs, callerSub)) {
-      // Byte-identical to the no-row branch above: what a refusal says is
-      // written from its kind and the service's name alone, so this path
-      // puts nothing of the row on the wire.
-      console.log(JSON.stringify(buildDenialAuditEntry({
-        event: "credential_denied",
-        subjectFp,
-        callerSub,
-        service,
-      })));
-      return {
-        kind:     "refused",
-        response: errorResponse(
-          404,
-          JSON.stringify(buildErrorResponse("not_found", service)),
-        ),
-      };
-    }
-
-    // A credential is only ever sent to the upstream it was stored for
-    // (ADR-0082 §2). A declaration that names another base, from a changed
-    // manifest or a forged one, gets the same constant-shape 404.
-    if (!sameUpstream(upstream, declared.upstreamBaseUrl)) {
-      console.log(JSON.stringify(buildDenialAuditEntry({
-        event: "credential_upstream_mismatch",
-        subjectFp,
-        callerSub,
-        service,
-      })));
-      return {
-        kind:     "refused",
-        response: errorResponse(
-          404,
-          JSON.stringify(buildErrorResponse("not_found", service)),
-        ),
-      };
-    }
-
-    const kek = await this.#getKEK();
-    const sealed = JSON.parse(sealedJson) as SealedCredential;
-    const secret = await decrypt(sealed, kek);
     // The vault carries only a secret it would store (`secretRefusal`, the
     // rule `putCredential` holds it to). One stored before a rule, or read
-    // back damaged, is the vault's failure and not the caller's request: the
-    // call is refused before anything is sent, with the 502 the spec gives a
-    // vault that could not make the request (Shape U), and the reason, which
-    // names a rule and never the value, stays in the vault's log (ADR-0082,
-    // amended 2026-12-21).
+    // back damaged, is the vault's failure and not the caller's request, and
+    // so is one a deployment gave with a line end: the call is refused before
+    // anything is sent, with the 502 the spec gives a vault that could not
+    // make the request (Shape U), and the reason, which names a rule and never
+    // the value, stays in the vault's log (ADR-0082, amended 2026-12-21).
     const unusable = secretRefusal(secret);
     if (unusable !== null) {
       logEvent("error", {
         target:     "vault",
         op:         "proxy_request",
-        outcome:    "stored_secret_refused",
+        outcome:    named ? "declared_secret_refused" : "stored_secret_refused",
         subject_fp: subjectFp,
         service,
+        ...(named ? { binding: declared.credentialBinding } : {}),
         reason:     unusable,
       });
       return { kind: "refused", response: errorResponse(502, SHAPE_U_ERROR_BODY) };
@@ -838,7 +778,7 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
         injection:    declared.injection,
         credential:   secret.credential,
         username:     secret.username ?? service,
-        upstreamBase: upstream,
+        upstreamBase: declared.upstreamBaseUrl,
         request: {
           method:       caller.method,
           upstreamPath: declared.upstreamPath,

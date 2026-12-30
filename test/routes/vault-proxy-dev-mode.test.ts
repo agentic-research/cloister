@@ -5,9 +5,10 @@
 // CA bundle (built from DEV_CA_MASTER) replaces the notme fetch, and the
 // DEV_ALLOWED_SUBS overlay opens the manifest-side gate — but the full
 // cert-chain + Ed25519 + scope + replay pipeline still runs. A dev-signed
-// request is accepted and the vault's Durable Object injects the credential;
-// the same request with dev mode OFF is refused 503 (safe-closed, no notme,
-// no anchor). This proves the dev seams relax only the trust-anchor SOURCE,
+// request is accepted, and the vault's Durable Object injects the credential
+// it reads from the binding the service names, where a run in custody gives
+// its key; the same request with dev mode OFF is refused 503 (safe-closed, no
+// notme, no anchor). This proves the dev seams relax only the trust-anchor SOURCE,
 // never per-request verification.
 //
 // The identity is one a run's authority issued (cli/lib/harness/dev-authority.mjs,
@@ -15,7 +16,7 @@
 // run gives its gateway for it (`runVariables`, cli/lib/harness/launch.mjs), so
 // the gateway's real pipeline is shown to admit the certificate a run issues.
 
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { RUN_EPOCH, devAuthority, type DevAuthority } from "../../cli/lib/harness/dev-authority.mjs";
 import {
@@ -55,6 +56,8 @@ beforeAll(async () => {
 });
 const CLOISTER_URL = "https://cloister.test/vault/proxy/anthropic/v1/messages";
 const VAULTED_KEY = "sk-ant-dev-secret";
+/** The binding the service names, which a run in custody gives the gateway its key under (`runVariables`). */
+const KEY_BINDING = "ANTHROPIC_API_KEY";
 
 // The certificate is valid from the second it was issued for five minutes,
 // so the dev verifier's live clock passes the window and skew checks.
@@ -82,18 +85,24 @@ function anthropicService(): VaultProxyService {
     injection:          { kind: "headerNamed", name: "x-api-key" },
     defaultAllowedSubs: [],
     rateLimitPerMinute: 0,
+    credentialBinding:  KEY_BINDING,
   };
 }
 
+/** Gives the vault's Durable Object the key as a run gives its gateway one: as the binding the service names. */
+async function giveKey(bundleIdName: string): Promise<void> {
+  await runInDurableObject(env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(bundleIdName)), (inst) => {
+    const vault = inst as unknown as { env: Env };
+    vault.env = Object.assign(Object.create(vault.env) as Env, { [KEY_BINDING]: VAULTED_KEY });
+  });
+}
+
 /**
- * The route, with the vault's Durable Object holding the vaulted key for the
- * dev identity. No leaseVerifier → the REAL defaultLeaseVerifier runs.
+ * The route, with the vault's Durable Object given the key. No leaseVerifier
+ * → the REAL defaultLeaseVerifier runs.
  */
 async function custodyRoute(bundleIdName: string): Promise<VaultProxyRoute> {
-  const vault = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(bundleIdName));
-  await vault.putCredential(run.authority.peerFp, "anthropic", {
-    upstream: anthropicService().upstreamBaseUrl, credential: VAULTED_KEY, allowedSubs: ["*"],
-  });
+  await giveKey(bundleIdName);
   return new VaultProxyRoute({
     leaseVerifier: gatedLeaseVerifier(GOLDEN_POLICY), services: (name) => (name === "anthropic" ? anthropicService() : null),
     bundleIdName,
@@ -110,7 +119,6 @@ function watchedVault(): { store: CredentialStore; asked: () => number } {
 }
 
 beforeEach(async () => {
-  const { runInDurableObject } = await import("cloudflare:test");
   const stub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
   await runInDurableObject(stub, async (_: unknown, state: { storage: { sql: { exec: (q: string) => void } } }) => {
     state.storage.sql.exec("DELETE FROM seen_nonces");
@@ -166,10 +174,7 @@ describe("vault proxy — the body's bytes", () => {
   const services = (name: string) => (name === "anthropic" ? anthropicService() : null);
   const PATHS: Array<[name: string, overrides: Partial<Env>, route: (receipts: ReceiptEmitter) => Promise<VaultProxyRoute>]> = [
     ["the vault's Durable Object", {}, async (receipts) => {
-      const vault = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(DEFAULT_BUNDLE_ID_NAME));
-      await vault.putCredential(run.authority.peerFp, "anthropic", {
-        upstream: anthropicService().upstreamBaseUrl, credential: VAULTED_KEY, allowedSubs: ["*"],
-      });
+      await giveKey(DEFAULT_BUNDLE_ID_NAME);
       return new VaultProxyRoute({ leaseVerifier: gatedLeaseVerifier(GOLDEN_POLICY), services, receipts });
     }],
     ["an audit passthrough", { DEV_PASSTHROUGH_SERVICES: "anthropic" }, async (receipts) =>

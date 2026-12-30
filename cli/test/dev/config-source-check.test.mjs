@@ -38,7 +38,7 @@ test("a checkout with no .dev.vars has no problem, whatever else it holds", (t) 
 });
 
 test("a .dev.vars is refused, named, and nothing in it is printed", (t) => {
-  const dir = checkout(t, { [DEV_VARS]: `CLOISTER_MODE=dev\nDEV_VAULT_SEED=${SECRET}\n` });
+  const dir = checkout(t, { [DEV_VARS]: `CLOISTER_MODE=dev\nDEV_RECEIPT_SIGNER_TOKEN=${SECRET}\n` });
   const problems = configSourceProblems(dir);
   assert.equal(problems.length, 1);
   assert.ok(problems[0].startsWith(`${join(dir, DEV_VARS)} is bound by no launch`), problems[0]);
@@ -48,7 +48,7 @@ test("a .dev.vars is refused, named, and nothing in it is printed", (t) => {
     (error) => error instanceof ConfigSourceError
       && error.message.includes(join(dir, DEV_VARS))
       && !error.message.includes(SECRET)
-      && !error.message.includes("DEV_VAULT_SEED"),
+      && !error.message.includes("DEV_RECEIPT_SIGNER_TOKEN"),
   );
 });
 
@@ -58,7 +58,7 @@ test("an empty .dev.vars is refused too: a wrangler dev started by hand binds it
 });
 
 test("config:check exits 1 on a .dev.vars and 0 without, and prints no value", (t) => {
-  const refused = checkout(t, { [DEV_VARS]: `DEV_VAULT_SEED=${SECRET}\n` });
+  const refused = checkout(t, { [DEV_VARS]: `DEV_RECEIPT_SIGNER_TOKEN=${SECRET}\n` });
   const clean = checkout(t, { ".env.local": `DEV_VAULT_KEK=${SECRET}\n` });
   /** @type {string[]} */
   const said = [];

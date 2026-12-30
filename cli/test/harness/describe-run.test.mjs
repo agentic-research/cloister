@@ -211,6 +211,12 @@ test("it refuses what a run refuses of the declaration, in the same words", asyn
       config: { ...SHIPPED, services: [] },
       refusal: /names service .*, which no \[\[gateway\.vaultProxyServices\]\] entry declares/,
     },
+    {
+      name: "a target that declares custody, whose service names no binding for its key",
+      request: { targetName: custodyOnly.name },
+      config: { ...SHIPPED, services: SHIPPED.services.map((service) => ({ ...service, credentialBinding: "" })) },
+      refusal: /declares custody, and its service .* names no credentialBinding, the binding the vault reads its key from/,
+    },
     { name: "no target declared", request: { targetName: null }, config: { ...SHIPPED, targets: [] }, refusal: /^no harness targets declared/ },
     {
       name: "--audit on a target that declares no audit mode",
