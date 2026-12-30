@@ -19,9 +19,7 @@
 // declares: the gateway's declaration, as the `json` binding CLOISTER_GATEWAY
 // embedding gateway/gateway.json beside it; each connection's binding and
 // external service (workerd-bindings.mjs, ADR-0075 §14); a socket for each
-// port the host declares, serving its own Worker; where the Worker's requests go
-// when they name no binding, workerd's `internet` or no network, from whether
-// the host calls hosts outside the cluster (ADR-0078 §10); each configuration value
+// port the host declares, serving its own Worker; each configuration value
 // the host gives, bound to its environment (§5), and so the text binding the
 // declaration names for the actor's public key (§8), and the variable the
 // host's key source names, the vault's key (§5, amended 2026-12-20); and the
@@ -45,10 +43,9 @@ import { CODE, COMMENT, STRING, enclosingStruct, lex, lineOf, lineStart, listStr
 import { GATEWAY_BINDINGS, GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER, gatewayHost } from "./gateway-host.mjs";
 import { envSource } from "./connections.mjs";
 import { BINDING_PROTOCOLS, gatewayValueRows } from "./hosts.mjs";
-import { callsOutside } from "./outside.mjs";
 import { bindingNameProblem } from "./worker-connections.mjs";
 import { BINDINGS_MARKER, SERVICES_MARKER, configConnections, emitConnectionBindings, inputBindings } from "./workerd-bindings.mjs";
-import { NO_NETWORK_SERVICE, capnpString } from "./workerd-no-network.mjs";
+import { capnpString } from "./workerd-no-network.mjs";
 import { helperScheme } from "../../../vault/src/kek-source.ts";
 
 /** The line inside the `modules` list of the Worker the build writes (ADR-0017). */
@@ -68,9 +65,6 @@ export const GATEWAY_CONFIG_FILE = `${GATEWAY_DIRECTORY}/${GATEWAY_FILES.config}
 
 /** The fields of the gateway's Worker that come from its code, each a constant of code.capnp of the same name (§1). */
 export const CODE_FIELDS = Object.freeze(["modules", "compatibilityDate", "compatibilityFlags", "durableObjectNamespaces"]);
-
-/** The service config.capnp declares for public addresses, which `lint:bundle-isolation` Inv 22 holds to workerd's own. */
-const INTERNET_SERVICE = "internet";
 
 /** The module wrangler bundles from src/, as the Worker registers it, and the file wrangler writes it to, beside code.capnp. */
 export const WORKER_MODULE = Object.freeze({ name: "worker", file: "index.js" });
@@ -112,22 +106,17 @@ function builtWorker(template, kind) {
   }
   const open = enclosingStruct(template, kind, marks[0].at);
   const fields = open < 0 ? [] : structFields(template, kind, open);
-  /** Why the Worker must set a field of the render's, by its name. */
-  const rendered = {
-    bindings: "the render writes the gateway's bindings into it (ADR-0090 §2)",
-    globalOutbound: "the render writes there where the gateway's requests go when they name no binding (ADR-0078 §10)",
-  };
   const field = (name) => {
     const found = fields.filter((f) => f.name === name);
     if (found.length !== 1) {
       throw new Error(
         `config.capnp line ${lineOf(template, marks[0].at)}: the Worker that holds "${BUILT_MODULES_MARKER}" sets "${name}" ` +
-          `${found.length} times, and must set it once: ${rendered[name] ?? "it is a field of the gateway's code, which the image carries (ADR-0090 §1)"}`,
+          `${found.length} times, and must set it once: ${CODE_FIELDS.includes(name) ? "it is a field of the gateway's code, which the image carries (ADR-0090 §1)" : "the render writes the gateway's bindings into it (ADR-0090 §2)"}`,
       );
     }
     return found[0];
   };
-  const byName = Object.fromEntries([...CODE_FIELDS, ...Object.keys(rendered)].map((name) => [name, field(name)]));
+  const byName = Object.fromEntries([...CODE_FIELDS, "bindings"].map((name) => [name, field(name)]));
   const within = (f, at) => f.valueStart < at && at < f.valueEnd;
   if (template[byName.modules.valueStart] !== "[" || !within(byName.modules, marks[0].at)) {
     throw new Error(
@@ -594,14 +583,6 @@ export function renderGatewayConfig(template, cluster, declaration) {
         `there would serve nothing. Leave the list empty, and declare the port (ADR-0090 §2)`,
     );
   }
-  const outbound = built.fields.globalOutbound;
-  if (plainString(template, kind, outbound) !== "") {
-    throw new Error(
-      `config.capnp line ${lineOf(template, outbound.at)} sets the gateway's Worker's globalOutbound to ` +
-        `${template.slice(outbound.valueStart, outbound.valueEnd)}, and the render writes it, from whether the gateway's host ` +
-        `declares that it calls hosts outside the cluster. Leave it "" (ADR-0078 §10)`,
-    );
-  }
   const usingAt = template.split("\n").findIndex((line) => line.trim() === USING_WORKERD);
   const usingLines = template.split("\n").filter((line) => line.trim() === USING_WORKERD);
   if (usingLines.length !== 1) {
@@ -777,8 +758,6 @@ export function renderGatewayConfig(template, cluster, declaration) {
     },
     { start: usingEnd, end: usingEnd, text: `\nusing Code = import "${CODE_IMPORT}";` },
     ...CODE_FIELDS.map((name) => ({ start: built.fields[name].valueStart, end: built.fields[name].valueEnd, text: `Code.${name}` })),
-    // Where the Worker's requests go when they name no binding (ADR-0078 §10).
-    { start: outbound.valueStart, end: outbound.valueEnd, text: capnpString(callsOutside(host) ? INTERNET_SERVICE : NO_NETWORK_SERVICE) },
     ...environment.filter((b) => !given.has(b.name)).map((b) => ({ start: b.field.at, end: b.field.valueEnd, text: 'text = ""' })),
     {
       start: socketFields[0].valueStart,

@@ -43,7 +43,7 @@ test("this repository's own cluster: every edge is a connection held by a networ
   assert.match(by.rosary.carrier, /^compose → compose, port "mcp", http:\/\/rosary:8383$/);
   assert.match(by["notme-identity"].carrier, /^compose → compose, port "http", http:\/\/notme-identity:8788$/);
   assert.match(by.mache.carrier, /^compose → compose, port "mcp", http:\/\/mache:7532$/);
-  for (const [peer, { why }] of Object.entries(by)) assert.ok(why.startsWith(`only "cloister-router" and "${peer}" are on network between.cloister-router.${peer}, `), why);
+  for (const [peer, { why }] of Object.entries(by)) assert.ok(why.startsWith(`only "cloister-router" and "${peer}" are on network edge-cloister-router-${peer}, `), why);
   // mache serves its port on loopback alone, and the graph says what presents it (ADR-0091).
   assert.deepEqual(Object.keys(by).filter((peer) => by[peer].why.endsWith(`"${peer}" serves the port on loopback alone, and a relay in its network namespace presents it (ADR-0091)`)), ["mache"]);
 });
@@ -255,7 +255,7 @@ test("a connection between two compose bundles is held by a network of its own, 
   const held = clusterGraph({ bundles: [ext("api"), ext("db", [port])], connections: [store("api")] }, "compose").edges[0];
   assert.deepEqual([held.declaredAs, held.strength], ["connection", "capability"]);
   assert.match(held.carrier, /compose → compose, port "main"/);
-  assert.match(held.why, /only "api" and "db" are on network between\.api\.db/);
+  assert.match(held.why, /only "api" and "db" are on network edge-api-db/);
 
   // So is one to a port its program serves on loopback alone, reached at the
   // same address, and the graph says what presents it (ADR-0091).
@@ -286,7 +286,7 @@ test("a connection over HTTP is held on a network of its own, and so is one out 
 
   const alone = { bundles: [ext("a", { to: ["web"] }), ext("web", { port: 80 }), ext("b")], connections: [connection("a", "web")] };
   assert.equal(edge(alone, "a", "web").strength, "capability");
-  assert.match(edge(alone, "a", "web").why, /only "a" and "web" are on network between\.a\.web/);
+  assert.match(edge(alone, "a", "web").why, /only "a" and "web" are on network edge-a-web/);
   assert.match(edge(alone, "a", "web").why, /both ways/);
 
   // A Worker inside another bundle's workerd has no container of its own: its
@@ -301,7 +301,7 @@ test("a connection over HTTP is held on a network of its own, and so is one out 
   // The same edge declared on the host is held the same way, and the
   // Worker's says what holds the address to it inside the host's process.
   const own = { bundles: [{ ...host, kind: { external: { ...host.kind.external, env: [{ name: "WEB_URL", connection: "web" }] } } }, ext("web", { port: 80 })], connections: [connection("h", "web")] };
-  assert.match(edge(own, "h", "web").why, /^only "h" and "web" are on network between\.h\.web,/);
+  assert.match(edge(own, "h", "web").why, /^only "h" and "web" are on network edge-h-web,/);
   assert.equal(
     edge(inside, "w", "web").why,
     `${edge(own, "h", "web").why}. "h"'s process dials it for the Worker "w". In the config \`cloister cluster generate\` renders for "h", only "w"'s binding names the ` +

@@ -501,11 +501,6 @@ the bundle is given it at `/work`, whatever runs it:
   until it can give a guest a workspace (`cloister-dc4a53`);
 - any other placement is refused when `cluster.toml` is parsed.
 
-A bundle that calls hosts outside the cluster says `outside = "any"` there too
-(ADR-0078 §10). A microVM gives a guest no way out, so a bundle that declares it
-is refused there when `cluster.toml` is parsed. `cloister cluster graph` says
-what holds each bundle that declares none, or that nothing does.
-
 The one grant the tier does map is confinement/v1 §6, `unixSocket.allow`.
 Each entry is a host UNIX socket path, a mode (empty = connect, `bind` =
 serve), and optionally a `guestPort`. With a guestPort, an unmodified workload
@@ -1005,10 +1000,6 @@ it in that bundle's `holdsCredential`:
 name = "ANTHROPIC_API_KEY"
 secret = "ANTHROPIC_API_KEY"
 ```
-
-The upstream is a host outside the cluster, so that bundle also says
-`outside = "any"` in its `[bundles.external]` table, as this repository's does.
-A cluster whose vault has a service and whose gateway does not is refused.
 
 Then run `cloister cluster generate`. The placement sets the binding from its
 own store: compose and `task serve:local` from the variable the secret names,

@@ -63,18 +63,6 @@
       "required": ["none", "policy", "capability"],
       "additionalProperties": false
     },
-    "GraphOutside": {
-      "type": "object",
-      "description": "Whether one bundle leaves the cluster, and what keeps one that does not declare it from doing so (ADR-0078 §10).",
-      "properties": {
-        "bundle": { "type": "string", "description": "The bundle, one placed in env." },
-        "declared": { "type": "string", "description": "The hosts outside the cluster it declares it calls: \"any\", or empty for none." },
-        "strength": { "$ref": "#/$defs/Strength", "description": "What keeps it from them. none for one that declares it calls them, and for one that nothing holds." },
-        "why": { "type": "string", "description": "What gives it a way out, or keeps it from one, in a sentence." }
-      },
-      "required": ["bundle", "declared", "strength", "why"],
-      "additionalProperties": false
-    },
     "Graph": {
       "type": "object",
       "description": "The output of `cloister cluster graph --json`.",
@@ -83,10 +71,9 @@
         "env": { "type": "string", "description": "The environment the graph is for." },
         "edges": { "type": "array", "items": { "$ref": "#/$defs/GraphEdge" }, "description": "Every connection with a target in env." },
         "elsewhere": { "type": "array", "items": { "$ref": "#/$defs/GraphElsewhere" }, "description": "Connections with no target in env, listed rather than dropped." },
-        "counts": { "$ref": "#/$defs/StrengthCounts", "description": "Edges by strength." },
-        "outside": { "type": "array", "items": { "$ref": "#/$defs/GraphOutside" }, "description": "Each bundle placed in env, and whether it leaves the cluster." }
+        "counts": { "$ref": "#/$defs/StrengthCounts", "description": "Edges by strength." }
       },
-      "required": ["formatVersion", "env", "edges", "elsewhere", "counts", "outside"],
+      "required": ["formatVersion", "env", "edges", "elsewhere", "counts"],
       "additionalProperties": false
     },
     "Dial": {

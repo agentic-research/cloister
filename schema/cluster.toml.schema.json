@@ -582,10 +582,6 @@
         "state": {
           "type": "string",
           "description": "The name of the state the bundle keeps across runs. Every placement gives it at /data or refuses the bundle. Empty means it keeps none."
-        },
-        "outside": {
-          "type": "string",
-          "description": "The hosts outside the cluster the bundle calls: 'any'. Empty means it calls none, and a placement that can hold it to that does."
         }
       }
     },

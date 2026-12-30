@@ -60,10 +60,6 @@ dimensions:
 grant comes from the workspace and the state it declares, and an `egress` grant
 has no source in the graph yet (`cloister-1569a0`).
 
-*Amended 2026-12-30:* an `egress` grant comes from `outside` (ADR-0078 §10),
-which grants every host outside the cluster or none. Which hosts has no source
-in the graph yet.
-
 A grant set names peers by **bundle and port name**, never by address. Each
 realizer allocates addresses: a socket path, a Service DNS name, a host port.
 That is ADR-0069 §2's rule ("endpoint addresses are allocated, not typed")

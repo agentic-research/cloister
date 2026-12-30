@@ -106,12 +106,6 @@ Stated here because a reader would otherwise find them one at a time
   refuses such an edge by name.
 - **A secret does not reach a microVM by an env row.** The path into a guest
   is the vault.
-- **A bundle that declares no way out of the cluster still has one on some
-  placements.** One that calls hosts outside says `outside = "any"`. Any other
-  has no way out in a microVM, nor under compose unless its port is published
-  on the host. On Kubernetes, Knative and Cloud Run nothing holds it in yet
-  ([ADR-0078](adr/0078-needs-are-declared-once-every-placement-provides-them.md)
-  §10). `cluster graph` says which it is for each bundle.
 
 This document covers the system as it is implemented today. The decisions
 behind it are in the ADRs. Every one, with its **current** design status, is

@@ -29,8 +29,7 @@ services:
       - "/etc/cloister/config.capnp"
       - "--external-addr=cloister.MACHE_MCP=mache:7532"
     networks:
-      - between.cloister-router.mache
-      - published.cloister-router
+      - edge-cloister-router-mache
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
@@ -77,7 +76,7 @@ services:
       - "--socket-addr=port=0.0.0.0:7532"
       - "--external-addr=program=127.0.0.1:7533"
     networks:
-      between.cloister-router.mache:
+      edge-cloister-router-mache:
         aliases:
           - mache
 
@@ -87,10 +86,6 @@ volumes:
     driver: local
 
 networks:
-  between.cloister-router.mache:
+  edge-cloister-router-mache:
     # cloister-router → mache
-    driver: bridge
-    internal: true
-  published.cloister-router:
-    # cloister-router's port, published on the host
     driver: bridge

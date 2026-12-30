@@ -449,11 +449,9 @@ jobs:
   # a bundle with no wire finds no such path, and where the graph says `none`
   # the bundle it names really gets in. Two tenants of one bundle each try the
   # other's socket and are refused. A target reached over HTTP is tried the
-  # same way, by name, by address, and through the host (§6), and every
-  # container tries a host outside the cluster (ADR-0078 §10). It also has
-  # docker parse every compose file this repository commits. Both checks run
-  # on docker and on podman, which ship on the runner image with docker's
-  # compose plugin.
+  # same way, by name, by address, and through the host (§6). It also has docker parse every compose
+  # file this repository commits. docker and its compose plugin ship on the
+  # runner image.
   compose-hold:
     name: compose-hold (start the emitted compose file and try every socket)
     needs: [lint]
@@ -495,21 +493,16 @@ jobs:
           docker compose version
           podman version
 
-      - name: Emit, start, and have every bundle try every wired socket, every port, and a host outside the cluster
+      - name: Emit, start, and have every bundle try every wired socket
         run: task smoke:compose-hold
 
       - name: cluster up starts only what cluster.toml renders, each image by what it resolved when it started it, stops what it started, and removes what is no longer declared (ADR-0083 §4, ADR-0087, ADR-0071)
         run: task smoke:compose-up-images
 
-      - name: Both again through podman
-        # `podman compose` runs the runner's own Compose against podman's
-        # socket. Podman removes no container whose network namespace another
-        # has joined, and Docker does (ADR-0091 §3). It runs here without root,
-        # so it keeps a container on internal networks from its host too
-        # (ADR-0078 §10).
+      - name: The same through podman, which removes no container whose network namespace another has joined (ADR-0091 §3)
+        # `podman compose` runs the runner's own Compose against podman's socket.
         run: |
           systemctl --user start podman.socket
-          task smoke:compose-hold -- podman
           task smoke:compose-up-images -- podman
 
   # The one job that runs a cluster as an operator does: the gateway's image,

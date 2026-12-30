@@ -5,17 +5,14 @@ date: 2026-11-21
 tags: [placement, microvm, compose, workspace, state, listener, tenancy, isolation, confinement, no-exemptions, fail-closed]
 tracking-bead: cloister-ca2582
 relates_to:
-  - 0013-slice-grant-enforcement.md
   - 0034-multi-tenant-access-spec.md
   - 0050-fs-mediation-approach.md
   - 0062-process-mode-is-an-exemption-not-a-posture.md
   - 0063-execution-v1-is-llo-owned-and-three-structs.md
   - 0069-declared-connections.md
   - 0070-placements-and-channel-strength.md
-  - 0071-who-owns-a-running-workload.md
   - 0074-the-graph-is-derived-cluster-toml-holds-intent.md
   - 0075-one-graph.md
-  - 0082-one-credential-injection-applied-by-the-vault-as-declared.md
 ---
 
 # ADR-0078: A bundle's needs are declared once, and every placement provides each one or refuses
@@ -53,10 +50,6 @@ grant, wherever its bundle runs.
 Amended 2026-12-30 (§7): a cluster's name is one compose takes, a bundle's is a
 DNS label, and a scaffold's cluster has a name of its own.
 
-Amended again 2026-12-30 (§1, §9, §10): a bundle that calls hosts outside the
-cluster says so, and one that does not has no way out where its placement can
-hold it to that.
-
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -93,7 +86,6 @@ A bundle states what it needs, whatever runs it:
 |---|---|
 | a listener | `[[bundles.ports]]` (ADR-0069); `args` name its address (§5, 2026-12-10) |
 | an outbound channel | `[[connections]]` (ADR-0069) |
-| hosts outside the cluster | `[bundles.external] outside` (§10, 2026-12-30) |
 | the operator's workspace | `[bundles.external] workspace` (§3, new) |
 | state kept across runs | `[bundles.external] state` (§4, 2026-12-08) |
 | an instance per tenant | `perTenant = true` (§6, 2026-12-21) |
@@ -601,7 +593,7 @@ All but one of its grants say again what a bundle declares as a need:
 | `fs.allow` | the workspace (§3), or the state it keeps (§4) |
 | `port` | a `[[bundles.ports]]` row |
 | `network.allowHosts`, for another bundle | a `[[connections]]` row |
-| `network.allowHosts`, for a host outside the cluster | `outside = "any"`, which names none (§10; nothing until 2026-12-30) |
+| `network.allowHosts`, for a host outside the cluster | nothing yet (below) |
 | `credentialSource` | an env row that names a secret (ADR-0074 §7) |
 
 `cluster.toml` no longer takes the table. The parser refuses one, whatever it
@@ -615,8 +607,7 @@ is what it was.
 **A host outside the cluster** is the one thing no field declares now. Which
 ones a bundle may reach is to be declared as a capability (`cloister-1569a0`),
 and held by the boundary ADR-0082 names, hooked per placement. The declaration
-comes with what holds it. (*Amended 2026-12-30:* that a bundle calls hosts
-outside the cluster is declared now, and held. Which ones is not: §10.)
+comes with what holds it.
 
 The capability `cloister/confinement/v1` was the same statement made of an
 input: one that required it was told that cloister provides it (ADR-0027),
@@ -637,104 +628,6 @@ Rejected:
 
 Held by `cli/test/cluster/confinement.test.mjs`: each grant is refused in every
 placement, saying what to write, and a launch plan grants only what it derives.
-
-### 10. Amendment (2026-12-30): a bundle that calls out of the cluster says so
-
-§9 left one need that no field declares: a host outside the cluster. Compose
-met it for every bundle, unasked, since a container leaves a bridge network for
-any address. The gateway's Worker sent what it requested without a binding to
-workerd's `internet`, in a cluster whose gateway calls nothing outside too. A
-microVM met it for none, so a bundle that calls out failed there, and nothing
-said why.
-
-A bundle declares it, as it does any other need:
-
-```toml
-[bundles.external]
-outside = "any"
-```
-
-`"any"` is any address outside the cluster. Empty, the default, is none: a
-placement that can hold a bundle to that does, and `cloister cluster graph` says
-of each bundle what holds it, or that nothing does.
-
-| Placement | Gives `outside = "any"` by | Holds a bundle that declares none by |
-|---|---|---|
-| compose | a network of the bundle's own that is not internal, `outside.<service>` | internal networks alone: the engine gives the container no route out, and looks up no name outside for it |
-| the gateway's workerd, wherever the rendered config is served | workerd's `internet` as its Worker's `globalOutbound`, which admits public addresses alone | the no-network Worker as its `globalOutbound` ([ADR-0013](0013-slice-grant-enforcement.md)) |
-| microvm | nothing: refused when `cluster.toml` is parsed. ley-line-open's broker is the engineering (`ley-line-open-e2c5ce`) | the guest: it is started without socket hijacking (ADR-0070), so it has the channels its connections name, and no other network |
-| kubernetes, knative | what the platform gives: a workload leaves for any address | nothing yet. A NetworkPolicy on what its pods may call, written from the declaration, is the engineering |
-| cloudRun | the same | nothing yet. `inspect` reading what a plan says of a workload's way out is the engineering |
-
-The gateway calls out for its vault alone
-([ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)).
-So a cluster whose vault has a service, and whose gateway's bundle does not
-declare `outside = "any"`, is refused when it is parsed: the no-network Worker
-would answer every call to the service's upstream.
-
-**Which host is not declared yet.** `"any"` is the one value because no
-placement holds a bundle to a host by its name: a compose network does not read
-which host a request is for. A list would say what cloister does not do, which
-is why §9 retired the last one. A named host is an edge, and comes with what
-holds it (`cloister-1569a0`, and the boundary ADR-0082 names).
-
-**What compose does not hold.**
-
-- **A bundle whose port is published on the host.** Docker publishes no port
-  from an internal network, so the bundle is on one that is not,
-  `published.<service>`, and leaves by it. The graph says so. In this
-  repository's cluster and each recipe's, the gateway's bundle alone is
-  published, and where it declares no way out the config rendered for it holds
-  its Worker. For any other, the engineering is a relay that publishes the port
-  for the bundle, as one presents a port served on loopback alone
-  ([ADR-0091](0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)).
-- **The engine's host, where the engine runs as root.** A container on an
-  internal network reaches what the host serves on every address, at the
-  network's own address there. Docker 23 to 29 and podman 5.7.0 each let it when
-  they run as root, and Docker 29.10.2 and podman 5.7.0 refuse it when they do
-  not. Docker can leave the host no address on a network, by the option
-  `com.docker.network.bridge.gateway_mode_ipv4=isolated`. Podman 5.7.0 and Docker
-  27.5.1 refuse a network that asks for it, and Docker 24.0.9 and 26.1.4 take it
-  and say nothing (each tried on 2026-12-30). The compose file is one for every
-  engine, so it does not ask. The file `cluster up` writes for a run could, where
-  the engine takes the option, and that is the engineering.
-
-**An internal network has a name no open one had.** Between two bundles it is
-`between.<A>.<B>`, and for a bundle no connection joins to another `alone.<A>`.
-Both had other names while they were open. Compose finds a network by its name.
-Asked for one that is there, open, and is now to be internal, Compose 2.20.3,
-2.27.3 and 2.30.3 keep it open and say nothing, with Docker and with podman.
-2.33.1 leaves its containers stopped. 2.39.4 and 5.1.3 make it again (tried on
-2026-12-30). So a cluster started before this amendment would have been told
-that its networks are internal, and kept its way out. A bundle's name has no dot
-(§7), so no two ends spell the name of two others.
-
-`cluster up` moves a cluster that runs from the old networks to the new. It
-stops and removes the containers on the old ones, removes those, and has compose
-make both anew ([ADR-0071](0071-who-owns-a-running-workload.md)).
-
-Rejected:
-
-- **Derive it.** Nothing cloister reads says which programs call out: an image
-  is opaque, and a producer's `server.json` (ADR-0041) does not say.
-- **Say nothing, and give every bundle a way out as before.** Nobody who reads
-  `cluster.toml` sees a need that is met unasked, and a bundle that is given the
-  operator's source (§3) could send it anywhere.
-- **Give a published bundle no way out, by turning off address translation on
-  its network.** Tried on Docker: a connection out waits until it times out, and
-  a name outside is still looked up. So a program is not told why it fails, and
-  the name it asks for leaves the cluster all the same.
-- **Note at each `cluster generate` that a bundle declares none.** Most call
-  nothing outside, and a note on what is right teaches a reader to skip notes.
-  The graph says it when it is asked.
-
-Held by `cli/test/cluster/outside.test.mjs`: the networks each bundle is given,
-what is refused, and what the graph says. Inv 22 of `lint:bundle-isolation`
-holds each rendered config, which names a network service only where the bundle
-whose workerd serves it declares a way out. CI's compose-hold job starts a
-cluster in which two of sixteen containers have one, on Docker and on podman,
-and has each ask for a host outside, by name and by address
-(`dev/compose-hold.mjs`).
 
 ## Consequences
 

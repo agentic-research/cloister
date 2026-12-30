@@ -6,99 +6,90 @@ name: measure
 permissions:
   contents: read
 jobs:
-  hold-docker:
+  egress:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      GH_TOKEN: ${{ github.token }}
-      KIND: docker
+    timeout-minutes: 12
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - name: Setup Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - name: Install pnpm (the version package.json pins)
-      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - name: Install Task
-      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Install Node dependencies
+    - name: The cluster, and what the API says of a policy
+      run: "set +e\nkind version; kubectl version --client\nkind create cluster --name probe --wait 120s > /tmp/kind.txt 2>&1 || cat /tmp/kind.txt\nk=\"kubectl --context kind-probe\"\n$k get nodes -o wide; $k get pods -A -o wide | cut -c1-140\nfor f in\
+        \ networkpolicy.spec.policyTypes networkpolicy.spec.egress networkpolicy.spec.egress.to networkpolicy.spec.egress.ports networkpolicy.spec.egress.to.ipBlock networkpolicy.spec.egress.to.namespaceSelector networkpolicy.spec.podSelector; do echo\
+        \ \"\u2500\u2500\u2500\u2500 explain $f\"; $k explain $f; done\n"
+    - name: Two hosts outside, four namespaces
       run: |
-        task deps:node
-    - name: The connections check
-      run: "set +e\nSECONDS=0\ncase \"$KIND\" in\n  docker) node dev/compose-hold.mjs docker > /tmp/h.txt 2>&1 ;;\n  podman) systemctl --user start podman.socket; node dev/compose-hold.mjs podman > /tmp/h.txt\
-        \ 2>&1 ;;\n  podman-root) sudo systemctl start podman.socket; sudo env \"PATH=$PATH\" node dev/compose-hold.mjs podman > /tmp/h.txt 2>&1 ;;\nesac\nstatus=$?\necho \"\u2550\u2550 compose-hold on\
-        \ $KIND: ended $status after $SECONDS s\"\ngrep \"FAIL\\|passed\\|the host, as said\" /tmp/h.txt | cut -c1-300\ngrep -A 40 \"Hosts outside\" /tmp/h.txt | cut -c1-300 | head -14\n[ $status = 0 ]\
-        \ || tail -60 /tmp/h.txt | cut -c1-400\nexit $status\n"
-  hold-podman:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      GH_TOKEN: ${{ github.token }}
-      KIND: podman
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - name: Setup Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - name: Install pnpm (the version package.json pins)
-      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - name: Install Task
-      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Install Node dependencies
-      run: |
-        task deps:node
-    - name: The connections check
-      run: "set +e\nSECONDS=0\ncase \"$KIND\" in\n  docker) node dev/compose-hold.mjs docker > /tmp/h.txt 2>&1 ;;\n  podman) systemctl --user start podman.socket; node dev/compose-hold.mjs podman > /tmp/h.txt\
-        \ 2>&1 ;;\n  podman-root) sudo systemctl start podman.socket; sudo env \"PATH=$PATH\" node dev/compose-hold.mjs podman > /tmp/h.txt 2>&1 ;;\nesac\nstatus=$?\necho \"\u2550\u2550 compose-hold on\
-        \ $KIND: ended $status after $SECONDS s\"\ngrep \"FAIL\\|passed\\|the host, as said\" /tmp/h.txt | cut -c1-300\ngrep -A 40 \"Hosts outside\" /tmp/h.txt | cut -c1-300 | head -14\n[ $status = 0 ]\
-        \ || tail -60 /tmp/h.txt | cut -c1-400\nexit $status\n"
-  hold-podman-root:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      GH_TOKEN: ${{ github.token }}
-      KIND: podman-root
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - name: Setup Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - name: Install pnpm (the version package.json pins)
-      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - name: Install Task
-      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Install Node dependencies
-      run: |
-        task deps:node
-    - name: The connections check
-      run: "set +e\nSECONDS=0\ncase \"$KIND\" in\n  docker) node dev/compose-hold.mjs docker > /tmp/h.txt 2>&1 ;;\n  podman) systemctl --user start podman.socket; node dev/compose-hold.mjs podman > /tmp/h.txt\
-        \ 2>&1 ;;\n  podman-root) sudo systemctl start podman.socket; sudo env \"PATH=$PATH\" node dev/compose-hold.mjs podman > /tmp/h.txt 2>&1 ;;\nesac\nstatus=$?\necho \"\u2550\u2550 compose-hold on\
-        \ $KIND: ended $status after $SECONDS s\"\ngrep \"FAIL\\|passed\\|the host, as said\" /tmp/h.txt | cut -c1-300\ngrep -A 40 \"Hosts outside\" /tmp/h.txt | cut -c1-300 | head -14\n[ $status = 0 ]\
-        \ || tail -60 /tmp/h.txt | cut -c1-400\nexit $status\n"
+        set +e
+        k="kubectl --context kind-probe"
+        IMG=registry.k8s.io/e2e-test-images/agnhost:2.53
+        docker pull -q $IMG; kind load docker-image $IMG --name probe > /dev/null 2>&1
+        # Outside the cluster: two containers beside the node, on the node's own docker network, and the runner itself.
+        docker run -d --name outside --network kind $IMG netexec --http-port=8123 --udp-port=-1 > /dev/null
+        docker run -d --name outside53 --network kind $IMG netexec --http-port=53 --udp-port=-1 > /dev/null
+        mkdir -p /tmp/www; echo host > /tmp/www/index.html; (cd /tmp/www && nohup python3 -m http.server 8124 > /dev/null 2>&1 &)
+        cat > /tmp/pods.yaml <<YAML
+        $(for ns in held nodns open server; do cat <<ONE
+        ---
+        apiVersion: v1
+        kind: Namespace
+        metadata: { name: $ns }
+        ---
+        apiVersion: v1
+        kind: Pod
+        metadata: { name: p, namespace: $ns, labels: { app: p } }
+        spec:
+          containers:
+          - name: c
+            image: $IMG
+            imagePullPolicy: IfNotPresent
+            args: [netexec, --http-port=8080, --udp-port=-1]
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: { name: p, namespace: $ns }
+        spec: { selector: { app: p }, ports: [{ name: http, port: 80, targetPort: 8080 }] }
+        ONE
+        done)
+        ---
+        apiVersion: v1
+        kind: Pod
+        metadata: { name: onnode, namespace: server, labels: { app: onnode } }
+        spec:
+          hostNetwork: true
+          containers:
+          - name: c
+            image: $IMG
+            imagePullPolicy: IfNotPresent
+            args: [netexec, --http-port=8125, --udp-port=-1]
+        YAML
+        cat > /tmp/policies.yaml <<'YAML'
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: { name: inside, namespace: held }
+        spec:
+          podSelector: {}
+          policyTypes: [Egress]
+          egress:
+          - to: [{ namespaceSelector: {} }]
+          - ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+        ---
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: { name: inside, namespace: nodns }
+        spec:
+          podSelector: {}
+          policyTypes: [Egress]
+          egress:
+          - to: [{ namespaceSelector: {} }]
+        YAML
+        $k apply -f /tmp/pods.yaml
+        for ns in held nodns open server; do $k wait --for=condition=Ready pod/p -n $ns --timeout=120s; done
+        $k wait --for=condition=Ready pod/onnode -n server --timeout=120s
+    - name: What each pod reaches
+      run: "set +e\nk=\"kubectl --context kind-probe\"\nip() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $1; }\nOUT=$(ip outside); OUT53=$(ip outside53); NODE=$(ip probe-control-plane)\nGW=$(docker network inspect kind\
+        \ --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | tr ' ' '\\n' | grep '\\.' | head -1)\nREG=$(getent ahostsv4 registry.k8s.io | head -1 | cut -d' ' -f1)\nSRV=$($k get pod p -n server -o jsonpath='{.status.podIP}')\nAPI=$($k get svc kubernetes\
+        \ -o jsonpath='{.spec.clusterIP}')\necho \"outside $OUT, outside at 53 $OUT53, node $NODE, runner $GW, registry $REG, server pod $SRV, API $API\"\nask() { # <ns> <what> <host:port>\n  s=$(date +%s%N); a=$($k exec -n $1 p -- /agnhost connect --timeout=3s\
+        \ \"$3\" 2>&1 | head -1); e=$?\n  printf '%-6s %-44s %-46s %s (%s ms)\\n' \"$1\" \"$2\" \"$3\" \"${a:-connected}\" $(( ($(date +%s%N) - s) / 1000000 ))\n}\nall() {\n  for ns in \"$@\"; do\n    ask $ns \"a pod in another namespace, by its Service\"\
+        \ p.server.svc.cluster.local:80\n    ask $ns \"that pod, by its address\" $SRV:8080\n    ask $ns \"a pod on its node's network\" $NODE:8125\n    ask $ns \"the node's kubelet\" $NODE:10250\n    ask $ns \"the API server, by its Service\" kubernetes.default.svc.cluster.local:443\n\
+        \    ask $ns \"a host beside the node\" $OUT:8123\n    ask $ns \"a host beside the node, at port 53\" $OUT53:53\n    ask $ns \"the runner\" $GW:8124\n    ask $ns \"the registry, by address\" $REG:443\n    ask $ns \"the registry, by name\" registry.k8s.io:443\n\
+        \    printf '%-6s %-44s %s\\n' $ns \"a name outside is looked up\" \"$($k exec -n $ns p -- nslookup registry.k8s.io 2>&1 | tail -3 | tr '\\n' ' ' | cut -c1-160)\"\n  done\n}\necho \"\u2550\u2550\u2550\u2550 no policy\"; all held open\n$k apply\
+        \ -f /tmp/policies.yaml; sleep 8\necho \"\u2550\u2550\u2550\u2550 with the policies\"; all held nodns open\necho \"\u2550\u2550\u2550\u2550 a pod made while its namespace has the policy, asked as soon as it runs\"\n$k run fresh -n held --image=registry.k8s.io/e2e-test-images/agnhost:2.53\
+        \ --image-pull-policy=IfNotPresent --restart=Never --command -- sh -c \"for i in 1 2 3 4 5 6; do /agnhost connect --timeout=1s $OUT:8123 && echo connected || echo refused; done\"\n$k wait --for=jsonpath='{.status.phase}'=Succeeded pod/fresh -n\
+        \ held --timeout=60s > /dev/null; $k logs -n held fresh\necho \"\u2550\u2550\u2550\u2550 describe\"; $k describe networkpolicy inside -n held | tail -14\ntrue\n"

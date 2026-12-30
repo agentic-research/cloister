@@ -59,7 +59,7 @@ host = "edge"
 /** Each grant as a file would write it, and what is written in its place. */
 const GRANTS = {
   fs: ['[[bundles.confinement.fs.allow]]\npath = "/private/tree"\nmode = "rw"', /In place of fs, set workspace, .* or state, .* in \[bundles\.external\]\./],
-  network: ['[bundles.confinement.network]\nallowHosts = ["api.private.example"]', /In place of network, write a \[\[connections\]\] row for each port it dials, and set outside = "any" in \[bundles\.external\] if it calls hosts outside the cluster\./],
+  network: ['[bundles.confinement.network]\nallowHosts = ["api.private.example"]', /In place of network, write a \[\[connections\]\] row for each port it dials; no field says yet .* \(cloister-1569a0\)\./],
   port: ["[bundles.confinement.port]\nbind = 7532", /In place of port, write a \[\[bundles\.ports\]\] row for each port it listens on\./],
   credentialSource: ['[bundles.confinement]\ncredentialSource = "keychain://private/item"', /In place of credentialSource, write an env row that names a secret\./],
   unixSocket: ['[[bundles.confinement.unixSocket.allow]]\npath = "/tmp/x.sock"\nmode = "bind"', /In place of unixSocket, write the \[\[bundles\.ports\]\] and \[\[connections\]\] rows its sockets are for, which `cloister runtime plan` derives each grant from\./],

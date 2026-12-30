@@ -55,7 +55,7 @@ mache, rosary, notme and ley-line-open.
 |---|---|---|
 | `cloister cluster generate` | `cluster.toml`, `cluster.lock.toml` | `gateway/gateway.json`, `gateway/config.capnp` and `cluster.compose.yaml`. Refuses a lock that is not that `cluster.toml`'s. With `--check` it writes nothing and reports drift |
 | `cloister cluster resolve` | `[inputs.*]` in `cluster.toml` | Records each input's content digest, and each image's registry digest, in `cluster.lock.toml` |
-| `cloister cluster graph --env <env>` | `cluster.toml` | Each connection, what carries it, and its strength (`none`, `policy` or `capability`) with the reason, and which bundles can call a host outside the cluster |
+| `cloister cluster graph --env <env>` | `cluster.toml` | Each connection, what carries it, and its strength (`none`, `policy` or `capability`) with the reason |
 | `cloister cluster up` | `cluster.compose.yaml` | Starts it with Podman, or with Docker where there is no Podman. Refuses a compose file `cluster generate` would not write now. Each image runs by its digest, or by the ID of the copy the engine holds |
 | `cloister cluster up --env <env>` | `cluster.toml`, `cluster.lock.toml` | Starts each bundle placed `microvm`, each connection's target before its caller, from a root filesystem `cloister runtime import` made from its image. macOS on arm64 only |
 | `cloister cluster lower --env <env>` | `cluster.toml` | A Deployment and a Service (or a Job) for each bundle placed `kubernetes`, and a Knative Service for each bundle placed `knative`. Never overwrites a file |
@@ -349,11 +349,6 @@ each microVM has its own. Two placements meet in two places. `kubernetes` and
 bundle may name a `kubernetes` Service's node port, and `cluster up` refuses
 that edge until ley-line-open's broker carries it. Every other edge between two
 placements is refused by name.
-
-A bundle that calls a host outside the cluster declares it, `outside = "any"`.
-`cluster graph` says of each bundle that does not what keeps it in, or that
-nothing does
-([ADR-0078 §10](docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
 
 A `NetworkPolicy` admits whatever comes from a pod's node, so `cluster k8s`
 refuses a Service of type `NodePort` or `LoadBalancer`, `externalIPs`, a
