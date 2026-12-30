@@ -820,7 +820,7 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
   # itself, and a cycle. A match is checked, and nothing is wired from it yet
   # (docs/reference/capability-lattice.md).
   #
-  # Format: `cloister/<name>/v<n>` (ADR-0028), e.g.
+  # Format: `cloister/<name>/v<n>` and no other (ADR-0028), e.g.
   # "cloister/mcp-tool/v1", "cloister/credential-isolation/v1",
   # "cloister/skill/v1", "cloister/data-backend/v1".
   #

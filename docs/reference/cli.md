@@ -205,8 +205,8 @@ Adds the input to the cluster directory's cluster.toml, written as `cloister clu
 | `--dir <path>` |  | cluster directory whose cluster.toml the input is added to (default: `.`) |
 | `--name <name>` |  | input name (default, for a github ref to a repository's root server.json: the repository's name; otherwise required) |
 | `--version <ver>` |  | the version its server.json states, which cluster.toml then declares: a server.json that states another is refused |
-| `--provides <cap>` | repeatable | a capability this input provides, in the lane-3 shape cloister/<name>/v<n> (ADR-0028) |
-| `--requires <cap>` | repeatable | a capability this input requires, in the same shape |
+| `--provides <cap>` | repeatable | a capability this input provides, named cloister/<name>/v<n> (ADR-0028) |
+| `--requires <cap>` | repeatable | a capability this input requires, named the same way |
 
 ```sh
 cloister add github://agentic-research/rosary@main

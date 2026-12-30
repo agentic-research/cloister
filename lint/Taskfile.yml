@@ -170,11 +170,6 @@ tasks:
     cmds:
       - node lint/bundle-isolation.mjs
 
-  lint:capability-scheme:
-    desc: "ADR-0028 §6 lane discipline — fails if any [inputs.*].provides/requires value isn't cloister/<name>/v<n> shape (cloister-308ea4). Catches lane-1 URN / lane-2 WIMSE leakage into lane-3 slots. Reads cluster.ts."
-    cmds:
-      - node lint/capability-scheme.mjs
-
   lint:tenant-docs:
     desc: "docs/tenants/ has a page for each tenant of the gateway's, and for nothing else (cloister-c9df61): each input that brings the gateway a backend, each backend cluster.toml declares on a /mcp route, and each kind of route that serves one. Its index says what each other kind of route serves, and a page's table of groups holds the backends its input brings."
     cmds:

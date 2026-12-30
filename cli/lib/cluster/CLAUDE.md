@@ -88,9 +88,10 @@ empty text where it is reached by an address alone.
 
 ## Inputs wire by capability, not by hand
 
-An input declares `provides` / `requires` (studs / anti-studs) and the
-matchmaker (`cli/lib/cluster/capability-matchmaker.mjs`, ADR-0027) resolves them
-during `task cluster:toml`. Unsatisfied, ambiguous, self-provided and cyclic
+An input declares `provides` / `requires` (studs / anti-studs), each named
+`cloister/<name>/v<n>` (ADR-0028), and the matchmaker
+(`cli/lib/cluster/capability-matchmaker.mjs`, ADR-0027) resolves them during
+`task cluster:toml`. Unsatisfied, ambiguous, self-provided and cyclic
 declarations **fail the build** rather than resolving arbitrarily: that
 fail-closed property is the symbolic half of ADR-0054. Operator guide:
 [`docs/reference/capability-lattice.md`](../../../docs/reference/capability-lattice.md).

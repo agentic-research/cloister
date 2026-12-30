@@ -267,8 +267,8 @@ export const COMMANDS = [
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory whose cluster.toml the input is added to" },
       { flag: "--name", value: "<name>", summary: "input name (default, for a github ref to a repository's root server.json: the repository's name; otherwise required)" },
       { flag: "--version", value: "<ver>", summary: "the version its server.json states, which cluster.toml then declares: a server.json that states another is refused" },
-      { flag: "--provides", value: "<cap>", repeatable: true, summary: "a capability this input provides, in the lane-3 shape cloister/<name>/v<n> (ADR-0028)" },
-      { flag: "--requires", value: "<cap>", repeatable: true, summary: "a capability this input requires, in the same shape" },
+      { flag: "--provides", value: "<cap>", repeatable: true, summary: "a capability this input provides, named cloister/<name>/v<n> (ADR-0028)" },
+      { flag: "--requires", value: "<cap>", repeatable: true, summary: "a capability this input requires, named the same way" },
     ],
     examples: [
       "cloister add github://agentic-research/rosary@main",
