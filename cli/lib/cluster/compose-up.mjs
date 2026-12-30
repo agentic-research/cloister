@@ -45,10 +45,12 @@
 // Before it starts compose, it clears what the last run left: a container that
 // does not run is removed, and compose makes a new one (`clearLastRun`,
 // ADR-0078 §8). So is one that runs in the network namespace of a container
-// compose is about to replace (ADR-0091 §3), and one that runs on a network the
-// file no longer names, which goes too (ADR-0071). Compose has read the run's
-// files by then: what it refuses, such as a secret it is not given, it refuses
-// while the last run is as it was.
+// compose is about to replace (ADR-0091 §3), one of a service the file no longer
+// names, and one on a network it no longer names, which goes too (ADR-0071). So
+// is what another compose made of the file, which Docker Compose does not take
+// for its own (ADR-0009). Compose has read the run's files by then: what it
+// refuses, such as a secret it is not given, it refuses while the last run is as
+// it was.
 //
 // A bundle given the operator's workspace runs as the workspace's owner, whom
 // `up` gives compose by CLOISTER_WORKSPACE_USER where the operator has not
@@ -66,7 +68,7 @@ import { StopRequested, listenForStop, runInGroup, stopHeard } from "../child-pr
 import { isSha256Digest, parseImageRef } from "../oci-artifact.mjs";
 import { signalStatus } from "../stop-signals.mjs";
 import { readYaml } from "../yaml-text.mjs";
-import { SERVICE_LABEL, clearLastRun, jsonOf, labelsOf, projectContainers, removeNetworks, removeUndeclared, said, undeclaredNetworks } from "./compose-containers.mjs";
+import { SERVICE_LABEL, clearLastRun, jsonOf, labelsOf, projectContainers, removeNetworks, removeStrays, said, strayNetworks } from "./compose-containers.mjs";
 import { ComposeMap, composeText, literalText, quoted, readCompose, withoutSecrets } from "./compose-file.mjs";
 import { generatedCompose } from "./emit-compose.mjs";
 import { clusterNameProblem } from "./names.mjs";
@@ -739,12 +741,12 @@ export async function composeUp({ root, file, compose, detach, locked = false },
         } else {
           previous = previousRecords(last.rows);
           let rows;
-          ({ rows, failures } = await removeUndeclared(last.rows, named.services, asked));
+          ({ rows, failures } = await removeStrays(last.rows, named.services, asked));
           if (failures.length === 0) {
-            const going = await undeclaredNetworks(rows, named.networks, asked);
+            const going = await strayNetworks(rows, named.networks, asked);
             // This answer holds no value of the files', and compose is given no
             // secret for it all the same.
-            failures = await clearLastRun(rows, services, going, { ...asked, compose: (/** @type {string[]} */ args) => ofFiles(args, { env: quiet.env }) });
+            failures = await clearLastRun(rows, services, going.map(({ network }) => network), { ...asked, compose: (/** @type {string[]} */ args) => ofFiles(args, { env: quiet.env }) });
             if (failures.length === 0) await removeNetworks(going, asked);
           }
         }

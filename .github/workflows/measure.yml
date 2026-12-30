@@ -134,3 +134,83 @@ jobs:
             clean
           done
           true
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          ref: main
+          path: old
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Install pnpm (the version package.json pins)
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
+      - name: Install Task
+        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
+        with:
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Node dependencies
+        run: task deps:node && (cd old && task deps:node)
+      - name: The images check, on both engines
+        run: |
+          set +e
+          systemctl --user start podman.socket
+          for e in docker podman; do
+            SECONDS=0; node dev/compose-up-images.mjs $e > /tmp/i.txt 2>&1; echo "══ $e, as it is: ended $? after $SECONDS s, $(grep -c '^compose-up-images: ok' /tmp/i.txt) ok"
+            grep -n "FAIL\|^    | " /tmp/i.txt | cut -c1-400; grep -A 30 "may not be named \"_shop" /tmp/i.txt | grep "ok " | cut -c1-260
+          done
+          rm -rf /tmp/new; mkdir /tmp/new; cp -r cli /tmp/new/cli
+          rm -rf cli; cp -r old/cli cli
+          for e in docker podman; do
+            node dev/compose-up-images.mjs $e > /tmp/i.txt 2>&1; echo "══ $e, over main's CLI: ended $?, $(grep -c '^compose-up-images: ok' /tmp/i.txt) ok"
+            grep "FAIL" /tmp/i.txt | cut -c1-300
+          done
+          true
+  hold:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          ref: main
+          path: old
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Install pnpm (the version package.json pins)
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
+      - name: Install Task
+        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
+        with:
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Node dependencies
+        run: task deps:node && (cd old && task deps:node)
+      - name: The connections check
+        run: |
+          set +e
+          for e in docker; do
+            SECONDS=0; node dev/compose-hold.mjs $e > /tmp/h.txt 2>&1; echo "══ compose-hold on $e: ended $? after $SECONDS s"; grep "FAIL\|passed" /tmp/h.txt | cut -c1-400; tail -3 /tmp/h.txt | cut -c1-400
+          done
+          true

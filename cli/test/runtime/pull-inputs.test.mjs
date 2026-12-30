@@ -272,6 +272,13 @@ test("--yes materializes the exact digest-pinned reference", () => {
   });
 });
 
+test("a machine with neither engine `cluster up` drives is told which were looked for", () => {
+  withPullFixture({ pinned: true }, (fixture) => {
+    const r = spawnSync(process.execPath, [CLOISTER, "artifacts", "pull", "--yes", "--dir", fixture.dir], { encoding: "utf8", env: { PATH: fixture.dir } });
+    assert.deepEqual([r.status, r.stderr], [2, "cloister artifacts pull: no container runtime found (tried podman, docker; set CONTAINER_CMD to override)\n"]);
+  });
+});
+
 test("--yes pulls every image a multi-image producer pins, naming each bundle's", () => {
   const lockText = [
     'schema = "cloister/lockfile/v2"',

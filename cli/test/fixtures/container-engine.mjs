@@ -19,15 +19,16 @@ const serviceOf = (row) => row.Config.Labels["com.docker.compose.service"];
 /**
  * An engine that holds `images` (ref → inspect row), can pull `pulls`
  * (ref → the row it then holds), has `containers` (inspect rows; see
- * `container`), and the `networks` compose made for their project, by name. It
- * records every command it is asked to run in `calls`, and `left()` says which
- * containers it has. `hashes` is what its compose says of
- * the services of the run's files, by name: by default each container is of
- * the files as they are, and null is a compose that has no such command.
- * `unread` is why its compose does not read the files, when it does not, and
- * `compose` what it says it is.
+ * `container`), and the `networks` of their project, by name, of which another
+ * compose than Docker Compose made `others`. It records every
+ * command it is asked to run in `calls`, `left()` says which containers it has,
+ * and `takeDown(services)` removes theirs, as compose's `down` does. `hashes` is
+ * what its compose says of the services of the run's files, by name: by default
+ * each container is of the files as they are, and null is a compose that has no
+ * such command. `unread` is why its compose does not read the files, when it
+ * does not, and `compose` what it says it is.
  */
-export function engine({ images = {}, pulls = {}, containers = [], networks = [], compose = DOCKER_COMPOSE, unread = null, hashes = Object.fromEntries(containers.map((row) => [serviceOf(row), row.Config.Labels[CONFIG_HASH]])) } = {}) {
+export function engine({ images = {}, pulls = {}, containers = [], networks = [], others = [], compose = DOCKER_COMPOSE, unread = null, hashes = Object.fromEntries(containers.map((row) => [serviceOf(row), row.Config.Labels[CONFIG_HASH]])) } = {}) {
   const held = new Map(Object.entries(images));
   const rows = structuredClone(containers);
   const nets = new Set(networks);
@@ -53,7 +54,11 @@ export function engine({ images = {}, pulls = {}, containers = [], networks = []
     }
     if (args[0] === "image" && args[1] === "rm") return held.delete(args[2]) ? ok(`Untagged: ${args[2]}`) : no("No such image");
     if (args[0] === "ps") return ok(rows.map((row) => row.Id).join("\n"));
-    if (args[0] === "network" && args[1] === "ls") return ok([...nets].map((name) => `${name}\n`).join(""));
+    if (args[0] === "network" && args[1] === "ls") {
+      // Docker Compose alone writes this label on a network it makes.
+      const listed = args.includes("label=com.docker.compose.network") ? [...nets].filter((name) => !others.includes(name)) : [...nets];
+      return ok(listed.map((name) => `${name}\n`).join(""));
+    }
     if (args[0] === "network" && args[1] === "rm") {
       if (rows.some((row) => args[2] in row.NetworkSettings.Networks)) return no(`Error response from daemon: network ${args[2]} has active endpoints`);
       return nets.delete(args[2]) ? ok(args[2]) : no(`Error response from daemon: network ${args[2]} not found`);
@@ -86,7 +91,8 @@ export function engine({ images = {}, pulls = {}, containers = [], networks = []
     }
     return no(`unexpected: ${args.join(" ")}`);
   };
-  return { exec, calls, held, left: () => rows.map((row) => row.Id) };
+  const takeDown = (/** @type {string[]} */ services) => rows.splice(0, rows.length, ...rows.filter((row) => !services.includes(serviceOf(row))));
+  return { exec, calls, held, takeDown, left: () => rows.map((row) => row.Id) };
 }
 
 /**
@@ -106,6 +112,8 @@ export const container = (service, { labels = {}, joins, networks = ["shop_edge-
   ...more,
 });
 
+/** The labels of a container another compose than Docker Compose made of the file: it writes no hash of the service of Docker Compose's. */
+export const ANOTHERS = { [CONFIG_HASH]: undefined };
 /** The labels of a container an operator added to the cluster's project, which no compose file of cloister's made. */
 export const ADDED = { "cloister.bundle": undefined };
 /** The labels of one an operator made of a service with `compose run`. */

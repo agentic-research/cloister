@@ -22,7 +22,7 @@ import { readCompose } from "../../lib/cluster/compose-file.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
 import { LOCK_SCHEMA } from "../../lib/cluster/lockfile.mjs";
 import { main } from "../../commands/cluster.mjs";
-import { ADDED, DOCKER_COMPOSE, container, ended, engine } from "../fixtures/container-engine.mjs";
+import { ADDED, ANOTHERS, DOCKER_COMPOSE, container, ended, engine } from "../fixtures/container-engine.mjs";
 import { sendNoSignals } from "../fixtures/stand-ins.mjs";
 
 const hex = (c) => c.repeat(64);
@@ -253,9 +253,12 @@ test("up starts the committed file with an override that pins and records each i
 });
 
 test("up starts a cluster with Docker Compose alone: another is refused by what it says it is, and nothing more is asked (ADR-0009)", async (t) => {
-  const root = await clusterDir("cloister:0.1.0", { extra: READS_A_SECRET });
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const run = async (compose, answered) => {
+  const directory = async (extra) => {
+    const root = await clusterDir("cloister:0.1.0", { extra });
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    return root;
+  };
+  const run = async (root, compose, answered) => {
     const e = engine({ images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] } } });
     const asked = [];
     const exec = (bin, args, options) => {
@@ -282,7 +285,9 @@ test("up starts a cluster with Docker Compose alone: another is refused by what 
     [["my-compose"], { status: null, stdout: "", stderr: "", error: new Error("spawn my-compose ENOENT") }, "`my-compose` does not say which compose it is (spawn my-compose ENOENT)"],
     [["my-compose"], says(""), other("my-compose", "")],
   ]) {
-    assert.deepEqual(await run(compose, answered), {
+    // A cluster given the workspace has more to ask of both before an image is looked for.
+    const root = await directory(ON_WORKSPACE);
+    assert.deepEqual(await run(root, compose, answered), {
       code: 1, started: false, errors: [`cloister cluster up: ${why}`, "cloister cluster up: nothing was started"],
       asked: [{ line: `${compose.join(" ")} version`, cwd: root, secret: NO_SECRET }],
     });
@@ -291,7 +296,7 @@ test("up starts a cluster with Docker Compose alone: another is refused by what 
     [["docker", "compose"], says(`${DOCKER_COMPOSE}\n`)],
     [["podman", "compose"], says(`${DOCKER_COMPOSE}\n`, notice("/usr/libexec/docker/cli-plugins/docker-compose"))],
   ]) {
-    const { code, started, errors } = await run(compose, answered);
+    const { code, started, errors } = await run(await directory(READS_A_SECRET), compose, answered);
     assert.deepEqual({ code, started, errors }, { code: 0, started: true, errors: [] });
   }
 });
@@ -316,7 +321,7 @@ test("up clears what the last run left once each image is known, and before it s
     return { code, asked, said };
   };
   const read = ["compose version", "image inspect", `tag ${ID_A}`, "compose config"];
-  const cleared = [...read, "ps", "container inspect", "network ls", "logs --tail", "rm --volumes"];
+  const cleared = [...read, "ps", "container inspect", "network ls", "network ls", "logs --tail", "rm --volumes"];
   const { code, asked } = await run();
   assert.deepEqual([code, asked], [0, [...cleared, "compose starts"]]);
   for (const [refusing, before, why] of [
@@ -331,13 +336,13 @@ test("up clears what the last run left once each image is known, and before it s
   assert.deepEqual([imageless.code, imageless.asked, imageless.said.at(-1)], [1, ["compose version", "image inspect"], "cloister cluster up: nothing was started"]);
 });
 
-test("before it starts compose, up removes each container the file no longer names, each network, and what runs on one; it starts nothing when it cannot (ADR-0071)", async (t) => {
+test("before it starts compose, up removes each container the file no longer names or another compose made, each such network, and what runs on one; it starts nothing when it cannot (ADR-0071)", async (t) => {
   const root = await clusterDir();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = join(root, "cluster.compose.yaml");
   const [network] = composeNames(readFileSync(file, "utf8")).networks;
   const gone = "shop_edge-router-idle";
-  const run = async ({ idle = {}, router = {}, unread = null } = {}) => {
+  const run = async ({ idle = {}, router = {}, others = [], unread = null } = {}) => {
     const e = engine({
       images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] }, [`idle:sha256-${hex("b")}`]: { Id: ID_B, RepoDigests: [] } },
       containers: [
@@ -346,6 +351,7 @@ test("before it starts compose, up removes each container the file no longer nam
         container("debug", { labels: ADDED, networks: ["shop_debug"] }),
       ],
       networks: [network, gone, "shop_debug"],
+      others,
       unread,
     });
     const happened = [];
@@ -361,11 +367,11 @@ test("before it starts compose, up removes each container the file no longer nam
     const code = await composeUp({ root, file, compose: ["docker", "compose"], detach: true }, { exec, spawn, log: (line) => logs.push(line), errLog: (line) => errors.push(line), env: {} });
     return { code, happened, logs, errors, left: e.left() };
   };
-  const listed = "network ls --filter label=com.docker.compose.project=shop --format {{.Name}}";
+  const listed = ["com.docker.compose.project=shop", "com.docker.compose.network"].map((label) => `network ls --filter label=${label} --format {{.Name}}`);
   const { code, happened, logs, left } = await run();
   assert.equal(code, 0);
   assert.deepEqual(happened, [
-    "stop c-idle", "rm --volumes c-idle", listed, "stop c-router", "rm --volumes c-router", `network rm ${gone}`, "compose starts",
+    "stop c-idle", "rm --volumes c-idle", ...listed, "stop c-router", "rm --volumes c-router", `network rm ${gone}`, "compose starts",
     `image rm idle:sha256-${hex("b")}`,
   ]);
   assert.deepEqual(left, ["c-debug"]);
@@ -376,11 +382,17 @@ test("before it starts compose, up removes each container the file no longer nam
     `cloister cluster up: removed idle:sha256-${hex("b")}, which an earlier build ran under`,
   ]);
 
+  // What another compose started is replaced, though the file names it (ADR-0009).
+  const replaced = await run({ router: { labels: ANOTHERS }, others: [network] });
+  assert.deepEqual([replaced.code, replaced.left, replaced.happened.slice(0, -1)], [0, ["c-debug"], [
+    "stop c-idle c-router", "rm --volumes c-idle", "rm --volumes c-router", ...listed, ...[network, gone].sort().map((name) => `network rm ${name}`), "compose starts",
+  ]]);
+
   // No network goes while something the engine did not stop is on it, and
   // nothing of the last run goes when compose does not read the run's files.
   for (const [more, expected, why] of [
     [{ idle: { unstoppable: true } }, { happened: ["stop c-idle"], left: ["c-idle", "c-router", "c-debug"] }, "idle could not be stopped (Error response from daemon: cannot stop container: c-idle)"],
-    [{ router: { unstoppable: true } }, { happened: ["stop c-idle", "rm --volumes c-idle", listed, "stop c-router"], left: ["c-router", "c-debug"] }, "router could not be stopped (Error response from daemon: cannot stop container: c-router)"],
+    [{ router: { unstoppable: true } }, { happened: ["stop c-idle", "rm --volumes c-idle", ...listed, "stop c-router"], left: ["c-router", "c-debug"] }, "router could not be stopped (Error response from daemon: cannot stop container: c-router)"],
     [{ unread: "required variable KEY is missing a value" }, { happened: [], left: ["c-idle", "c-router", "c-debug"] }, "compose does not read the compose file (required variable KEY is missing a value)"],
   ]) {
     const kept = await run(more);

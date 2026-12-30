@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // ADR-0078 §8: a run starts from its image and its declared state. ADR-0071:
-// what cluster.toml no longer declares does not go on running. What `cloister
-// cluster up` and `cloister cluster down` find of a compose cluster's last run,
-// and what they clear of it, against a stand-in engine. dev/compose-serves.mjs
-// kills the containers of a real one, and dev/compose-up-images.mjs takes a
-// bundle out of a cluster that runs on it.
+// what cluster.toml no longer declares does not go on running, nor does what
+// another compose than Docker Compose made (ADR-0009). What `cloister cluster
+// up` and `cloister cluster down` find of a compose cluster's last run, and what
+// they clear of it, against a stand-in engine. dev/compose-serves.mjs kills the
+// containers of a real one, and dev/compose-up-images.mjs takes a bundle out of
+// a cluster that runs on it.
 //
 // Run with: node --test cli/test/cluster/compose-containers.test.mjs
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { clearLastRun, endedRuns, leftBehind, projectContainers, removeNetworks, removeUndeclared, undeclaredNetworks } from "../../lib/cluster/compose-containers.mjs";
-import { ADDED, ONE_OFF, container, ended, engine } from "../fixtures/container-engine.mjs";
+import { clearLastRun, endedRuns, leftBehind, projectContainers, removeNetworks, removeStrays, strayNetworks } from "../../lib/cluster/compose-containers.mjs";
+import { ADDED, ANOTHERS, ONE_OFF, container, ended, engine } from "../fixtures/container-engine.mjs";
 
 const asked = (exec) => projectContainers({ exec, engine: "docker", project: "shop" });
 const LISTED = "docker ps -a -q --filter label=com.docker.compose.project=shop";
@@ -221,17 +222,18 @@ test("what runs on a network that goes is stopped and removed, for compose to ma
   assert.deepEqual(await cleared([container("web", { networks: [stays] })], { networks: [gone] }), { kept: [], asked: [], said: [], left: ["c-web"] });
 });
 
-/** What `removeUndeclared` asks an engine with `containers`, says and leaves, for a file that names `services`. */
-async function undeclared(containers, services, { exec = (e) => e.exec, command = "up" } = {}) {
+/** What `removeStrays` asks an engine with `containers`, says and leaves, for a file that names `services`. */
+async function withoutStrays(containers, services, { exec = (e) => e.exec, command = "up" } = {}) {
   const e = engine({ containers });
   const said = [];
-  const { rows, failures } = await removeUndeclared(containers, services, { exec: exec(e), engine: "docker", project: "shop", command, log: (line) => said.push(line) });
+  const { rows, failures } = await removeStrays(containers, services, { exec: exec(e), engine: "docker", project: "shop", command, log: (line) => said.push(line) });
   assert.deepEqual(rows.map((row) => row.Id), e.left(), "what it says is left is");
   return { failures, asked: e.calls, said, left: e.left() };
 }
 /** How the engine is asked for `containers` again, once some of them have been stopped. */
 const again = (containers) => [LISTED, `docker container inspect ${containers.map((row) => row.Id).join(" ")}`];
 const noLongerNamed = (command) => `cloister cluster ${command}: removing each container of a service cluster.compose.yaml no longer names, and what it wrote outside a declared state (ADR-0071):`;
+const madeByAnother = (command) => `cloister cluster ${command}: removing each container another compose than Docker Compose made, and what it wrote outside a declared state (ADR-0009):`;
 
 test("each container of a service the file no longer names is removed, those that run once one command has stopped them all; what the file names, and what an operator added, is left (ADR-0071)", async () => {
   const containers = [
@@ -243,7 +245,7 @@ test("each container of a service the file no longer names is removed, those tha
     container("debug", { labels: ADDED }),
     container("batch", { Id: "c-batch-run-1", labels: ONE_OFF }),
   ];
-  assert.deepEqual(await undeclared(containers, ["router"]), {
+  assert.deepEqual(await withoutStrays(containers, ["router"]), {
     failures: [],
     asked: [
       "docker logs --tail 10 c-batch", "docker stop c-idle c-web", ...again(containers),
@@ -252,15 +254,15 @@ test("each container of a service the file no longer names is removed, those tha
     said: [noLongerNamed("up"), "  tool.http: exit 0", "  idle: running", "  batch: exit 1", "    | panic: \\u001b[31mno such file", "  web: running"],
     left: ["c-router", "c-debug", "c-batch-run-1"],
   });
-  assert.equal((await undeclared(containers, ["router"], { command: "down" })).said[0], noLongerNamed("down"));
-  assert.deepEqual(await undeclared(containers, ["router", "tool.http", "idle", "batch", "web"]), { failures: [], asked: [], said: [], left: containers.map((row) => row.Id) });
+  assert.equal((await withoutStrays(containers, ["router"], { command: "down" })).said[0], noLongerNamed("down"));
+  assert.deepEqual(await withoutStrays(containers, ["router", "tool.http", "idle", "batch", "web"]), { failures: [], asked: [], said: [], left: containers.map((row) => row.Id) });
 });
 
 test("one that joined the network namespace of a container the file no longer names is removed before it, though the file still names it, and compose makes it anew (ADR-0071)", async () => {
   // tool's port needs no relay now: tool.http held its namespace, and
   // tool.admin was the relay of a second port.
   const rows = [container("tool.http"), container("router"), container("tool", { joins: "c-tool.http", state: ended(143) }), container("tool.admin", { joins: "c-tool.http" })];
-  assert.deepEqual(await undeclared(rows, ["router", "tool"]), {
+  assert.deepEqual(await withoutStrays(rows, ["router", "tool"]), {
     failures: [],
     asked: ["docker stop c-tool.admin c-tool.http", ...again(rows), "docker rm --volumes c-tool", "docker rm --volumes c-tool.admin", "docker rm --volumes c-tool.http"],
     said: [noLongerNamed("up"), "  tool: exit 143, in the network namespace of tool.http", "  tool.admin: running", "  tool.http: running"],
@@ -271,24 +273,24 @@ test("one that joined the network namespace of a container the file no longer na
 test("what the engine does not stop or remove of them is said, and the rest goes all the same (ADR-0071)", async () => {
   const no = { status: 1, stdout: "", stderr: "Error: no\n" };
   const [idle, batch] = [container("idle", { unstoppable: true }), container("batch")];
-  assert.deepEqual(await undeclared([idle, batch], []), {
+  assert.deepEqual(await withoutStrays([idle, batch], []), {
     failures: ["idle could not be stopped (Error response from daemon: cannot stop container: c-idle)"],
     asked: ["docker stop c-idle c-batch", ...again([idle, batch]), "docker rm --volumes c-batch"],
     said: [noLongerNamed("up"), "  idle: running", "  batch: running"],
     left: ["c-idle"],
   });
   // One the engine does not say has ended is not removed.
-  const unsaid = await undeclared([container("idle"), container("batch", { state: ended(0) })], [], { exec: (e) => (bin, args) => (args[0] === "ps" ? no : e.exec(bin, args)) });
+  const unsaid = await withoutStrays([container("idle"), container("batch", { state: ended(0) })], [], { exec: (e) => (bin, args) => (args[0] === "ps" ? no : e.exec(bin, args)) });
   assert.deepEqual([unsaid.failures, unsaid.left], [["the engine does not say which containers shop has (Error: no)"], ["c-idle"]]);
-  const kept = await undeclared([container("idle", { state: ended(0) }), container("batch", { state: ended(0) })], [], { exec: (e) => (bin, args) => (args.at(-1) === "c-idle" ? no : e.exec(bin, args)) });
+  const kept = await withoutStrays([container("idle", { state: ended(0) }), container("batch", { state: ended(0) })], [], { exec: (e) => (bin, args) => (args.at(-1) === "c-idle" ? no : e.exec(bin, args)) });
   assert.deepEqual([kept.failures, kept.left], [["idle's container could not be removed (Error: no)"], ["c-idle"]]);
   // podman removes no container whose network namespace another has joined, and that one is the operator's.
-  const held = await undeclared([container("tool.http"), container("debug", { labels: ADDED, joins: "c-tool.http" }), container("batch")], []);
+  const held = await withoutStrays([container("tool.http"), container("debug", { labels: ADDED, joins: "c-tool.http" }), container("batch")], []);
   assert.deepEqual([held.failures, held.left], [["tool.http's container could not be removed (Error response from daemon: cannot remove container c-tool.http)"], ["c-tool.http", "c-debug"]]);
 });
 
 test("the state a removed bundle declared stays, and is said to be where it is, since no file names it now (ADR-0071)", async () => {
-  const mounted = async (Mounts, services = [], more = {}) => (await undeclared([container("idle", { state: ended(0), Mounts, ...more }), container("tool.http", { state: ended(0) })], services)).said[1];
+  const mounted = async (Mounts, services = [], more = {}) => (await withoutStrays([container("idle", { state: ended(0), Mounts, ...more }), container("tool.http", { state: ended(0) })], services)).said[1];
   const volume = { Type: "volume", Name: "shop_idle-data", Source: "/var/lib/docker/volumes/shop_idle-data/_data", Destination: "/data" };
   assert.equal(await mounted([{ Type: "bind", Source: "/work", Destination: "/work" }, volume]), "  idle: exit 0; its state stays, in the volume shop_idle-data");
   // CLOISTER_DO_BIND puts it in a directory of the host's.
@@ -300,16 +302,41 @@ test("the state a removed bundle declared stays, and is said to be where it is, 
   assert.equal(await mounted([volume], ["idle"], { joins: "c-tool.http" }), "  idle: exit 0, in the network namespace of tool.http");
 });
 
-/** What `undeclaredNetworks` finds of `networks`, for a file that names `named` and a project of `containers`, what it says, and what `removeNetworks` then asks and says. */
-async function networksOf({ networks, named = [], containers = [], exec = (e) => e.exec, command = "up" }) {
-  const e = engine({ networks, containers });
+test("each container another compose made of the file goes, though the file names its service, since Docker Compose does not take it for its own; its state stays (ADR-0009)", async () => {
+  const state = { Type: "volume", Name: "shop_web-data", Source: "/var/lib/containers/storage/volumes/shop_web-data/_data", Destination: "/data" };
+  const containers = [
+    container("router"),
+    container("web", { labels: ANOTHERS, Mounts: [state] }),
+    container("tool.http", { labels: ANOTHERS }),
+    container("tool", { labels: ANOTHERS, joins: "c-tool.http", state: ended(1), said: ["", "no such file\n"] }),
+    container("idle"),
+    container("debug", { labels: { ...ADDED, ...ANOTHERS } }),
+  ];
+  assert.deepEqual(await withoutStrays(containers, ["router", "web", "tool", "tool.http"]), {
+    failures: [],
+    asked: [
+      "docker logs --tail 10 c-tool", "docker stop c-web c-tool.http c-idle", ...again(containers),
+      "docker rm --volumes c-tool", "docker rm --volumes c-web", "docker rm --volumes c-tool.http", "docker rm --volumes c-idle",
+    ],
+    said: [
+      noLongerNamed("up"), "  idle: running",
+      madeByAnother("up"), "  tool: exit 1", "    | no such file", "  web: running; its state stays, in the volume shop_web-data", "  tool.http: running",
+    ],
+    left: ["c-router", "c-debug"],
+  });
+});
+
+/** What `strayNetworks` finds of `networks`, of which another compose made `others`, for a file that names `named` and a project of `containers`, what it says, and what `removeNetworks` then asks and says. */
+async function networksOf({ networks, others = [], named = [], containers = [], exec = (e) => e.exec, command = "up" }) {
+  const e = engine({ networks, others, containers });
   const said = [];
   const asked = { exec: exec(e), engine: "docker", project: "shop", command, log: (line) => said.push(line) };
-  const going = await undeclaredNetworks(containers, named, asked);
+  const going = await strayNetworks(containers, named, asked);
   await removeNetworks(going, asked);
-  return { going, asked: e.calls, said };
+  return { going: going.map(({ network }) => network), asked: e.calls, said };
 }
-const NETWORKS = "docker network ls --filter label=com.docker.compose.project=shop --format {{.Name}}";
+/** How the engine is asked for the project's networks, and for those Docker Compose made. */
+const NETWORKS = ["com.docker.compose.project=shop", "com.docker.compose.network"].map((label) => `docker network ls --filter label=${label} --format {{.Name}}`);
 
 test("each network compose made for the project that the file no longer names goes, but one an operator's container is on; one the engine keeps is said (ADR-0071)", async () => {
   const networks = ["shop_solo-idle", "shop_edge-router-tool", "shop_edge-router-idle", "shop_debug"];
@@ -317,27 +344,41 @@ test("each network compose made for the project that the file no longer names go
   const theirs = [container("debug", { labels: ADDED, networks: ["shop_debug"], state: ended(0) }), container("tool", { Id: "c-tool-run-1", labels: ONE_OFF, networks: ["shop_solo-idle"] })];
   assert.deepEqual(await networksOf({ networks, named: ["shop_edge-router-tool"], containers: theirs }), {
     going: ["shop_edge-router-idle"],
-    asked: [NETWORKS, "docker network rm shop_edge-router-idle"],
+    asked: [...NETWORKS, "docker network rm shop_edge-router-idle"],
     said: ["cloister cluster up: removed network shop_edge-router-idle, which cluster.compose.yaml no longer names"],
   });
   assert.deepEqual(await networksOf({ networks: networks.slice(0, 3), named: ["shop_edge-router-tool"], containers: [container("idle", { networks: ["shop_edge-router-idle"] })], command: "down" }), {
     going: ["shop_edge-router-idle", "shop_solo-idle"],
-    asked: [NETWORKS, "docker network rm shop_edge-router-idle", "docker network rm shop_solo-idle"],
+    asked: [...NETWORKS, "docker network rm shop_edge-router-idle", "docker network rm shop_solo-idle"],
     said: [
       "cloister cluster down: kept network shop_edge-router-idle, which cluster.compose.yaml no longer names (Error response from daemon: network shop_edge-router-idle has active endpoints)",
       "cloister cluster down: removed network shop_solo-idle, which cluster.compose.yaml no longer names",
     ],
   });
-  assert.deepEqual(await networksOf({ networks: ["shop_edge-router-tool"], named: ["shop_edge-router-tool"] }), { going: [], asked: [NETWORKS], said: [] });
+  assert.deepEqual(await networksOf({ networks: ["shop_edge-router-tool"], named: ["shop_edge-router-tool"] }), { going: [], asked: NETWORKS, said: [] });
 });
 
-test("an engine that does not say which networks a project has is said, in its own words, and none goes", async () => {
-  const no = { status: 125, stdout: "shop_solo-idle\n", stderr: "Error: unknown flag: --filter\n" };
-  assert.deepEqual(await networksOf({ networks: ["shop_solo-idle"], exec: (e) => (bin, args) => (args[1] === "ls" ? no : e.exec(bin, args)) }), {
-    going: [],
-    asked: [],
-    said: ["cloister cluster up: the engine does not say which networks shop has (Error: unknown flag: --filter)"],
+test("each network another compose made goes, though the file names it, since Docker Compose starts nothing on it; but one an operator's container is on (ADR-0009)", async () => {
+  const others = ["shop_solo-web", "shop_solo-idle", "shop_debug"];
+  assert.deepEqual(await networksOf({ networks: ["shop_edge-router-tool", ...others], others, named: ["shop_edge-router-tool", "shop_solo-web", "shop_debug"], containers: [container("debug", { labels: ADDED, networks: ["shop_debug"] })] }), {
+    going: ["shop_solo-idle", "shop_solo-web"],
+    asked: [...NETWORKS, "docker network rm shop_solo-idle", "docker network rm shop_solo-web"],
+    said: [
+      "cloister cluster up: removed network shop_solo-idle, which cluster.compose.yaml no longer names",
+      "cloister cluster up: removed network shop_solo-web, which another compose than Docker Compose made",
+    ],
   });
+});
+
+test("an engine that does not say which networks a project has, or which Docker Compose made, is said, in its own words, and none goes", async () => {
+  const no = { status: 125, stdout: "shop_solo-idle\n", stderr: "Error: unknown flag: --filter\n" };
+  for (const [refused, asked] of [["label=com.docker.compose.project=shop", []], ["label=com.docker.compose.network", NETWORKS.slice(0, 1)]]) {
+    assert.deepEqual(await networksOf({ networks: ["shop_solo-idle"], exec: (e) => (bin, args) => (args.includes(refused) ? no : e.exec(bin, args)) }), {
+      going: [],
+      asked,
+      said: ["cloister cluster up: the engine does not say which networks shop has (Error: unknown flag: --filter)"],
+    });
+  }
 });
 
 test("what cannot be stopped, described again or removed is why nothing may start, and nothing after it is touched", async () => {
