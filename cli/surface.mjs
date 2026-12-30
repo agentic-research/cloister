@@ -404,8 +404,7 @@ export const COMMANDS = [
       "Without --env:\n" +
       "Runs the cluster cluster.toml declares in --dir (default: the current " +
       "directory), from its `cluster.compose.yaml`, using nerdctl, podman or " +
-      "docker — whichever is present, or COMPOSE_CMD if set. The cluster's project " +
-      "is its name in cluster.toml, whatever COMPOSE_PROJECT_NAME says. The file must be " +
+      "docker — whichever is present, or COMPOSE_CMD if set. That file must be " +
       "what `cloister cluster generate` would write now, from cluster.toml, " +
       "cluster.lock.toml and this machine's CLOISTER_DO_BIND; one written before " +
       "an edit to them, or edited by hand, is refused before anything starts, and " +

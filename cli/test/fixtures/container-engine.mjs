@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// A stand-in container engine for the tests of `cloister cluster up` and
-// `cloister cluster down` under compose: it answers the commands they give
-// docker, podman or nerdctl, from the images, containers and networks a test
-// names, and stops and removes a container, or removes a network, as they do.
-// It answers for compose too, which `up` asks for each service's hash.
-// dev/compose-up-images.mjs and dev/compose-serves.mjs run both against a real
-// one.
+// A stand-in container engine for the tests of `cloister cluster up` under
+// compose: it answers the commands `up` gives docker, podman or nerdctl, from
+// the images and containers a test names, and stops and removes a container as
+// they do. It answers for compose too, which `up` asks for each service's
+// hash. dev/compose-up-images.mjs and dev/compose-serves.mjs run `up` against
+// a real one.
 
 /** Compose's label on a container: the hash of its service, as its files said it when the container was made. */
 const CONFIG_HASH = "com.docker.compose.config-hash";
@@ -14,17 +13,15 @@ const serviceOf = (row) => row.Config.Labels["com.docker.compose.service"];
 
 /**
  * An engine that holds `images` (ref → inspect row), can pull `pulls`
- * (ref → the row it then holds), has `containers` (inspect rows; see
- * `container`), and the `networks` compose made for their project, by name. It
- * records every command it is asked to run in `calls`, and `left()` says which
- * containers it has. `hashes` is what its compose says of
+ * (ref → the row it then holds), and has `containers` (inspect rows; see
+ * `container`). It records every command it is asked to run in `calls`, and
+ * `left()` says which containers it has. `hashes` is what its compose says of
  * the services of the run's files, by name: by default each container is of
  * the files as they are, and null is a compose that has no such command.
  */
-export function engine({ images = {}, pulls = {}, containers = [], networks = [], hashes = Object.fromEntries(containers.map((row) => [serviceOf(row), row.Config.Labels[CONFIG_HASH]])) } = {}) {
+export function engine({ images = {}, pulls = {}, containers = [], hashes = Object.fromEntries(containers.map((row) => [serviceOf(row), row.Config.Labels[CONFIG_HASH]])) } = {}) {
   const held = new Map(Object.entries(images));
   const rows = structuredClone(containers);
-  const nets = new Set(networks);
   const calls = [];
   const ok = (stdout = "", stderr = "") => ({ status: 0, stdout, stderr });
   const no = (stderr) => ({ status: 1, stdout: "", stderr });
@@ -47,11 +44,6 @@ export function engine({ images = {}, pulls = {}, containers = [], networks = []
     }
     if (args[0] === "image" && args[1] === "rm") return held.delete(args[2]) ? ok(`Untagged: ${args[2]}`) : no("No such image");
     if (args[0] === "ps") return ok(rows.map((row) => row.Id).join("\n"));
-    if (args[0] === "network" && args[1] === "ls") return ok([...nets].map((name) => `${name}\n`).join(""));
-    if (args[0] === "network" && args[1] === "rm") {
-      if (rows.some((row) => args[2] in row.NetworkSettings.Networks)) return no(`Error response from daemon: network ${args[2]} has active endpoints`);
-      return nets.delete(args[2]) ? ok(args[2]) : no(`Error response from daemon: network ${args[2]} not found`);
-    }
     if (args[0] === "container" && args[1] === "inspect") return ok(JSON.stringify(args.slice(2).map((id) => rows.find((row) => row.Id === id))));
     if (args.at(-3) === "config" && args.at(-2) === "--hash") {
       return hashes === null ? no("unknown flag: --hash") : ok(Object.entries(hashes).map(([service, hash]) => `${service} ${hash}\n`).join(""));
@@ -78,26 +70,19 @@ export function engine({ images = {}, pulls = {}, containers = [], networks = []
 }
 
 /**
- * A container as an engine describes one: `service`'s, of the project shop, as
- * cloister's compose file makes it, which runs, made when compose's hash of the
- * service was `made-<service>`. `joins` is the id of the one whose network
- * namespace it joined, else it is on `networks`, and `state` what is otherwise
- * so of its State. `said` is what it wrote, to its stdout and to its stderr.
+ * A container as an engine describes one: `service`'s, of the project shop,
+ * which runs, made when compose's hash of the service was `made-<service>`.
+ * `joins` is the id of the one whose network namespace it joined,
+ * and `state` what is otherwise so of its State. `said` is what it wrote,
+ * to its stdout and to its stderr.
  */
-export const container = (service, { labels = {}, joins, networks = ["shop_edge-router-tool"], state = {}, ...more } = {}) => ({
+export const container = (service, { labels = {}, joins, state = {}, ...more } = {}) => ({
   Id: `c-${service}`,
-  Config: { Labels: { "com.docker.compose.project": "shop", "com.docker.compose.service": service, [CONFIG_HASH]: `made-${service}`, "cloister.bundle": service.split(".")[0], ...labels } },
+  Config: { Labels: { "com.docker.compose.project": "shop", "com.docker.compose.service": service, [CONFIG_HASH]: `made-${service}`, ...labels } },
   State: { Status: "running", Running: true, OOMKilled: false, ExitCode: 0, Error: "", StartedAt: "2026-12-27T12:00:00Z", ...state },
-  HostConfig: { NetworkMode: joins === undefined ? networks[0] : `container:${joins}` },
-  NetworkSettings: { Networks: Object.fromEntries(joins === undefined ? networks.map((name) => [name, {}]) : []) },
-  Mounts: [],
+  HostConfig: { NetworkMode: joins === undefined ? "shop_edge-router-tool" : `container:${joins}` },
   ...more,
 });
-
-/** The labels of a container an operator added to the cluster's project, which no compose file of cloister's made. */
-export const ADDED = { "cloister.bundle": undefined };
-/** The labels of one an operator made of a service with `compose run`. */
-export const ONE_OFF = { "com.docker.compose.oneoff": "True" };
 
 /** The State of a container that has ended with `ExitCode`. */
 export const ended = (ExitCode, more = {}) => ({ Status: "exited", Running: false, ExitCode, ...more });

@@ -87,7 +87,7 @@ async function startUp({ env = {}, args = [] } = {}) {
   const file = join(root, "cluster.compose.yaml");
   return {
     child, out, exited, waitFor, composeEvents, engineEvents, state,
-    shown: (verb) => `${compose} -p shop -f ${file} ${verb}`,
+    shown: (verb) => `${compose} -f ${file} ${verb}`,
     composePid: () => Number(/^up (\d+) start$/m.exec(composeEvents())?.[1]),
     runFiles: () => readdirSync(runTmp).filter((name) => name.startsWith("cloister-up-")),
     cleanup: () => {
