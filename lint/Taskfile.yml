@@ -166,7 +166,7 @@ tasks:
       - pnpm exec tsc -p src/harness-shim/tsconfig.json
 
   lint:bundle-isolation:
-    desc: "Validate ADR-0013 substrate invariants on src/generated/cluster.ts + config.capnp (cloister-ac30e7 + cloister-cf519b) — globalOutbound scope, credential bindings, bundle tiers, orphan bindings. Reads cluster.ts, the canonical derived artifact per ADR-0025."
+    desc: "Hold this repository's cluster and each recipe's, and the workerd config each renders, to the invariants the script states (ADR-0013, cloister-ac30e7) — what a Worker's isolate and bindings let it reach, and which bundle holds a credential."
     cmds:
       - node lint/bundle-isolation.mjs
 

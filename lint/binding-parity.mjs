@@ -4,7 +4,7 @@
 // lint:binding-parity — a binding the gateway's code reads is declared on BOTH
 // deployment paths, as the kind the code reads it as (cloister-9aeb3f).
 //
-// CLAUDE.md says config.capnp and wrangler.toml "must stay in sync"; ADR-0001
+// CLAUDE.md said config.capnp and wrangler.toml "must stay in sync"; ADR-0001
 // recorded it as a known weakness ("kept in sync manually — two sources of
 // truth for bindings"). Nothing enforced it, and it had drifted: six bindings
 // existed in wrangler.toml, were READ in src/, and were absent from
@@ -42,7 +42,7 @@
 //     §8). The bindings are the gateway's Worker's: those the template
 //     declares, one for each connection and input (ADR-0075 §14), and the
 //     three the render writes (ADR-0090 §6). It reads the file as committed,
-//     which is what the image serves (`cluster:emit:check-drift` holds it to
+//     which is what the image serves (`cluster:toml:check-drift` holds it to
 //     what cluster.toml renders).
 //   - Cloudflare: wrangler.toml, parsed: its [vars], [durable_objects] and
 //     [[services]], at the top and in each [env.*]. A secret the code reads by
@@ -175,7 +175,7 @@ const DECLARATION_FILE = `${GATEWAY_DIRECTORY}/${GATEWAY_FILES.declaration}`;
  * which no read's kind is, so the rail refuses a read of it rather than guess.
  *
  * The file is read as committed, which is what the gateway's image serves.
- * `cluster:emit:check-drift` holds it to what cluster.toml renders, so a
+ * `cluster:toml:check-drift` holds it to what cluster.toml renders, so a
  * binding the template declares and this file lacks is one the gateway does
  * not have until `cloister cluster generate` writes the file again.
  *

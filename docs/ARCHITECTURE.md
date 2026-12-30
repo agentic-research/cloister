@@ -253,7 +253,7 @@ graph TB
   committed and generated.
   `cloister cluster generate` writes what any cluster directory runs from, and
   a script in `gen/` writes a file only this repository reads (ADR-0087).
-  `cluster:emit:check-drift` and `cluster:ts:check-drift` fail `task lint`
+  `cluster:toml:check-drift` and `cluster:ts:check-drift` fail `task lint`
   when one does not match `cluster.toml`, and `recipes:check` does the same
   for each recipe's files.
 - **The gateway checks its declaration once, where it is read.**

@@ -11,12 +11,6 @@ version: "3.55"
 # Invoked from the root as `task recipes:<name>`.
 
 tasks:
-  validate:
-    desc: "Structural validation of every recipes/<name>/ (cloister-449f82). README.md + capnp/TOML presence + canonical doc links."
-    dir: ..
-    cmds:
-      - node lint/recipes.mjs
-
   generate:
     desc: |
       Regenerate each recipe's generated files from its own cluster.toml:

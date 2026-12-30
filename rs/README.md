@@ -16,8 +16,22 @@ each crate, and `task lint:rust-exits` refuses a new one.
 | `rust-toolchain.toml` | The one toolchain release |
 | `target/` | What cargo builds, and `llo-wasm/`, what cloister fetches. Gitignored |
 
-The ley-line-open crates are pinned by commit and version, and move together
-([`CLAUDE.md`](../CLAUDE.md), "Pinning ley-line-open").
+## Pinning ley-line-open
+
+LLO crates are pinned by **git rev AND version, and both must match**: cargo
+resolves on the pair, so bumping the rev alone fails with a bare "location
+searched" error that does not mention the version. Every LLO crate cloister pins
+moves together, and `task llo:bump -- <tag>` moves them. `lint:upstream-pins`
+reads every Cargo manifest and the lockfile each one resolves into, so it holds
+them all; don't list them here, because a hand list drifts. They once drifted to
+five different revs with `leyline-core` resolving three times in one lockfile,
+which is what `cargo update -p leyline-core` refusing as *ambiguous* looks like.
+
+The schema generator is not built from these pins.
+`task schema-bridge:build` fetches LLO's own binaries of it, from the release
+`schema-bridge.lock.json` names, held to the digests written there
+(`cloister-9170d0`), and `lint:upstream-pins` holds that release to the crates'
+version.
 
 ## The wasm modules the Worker imports
 

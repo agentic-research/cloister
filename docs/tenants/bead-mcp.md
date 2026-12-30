@@ -83,8 +83,8 @@ ADR-0012 §13.4 audit handoff. Per
 
 `McpEdgeRoute.callTool` intercepts `tools/call bead_create` and
 delegates to the orchestrator when the lease gate is on. The store's
-other tools stay intra-DO. See [CLAUDE.md](../../CLAUDE.md) §"Cross-DO
-`bead_create` orchestration."
+other tools stay intra-DO. See
+[`src/routes/CLAUDE.md`](../../src/routes/CLAUDE.md#bead_create-crosses-three-objects).
 
 A call of `bead_update`, `bead_close` or `bead_comment` changes a bead in
 place, so the gateway attests the call: a row of what was asked, before the

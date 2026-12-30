@@ -16,7 +16,7 @@ The default cluster's bundles, their tiers and their connections are in
 which is generated from `cluster.toml`; this doc focuses on the deployment
 commands that launch them.
 
-`task cluster:emit` generates `cluster.compose.yaml` from
+`task cluster:toml` generates `cluster.compose.yaml` from
 `cluster.toml` (OCI compose spec, no docker-specific directives). `task cluster:up` invokes whatever compose-capable
 runtime you have (`nerdctl`, `podman`, or `docker compose`) — it
 auto-detects, you don't pick.
@@ -83,7 +83,7 @@ dead one.
 ### Linux self-host — containerd via nerdctl/podman/docker
 
 ```sh
-task cluster:emit  # → cluster.compose.yaml
+task cluster:toml  # → cluster.compose.yaml
 task cluster:up    # runs `nerdctl compose up` (or podman/docker)
 ```
 

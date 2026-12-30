@@ -82,7 +82,9 @@
 //           vault's key, is one: the host lists it (ADR-0014, ADR-0090
 //           §5, amended 2026-12-20). So is the caller token the vault
 //           sends the key helper, KEK_HELPER_TOKEN, when the host declares
-//           it (ADR-0019, amended 2026-12-23).
+//           it (ADR-0019, amended 2026-12-23), and so are the key that
+//           signs receipts and the credential each of the vault's services
+//           names (ADR-0058, amended 2026-12-29).
 //
 //   Inv 3, 6, 8 and 9 — The parser's, for every cluster it reads, since
 //           cluster.toml alone decides them (ADR-0025, amended
@@ -2140,7 +2142,7 @@ async function checkDirectory(directory, shared) {
   }
 
   // The config the gateway's host runs: what `cloister cluster generate`
-  // rendered for this directory, which `cluster:emit:check-drift` and
+  // rendered for this directory, which `cluster:toml:check-drift` and
   // `recipes:check` hold to cluster.toml. When it is not there, the render
   // `cloister cluster generate` runs says why, or that it was never run.
   const file = resolve(directory.root, GATEWAY_CONFIG_FILE);

@@ -111,8 +111,8 @@ jobs:
 
       - name: Assert no drift in src/generated/
         # Forward-leg drift gate. Reverse leg + cluster.toml canonical
-        # check is `task cluster:toml:roundtrip` below — the same
-        # task local dev runs (it's also a `task verify` dep), so a
+        # check is `task cluster:toml:check-drift` below — the same
+        # task local dev runs (it's also a `task lint` dep), so a
         # developer can repro this CI check with one command.
         run: |
           if ! git diff --exit-code src/generated/; then
@@ -172,12 +172,12 @@ jobs:
           fi
 
       - name: Assert no cluster.toml canonical-form drift
-        # Reverse-leg drift gate (ADR-0025). `task cluster:toml:roundtrip`
-        # is the SAME drift check operators run via `task verify`. CI
+        # Reverse-leg drift gate (ADR-0025). `task cluster:toml:check-drift`
+        # is the SAME drift check `task lint` runs. CI
         # just invokes it; if the task ever gains new checks, CI
         # follows automatically. Per cloister-8e40ad.
         run: |
-          if ! task cluster:toml:roundtrip; then
+          if ! task cluster:toml:check-drift; then
             echo "::error::cluster.toml, gateway/ (gateway.json, config.capnp) or cluster.compose.yaml is not what cluster.toml renders; regenerate locally + commit:" >&2
             echo "::error::  task cluster:toml" >&2
             echo "::error::  git add cluster.toml gateway/ cluster.compose.yaml && git commit" >&2

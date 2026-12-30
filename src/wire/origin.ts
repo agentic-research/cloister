@@ -352,7 +352,7 @@ export function parseOrigins(raw: string | null | undefined): OriginSet {
  * SHA-256 rather than BLAKE3 because this is an application-layer digest over an
  * application-layer structure, matching `content_hash` and the attestation
  * references — the substrate-digest half (BLAKE3 via leyline-cas-ffi) is for
- * blob identity. Both algorithms are deliberate; see CLAUDE.md.
+ * blob identity. Both algorithms are deliberate; see src/CLAUDE.md.
  *
  * Returns null for an empty set, so a receipt with no provenance claim omits the
  * field entirely and encodes byte-identically to a pre-ADR-0065 receipt. That is
