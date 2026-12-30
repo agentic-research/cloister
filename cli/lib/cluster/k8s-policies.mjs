@@ -44,12 +44,11 @@ export const WRITTEN_FOR = Object.freeze({ cluster: "cloister.art/cluster", env:
 const isAlphanumeric = (ch) => (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9");
 
 /**
- * Why Kubernetes takes `value` for no label's value, or null: it has at most 63
- * characters, letters, digits, `-`, `_` and `.`, and the first and the last are
- * a letter or a digit.
+ * Why Kubernetes takes `value`, some text, for no label's value, or null: a
+ * value has at most 63 characters, letters, digits, `-`, `_` and `.`, and the
+ * first and the last are a letter or a digit.
  */
 export function labelValueProblem(value) {
-  if (value === "") return "is empty";
   for (const ch of value) {
     if (!isAlphanumeric(ch) && !"-_.".includes(ch)) return `contains ${JSON.stringify(ch)} (allowed: letters, digits, hyphen, underscore, dot)`;
   }

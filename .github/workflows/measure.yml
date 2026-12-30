@@ -6,66 +6,6 @@ name: measure
 permissions:
   contents: read
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: Tools
-      run: |
-        kind version
-        kubectl version --client
-        docker version --format '{{.Server.Version}}'
-    - name: the kind check
-      run: |
-        SECONDS=0
-        task smoke:lowered-kind
-        echo "took $SECONDS s"
-  drafted:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: Tools
-      run: |
-        kind version
-        kubectl version --client
-        docker version --format '{{.Server.Version}}'
-    - name: the kind check
-      run: |
-        SECONDS=0
-        task smoke:lowered-drafted
-        echo "took $SECONDS s"
   knative:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -154,197 +94,28 @@ jobs:
         echo "== web is applied in namespace platform now"
         mkdir -p /tmp/w/moved && cp test/e2e/lowered-knative/cluster.toml /tmp/w/moved/
         node bin/cloister.mjs cluster lower --dir /tmp/w/moved --env local > /dev/null
-        sed -i 's/^  namespace: web$/  namespace: platform/' /tmp/w/moved/web.yaml; grep -n "namespace:" /tmp/w/moved/web.yaml
+        sed -i 's/^  namespace: web$/  namespace: platform/' /tmp/w/moved/web.yaml; sed -i 's/web\.web\.svc/web.platform.svc/' /tmp/w/moved/client.yaml
+        grep -n "namespace:\|platform" /tmp/w/moved/web.yaml /tmp/w/moved/client.yaml
         write "$NEW" moved && apply moved; left moved
         k wait ksvc/web -n platform --for=condition=Ready --timeout=180s
         echo "== the one it left is deleted, as an operator would"
-        k delete service.serving.knative.dev web -n web; k delete networkpolicy cloister-calls-web -n web
+        k delete -n web service.serving.knative.dev/web networkpolicy/cloister-calls-web
         left moved
         k get ksvc,deployments,networkpolicies --all-namespaces | grep -v "kube-system\|knative-serving\|kourier\|local-path" || true
         echo "== web is declared no more"
         mkdir -p /tmp/w/less && cp test/e2e/lowered-knative/cluster.toml /tmp/w/less/ && node /tmp/w/without.mjs /tmp/w/less web && write "$NEW" less && apply less; left less
-        k delete service.serving.knative.dev web -n platform; k delete networkpolicy cloister-calls-web -n platform
+        k delete -n platform service.serving.knative.dev/web networkpolicy/cloister-calls-web
         left less
+        echo "== every bundle cloister wrote a policy for"
+        k get networkpolicies --all-namespaces -l app.kubernetes.io/managed-by=cloister -L cloister.art/cluster,cloister.art/env,cloister.art/bundle
+        echo "== api is on Knative now, in the namespace it had"
+        mkdir -p /tmp/w/changed && cp test/e2e/lowered-knative/cluster.toml /tmp/w/changed/ && node /tmp/w/without.mjs /tmp/w/changed web
+        node -e '
+        const { readFileSync, writeFileSync } = require("node:fs"); const { parse, stringify } = require(process.cwd() + "/node_modules/smol-toml");
+        const file = "/tmp/w/changed/cluster.toml"; const doc = parse(readFileSync(file, "utf8"));
+        const row = doc.bundles.find((b) => b.name === "api").placements[0]; row.kind = "knative"; row.ports = [{ name: "http", port: 80 }];
+        writeFileSync(file, stringify(doc));'
+        write "$NEW" changed && { sh /tmp/w/changed/k8s/apply.sh --context "$CTX" 2>&1 | tail -4 || true; }; left changed
+        k get deployments,services,networkpolicies,ksvc -n api
         k get all,networkpolicies -n platform; k get all,networkpolicies -n web
         echo "took $SECONDS s"
-  two:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: Tools
-      run: |
-        kind version
-        kubectl version --client
-        docker version --format '{{.Server.Version}}'
-    - name: The code before
-      run: |
-        git fetch -q --depth=1 origin 729deb1de4e224af985aaf2d6eeea20744cf3f35
-        git worktree add -q --detach /tmp/old 729deb1de4e224af985aaf2d6eeea20744cf3f35
-        ln -s "$PWD/node_modules" /tmp/old/node_modules
-        git -C /tmp/old log -1 --format=%s
-    - name: The clusters
-      run: |
-        mkdir -p /tmp/w && cat > /tmp/w/make.py <<'PY'
-        # make.py <directory> <cluster name> <bundle>...: each bundle on Kubernetes, with no connection.
-        import os, sys
-        where, name, bundles = sys.argv[1], sys.argv[2], sys.argv[3:]
-        def bundle(b):
-            return (f'\n[[bundles]]\nname = "{b}"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\n'
-                    'image = "registry.k8s.io/e2e-test-images/agnhost:2.53"\nentryPoint = "/agnhost"\nargs = ["pause"]\n'
-                    f'\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "{b}.yaml"\n')
-        os.makedirs(where, exist_ok=True)
-        open(where + "/cluster.toml", "w").write(f'[metadata]\nname = "{name}"\nversion = "0.0.1"\n' + "".join(map(bundle, bundles)))
-        PY
-        cat > /tmp/w/lib.sh <<'SH'
-        CTX=${CTX:-kind-cloister}
-        k() { kubectl --context "$CTX" "$@"; }
-        # write <checkout> <directory>: lower that directory with that checkout's cloister, and write what is applied.
-        write() {
-          node "$1/bin/cloister.mjs" cluster lower --dir "/tmp/w/$2" --env local > "/tmp/w/$2.log" 2>&1 || { cat "/tmp/w/$2.log"; return 1; }
-          node "$1/bin/cloister.mjs" cluster k8s --dir "/tmp/w/$2" --env local --out "/tmp/w/$2/k8s" > "/tmp/w/$2.log" 2>&1 || { cat "/tmp/w/$2.log"; return 1; }
-        }
-        apply() { sh "/tmp/w/$1/k8s/apply.sh" --context "$CTX" > "/tmp/w/$1.log" 2>&1 || { cat "/tmp/w/$1.log"; return 1; }; }
-        # put <checkout> <directory> <cluster name> <bundle>...
-        put() {
-          local checkout=$1 dir=$2 name=$3; shift 3
-          python3 -I /tmp/w/make.py "/tmp/w/$dir" "$name" "$@"
-          write "$checkout" "$dir" && apply "$dir" && echo "applied $dir: cluster $name, bundles $*"
-        }
-        # left <directory> [arguments]: what its leftovers.sh prints, how it ends, and what it says on stderr.
-        left() {
-          local dir=$1 status=0 out; shift
-          out=$(sh "/tmp/w/$dir/k8s/leftovers.sh" --context "$CTX" "$@" 2>/tmp/w/err) || status=$?
-          echo "RESULT leftovers of $dir${*:+ $*}: status $status: ${out:-nothing}"
-          [ ! -s /tmp/w/err ] || sed 's/^/RESULT    stderr: /' /tmp/w/err
-        }
-        SH
-    - name: two
-      run: |
-        . /tmp/w/lib.sh
-        NEW=$PWD
-        kind create cluster --name cloister --wait 120s 2>&1 | tail -3
-        echo "== two cluster.toml, one Kubernetes cluster"
-        put "$NEW" shop shop web db jobs
-        python3 -I /tmp/w/make.py /tmp/w/cart cart basket; write "$NEW" cart
-        echo "-- before cart is applied"; left cart
-        apply cart; left shop; left cart
-        echo "== db and jobs leave shop"
-        put "$NEW" shop2 shop web
-        left shop2; left cart; left shop
-        echo "== a namespace is deleted"
-        SECONDS=0; k delete namespace db; echo "took $SECONDS s"
-        left shop2
-        SECONDS=0; k delete namespace jobs; echo "took $SECONDS s"
-        left shop2; left cart
-        echo "== arguments, and kubectl failing"
-        left shop2 -n basket
-        left shop2 --namespace=nowhere
-        left shop2 --as=somebody
-        left shop2 --context nowhere
-        left shop2 --server-side
-        ( cd / && sh /tmp/w/shop2/k8s/leftovers.sh ) ; echo "RESULT with the context kubectl is using: status $?"
-        echo "== the upgrade, from the policies of main"
-        put /tmp/old old older web2 db2 gone
-        put /tmp/old old2 older web2 db2
-        k get networkpolicies -n gone --show-labels
-        python3 -I /tmp/w/make.py /tmp/w/new older web2 db2; write "$NEW" new
-        echo "-- before its directories are applied again"; left new
-        apply new; left new
-        echo "-- what no directory has been applied for since"
-        k get networkpolicies --all-namespaces -l 'app.kubernetes.io/managed-by=cloister,!cloister.art/cluster' -L cloister.art/bundle
-        echo "== one policy of a bundle that left is deleted, and not the others"
-        put "$NEW" more older web2 db2 extra
-        k delete networkpolicy cloister-calls-extra -n extra
-        left new
-        k delete networkpolicies --all -n extra
-        left new
-        k get deployment -n extra
-  words:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: Tools
-      run: |
-        kind version
-        kubectl version --client
-        docker version --format '{{.Server.Version}}'
-    - name: The clusters
-      run: |
-        mkdir -p /tmp/w && cat > /tmp/w/make.py <<'PY'
-        # make.py <directory> <cluster name> <bundle>...: each bundle on Kubernetes, with no connection.
-        import os, sys
-        where, name, bundles = sys.argv[1], sys.argv[2], sys.argv[3:]
-        def bundle(b):
-            return (f'\n[[bundles]]\nname = "{b}"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\n'
-                    'image = "registry.k8s.io/e2e-test-images/agnhost:2.53"\nentryPoint = "/agnhost"\nargs = ["pause"]\n'
-                    f'\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "{b}.yaml"\n')
-        os.makedirs(where, exist_ok=True)
-        open(where + "/cluster.toml", "w").write(f'[metadata]\nname = "{name}"\nversion = "0.0.1"\n' + "".join(map(bundle, bundles)))
-        PY
-        cat > /tmp/w/lib.sh <<'SH'
-        CTX=${CTX:-kind-cloister}
-        k() { kubectl --context "$CTX" "$@"; }
-        # write <checkout> <directory>: lower that directory with that checkout's cloister, and write what is applied.
-        write() {
-          node "$1/bin/cloister.mjs" cluster lower --dir "/tmp/w/$2" --env local > "/tmp/w/$2.log" 2>&1 || { cat "/tmp/w/$2.log"; return 1; }
-          node "$1/bin/cloister.mjs" cluster k8s --dir "/tmp/w/$2" --env local --out "/tmp/w/$2/k8s" > "/tmp/w/$2.log" 2>&1 || { cat "/tmp/w/$2.log"; return 1; }
-        }
-        apply() { sh "/tmp/w/$1/k8s/apply.sh" --context "$CTX" > "/tmp/w/$1.log" 2>&1 || { cat "/tmp/w/$1.log"; return 1; }; }
-        # put <checkout> <directory> <cluster name> <bundle>...
-        put() {
-          local checkout=$1 dir=$2 name=$3; shift 3
-          python3 -I /tmp/w/make.py "/tmp/w/$dir" "$name" "$@"
-          write "$checkout" "$dir" && apply "$dir" && echo "applied $dir: cluster $name, bundles $*"
-        }
-        # left <directory> [arguments]: what its leftovers.sh prints, how it ends, and what it says on stderr.
-        left() {
-          local dir=$1 status=0 out; shift
-          out=$(sh "/tmp/w/$dir/k8s/leftovers.sh" --context "$CTX" "$@" 2>/tmp/w/err) || status=$?
-          echo "RESULT leftovers of $dir${*:+ $*}: status $status: ${out:-nothing}"
-          [ ! -s /tmp/w/err ] || sed 's/^/RESULT    stderr: /' /tmp/w/err
-        }
-        SH
-    - name: words
-      run: "set +e\n. /tmp/w/lib.sh\nkind create cluster --name cloister --wait 120s 2>&1 | tail -3\necho \"== which values the API server takes for a label\"\nsixty3=$(printf 'a%.0s' $(seq 1 63)); \nfor value in \"\" shop_ shop. -shop _shop \"my prod\"\
-        \ caf\xE9 \"${sixty3}a\" \"$sixty3\" Shop_2.prod-eu 7 a/b; do\n  python3 -I - \"$value\" > /tmp/w/l.json <<'PY'\nimport json, sys\nprint(json.dumps({\"apiVersion\": \"networking.k8s.io/v1\", \"kind\": \"NetworkPolicy\", \"metadata\": {\"name\"\
-        : \"x\", \"labels\": {\"cloister.art/env\": sys.argv[1]}}, \"spec\": {\"podSelector\": {}, \"policyTypes\": [\"Ingress\"]}}))\nPY\n  echo \"RESULT label value \\\"$value\\\": $(k apply --dry-run=server -f /tmp/w/l.json 2>&1 | tail -1)\"\ndone\n\
-        echo \"== an empty list\"\nk get networkpolicies --all-namespaces -l a=b -o 'jsonpath={range .items[*]}{.metadata.name}{\"\\n\"}{end}' > /tmp/w/o 2> /tmp/w/e; echo \"RESULT status $?, stdout $(wc -c < /tmp/w/o) bytes, stderr: $(cat /tmp/w/e)\"\n\
-        k get networkpolicies --all-namespaces -l a=b; echo \"RESULT status $?\"\necho \"== kubectl apply, on pruning\"\nkubectl apply --help | grep -n -i \"prun\\|applyset\"\nKUBECTL_APPLYSET=true kubectl apply --help | grep -n -i \"applyset\"\nkubectl\
-        \ version\necho \"== kubectl delete namespace, on what goes with it\"\nk explain namespace | head -20\necho \"== a claim's data, when its namespace goes\"\nk create namespace keeps\nk apply -f - <<'YAML'\napiVersion: v1\nkind: PersistentVolumeClaim\n\
-        metadata: { name: data, namespace: keeps }\nspec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 1Mi } } }\n---\napiVersion: v1\nkind: Pod\nmetadata: { name: writer, namespace: keeps }\nspec:\n  containers:\n    - name: writer\n\
-        \      image: registry.k8s.io/e2e-test-images/agnhost:2.53\n      command: [sh, -c, \"echo kept > /data/file; exec /agnhost pause\"]\n      volumeMounts: [{ name: data, mountPath: /data }]\n  volumes: [{ name: data, persistentVolumeClaim: { claimName:\
-        \ data } }]\nYAML\nk wait pod/writer -n keeps --for=condition=Ready --timeout=120s\nk get storageclass\nvolume() { k get pv -o custom-columns=NAME:.metadata.name,RECLAIM:.spec.persistentVolumeReclaimPolicy,OF:.spec.claimRef.namespace,PHASE:.status.phase\
-        \ --no-headers; }\nvolume | sed 's/^/RESULT volume before: /'\nSECONDS=0; k delete namespace keeps; echo \"took $SECONDS s\"\nfor _ in 1 2 3 4 5 6 7 8 9 10; do [ -z \"$(volume 2>/dev/null)\" ] && break; sleep 3; done\necho \"RESULT volumes after:\
-        \ $(volume 2>&1)\"\n"

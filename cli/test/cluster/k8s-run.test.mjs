@@ -263,13 +263,16 @@ test("leftovers.sh fails where kubectl does, with its status, and where there is
 });
 
 test("a cluster's name, or an env, that is no label's value on Kubernetes is refused before anything is written", async () => {
+  // What the API server of Kubernetes 1.37.0 says of each, tried on 2026-12-30: it takes the first three.
   const held = [
-    ["shop", null], ["Shop_2.prod-eu", null], ["7", null], ["a".repeat(63), null],
-    ["", "is empty"],
+    ["Shop_2.prod-eu", null], ["7", null], ["a".repeat(63), null],
     ["my prod", 'contains " " (allowed: letters, digits, hyphen, underscore, dot)'],
+    ["a/b", 'contains "/" (allowed: letters, digits, hyphen, underscore, dot)'],
     ["caf\u00e9", 'contains "\u00e9" (allowed: letters, digits, hyphen, underscore, dot)'],
+    ["-shop", 'starts with "-", not a letter or a digit'],
     ["_shop", 'starts with "_", not a letter or a digit'],
-    ["shop-", 'ends with "-", not a letter or a digit'],
+    ["shop_", 'ends with "_", not a letter or a digit'],
+    ["shop.", 'ends with ".", not a letter or a digit'],
     ["a".repeat(64), "is 64 characters long (at most 63)"],
   ];
   for (const [value, problem] of held) assert.equal(labelValueProblem(value), problem, JSON.stringify(value));
