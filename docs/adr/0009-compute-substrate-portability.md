@@ -14,7 +14,7 @@ The original ADR listed FOUR substrate targets (apko / Firecracker / WASI / unik
 ### What's decided
 
 - **Packaging**: OCI images via apko/melange. Each bundle (cloister-router, mache, rosary, notme) ships as its own image.
-- **Runtime**: containerd-compatible (containerd directly, or podman, or nerdctl, or k8s kubelet). NOT docker specifically — OCI spec, not docker the product.
+- **Runtime**: containerd-compatible (containerd directly, or podman, or nerdctl, or k8s kubelet). NOT docker specifically — OCI spec, not docker the product. *Amended 2026-12-30:* on one machine, podman or docker (below).
 - **Bundle composition**: `cluster.capnp` (new typed schema, sibling to `cloister.capnp`) declares N bundles + their inter-bundle wires + storage volumes.
 - **Inter-bundle wire**: capnp ToolCall/ToolResult over UDS (plain, no AEAD) per [ADR-0005](0005-internal-wire-leyline-net.md)'s amendment. The `udsForward` backend kind in the manifest already exists.
 - **Bundle boundary types**:
@@ -45,6 +45,57 @@ The original ADR listed FOUR substrate targets (apko / Firecracker / WASI / unik
 ### Implementation
 
 Tracked as cloister-be0607 with three sub-deliverables (a/b/c). See the bead for scope + acceptance.
+
+## Amendment 2026-12-30 — `cluster up` starts a cluster with podman or docker, through Docker Compose
+
+The amendment above names containerd, podman and nerdctl as what runs a cluster
+on one machine. `cloister cluster up` looked for nerdctl, podman and docker, in
+that order, and CI started a cluster with the last two alone.
+
+`cluster up` now drives podman, or docker where there is no podman, each through
+Docker Compose, which `podman compose` and `docker compose` both run. CI starts a
+cluster with each (`compose-hold`). An engine or a compose joins them with the CI
+job that starts a cluster with it. containerd runs a cluster's bundles where a
+kubelet drives it ([ADR-0070](0070-placements-and-channel-strength.md)).
+
+This is what became of a cluster with the others, tried on 2026-12-30:
+
+| Compose | What became of the cluster |
+|---|---|
+| nerdctl 2.4.5, over containerd 2.4.3 | It did not start. nerdctl finds no image by the digest it pulled it by, and tags none by the ID it reports, and `cluster up` runs each image by one of the two ([ADR-0083](0083-every-placement-runs-images-by-digest-resolved-for-you.md) §4). Its compose refuses `network_mode: service:<name>`, by which a bundle joins its relay's network namespace ([ADR-0091](0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md) §3), and leaves a network the file calls internal open, with a warning |
+| podman-compose 1.6.0 | It ran where no bundle has a relay. Where one has, that bundle did not start, and `cluster up` failed with the rest of the cluster running |
+| podman-compose 1.0.6 | The same, but it ended as if every bundle had started |
+
+So `cluster up` first asks the compose it is given what it is. It starts nothing
+with one that is not Docker Compose, and prints what that one says it is.
+`COMPOSE_CMD` still names the command.
+
+**A cluster another compose started** is replaced by `cluster up`, and taken down
+by `cluster down`. Docker Compose does neither by itself. It finds its own
+containers by a label podman-compose does not write, so its `down` ended well and
+left them running, and its `up` refused a network podman-compose had made. So
+each command first removes what another compose made of the file, as it does what
+`cluster.toml` no longer declares ([ADR-0071](0071-who-owns-a-running-workload.md)).
+The state stays: its volume has one name whichever compose made it. `down` runs
+the compose it is given, whatever that is, and ends with 1 where it ends well and
+leaves a container Docker Compose made.
+
+Rejected:
+
+- **Refuse the ones known to fail.** A compose nobody tried would be taken, and
+  what it leaves out would be seen by its operator first, or by no one.
+- **Warn, and start the cluster.** One that runs without a bundle, or with a
+  network left open, is not the one `cluster.toml` declares.
+- **Have the operator take a cluster down with the compose that started it.** The
+  `down` of podman-compose 1.0.6 leaves the networks, and Docker Compose then
+  refuses them.
+
+Held by `cli/test/cluster/compose-up.test.mjs`, where a compose is refused by what
+each of these answered, before anything else is asked; by
+`cli/test/cluster/compose-containers.test.mjs` and
+`cli/test/cluster/compose-down.test.mjs`, which hold what goes of another's; and by
+CI's compose-hold job, which takes down and replaces a cluster made as
+podman-compose makes one, on Docker and on podman (`dev/compose-up-images.mjs`).
 
 ---
 

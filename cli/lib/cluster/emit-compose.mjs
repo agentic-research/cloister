@@ -1,7 +1,6 @@
 /**
- * The text of a cluster's compose file, `cluster.compose.yaml`, which docker,
- * nerdctl and podman each read, from a parsed cluster. Tenancy-aware per
- * ADR-0030 §A1 + §A5 (cloister-0ecb6c).
+ * The text of a cluster's compose file, `cluster.compose.yaml`, from a parsed
+ * cluster. Tenancy-aware per ADR-0030 §A1 + §A5 (cloister-0ecb6c).
  *
  * `cloister cluster generate` (generate.mjs) is what writes the file: it
  * parses cluster.toml, reads the pins of the cluster.lock.toml beside it, and
@@ -20,11 +19,9 @@
  *     service for each `tenantDispatch` row that reaches it
  *     (`tenantInstances`, connections.mjs; ADR-0034).
  *
- * Targets the OCI compose spec — no docker-specific directives. Works
- * with:
- *   nerdctl compose up    (containerd directly)
- *   podman compose up     (daemonless)
- *   docker compose up     (Docker Desktop / colima / docker)
+ * Targets the Compose specification — no docker-specific directives. `cloister
+ * cluster up` has Docker Compose run it, by podman or docker, and no other
+ * compose (ADR-0009).
  */
 
 import { existsSync } from "node:fs";

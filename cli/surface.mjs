@@ -404,8 +404,9 @@ export const COMMANDS = [
       "guest platform (`runtime import --bundle`).\n\n" +
       "Without --env:\n" +
       "Runs the cluster cluster.toml declares in --dir (default: the current " +
-      "directory), from its `cluster.compose.yaml`, using nerdctl, podman or " +
-      "docker — whichever is present, or COMPOSE_CMD if set. The cluster's project " +
+      "directory), from its `cluster.compose.yaml`, with Docker Compose, which podman " +
+      "runs, or docker where there is no podman, or the command COMPOSE_CMD gives. " +
+      "Another compose is refused, by what it says it is (ADR-0009). The cluster's project " +
       "is its name in cluster.toml, whatever COMPOSE_PROJECT_NAME says. The file must be " +
       "what `cloister cluster generate` would write now, from cluster.toml, " +
       "cluster.lock.toml and this machine's CLOISTER_DO_BIND; one written before " +
@@ -436,7 +437,9 @@ export const COMMANDS = [
       "compose starts, `up` stops and removes the container of a bundle that has left, " +
       "or has another name, and a relay its bundle no longer needs. It removes each " +
       "network the cluster no longer has, once it has done the same with each " +
-      "container on it, which compose then makes anew. The state of a bundle that has " +
+      "container on it, which compose then makes anew. So it does with whatever " +
+      "another compose than Docker Compose started of the cluster (ADR-0009). The " +
+      "state of a bundle that has " +
       "left is kept, and `up` says where it is. A container you added to the cluster's " +
       "project yourself is left. Compose has read the run's files by then, so what it " +
       "refuses, such as a secret it is not given, leaves the last run as it was.\n\n" +
@@ -477,10 +480,11 @@ export const COMMANDS = [
       "The cluster is what runs under its name, so `down` removes what a `cluster " +
       "generate` since the last `cluster up` has taken out of the compose file as " +
       "well: its containers before compose takes down the rest, and its networks " +
-      "after (ADR-0071). The state of a bundle that has left is kept, with --destroy " +
+      "after (ADR-0071). So it does with what another compose than Docker Compose " +
+      "started (ADR-0009). The state of a bundle that has left is kept, with --destroy " +
       "too, and `down` says where it is. A container you added to the cluster's " +
       "project yourself is left. `down` ends with compose's status, or with 1 where " +
-      "that is 0 and a container could not be removed, or the engine did not say " +
+      "that is 0 and a container of the cluster's is left, or the engine did not say " +
       "what the cluster has.",
     flags: [
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory" },

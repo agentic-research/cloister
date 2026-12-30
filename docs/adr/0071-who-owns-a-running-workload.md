@@ -369,6 +369,9 @@ up` and `cloister cluster down` remove, of the cluster's project
   `up` first stops and removes each of the cluster's containers on one: its
   networks are not what they were, so compose makes it anew all the same. The
   engine keeps a network something else is on, and the command says so.
+- **What another compose than Docker Compose made of the file**, containers and
+  networks alike, which Docker Compose does not take for its own
+  ([ADR-0009](0009-compute-substrate-portability.md)).
 
 `up` does all of it before it starts compose. A bundle given another name finds
 its port of the host's free, and the networks the file names now find room: an

@@ -16,6 +16,7 @@
 //   stop     stops the cluster and ends 0; with FAKE_STOP_HOLD, waits until
 //            the cluster is killed. SIGTERM ends it, saying so.
 //   kill     kills the cluster and ends 0.
+//   version  says it is Docker Compose, the one `up` starts a cluster with, and ends 0.
 //   config   ends 0, as one that reads its files: `up` drops what it answers.
 //
 // Each ends by itself within a minute, so none outlives a test that failed.
@@ -72,6 +73,8 @@ if (verb === "up" && !detach) {
   say("start");
   mark("killed");
   say("end");
+} else if (verb === "version") {
+  process.stdout.write("Docker Compose version v5.1.3\n");
 } else if (verb === "config") {
   process.stdout.write("each value it reads\n");
 } else {

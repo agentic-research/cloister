@@ -121,7 +121,9 @@ For compose, it works like this (`cli/lib/cluster/compose-up.mjs`):
   container. The run's directory holds it, and the run's end removes it. The
   committed file comes first, so the cluster root stays the project directory,
   and relative paths and `.env` keep their meaning. Every compose
-  implementation merges `-f` files.
+  implementation merges `-f` files. *Amended 2026-12-30:* the compose is Docker
+  Compose, by podman or docker, and nerdctl is an engine no longer
+  ([ADR-0009](0009-compute-substrate-portability.md)).
 - **Images are resolved through the engine compose drives** (docker, podman or
   nerdctl):
   - an image written by digest runs as written;

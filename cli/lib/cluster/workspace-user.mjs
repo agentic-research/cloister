@@ -44,7 +44,7 @@ export function workspaceServices(services) {
 
 /**
  * What the users of a container are to this machine, by what the engine says
- * of itself: docker's and nerdctl's `info`, or podman's.
+ * of itself: docker's `info`, or podman's.
  *
  * @param {any} info `<engine> info --format '{{json .}}'`, parsed
  * @param {string} kernel this machine's (`os.release()`)

@@ -324,26 +324,25 @@ test("COMPOSE_CMD overrides runtime detection", () => {
   );
 });
 
-test("the compose runtime is the first of nerdctl, podman and docker that PATH holds a program of", (t) => {
+test("the compose runtime is podman's where PATH holds a program of that name, and else docker's", (t) => {
   const bin = mkdtempSync(join(tmpdir(), "compose-runtime-"));
   t.after(() => rmSync(bin, { recursive: true, force: true }));
   const env = { PATH: bin };
-  // A directory of the name is no program, nor is a file no one may execute.
-  mkdirSync(join(bin, "nerdctl"));
-  writeFileSync(join(bin, "podman"), "#!/bin/sh\n", { mode: 0o644 });
   writeFileSync(join(bin, "docker"), "#!/bin/sh\n", { mode: 0o755 });
+  // A directory of the name is no program, nor is a file no one may execute.
+  mkdirSync(join(bin, "podman"));
+  assert.deepEqual(resolveComposeCmd({ env }), ["docker", "compose"]);
+  rmSync(join(bin, "podman"), { recursive: true });
+  writeFileSync(join(bin, "podman"), "#!/bin/sh\n", { mode: 0o644 });
   assert.deepEqual(resolveComposeCmd({ env }), ["docker", "compose"]);
   chmodSync(join(bin, "podman"), 0o755);
   assert.deepEqual(resolveComposeCmd({ env }), ["podman", "compose"]);
-  rmSync(join(bin, "nerdctl"), { recursive: true });
-  writeFileSync(join(bin, "nerdctl"), "#!/bin/sh\n", { mode: 0o755 });
-  assert.deepEqual(resolveComposeCmd({ env }), ["nerdctl", "compose"]);
 });
 
 test("no compose runtime at all names what to install", () => {
   assert.throws(
     () => resolveComposeCmd({ env: {} }),
-    /no compose-capable runtime found.*nerdctl, podman, docker/s,
+    { message: "no compose-capable runtime found (tried podman, docker). Install one, with Docker Compose, or set COMPOSE_CMD to the command that runs Docker Compose here." },
   );
 });
 
