@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// ADR-0071: `cloister cluster down` takes down what its compose file names no
-// more as well, which compose leaves. Against a stand-in engine and compose;
+// ADR-0071: `cloister cluster down` takes down what its compose file no longer
+// names as well, which compose leaves. Against a stand-in engine and compose;
 // dev/compose-up-images.mjs takes a cluster down on a real one. What else
 // `down` does is in cli-cluster.test.mjs.
 //
@@ -75,7 +75,9 @@ test("where the engine does not say what the project has, down says so, has comp
   assert.deepEqual([code, happened, errors], [1, [LISTED, COMPOSE], ["cloister cluster down: the engine does not say which containers shop has (Error: no)"]]);
 });
 
-test("down asks the engine nothing of a file that names no project, whose project compose chooses", async (t) => {
-  const { code, happened } = await down(t, { text: "services: {}\n" });
-  assert.deepEqual([code, happened], [0, ["docker compose -f FILE down"]]);
+test("down asks the engine nothing of a file whose project compose chooses, since it names none, or one compose changes", async (t) => {
+  for (const text of ["services: {}\n", NAMES_ROUTER.replace("name: shop", () => "name: Shop")]) {
+    const { code, happened } = await down(t, { text });
+    assert.deepEqual([code, happened], [0, ["docker compose -f FILE down"]]);
+  }
 });

@@ -16,7 +16,7 @@ import { test } from "node:test";
 import fc from "fast-check";
 
 import { main as inspectMain } from "../../commands/inspect.mjs";
-import { dnsLabelProblem } from "../../lib/cluster/connections.mjs";
+import { dnsLabelProblem } from "../../lib/cluster/names.mjs";
 import { GOOGLE_MAPPING, GOOGLE_SPEC, KUBERNETES_MAPPING, KUBERNETES_OBJECT_SPECS, KUBERNETES_SPEC } from "../../lib/facts/cloudflare.mjs";
 import { DraftChoiceError, draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";

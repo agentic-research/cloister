@@ -85,7 +85,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "The cluster's name. Required. Appears in container labels."
+          "description": "The cluster's name. Required. Compose runs the cluster as the project of this name: lower-case letters, digits, hyphens and underscores, the first a letter or a digit."
         },
         "version": {
           "type": "string",
@@ -104,7 +104,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "The bundle's name. Unique in the cluster. A bundle that a connection touches must be named as a DNS label."
+          "description": "The bundle's name. Unique in the cluster, and a DNS label: lower-case letters, digits and hyphens, at most 63, with no hyphen at either end."
         },
         "description": {
           "type": "string",

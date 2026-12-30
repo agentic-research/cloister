@@ -63,6 +63,7 @@ import { readYaml } from "../yaml-text.mjs";
 import { SERVICE_LABEL, clearLastRun, jsonOf, labelsOf, projectContainers, removeUndeclared, removeUndeclaredNetworks, said } from "./compose-containers.mjs";
 import { ComposeMap, composeText, literalText, quoted, readCompose, withoutSecrets } from "./compose-file.mjs";
 import { generatedCompose } from "./emit-compose.mjs";
+import { clusterNameProblem } from "./names.mjs";
 import { readResolvedCluster } from "./cluster-lock.mjs";
 import { ociPins } from "../oci-artifact.mjs";
 import { stateName } from "./state.mjs";
@@ -146,17 +147,21 @@ export async function inspectImage(exec, engine, ref) {
 }
 
 /**
- * What cluster.compose.yaml names, as compose reads it: the project, null for
- * a file that names none, the services, and the networks by the names the
- * engine has them by, which compose makes of the project's and the file's.
+ * What cluster.compose.yaml names, as compose reads it: the project, the
+ * services, and the networks by the names the engine has them by, which
+ * compose makes of the project's and the file's.
+ *
+ * The project is null for a file that names none, and for one whose name
+ * compose would run another project for (`clusterNameProblem`), as a file
+ * written before cluster.toml was held to that may have.
  *
  * @returns {{project: string | null, services: string[], networks: string[]}}
  */
 export function composeNames(text) {
   const { name, services, networks } = readYaml(text) ?? {};
-  const project = typeof name === "string" ? literalText(name) : "";
+  const project = typeof name === "string" && clusterNameProblem(name) === null ? name : null;
   return {
-    project: project === "" ? null : project,
+    project,
     services: Object.keys(services ?? {}),
     networks: Object.keys(networks ?? {}).map((network) => `${project}_${network}`),
   };
@@ -178,8 +183,9 @@ export const composeArgs = (project, file) => [...(project === null ? [] : ["-p"
  * The services cluster.compose.yaml starts, with each one's image, and its
  * project name, as compose reads them.
  *
- * Only those are read, and the file writes no variable in either
- * (`literalText`). A variable the file requires holds a secret of the
+ * Only those are read, and the file writes no variable in either: an image is
+ * held to that (`literalText`), and a cluster's name holds no `$`
+ * (`clusterNameProblem`). A variable the file requires holds a secret of the
  * gateway's host, in its environment (emit-compose.mjs), and compose, which
  * reads the environment it runs in and the `.env` file beside it, refuses to
  * start the service without it.

@@ -22,7 +22,7 @@
 // cluster-wide `[storage]` table named. The parser refuses that table and
 // says which line keeps each store it gave (retiredStorageRefusal).
 
-import { dnsLabelProblem } from "./connections.mjs";
+import { dnsLabelProblem } from "./names.mjs";
 
 /**
  * Where every placement presents a bundle's state: where ley-line-open mounts

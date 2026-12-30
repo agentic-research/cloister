@@ -7,12 +7,13 @@ What a change to how `cluster.toml` is read, rendered or placed needs, beside
 
 A rule that `cluster.toml` alone decides is held where every cluster is read,
 `parseTomlToCluster`, since an operator runs `cloister` and no lint (ADR-0025,
-amended 2026-12-28): what a bundle declares of its isolation (`assertIsolation`,
-`cli/lib/cluster/isolation.mjs`), that a tenant reaches a `perTenant` bundle
-(`assertTenants`), and that an input's `trustedTier` is its host's tier
-(`inputHosts`). So a new rule of every cluster goes there, and the lint holds
-what the rendered config, the lock or this repository's files say of one. A
-bundle declares what it needs, never what it may touch (ADR-0078 §9).
+amended 2026-12-28): what a cluster and its bundles are called (`assertNames`,
+`cli/lib/cluster/names.mjs`), what a bundle declares of its isolation
+(`assertIsolation`, `cli/lib/cluster/isolation.mjs`), that a tenant reaches a
+`perTenant` bundle (`assertTenants`), and that an input's `trustedTier` is its
+host's tier (`inputHosts`). So a new rule of every cluster goes there, and the
+lint holds what the rendered config, the lock or this repository's files say of
+one. A bundle declares what it needs, never what it may touch (ADR-0078 §9).
 
 ## A field list that mirrors the schema is a bug waiting to happen
 
