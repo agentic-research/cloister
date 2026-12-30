@@ -888,7 +888,7 @@ namespace may hold others. They may call:
 
 | What | Why it is no narrower |
 |---|---|
-| the bundle's own pods, for a kubernetes bundle | No connection declares a call inside a bundle. The default deny refuses it all the same, until a policy of the operator's admits it |
+| the bundle's own pods, for a kubernetes bundle | No connection declares a call inside a bundle. The default deny refuses it all the same, until a policy of the operator's admits it. *Amended 2026-12-30:* it admits it, by the last amendment below |
 | every pod of each namespace a connection reaches | In another bundle's namespace, the policies on its callers say which pods, and at which port. In the namespace of a Service cloister does not place, nothing of cloister's does, and cloister reads neither the Service's selector nor its pods' port |
 | every pod of the cluster, when a connection reaches a knative bundle | Knative's ingress answers that call. Which one is installed, and in which namespace, is the cluster's own |
 | port 53 of any address, over UDP and TCP | A cluster's name server may be no pod. On some GKE clusters it answers at 169.254.20.10 or 169.254.169.254 (docs.cloud.google.com, read 2026-12-30) |
@@ -1008,6 +1008,38 @@ k8s` then writes, and tries both calls again (`dev/lowered-kind.sh`). Over the
 code before this amendment the first of them still went through (tried on
 2026-12-30).
 
+**Amendment (2026-12-30): a bundle placed `kubernetes` is every pod its manifest
+runs.** A manifest may run more than the pods the bundle's Service selects: a Job
+that prepares the database a Deployment serves, or a worker beside a web server.
+`cluster k8s` holds what each of their containers dials to the bundle's
+connections. Two calls that passed that check were refused on the cluster:
+
+- one to a pod of the same bundle. `cluster.toml` cannot declare it, since the
+  parser refuses a connection from a bundle to itself, and the check reads a
+  bundle's own Service as no edge. The default deny refused it until the operator
+  wrote a policy that admitted it;
+- one that the bundle's connection declares, from a pod its Service does not
+  select. The target admitted the pods the caller's Service selects, and no other.
+
+A bundle's namespace holds its pods and no other bundle's (§2), so at both ends
+of a call the namespace stands for the bundle. The default deny has one rule,
+which admits every pod of its own namespace, on any port. The rule for a
+connection admits every pod of the caller's. Each object keeps its name, so
+applying the directories replaces the ones before.
+
+Naming the labels of each workload in the caller's manifest would be narrower. It
+would leave out the pods a controller makes for a custom resource, whose labels
+no manifest states.
+
+A knative bundle is held as before, by the label Knative puts on its Service's
+pods, since its namespace may hold what is no bundle's. So a Job in its manifest
+is admitted by no kubernetes bundle, and no policy says what the Job may call.
+Such a Job can be a bundle of its own, placed `kubernetes`.
+
+The kind job starts a pod that no Service selects in the namespaces of two
+bundles, and each makes one of these calls (`dev/lowered-kind.sh`). Over the code
+before this amendment both were refused (tried on 2026-12-30).
+
 ## Rails shipped with the implementation
 
 - Every bundle resolves a placement for every declared environment.
@@ -1080,10 +1112,11 @@ code before this amendment the first of them still went through (tried on
     reads in a directory, in the order to apply them;
   - adds a Namespace named after the bundle, unless the manifest declares it,
     and refuses objects in any other namespace;
-  - adds a default-deny-ingress NetworkPolicy;
+  - adds a NetworkPolicy that refuses every caller but the bundle's own pods;
   - adds one NetworkPolicy with a rule for each connection into the bundle (§4
-    amendment of 2026-12-30), admitting the source namespace + source Service
-    selector to the target Service selector on the Service's `targetPort`, TCP;
+    amendment of 2026-12-30), admitting every pod of the source's namespace, or
+    the pods of its Knative Service, to the pods the target's Service selects,
+    on the Service's `targetPort`, TCP;
   - adds one NetworkPolicy on what the bundle's pods may call (§4 amendment of
     2026-12-30), as it does for a bundle placed `knative`;
   - refuses a Service that publishes its ports outside the cluster (type

@@ -14,6 +14,7 @@
 // too: the YAML parser keeps the comment before a document, so a test reads
 // a header as the lines it was written as, wherever the writer breaks them.
 
+import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { CST, Lexer, isCollection, isPair, parseAllDocuments, stringify as stringifyYaml } from "yaml";
 
@@ -121,9 +122,16 @@ export function named(rows, name, what = "rows") {
 /** The bundle named `name` in a parsed cluster.toml. */
 export const bundleIn = (doc, name) => named(doc.bundles, name, "bundles");
 
-/** Each caller the NetworkPolicy documents of the YAML stream `text` admit, in the order they name them. */
-export const peersIn = (text) =>
-  objectsIn(text).filter((doc) => doc?.kind === "NetworkPolicy").flatMap((policy) => policy.spec?.ingress ?? []).flatMap((rule) => rule.from ?? []);
+/**
+ * Each rule on a caller in the NetworkPolicy documents of the YAML stream `text`,
+ * but the one that admits the pods of the policy's own namespace, a bundle's own.
+ */
+export const callerRulesIn = (text) =>
+  objectsIn(text).filter((doc) => doc?.kind === "NetworkPolicy").flatMap((policy) => policy.spec?.ingress ?? [])
+    .filter((rule) => !isDeepStrictEqual(rule, { from: [{ podSelector: {} }] }));
+
+/** Each caller those rules name, in their order. */
+export const peersIn = (text) => callerRulesIn(text).flatMap((rule) => rule.from ?? []);
 
 /** The namespace a peer of a NetworkPolicy names, or undefined where it names none. */
 const namespaceOf = (peer) => peer.namespaceSelector?.matchLabels?.["kubernetes.io/metadata.name"];

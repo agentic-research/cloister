@@ -5,12 +5,17 @@
 //
 // A connection between two bundles is held at both of its ends:
 //
-//   - at the bundle it reaches. A kubernetes bundle's namespace refuses every
-//     caller (`defaultDeny`), and a second policy admits the caller of each
-//     connection into it, on that connection's port (`admits`);
+//   - at the bundle it reaches. A kubernetes bundle's namespace admits its own
+//     pods and refuses every other caller (`defaultDeny`), and a second policy
+//     admits the caller of each connection into it, on that connection's port
+//     (`admits`);
 //   - at the bundle that declares it. Its pods may call what its connections
 //     name, and nothing else (`mayCall`), unless it declares that it calls
 //     hosts outside the cluster (`callsAny`).
+//
+// A kubernetes bundle is every pod its manifest runs, those its Service does not
+// select too: a Job, say, or a worker beside a web server. Its namespace holds
+// them alone, so at both ends the namespace stands for the bundle.
 //
 // The two say different things. The first says which pods and which port, and
 // holds a caller of any kind, a pod that is no bundle's too. The second says
@@ -81,6 +86,9 @@ const having = (labels) => (Object.keys(labels).length === 0 ? {} : { matchLabel
 /** Every pod of the namespace called `name`, by the label the API gives each namespace. */
 const podsIn = (name) => ({ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": name } } });
 
+/** Every pod of the namespace the policy is in. */
+const OWN_PODS = Object.freeze({ podSelector: {} });
+
 /** A selector no pod matches, since a pod has a label or does not. */
 const NO_POD = Object.freeze({
   matchExpressions: ["Exists", "DoesNotExist"].map((operator) => ({ key: "cloister.art/no-pod", operator })),
@@ -102,9 +110,13 @@ const policy = ({ cluster, env, bundle }, name, namespace, spec, annotations) =>
   spec,
 });
 
-/** A kubernetes bundle's namespace, which is its name, admits no caller that another policy does not. */
+/**
+ * A kubernetes bundle's namespace, which is its name, admits the bundle's own
+ * pods, and no other caller that another policy does not. No connection can
+ * declare a call inside a bundle, and only the bundle's pods are there.
+ */
 export const defaultDeny = (whose) =>
-  policy(whose, "cloister-default-deny-ingress", whose.bundle, { podSelector: {}, policyTypes: ["Ingress"] });
+  policy(whose, "cloister-default-deny-ingress", whose.bundle, { podSelector: {}, policyTypes: ["Ingress"], ingress: [{ from: [OWN_PODS] }] });
 
 /**
  * Who may call a kubernetes bundle: a rule for each connection into it, and so
@@ -116,7 +128,8 @@ export const defaultDeny = (whose) =>
  * @param {WrittenFor} whose
  * @param {object} pods the labels its Service selects its pods by, or {} for every pod where it has no Service
  * @param {Array<{name: string, from: string, source: {namespace: string, labels: object} | null, port: number | string}>} callers
- *   the connections, each with its caller's pods, or null for a dial through a node port
+ *   the connections, each with its caller's pods, or null for a dial through a node port; the labels are {} for every
+ *   pod of a namespace that is the caller's own
  */
 export function admits(whose, pods, callers) {
   const spec = { podSelector: having(pods), policyTypes: ["Ingress"] };
@@ -160,7 +173,7 @@ const calls = (whose, namespace, spec, annotations) => policy(whose, `cloister-c
  * @param {boolean} at.throughKnative whether one of them reaches a knative bundle
  */
 export function mayCall(whose, { namespace, pods, reached, throughKnative }) {
-  const ownPods = Object.keys(pods).length === 0 ? [{ podSelector: {} }] : [];
+  const ownPods = Object.keys(pods).length === 0 ? [OWN_PODS] : [];
   const to = throughKnative ? [{ namespaceSelector: {} }] : [...ownPods, ...reached.map(podsIn)];
   return calls(whose, namespace, {
     podSelector: having(pods),

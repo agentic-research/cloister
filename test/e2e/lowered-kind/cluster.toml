@@ -10,8 +10,11 @@
 # that can serve HTTP, open a TCP connection, or do nothing, depending on its
 # arguments.
 #
-#   caller   ──▶ server     declared: must work
+#   caller   ──▶ server     declared: must work, from a second pod of caller's
+#                           too, which its Service does not select
 #   probe    ──▶ server     declared: a Job that must run to completion
+#   server   ──▶ server     from a second pod of the bundle's, which the smoke
+#                           starts: no connection can declare it (ADR-0070 §4)
 #   reader   ──▶ server     declared: its address is in a Secret, in a file of its own
 #   stranger  ✗  server     NOT declared: must be refused by the cluster
 #   vm       ──▶ published  declared, from a microvm bundle: dialled from the host,
@@ -67,7 +70,7 @@ tier = "cluster"
 [bundles.external]
 image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
 entryPoint = "/agnhost"
-args = ["pause"]
+args = ["netexec", "--http-port=8080"]
 
 # The address is not written here. `cluster lower` writes it for the placement.
 [[bundles.external.env]]
@@ -79,6 +82,14 @@ connection = "server"
 [[bundles.external.env]]
 name = "LEDGER_URL"
 connection = "ledger"
+
+# No connection reaches this port. It gives caller a Service, which selects the
+# pods of its Deployment and not every pod of the bundle.
+[[bundles.ports]]
+name = "http"
+port = 8080
+appProtocol = "art.http"
+expose = "cluster"
 
 [[bundles.placements]]
 env = "local"

@@ -122,15 +122,18 @@ applies anything. The
 [CLI reference](../reference/cli.md#cloister-cluster-k8s) says what
 `cluster k8s` checks and refuses.
 
-A bundle's pods may call the pods its connections reach, and port 53 of
-any address, where names are looked up. A bundle that calls anything else
-says so, `outside = "any"` under its `[bundles.external]`: a host outside
-the cluster, a node, the cluster's own API server, a cloud's metadata
-server, or a Service whose endpoints are no pods of its namespace, such as
-one of type `ExternalName`. If your cluster adds a sidecar to each pod, the
-policy holds that too. Admit what it calls by a NetworkPolicy of your own,
-in a file the placement row lists in `extraManifests`. A policy holds only
-where the cluster's network enforces it: kind's does from 0.32
+A bundle placed `kubernetes` is every pod its manifest runs, a Job or a
+second Deployment too. One placed `knative` is its Knative Service's pods. A
+bundle's pods may call the pods its connections reach, and port 53 of any
+address, where names are looked up. Those of a `kubernetes` bundle may call
+each other too, on any port. A bundle that calls anything else says so,
+`outside = "any"` under its `[bundles.external]`: a host outside the
+cluster, a node, the cluster's own API server, a cloud's metadata server, or
+a Service whose endpoints are no pods of its namespace, such as one of type
+`ExternalName`. If your cluster adds a sidecar to each pod, the policy holds
+that too. Admit what it calls by a NetworkPolicy of your own, in a file the
+placement row lists in `extraManifests`. A policy holds only where the
+cluster's network enforces it: kind's does from 0.32
 ([ADR-0070](../adr/0070-placements-and-channel-strength.md) §4).
 
 After a change to `cluster.toml`, run `cluster k8s` again and apply what it
