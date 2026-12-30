@@ -28,7 +28,7 @@ import { kubeletExpand } from "../../lib/cluster/kubelet-values.mjs";
 import { YAML_VERSIONS, readYamlDocuments } from "../../lib/yaml-text.mjs";
 import { AWKWARD } from "../fixtures/awkward-strings.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
-import { admittedFrom, bundleIn, editToml, editYaml, headerOf, named, objectIn, objectsIn, peersIn, stringsIn, wordsOf, writtenYaml } from "../fixtures/parsed.mjs";
+import { admittedFrom, bundleIn, editToml, editYaml, headerOf, named, namespacesIn, objectIn, objectsIn, peersIn, stringsIn, wordsOf, writtenYaml } from "../fixtures/parsed.mjs";
 import { buildReport } from "../../lib/facts/report.mjs";
 
 // Written by hand: no plan is involved in lowering.
@@ -460,8 +460,11 @@ test("the same bundle lowers to a Knative Service: dialled on 80, listening on i
     assert.match(header(readFileSync(join(dir, "payments.yaml"), "utf8")), /^Peers dial it on port 80; its container listens on 8080\.\nIt has no route from outside the cluster \(networking\.knative\.dev\/visibility: cluster-local\)\.\nInside the cluster nothing enforces which caller may reach it/m);
     // And the existing Knative check accepts it, tying the address to its connection.
     const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
-    // A directory per bundle to apply: the namespace and the manifest, and no policy.
-    assert.deepEqual(checked.files, ["orders/00-namespace.yaml", "orders/10-orders.yaml", "payments/00-namespace.yaml", "payments/10-payments.yaml"]);
+    // A directory per bundle to apply: the namespace, the manifest, and the policy on what its pods may call.
+    assert.deepEqual(checked.files, [
+      "orders/00-namespace.yaml", "orders/10-orders.yaml", "orders/20-networkpolicy.yaml",
+      "payments/00-namespace.yaml", "payments/10-payments.yaml", "payments/20-networkpolicy.yaml",
+    ]);
     assert.deepEqual(checked.applies, [{ bundle: "orders", namespace: "orders" }, { bundle: "payments", namespace: "payments" }]);
     assert.deepEqual(checked.checked.map((k) => [k.bundle, k.port, k.wire]), [["orders", 80, "http1"], ["payments", 80, "http1"]]);
     assert.deepEqual(checked.references.map((r) => [r.bundle, r.to, r.connections]), [["orders", "payments", ["payments"]]]);
@@ -642,20 +645,36 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     assert.ok(smokeScript().includes(`[ "$bound" = "127.0.0.1:${nodePort}" ]`), "dev/lowered-kind.sh does not hold the node port to loopback");
     assert.ok(smokeScript().includes(`http://127.0.0.1:${nodePort}/hostname`), "dev/lowered-kind.sh does not dial the node port from the host");
     // What the smoke observes there, as policy: published's policy admits
-    // every source on the port vm dials, so stranger gets in, and the graph
-    // says "none" of every edge into published and "policy" of those into server.
+    // every source on the port vm dials, so a pod that is no bundle's gets in,
+    // and the graph says "none" of every edge into published and "policy" of
+    // those into server. stranger's own policy keeps it from published.
     const bridge = objectsIn(readFileSync(join(dir, "k8s/published/20-networkpolicy.yaml"), "utf8")).find((p) => p.metadata.name === "cloister-bridge-vm-published");
     assert.deepEqual(bridge.spec.ingress, [{ ports: [{ protocol: "TCP", port: 8080 }] }]);
-    assert.ok(smokeScript().includes("connects stranger deployment/stranger published.published.svc.cluster.local:8080"), "dev/lowered-kind.sh does not try stranger → published");
+    assert.ok(smokeScript().includes('PUBLISHED="published.published.svc.cluster.local:8080"'), "dev/lowered-kind.sh does not dial published's own Service");
+    for (const [from, end] of [["default pod/passer-by", "\n"], ["stranger deployment/stranger", " &"]]) {
+      assert.ok(smokeScript().includes(`${from} "$PUBLISHED"${end}`), `dev/lowered-kind.sh does not try ${from} → published`);
+    }
     const graph = clusterGraph(await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8")), "local");
     assert.deepEqual(graph.edges.map((e) => [e.from, toLabel(e), e.strength]), [
       ["caller", "server", "policy"], ["probe", "server", "policy"], ["reader", "server", "policy"], ["vm", "published", "none"],
       ["caller", 'Service "ledger" in namespace "ops", port 8080', "none"],
     ]);
     // What the smoke observes of the edge into ledger: caller gets in, and so
-    // does stranger, which declares nothing, because the edge is "none".
+    // does a pod that is no bundle's, because the edge is "none". stranger,
+    // which declares nothing, does not: its own policy admits no pod there.
     assert.ok(smokeScript().includes('must_connect "caller → ledger" caller deployment/caller "$ledger_hostport"'), "dev/lowered-kind.sh does not try caller → ledger");
-    assert.ok(smokeScript().includes('connects stranger deployment/stranger "$ledger_hostport"'), "dev/lowered-kind.sh does not try stranger → ledger");
+    for (const [from, end] of [["default pod/passer-by", "\n"], ["stranger deployment/stranger", " &"]]) {
+      assert.ok(smokeScript().includes(`${from} "$ledger_hostport"${end}`), `dev/lowered-kind.sh does not try ${from} → ledger`);
+    }
+    // And of hosts outside: reader declares that it calls them, and a policy holds each other bundle on the cluster.
+    assert.deepEqual(graph.outside.map((row) => [row.bundle, row.declared, row.strength]), [
+      ["server", "", "policy"], ["caller", "", "policy"], ["probe", "", "policy"], ["reader", "any", "none"], ["stranger", "", "policy"],
+      ["published", "", "policy"], ["vm", "", "capability"], ["values", "", "policy"],
+    ]);
+    const calls = (bundle) => objectsIn(readFileSync(join(dir, `k8s/${bundle}/20-networkpolicy.yaml`), "utf8")).find((p) => p.metadata.name === `cloister-calls-${bundle}`).spec;
+    assert.deepEqual(namespacesIn(calls("caller").egress), ["server", "ops"].sort());
+    assert.deepEqual(namespacesIn(calls("stranger").egress), []);
+    assert.equal(calls("reader").egress, undefined);
     // values' process is read back, and held to what cluster.toml declares:
     // every string the fixture holds that a command line can, and references
     // to names its environment holds.
@@ -1036,13 +1055,19 @@ test("the Knative smoke's cluster.toml lowers and passes cluster k8s, with the g
     assert.equal(web.spec.template.spec.containers[0].env[0].value, "http://api.api.svc.cluster.local:8080");
     const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
     assert.deepEqual(checked.references.map((r) => [r.bundle, r.to]).sort(), [["client", "web"], ["web", "api"]]);
-    // api admits web's Knative pods and nothing else. web gets a directory to apply, with no policy in it.
+    // The three calls into Knative's ingress or a host outside that the smoke
+    // sees refused, as policy: only client may call a pod wherever it is.
+    const calls = (bundle) => objectsIn(readFileSync(join(dir, `k8s/${bundle}/20-networkpolicy.yaml`), "utf8")).find((p) => p.metadata.name === `cloister-calls-${bundle}`).spec.egress;
+    assert.deepEqual(calls("client")[0], { to: [{ namespaceSelector: {} }] });
+    assert.deepEqual([namespacesIn(calls("web")), namespacesIn(calls("outsider"))], [["api"], []]);
+    // api admits web's Knative pods and nothing else. No policy says who may call web.
     const policy = readFileSync(join(dir, "k8s/api/20-networkpolicy.yaml"), "utf8");
     assert.deepEqual(peersIn(policy), [
       { namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "web" } }, podSelector: { matchLabels: { "serving.knative.dev/service": "web" } } },
     ]);
     assert.ok(!stringsIn(objectsIn(policy)).some((s) => s.includes("outsider") || s.includes("client")));
-    assert.deepEqual(checked.files.filter((f) => f.startsWith("web/")), ["web/00-namespace.yaml", "web/10-web.yaml"]);
+    assert.deepEqual(checked.files.filter((f) => f.startsWith("web/")), ["web/00-namespace.yaml", "web/10-web.yaml", "web/20-networkpolicy.yaml"]);
+    assert.deepEqual(peersIn(readFileSync(join(dir, "k8s/web/20-networkpolicy.yaml"), "utf8")), []);
     assert.deepEqual(checked.applies.find((a) => a.bundle === "web"), { bundle: "web", namespace: "web" });
   });
   const script = readFileSync(fileURLToPath(new URL("../../../dev/lowered-kind.sh", import.meta.url)), "utf8");

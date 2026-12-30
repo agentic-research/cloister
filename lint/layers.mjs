@@ -272,6 +272,7 @@ export const LAYERS = Object.freeze({
   "cli/commands/runtime-import.mjs": "driver/microvm",
   "rs/crates/host-runtime/": "driver/microvm",
   "cli/lib/cluster/emit-k8s.mjs": "driver/kubernetes",
+  "cli/lib/cluster/k8s-policies.mjs": "driver/kubernetes",
   "cli/lib/cluster/emit-workload.mjs": "driver/kubernetes",
   "cli/lib/cluster/k8s-run.mjs": "driver/kubernetes",
   "cli/lib/cluster/manifest-addresses.mjs": "driver/kubernetes",

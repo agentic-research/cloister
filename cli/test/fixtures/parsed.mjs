@@ -121,12 +121,18 @@ export function named(rows, name, what = "rows") {
 /** The bundle named `name` in a parsed cluster.toml. */
 export const bundleIn = (doc, name) => named(doc.bundles, name, "bundles");
 
-/** Each peer the NetworkPolicy documents of the YAML stream `text` admit, in the order they name them. */
+/** Each caller the NetworkPolicy documents of the YAML stream `text` admit, in the order they name them. */
 export const peersIn = (text) =>
   objectsIn(text).filter((doc) => doc?.kind === "NetworkPolicy").flatMap((policy) => policy.spec?.ingress ?? []).flatMap((rule) => rule.from ?? []);
 
-/** The namespace of each peer the NetworkPolicy documents of the YAML stream `text` admit. */
-export const admittedFrom = (text) => peersIn(text).map((peer) => peer.namespaceSelector?.matchLabels?.["kubernetes.io/metadata.name"]);
+/** The namespace a peer of a NetworkPolicy names, or undefined where it names none. */
+const namespaceOf = (peer) => peer.namespaceSelector?.matchLabels?.["kubernetes.io/metadata.name"];
+
+/** The namespace of each caller the NetworkPolicy documents of the YAML stream `text` admit. */
+export const admittedFrom = (text) => peersIn(text).map(namespaceOf);
+
+/** Each namespace the egress rules of a NetworkPolicy name. */
+export const namespacesIn = (rules) => rules.flatMap((rule) => rule.to ?? []).map(namespaceOf).filter((name) => name !== undefined);
 
 /** The one Kubernetes object of `kind` named `name` among parsed manifest documents. */
 export function objectIn(docs, kind, name) {

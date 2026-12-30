@@ -157,9 +157,10 @@ See [`tenancy-model.md`](tenancy-model.md) and
 - **A way out of the cluster is a need too** (ADR-0078 §10) — a bundle that calls
   hosts outside the cluster says `outside = "any"`. One that does not has no way
   out in a microVM, nor under compose unless its port is published on the host.
-  Kubernetes, Knative and Cloud Run do not hold one in yet. `cloister cluster
-  graph` says of each bundle what holds it, or that nothing does. No field says
-  which hosts (`cloister-1569a0`).
+  On Kubernetes and Knative a NetworkPolicy refuses its pods every host outside,
+  but at port 53, where names are looked up. Cloud Run does not hold one in yet.
+  `cloister cluster graph` says of each bundle what holds it, or that nothing
+  does. No field says which hosts (`cloister-1569a0`).
 
 ### What's forthcoming
 

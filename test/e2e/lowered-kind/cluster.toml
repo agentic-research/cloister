@@ -16,12 +16,15 @@
 #   stranger  ✗  server     NOT declared: must be refused by the cluster
 #   vm       ──▶ published  declared, from a microvm bundle: dialled from the host,
 #                           at the node port published's Service publishes
-#   stranger ──▶ published  NOT declared, and admitted: a bridged edge reaches
-#                           published, so every edge into it is "none"
 #   caller   ──▶ ledger     declared: a Service cloister does not place, at its
 #                           cluster DNS name (ADR-0069 §1, amendment of 2026-12-08)
-#   stranger ──▶ ledger     NOT declared, and admitted: cloister writes no policy
-#                           in its namespace, so the edge is "none"
+#   stranger  ✗  published  NOT declared. Both edges are "none": published admits
+#   stranger  ✗  ledger     every source on the port vm dials, and cloister writes
+#                           no policy in ledger's namespace. A pod that is no
+#                           bundle's reaches both. stranger does not, since its
+#                           own policy admits no call it does not declare
+#   reader   ──▶ a host outside the cluster    declared: outside = "any"
+#   caller    ✗  a host outside the cluster    NOT declared (ADR-0078 §10)
 #
 # values declares no connection: its arguments and variables are read back
 # from its process, and must be what this file declares.
@@ -104,6 +107,8 @@ tier = "cluster"
 image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
 entryPoint = "/agnhost"
 args = ["pause"]
+# It calls a host outside the cluster, and the cluster's API server.
+outside = "any"
 
 # The address arrives in a Secret, and this row says which connection it is
 # the address of. Lowering writes the reference to the Secret, never the Secret.

@@ -127,6 +127,37 @@ test("a gateway whose vault has a service to call declares that it calls hosts o
   assert.equal((await parse([bundle("tool")], vault("one"))).gateway.vaultProxyServices.length, 1);
 });
 
+test("a bundle whose connection names the cluster's API server declares that it calls hosts outside", async () => {
+  const toService = (from, name, namespace, ...before) =>
+    ({ connections: [{ from, name: "api", appProtocol: "art.http", targets: [...before, { env: "prod", kubernetesService: { name, namespace, port: 443 } }] }] });
+  const placements = [{ env: "prod", kind: "kubernetes", manifest: "tool.yaml" }];
+  const refusal = (from, declares) => ({
+    message:
+      `connection "api" (from "${from}") env "prod" reaches Service "kubernetes" in namespace "default", the cluster's own API server, whose ` +
+      `address is no pod's. The NetworkPolicy on what a bundle's pods may call admits pods alone, so a bundle that calls that server declares ` +
+      `that it calls hosts outside the cluster. Write outside = "any" in the [bundles.external] table of "${declares}" (ADR-0078 §10)`,
+  });
+  await assert.rejects(parse([bundle("tool", { placements })], toService("tool", "kubernetes", "default")), refusal("tool", "tool"));
+  assert.ok(callsOutside((await parse([calling("tool", { placements })], toService("tool", "kubernetes", "default"))).bundles[0]));
+  // The target of each environment is asked.
+  const local = (manifest) => ({ env: "local", kind: "kubernetes", manifest });
+  await assert.rejects(
+    parse(
+      [bundle("tool", { placements: [local("tool.yaml"), ...placements] }), bundle("stand-in", { placements: [local("stand-in.yaml")], ports: [port(8080)] })],
+      toService("tool", "kubernetes", "default", { env: "local", bundle: "stand-in", port: "http" }),
+    ),
+    refusal("tool", "tool"),
+  );
+  // A Worker calls from its host's pods, so its host declares it.
+  const host = (external) => ({ ...idp({ placements }), external: { ...idp().external, ...external } });
+  await assert.rejects(parse([host({}), worker("idp")], toService("inner", "kubernetes", "default")), refusal("inner", "idp"));
+  assert.equal((await parse([host({ outside: ANY_HOST }), worker("idp")], toService("inner", "kubernetes", "default"))).connections.length, 1);
+  // Another Service of that name, and another in that namespace, are what they are declared to be.
+  for (const [name, namespace] of [["kubernetes", "ops"], ["ledger", "default"]]) {
+    assert.equal((await parse([bundle("tool", { placements })], toService("tool", name, namespace))).connections.length, 1);
+  }
+});
+
 test("the round trip keeps what a bundle declares, and writes nothing for one that declares none", async () => {
   assert.match(clusterToToml(await parse([calling("tool")])), /^outside = "any"$/m);
   assert.doesNotMatch(clusterToToml(await parse([bundle("tool")])), /outside =/);
@@ -203,6 +234,9 @@ const INTERNAL = "every network its container is on is internal: the engine give
   "An engine run as root still lets it reach what the engine's host serves on every address, at the network's own address there";
 const publishing = (whose, name) =>
   `${whose} port is published on the engine's host. Docker publishes none from an internal network, so ${whose} container is on network published.${name}, which has a way out`;
+/** What holds the pods of a bundle `cluster k8s` writes a directory for. */
+const HELD_PODS = (whose) => `a NetworkPolicy \`cluster k8s\` writes refuses ${whose} pods every address that is no pod's, but at port 53, where names are ` +
+  "looked up. The cluster's network must enforce it";
 /** What a rendered config does with the Worker `name`, and which invariants hold it. */
 const rendered = (name, held) =>
   `The config \`cloister cluster generate\` renders for "gateway" gives the Worker "${name}" no network service: what it requests with no binding goes ` +
@@ -253,15 +287,25 @@ test("the graph says of a Worker inside another bundle's workerd what holds that
     [[idp({ ports: [published(8788)] }), worker("idp")], "none", inside("idp", `${publishing("\"idp\"'s", "idp")}, and ${UNRENDERED}`)],
   ]);
   for (const [bundles, strength, why] of cases) assert.deepEqual(saidOf(await parse(bundles), "inner"), ["", strength, why]);
+  // In a pod, the policy on what the pod may call.
+  const inPod = await parse([idp({ placements: [{ env: "prod", kind: "kubernetes", manifest: "idp.yaml" }] }), worker("idp")]);
+  assert.deepEqual(saidOf(inPod, "inner", "prod"), ["", "policy", inside("idp", HELD_PODS("\"idp\"'s"))]);
 });
 
 test("the graph says what each other placement gives a bundle, and nothing of one that is not placed in the environment", async () => {
   const placed = (kind, env = "prod", external = {}) => parse([bundle("tool", { external, placements: [{ env, kind }] })]);
   assert.deepEqual(saidOf(await placed("microvm", "local", { executionMode: "microvm" }), "tool", "local"),
     ["", "capability", "a guest has the channels its connections name, and no other network"]);
-  for (const kind of ["kubernetes", "knative", "cloudRun"]) {
-    assert.deepEqual(saidOf(await placed(kind), "tool", "prod"), ["", "none", `a workload placed ${kind} leaves for any address: nothing cloister writes says what one may call`]);
+  for (const kind of ["kubernetes", "knative"]) {
+    const written = (external = {}) => parse([bundle("tool", { external, placements: [{ env: "prod", kind, manifest: "tool.yaml" }] })]);
+    assert.deepEqual(saidOf(await written(), "tool", "prod"), ["", "policy", HELD_PODS("its")]);
+    assert.deepEqual(saidOf(await written({ outside: ANY_HOST }), "tool", "prod"), ["any", "none", "no NetworkPolicy `cluster k8s` writes holds what its pods may call"]);
+    // A plan describes a placement that names no manifest, and cloister writes nothing for it.
+    assert.deepEqual(saidOf(await placed(kind), "tool", "prod"),
+      ["", "none", "its placement names no manifest here, so cloister writes no NetworkPolicy on what the pods may call"]);
   }
+  assert.deepEqual(saidOf(await placed("cloudRun"), "tool", "prod"),
+    ["", "none", "a workload placed cloudRun leaves for any address: nothing cloister writes says what one may call"]);
   assert.deepEqual(clusterGraph(await placed("kubernetes"), "compose").outside, []);
   // The compose file is written for one environment.
   assert.deepEqual(saidOf(await placed("compose", "staging"), "tool", "staging"), ["", "none", 'nothing runs "tool": the compose file is written for env "compose" alone']);

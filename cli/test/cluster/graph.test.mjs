@@ -390,7 +390,7 @@ test("a connection's strength is what its two placements deliver, with the mecha
   ]);
   for (const e of kind.edges) assert.match(e.why, /NetworkPolicy/);
   const ledger = kind.edges.find((e) => e.service.name === "ledger");
-  assert.equal(ledger.why, 'Service "ledger" in namespace "ops" is no bundle, so cloister writes no NetworkPolicy in its namespace, and who else may reach it is up to policies cluster.toml does not state');
+  assert.equal(ledger.why, 'Service "ledger" in namespace "ops" is no bundle, so no NetworkPolicy cloister writes says who may reach it, which is up to policies cluster.toml does not state');
   // A microvm bundle's dial arrives through a node port: the policy that
   // admits it cannot name a source (ADR-0070 §3, amendment of 2026-12-08).
   const bridged = kind.edges.find((e) => e.from === "vm");

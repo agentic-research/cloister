@@ -400,8 +400,8 @@ test("a knative placement's extra files are read and copied the same way", async
   // `web` lists the file that declares the namespace its Service states, so
   // none is written for it. `api` lists none, and gets one.
   assert.deepEqual(lowered.files.map((f) => f.path), [
-    "api/00-namespace.yaml", "api/10-api.yaml",
-    "web/10-1-platform.yaml", "web/10-2-web-config.yaml", "web/10-3-web.yaml",
+    "api/00-namespace.yaml", "api/10-api.yaml", "api/20-networkpolicy.yaml",
+    "web/10-1-platform.yaml", "web/10-2-web-config.yaml", "web/10-3-web.yaml", "web/20-networkpolicy.yaml",
   ]);
   assert.equal(contentOf(lowered, "web/10-2-web-config.yaml"), files["web-config.yaml"]);
   // The refusal about the bundle's one Knative Service names every file read for it.
@@ -531,7 +531,7 @@ test("`cluster k8s --fail-on unknown` refuses the ConfigMap it cannot read, and 
       "  kubectl apply -n api -f <dir>/out/api",
       "  kubectl apply -n web -f <dir>/out/web",
       "  all of them, in that order: sh <dir>/out/apply.sh [arguments for each kubectl apply]",
-      "  on a new kind cluster (kind 0.24 or newer, with its own node image, enforces the NetworkPolicies):",
+      "  on a new kind cluster (kind 0.32 or newer, with its own node image, enforces the NetworkPolicies):",
       "    kind create cluster --name cloister --config <dir>/out/kind.conf",
       "    sh <dir>/out/apply.sh --context kind-cloister",
       'cloister cluster k8s: evidenced: "web" container "web" env API_URL (ConfigMap "web-config" key "api-url") names api.api.svc.cluster.local:8080: connection "api"',
