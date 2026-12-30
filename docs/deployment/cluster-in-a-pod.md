@@ -136,6 +136,38 @@ placement row lists in `extraManifests`. A policy holds only where the
 cluster's network enforces it: kind's does from 0.32
 ([ADR-0070](../adr/0070-placements-and-channel-strength.md) §4).
 
+Who calls a `kubernetes` bundle is declared too. Its own pods and the callers
+your connections name reach it, and `cluster k8s` refuses a NetworkPolicy in its
+manifest that admits anyone else. A caller that is no bundle, such as an ingress
+controller or a metrics scraper, needs a port with `expose = "edge"`. Set it on
+the bundle's port, or for one environment on that placement's row.
+`cluster lower` then writes a policy `<bundle>-edge` in the manifest, which
+admits every source to that port. Narrow it to the callers you have, here the
+pods of a namespace `ingress`:
+
+```yaml
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress
+      ports:
+        - protocol: TCP
+          port: 8080
+```
+
+`cluster k8s` prints each caller the manifest admits there. A connection into
+the port has strength `none`, since who else calls is your manifest's to say. A
+policy you apply apart from the manifest is not read
+([ADR-0070](../adr/0070-placements-and-channel-strength.md) §3).
+
+What brings requests in from outside the cluster is an object of yours in the
+manifest: an Ingress, an HTTPRoute, or the type `NodePort` or `LoadBalancer` on
+the bundle's Service. A Service publishes every port it has, so that type is
+refused unless each of them has `expose = "edge"`. A caller through a node port
+may arrive with a node's address. To narrow the policy by the caller's own, set
+`externalTrafficPolicy: Local` on the Service.
+
 After a change to `cluster.toml`, run `cluster k8s` again and apply what it
 writes. Each policy replaces the one before, so a connection you took out is
 refused. A bundle you took out runs until you delete it, since applying the

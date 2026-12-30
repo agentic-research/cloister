@@ -509,7 +509,11 @@ export const COMMANDS = [
       "The pods may call each other, the pods the bundle's connections reach, and port 53 of any address, " +
       "where names are looked up. A bundle that calls anything else, a host outside the cluster or the " +
       "cluster's own API server, declares outside = \"any\" (ADR-0078 §10), and that policy " +
-      "then holds none of its pods. A manifest is the file " +
+      "then holds none of its pods. The policies that select a pod add up, so each NetworkPolicy " +
+      "in a kubernetes bundle's manifest is read too: one that admits a caller cluster.toml does " +
+      "not declare is refused. Who calls a port with expose = \"edge\" is the manifest's to say. " +
+      "Each caller its policies admit there is printed, and every edge into that port has " +
+      "strength \"none\" (ADR-0070 §3). A manifest is the file " +
       "the placement row names and each file the row lists in extraManifests: they " +
       "are read as one manifest, and each is copied unchanged under a name that " +
       "keeps the order they are applied in, which is a file that declares a " +
@@ -529,7 +533,8 @@ export const COMMANDS = [
       "no directory here, or has one applied in another namespace now, and deletes nothing " +
       "(sh <out>/leftovers.sh --context <context>, ADR-0071); and " +
       "kind.conf, the config of a kind cluster to apply them to, which publishes on host " +
-      "loopback each node port a microvm bundle dials. It prints how to run each, and runs " +
+      "loopback each node port a microvm bundle dials, and each a Service states for a port " +
+      "with expose = \"edge\". It prints how to run each, and runs " +
       "none. Each directory has its bundle's name. A bundle is found on the cluster by the labels " +
       "of its policies, so a cluster's name or an env that Kubernetes takes in no label is refused. " +
       "The checks: the " +
@@ -547,9 +552,10 @@ export const COMMANDS = [
       "since the dial has no pod to select, so every edge into that bundle has strength " +
       "\"none\", and `cluster up` refuses the edge until the host runtime runs LLO's " +
       "broker. Any other edge to another placement is refused. The Service of a " +
-      "kubernetes bundle no microvm bundle dials keeps its ports inside the cluster: type " +
-      "NodePort or LoadBalancer, or externalIPs, is refused there, and so is a container " +
-      "hostPort. Type ExternalName, which reaches no pod, and a type the API does not define " +
+      "kubernetes bundle no microvm bundle dials keeps its ports inside the cluster, unless " +
+      "each of them has expose = \"edge\": type NodePort or LoadBalancer, or externalIPs, is " +
+      "refused there, and so is the hostPort of a container's port that has not. " +
+      "Type ExternalName, which reaches no pod, and a type the API does not define " +
       "are refused for every bundle, and so is a pod with hostNetwork, kubernetes or knative: " +
       "what it sends comes from its node, which every NetworkPolicy admits. " +
       "For both kinds, the in-cluster addresses in each container's " +
@@ -567,8 +573,9 @@ export const COMMANDS = [
       "manifest puts in that namespace. An address is " +
       "any host, in a URL, a DSN or a bare host:port; values are never " +
       "printed. What the check cannot read is printed as a note that starts with " +
-      "its kind: a ConfigMap or Secret reference that resolves to nothing, or a " +
-      "declared connection that no value names (unknown). --fail-on refuses the " +
+      "its kind: a ConfigMap or Secret reference that resolves to nothing, a " +
+      "declared connection that no value names, or a port with expose = \"edge\" at which the " +
+      "manifest admits only the declared callers (unknown). --fail-on refuses the " +
       "kinds it names, before anything is written. ADR-0069 §1, ADR-0070 §2-4. With --locked, a container whose image has no digest, " +
       "or that runs its bundle's image by another digest, is refused before anything is written. " +
       "A bundle's image is the one every placement runs, by the digest cluster.toml writes or " +
@@ -578,7 +585,7 @@ export const COMMANDS = [
       { flag: "--env", value: "<name>", default: "local", summary: "environment whose placements and targets are lowered" },
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory holding cluster.toml" },
       { flag: "--locked", summary: "refuse a container image that is not pinned by digest, or runs its bundle's image by another digest (ADR-0083 §5)" },
-      { flag: "--fail-on", value: "<kinds>", summary: "exit 3, with nothing written, when the address check reports a note of these kinds: unknown (for CI). Exit 1 means the manifests were refused or could not be read, 2 that it was called wrongly" },
+      { flag: "--fail-on", value: "<kinds>", summary: "exit 3, with nothing written, when a note of these kinds is reported: unknown (for CI). Exit 1 means the manifests were refused or could not be read, 2 that it was called wrongly" },
     ],
     seeAlso: "docs/adr/0070-placements-and-channel-strength.md",
   },
@@ -624,7 +631,9 @@ export const COMMANDS = [
       "For each bundle placed \"kubernetes\" or \"knative\" in --env, writes the manifest " +
       "its placement row names, from the bundle as cluster.toml declares it, and never a " +
       "file the row lists in extraManifests, which is the operator's. On kubernetes: " +
-      "a Deployment and a Service, or a Job when the bundle has runs = \"job\". On knative: " +
+      "a Deployment and a Service, or a Job when the bundle has runs = \"job\", and where it has " +
+      "a port with expose = \"edge\" a NetworkPolicy that admits every source to it, for you to " +
+      "narrow. On knative: " +
       "a Knative Service. A port is dialled on the number its placement row gives " +
       "([[bundles.placements.ports]]) and listened on at the bundle's own number, so a " +
       "Knative Service is dialled on 80 and a Kubernetes Service maps port to targetPort. " +

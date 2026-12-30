@@ -238,12 +238,13 @@ export function writeUnder(out, files) {
  * than deleted or silently kept.
  *
  * @param {object} opts
- * @param {string[]} [opts.failOn] the kinds of address note to refuse (`ADDRESS_FAIL_ON`)
+ * @param {string[]} [opts.failOn] the kinds of note to refuse (`ADDRESS_FAIL_ON`)
  */
 export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }) {
   const { checkableBundle } = await import("../lib/cluster/toml-to-cluster.mjs");
   const { clusterFiles, readCluster } = await import("../lib/cluster/cluster-directory.mjs");
   const { lowerK8s, bridgedEdges, addressNotes } = await import("../lib/cluster/emit-k8s.mjs");
+  const { edgeNotes } = await import("../lib/cluster/manifest-policies.mjs");
   const cluster = await readCluster(root);
   const lowering = {
     cluster: cluster.metadata.name,
@@ -252,7 +253,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
     env,
     readManifest: (path) => readFileSync(resolve(root, path), "utf8"),
   };
-  const { files, applies, checked, references, unreferenced, unread, images: manifests } = lowerK8s(lowering);
+  const { files, applies, checked, references, unreferenced, unread, edgePorts, published, images: manifests } = lowerK8s(lowering);
   // A microvm bundle's connection into a kubernetes bundle, dialled at the
   // target Service's node port through LLO's broker (cloister-55424e).
   const bridged = bridgedEdges(lowering);
@@ -292,7 +293,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
       return u.definedIn ? u : { ...u, declared: true };
     }),
   };
-  const notes = addressNotes(found);
+  const notes = [...addressNotes(found), ...edgeNotes(edgePorts)];
   // Before anything is written, as for --locked: a refused run leaves no
   // directory behind that looks ready to apply.
   const failing = notes.filter((n) => failOn.includes(n.kind));
@@ -304,7 +305,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
   // directory, the one that lists what is left, and a kind cluster they can be
   // applied to (ADR-0070 §4, amendment of 2026-12-08; ADR-0071).
   const { runFiles } = await import("../lib/cluster/k8s-run.mjs");
-  const run = runFiles({ cluster: lowering.cluster, env, applies, bridged });
+  const run = runFiles({ cluster: lowering.cluster, env, applies, bridged, published });
   const writes = [...files, ...run];
   const expected = new Set(writes.map((f) => f.path));
   const stale = existsSync(out)
@@ -321,7 +322,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
     );
   }
   writeUnder(out, writes);
-  return { bridged, files: files.map((f) => f.path), run: run.map((f) => f.path), applies, checked, ...found, notes };
+  return { bridged, published, files: files.map((f) => f.path), run: run.map((f) => f.path), applies, checked, ...found, notes };
 }
 
 /** What a refusal ends the command with: 2 when it was called wrongly, else 1. */
@@ -458,7 +459,8 @@ export async function main(argv, deps = {}) {
         log(`cloister cluster k8s: checked "${k.bundle}" (knative, strength "none"): reached at ${address} (${k.wire}); its manifest is copied, and no policy says who may call it`);
         for (const c of k.connectionsIn) log(`  connection "${c.name}" from "${c.from}": checked, not enforced`);
       }
-      // What the containers' own env, args and command say about the graph.
+      // What the containers' own env, args and command say about the graph, and
+      // whom the manifests admit to each edge port.
       for (const note of written.notes) for (const line of noteLines(note)) log(line);
       for (const e of written.bridged) {
         log(
@@ -467,6 +469,12 @@ export async function main(argv, deps = {}) {
             `cluster reaches port "${e.port}" of "${e.to}", so every edge into "${e.to}" is "none". ` +
             `The cluster must publish that node port on host loopback. A kind cluster created from ` +
             `${pathOf(KIND_CONFIG)} does.`,
+        );
+      }
+      for (const p of written.published) {
+        log(
+          `cloister cluster k8s: edge: ${p.bundle}.${p.port} is published at node port ${p.hostPort}. A kind cluster created from ` +
+            `${pathOf(KIND_CONFIG)} has it at 127.0.0.1:${p.hostPort} on this host, where any local user or process reaches it.`,
         );
       }
       return 0;

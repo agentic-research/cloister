@@ -386,9 +386,12 @@ test("a connection's strength is what its two placements deliver, with the mecha
   // (ADR-0069 §1 and ADR-0070 §3, amendments of 2026-12-08).
   assert.deepEqual(kind.edges.map((e) => [e.from, toLabel(e), e.strength]), [
     ["caller", "server", "policy"], ["probe", "server", "policy"], ["reader", "server", "policy"], ["vm", "published", "none"],
-    ["caller", 'Service "ledger" in namespace "ops", port 8080', "none"],
+    ["caller", "front", "none"], ["caller", 'Service "ledger" in namespace "ops", port 8080', "none"],
   ]);
-  for (const e of kind.edges) assert.match(e.why, /NetworkPolicy/);
+  // Who reaches a port with expose = "edge" is its manifest's to say. The reason of each other edge is a NetworkPolicy's.
+  const open = kind.edges.find((e) => e.to === "front");
+  assert.equal(open.why, 'cluster.toml lets callers of any kind reach port "http" of "front" in env "local" (expose = "edge"), and leaves it to the manifest to say which');
+  for (const e of kind.edges) if (e !== open) assert.match(e.why, /NetworkPolicy/);
   const ledger = kind.edges.find((e) => e.service.name === "ledger");
   assert.equal(ledger.why, 'Service "ledger" in namespace "ops" is no bundle, so no NetworkPolicy cloister writes says who may reach it, which is up to policies cluster.toml does not state');
   // A microvm bundle's dial arrives through a node port: the policy that
@@ -513,9 +516,9 @@ test("`cloister cluster graph` prints the graph, and --json prints it as data", 
   lines.length = 0;
   assert.equal(await clusterMain(["graph", "--dir", resolve(ROOT, "test/e2e/lowered-kind"), "--json"], deps), 0);
   const edges = JSON.parse(lines.join("\n")).edges;
-  assert.deepEqual(edges.map((e) => e.role), ["peer", "peer", "peer", "peer", "unplaced"]);
+  assert.deepEqual(edges.map((e) => e.role), ["peer", "peer", "peer", "peer", "peer", "unplaced"]);
   // An edge to a Service names it as data, and a bundle edge names none.
   assert.deepEqual(edges.map((e) => [e.to, e.service]).slice(-2), [
-    ["published", { name: "", namespace: "", port: 0 }], ["", { name: "ledger", namespace: "ops", port: 8080 }],
+    ["front", { name: "", namespace: "", port: 0 }], ["", { name: "ledger", namespace: "ops", port: 8080 }],
   ]);
 });

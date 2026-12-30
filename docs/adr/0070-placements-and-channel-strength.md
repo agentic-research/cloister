@@ -436,6 +436,10 @@ enough to refuse without being asked.
    | `unknown` | what could not be read: a reference that resolved to nothing, or to two definitions that differ, and a declared connection no value names. A connection whose address `cluster.toml` says is in a secret is one of these, as it is in `inspect` |
    | `declared` | a variable that reads the key of the Secret `cluster.toml` declares for it. A secret's value is never in a manifest that is safe to keep, so there is nothing to read, and the declaration accounts for the reference |
 
+   *Since 2026-12-30 a port with `expose = "edge"` has notes of its own (§3,
+   amendment of that date): `evidenced` for each caller the manifest's policies
+   admit to it, and `unknown` where they admit none.*
+
    A note is printed with its kind first
    (`cloister cluster k8s: undeclared: …`), in a run that is refused and in
    one that is not. `cluster k8s --fail-on undeclared,unknown` exits 3 when a
@@ -711,7 +715,8 @@ bundle dials, `cluster k8s` refuses a Service that publishes its ports outside
 it: type `NodePort`, "exposed on one port of every node" (`ServiceType`,
 `core/v1`); type `LoadBalancer`, which "builds on NodePort"
 (`ServiceSpec.type`); and any `externalIPs`, addresses "for which nodes in the
-cluster will also accept traffic for this service" (`ServiceSpec`). On every
+cluster will also accept traffic for this service" (`ServiceSpec`). *(Since
+2026-12-30 not one whose every port has `expose = "edge"`: below.)* On every
 kubernetes bundle it refuses type `ExternalName`, which "consists of only a
 reference to an external name", with "no exposing or proxying of any pods
 involved" (`ServiceType`), so a caller that dials it never reaches the
@@ -735,7 +740,8 @@ template of each workload in a bundle's manifest, of the kinds it knows
   its `kubernetes.podspec-hostnetwork` flag.
 - A container port with a `hostPort`, a port "to expose on the host"
   (`ContainerPort`), is refused where a node port is: on a kubernetes bundle
-  no microvm bundle dials. Knative refuses one itself (`ContainerPortMask` in
+  no microvm bundle dials. *(Since 2026-12-30 not for a port with
+  `expose = "edge"`: below.)* Knative refuses one itself (`ContainerPortMask` in
   knative/serving's `pkg/apis/serving/fieldmask.go`, read at
   knative-v1.24.0).
 
@@ -755,6 +761,84 @@ policy `cluster.toml` does not state, so cloister cannot say the edge is
 above `none` fails the build with that reason, and `cluster graph` gives
 the same one. The kind job holds it: a pod with no declared connection
 reaches the Service.
+
+**Amendment (2026-12-30): a manifest's own policies are held to `cluster.toml`,
+and a port with `expose = "edge"` is the manifest's to open.** The
+NetworkPolicies that select a pod add up. The pod takes a call that "matches at
+least one ingress rule across all of the NetworkPolicy objects whose podSelector
+matches the pod" (`NetworkPolicySpec.ingress`, `networking/v1`), so what holds
+an edge at `policy` is every policy in the bundle's namespace, and those in its
+manifest are the operator's. `cluster k8s` copied these unread. It also refused
+`edge` on a bundle placed `kubernetes`, so `cluster.toml` had no way to say that
+a caller which is no bundle reaches one, an ingress controller or a metrics
+scraper.
+
+`cluster k8s` now reads each NetworkPolicy of a `kubernetes` bundle's manifest,
+and holds each of its rules on callers to the declaration
+(`cli/lib/cluster/manifest-policies.mjs`). A rule may admit:
+
+- the bundle's own pods, which call one another whatever it says (§4, amendments
+  of 2026-12-30);
+- the pods of a bundle that declares a connection into this one, at the port the
+  connection reaches, as the policy cloister writes does;
+- any caller, at a port that callers of any kind reach: one with
+  `expose = "edge"` ([ADR-0069](0069-declared-connections.md) §2), or one a
+  microvm bundle dials through a node port (above).
+
+Any other rule is refused by name, with whom it admits, at which port, and what
+to declare: a connection where the caller is a bundle, and `expose = "edge"` on
+the port where it is not. So a port `cluster.toml` does not declare is reached
+by the bundle's own pods alone. A rule for UDP or SCTP is refused too: a
+declared port is a TCP port ([ADR-0075](0075-one-graph.md) §9), so nothing in
+`cluster.toml` could name its callers. A policy that has no rule on callers
+admits nobody, and is taken as it is.
+
+A `kubernetes` bundle may have a port with `expose = "edge"`, and it is the
+manifest that opens it:
+
+- **The manifest says who reaches it.** `cluster k8s` admits the declared
+  callers, and writes no rule for any other. A rule of its own that admitted
+  every source could not be narrowed, since an operator's policy beside it only
+  adds. `cluster lower` writes that rule in the manifest instead, in a policy
+  `<bundle>-edge`, and the file's header says that it is the operator's to
+  narrow, and that what brings a caller in from outside the cluster is theirs to
+  add.
+- **Every edge into it is `none`**, whoever dials: what admits a caller there is
+  a policy `cluster.toml` does not state, as at a Service cloister does not
+  place (above). The bundle's other ports keep `policy`.
+- **`cluster k8s` says whom the manifest admits there.** Each caller besides the
+  declared ones is a note, `evidenced`. A port at which it admits none is an
+  `unknown` one, since a policy applied apart from the manifest may admit some,
+  so `--fail-on unknown` refuses it.
+- **Its Service may publish it.** A Service publishes every port it has or none.
+  So on a bundle no microvm bundle dials, type `NodePort` or `LoadBalancer`, or
+  `externalIPs`, is taken where each port of the Service has `expose = "edge"`,
+  and a container's `hostPort` where its port is one of those. `kind.conf`
+  publishes the node port that the Service states for such a port on the host's
+  loopback, as it does the one a microvm bundle dials.
+- **One port of the pods has one `expose`.** A Service that sends an `edge` port
+  and another to the same port of its pods is refused: whoever reaches the first
+  reaches the second.
+
+A policy that `cluster k8s` wrote, which its label says, or that has the name of
+one it writes for the bundle, is refused in a manifest. An export of what a
+cluster holds has them, and they say what `cluster.toml` declared when they were
+written.
+
+On a `knative` bundle a policy on callers is held to nothing: no edge into one
+is held (§2, amendment of 2026-11-18), and a policy that selects its pods can
+only leave fewer callers.
+
+So `policy` rests on a third thing `cluster k8s` does not read, beside the two
+above: a policy applied apart from the manifest, or one of another kind, which
+some network plugins define.
+
+The kind job holds it (`front`, in `test/e2e/lowered-kind/cluster.toml`). A pod
+that is no bundle's reaches the `edge` port, and so does the host at the node
+port `kind.conf` publishes. The same pod is refused a second port the process
+listens on, which `cluster.toml` does not declare. Once the operator narrows the
+policy to one namespace, its pods reach the port and the first pod is refused
+it.
 
 ### 4. Each placement lowers edges to its native mechanism
 
@@ -1119,12 +1203,16 @@ before this amendment both were refused (tried on 2026-12-30).
     on the Service's `targetPort`, TCP;
   - adds one NetworkPolicy on what the bundle's pods may call (§4 amendment of
     2026-12-30), as it does for a bundle placed `knative`;
+  - refuses a NetworkPolicy in the manifest that admits a caller `cluster.toml`
+    does not declare, but for a port with `expose = "edge"` (§3 amendment of
+    2026-12-30);
   - refuses a Service that publishes its ports outside the cluster (type
     `NodePort` or `LoadBalancer`, or `externalIPs`) on a bundle no microvm
-    bundle dials, and type `ExternalName` or a type the API does not define on
-    any (§3 amendment of 2026-12-08);
+    bundle dials, unless each has `expose = "edge"`, and type `ExternalName` or
+    a type the API does not define on any (§3 amendments of 2026-12-08 and
+    2026-12-30);
   - refuses a pod with `hostNetwork` in any bundle, and a container
-    `hostPort` where it refuses a node port (the same amendment);
+    `hostPort` where it refuses a node port (the same amendments);
   - holds each container's addresses to the declared connections, and
     refuses a cluster DNS name no connection declares (§2 amendment of
     2026-12-08).
@@ -1187,11 +1275,11 @@ before this amendment both were refused (tried on 2026-12-30).
   (`cloister-991e65`): each edge port is published on the host at
   `127.0.0.1:<port>` and relayed to the bundle's bind socket, for as long as
   `up` runs (ADR-0069 §2 defines the three values). A busy host port is
-  refused by name before anything starts. `cluster k8s` refuses `edge` by
-  name; its lowering (a NodePort plus a kind `extraPortMappings` entry, as
-  `kind.conf` already writes for a bridged edge's node port) is tracked with
-  the broker work, `cloister-55424e`. The relay is interim; replaced by
-  LLO's publish channel (`ley-line-open-797917`, `cloister-79bdeb`).
+  refused by name before anything starts. The relay is interim; replaced by
+  LLO's publish channel (`ley-line-open-797917`, `cloister-79bdeb`). On a
+  `kubernetes` bundle the manifest opens the port, and `cluster k8s` holds it
+  to opening no other (§3 amendment of 2026-12-30). On a `knative` one it is the
+  route Knative gives the Service (§2 amendment of 2026-11-18).
 - Not built: the `cloudRun` lowering, `cloudSql` / `cloudRun` targets, and the
   "no `cluster.toml` field duplicates a forwarded spec field" rail beyond the
   Service-port check.
