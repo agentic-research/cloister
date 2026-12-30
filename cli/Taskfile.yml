@@ -110,7 +110,7 @@ tasks:
       - node dev/tree-stamp.mjs commit {{.TASK}}
 
   init:
-    desc: "Scaffold a starter cluster from a recipe (cloister-ca1dab). Usage: task init -- --recipe <name> --out <dir> [--port N]. Without args, prints --help."
+    desc: "Scaffold a starter cluster from a recipe (cloister-ca1dab). Usage: task init -- --recipe <name> --out <dir> [--name <name>] [--port N]. Without args, prints --help."
     cmds:
       - node bin/cloister.mjs init {{.CLI_ARGS | default "--help"}}
 

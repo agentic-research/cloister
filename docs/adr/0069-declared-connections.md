@@ -314,7 +314,10 @@ things broke on that.
 
 - `cloister init --port N` scaffolds a cluster whose gateway is reached on
   another host port, so that two scaffolds, or a scaffold and this
-  repository, can run side by side. It did that by rewriting the host half of
+  repository, can run side by side (*each has had a cluster name of its own since
+  2026-12-30,
+  [ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §7*).
+  It did that by rewriting the host half of
   the compose file's `ports:` line. `cluster up` refuses a compose file its
   `cluster.toml` no longer renders (ADR-0087), so a scaffold made with
   `--port` on any number but the recipe's own was refused before anything

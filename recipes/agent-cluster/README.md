@@ -155,6 +155,8 @@ task down                # stops it; the volumes stay
 task down -- --destroy   # stops it and removes the volumes
 ```
 
+The cluster is named after its directory, or as `cloister init --name` says, and
+compose keeps its state under that name.
 The gateway is published on `127.0.0.1:8787`, or on the port given to
 `cloister init --port`. After editing `cluster.toml`, run
 `cloister cluster generate`: `task up` refuses a `cluster.compose.yaml` that
