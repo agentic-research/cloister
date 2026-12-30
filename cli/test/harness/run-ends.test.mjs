@@ -571,8 +571,8 @@ function machine(t) {
   };
   sendNoSignals(t);
   const request = {
-    root, targetName: "claude-code", setupOnly: false, wantsAudit: true, credentialEnv: {},
-    sandbox: { provider: "nono", workdirs: [repo], label: "--repo", harnessBin: "/usr/bin/true" },
+    root, targetName: "claude-code", setupOnly: false, wantsAudit: true, credentialEnv: {}, shimPort: "8799",
+    sandbox: { provider: "nono", workdirs: [repo], harnessBin: "/usr/bin/true" },
   };
   // Where each run makes a directory of its own (`resolveInstallLayout`), in
   // the test's home: the run is given no CLOISTER_STATE_DIR.

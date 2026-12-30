@@ -1,8 +1,8 @@
-# cloister-harness — the confinement binary for `task harness:dev` (S1 of the
+# cloister-harness — the confinement binary for `cloister run` (S1 of the
 # harness-substrate work). A *real artifact* that applies kernel confinement
 # programmatically via the `nono` crate (Seatbelt on macOS, Landlock on Linux)
 # from a DECLARED policy, then execs the harness — replacing the hand-assembled
-# `nono run …` CLI flags that used to live in dev/harness-dev.mjs.
+# `nono run …` CLI flags the launcher once passed.
 #
 # Standalone native crate, OUTSIDE the rs/ wasm workspace: nono applies the
 # OS's own sandbox, which does not build for wasm32.

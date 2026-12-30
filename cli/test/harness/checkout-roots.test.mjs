@@ -76,7 +76,8 @@ function request(root, workdirs, extra = {}) {
     setupOnly: true,
     wantsAudit: true,
     credentialEnv: {},
-    sandbox: { provider: "nono", workdirs, label: "--repo", harnessBin: "/nonexistent-harness/bin/harness" },
+    shimPort: "8799",
+    sandbox: { provider: "nono", workdirs, harnessBin: "/nonexistent-harness/bin/harness" },
     ...extra,
   };
 }
@@ -281,12 +282,12 @@ test("one directory named twice, through a link, is given twice", (t) => {
   const link = join(scratch(t, "checkout-roots-twice-link-"), "again");
   symlinkSync(repo, link);
   assert.throws(
-    () => validateWorkdirSet([repo, link], "--repo"),
+    () => validateWorkdirSet([repo, link]),
     (error) => error instanceof LaunchUsageError && error.message.startsWith(`--repo ${repo} given twice (as ${link}).`),
   );
   mkdirSync(join(repo, "inner"));
   assert.throws(
-    () => validateWorkdirSet([join(link, "inner"), repo], "--repo"),
+    () => validateWorkdirSet([join(link, "inner"), repo]),
     (error) => error instanceof LaunchUsageError &&
       error.message.startsWith(`--repo ${join(link, "inner")} is inside --repo ${repo}.`),
   );

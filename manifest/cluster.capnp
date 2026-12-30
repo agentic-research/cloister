@@ -1385,7 +1385,7 @@ struct Gateway {
   # Harness profiles (cloister-742e19, ADR-0057). A harness is a lattice
   # PARTICIPANT, not a target the substrate special-cases: Claude Code and
   # Codex are two rows here, and adding a third is an operator writing TOML,
-  # never an edit to `dev/harness-dev.mjs`.
+  # never an edit to the launcher (cli/lib/harness/launch.mjs).
   #
   # Declared here rather than in a script for the same reason as
   # vaultProxyServices above — `cluster.toml` is the operator source of truth.

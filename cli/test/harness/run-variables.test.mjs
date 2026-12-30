@@ -84,7 +84,7 @@ function machine(t) {
   /** A run of `target` in `mode`, the custody one given `key`. */
   const request = (target, mode, key = KEY) => ({
     root, targetName: target.name, setupOnly: true, wantsAudit: mode === "audit",
-    credentialEnv: mode === "audit" ? {} : { [target.apiKeyEnv]: key }, sandbox: null,
+    credentialEnv: mode === "audit" ? {} : { [target.apiKeyEnv]: key }, shimPort: "8799", sandbox: null,
   });
   return { root, deps, runs, receipts, runsLeft, request, served };
 }

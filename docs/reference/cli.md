@@ -88,6 +88,7 @@ A run ends when the harness does, with the harness's status, and with 1 when clo
 | `--setup-only` |  | make the run's authority, issue a certificate and write the gateway's variables, then remove them; launch nothing |
 | `--audit` |  | forward harness auth and emit a receipt; no key vaulted |
 | `--harness-bin <abs>` |  | absolute path to the harness executable. Required under confinement when the target declares no entryPoint, because there is no $PATH inside the sandbox — and the path is machine-local, so it belongs on the invocation rather than in a shared manifest |
+| `--shim-port <port>` |  | the port of 127.0.0.1 that cloister's shim listens on for the run, the one a confined harness may dial (default: `8799`) |
 | `--no-sandbox` |  | DANGEROUS: skip kernel confinement (debugging only) |
 | `-- <args...>` |  | everything after this is passed to the harness itself. Required for a non-interactive run: with no TTY inside the sandbox the harness has no prompt to read |
 

@@ -8,23 +8,11 @@
 //
 // ── Why this is a library and not a script ────────────────────────────────
 //
-// It used to be the top level of `dev/harness-dev.mjs`: a sequence of
-// statements reading process.argv and process.env, calling process.exit, and
-// spawning children. `cloister run` therefore could not USE it — only re-launch
-// it — so it serialized its already-parsed flags back into environment
-// variables, spawned `node dev/harness-dev.mjs`, and let that process parse
-// the environment it had just constructed.
-//
-// That round-trip is where orchestration stops being first-party. Every value
-// crossing it becomes a string with no type and no checker: `--repo a --repo b`
-// became `HARNESS_WORKDIRS='["a","b"]'`, and the shape of the confinement — the
-// security-relevant part — depended on a JSON blob surviving an env var. A
-// typo in the variable NAME on either side is a silently unconfined run.
-//
-// So the orchestration lives here, both front doors call it in-process, and the
-// environment is what an OPERATOR types
-// (`SANDBOX=nono HARNESS_WORKDIR=<abs> node dev/harness-dev.mjs`), never a
-// channel cloister talks to itself over.
+// `cloister run` calls it in its own process, with a LaunchRequest that has a
+// type. A program of its own would be told the run as text, in variables or
+// arguments, with no type and no checker, and the shape of the confinement —
+// the security-relevant part — would rest on a name two programs must agree
+// on: a typo on either side is a run that is not confined as asked.
 //
 // ── The ordering is carried by types, not by line numbers ─────────────────
 //
@@ -120,28 +108,42 @@ import {
 export { LaunchUsageError, PreconditionError, validateWorkdirSet };
 
 const CLOISTER_BASE = `http://127.0.0.1:${ROUTER_PORT}`;
-const DEFAULT_SHIM_PORT = 8799;
 
 /**
  * The port the harness shim listens on for a run, which its manifest lets the
- * agent dial: the one the request names, read as the shim reads
- * `HARNESS_SHIM_PORT` (`tcpPortValue`), or the default when it names none or
- * an empty one. Every run reads it, confined or not, and a plan holds the
+ * agent dial: `--shim-port`, whose default the command's declaration states
+ * (cli/surface.mjs), read as the shim reads the port a run gives it
+ * (`tcpPortValue`). Every run reads it, confined or not, and a plan holds the
  * port it read.
  *
- * @param {{shimPort?: string}} request
+ * @param {{shimPort: string}} request
  * @returns {number}
  */
 function requestedShimPort(request) {
-  if (!request.shimPort) return DEFAULT_SHIM_PORT;
   const port = tcpPortValue(request.shimPort);
   if (port === null) {
     throw new LaunchUsageError(
-      "the shim's port (HARNESS_SHIM_PORT) must be a TCP port from 1 to 65535 written in decimal digits " +
-        `with no leading zero, got ${JSON.stringify(request.shimPort)}`,
+      "--shim-port must be a TCP port from 1 to 65535 written in decimal digits with no leading zero, " +
+        `got ${JSON.stringify(request.shimPort)}`,
     );
   }
   return port;
+}
+
+/**
+ * Refuse a shim port another of the run's own processes serves at: cloister's,
+ * or a companion Worker's. Of a run's ports the command chooses this one
+ * alone, so the clash is the command's, and its dry run refuses it too.
+ *
+ * @param {number} shimPort
+ * @param {import("./types.mjs").CompanionWorker[]} companions
+ */
+function refuseSharedShimPort(shimPort, companions) {
+  const other = shimPort === ROUTER_PORT ? "cloister"
+    : companionPorts(companions).includes(shimPort) ? "a companion Worker of the run"
+    : null;
+  if (other === null) return;
+  throw new LaunchUsageError(`--shim-port ${shimPort} is the port ${other} serves at: name another`);
 }
 
 /**
@@ -425,6 +427,7 @@ export async function resolvePlan(request, deps = {}) {
   // anything is minted, since each one's directory serves the run as the
   // checkout does, and the sandbox is held to both. --setup-only starts none.
   const companions = setupOnly ? [] : companionWorkers(root, deps);
+  refuseSharedShimPort(shimPort, companions);
 
   const state = runState(deps);
   let sandbox = null;
@@ -562,10 +565,11 @@ export async function describeRun(request, deps = {}) {
   refuseUndeclaredAudit(target, request.wantsAudit);
   // A run reads the shim's port whether it is confined or not (`resolvePlan`).
   const shimPort = requestedShimPort(request);
+  const companions = request.setupOnly ? [] : companionWorkers(request.root, deps);
+  refuseSharedShimPort(shimPort, companions);
   if (!request.sandbox) return { target, confined: null };
   const workdirs = sandboxRoots(request.sandbox);
-  const companions = request.setupOnly ? [] : companionWorkers(request.root, deps);
-  const confined = confinedFilesystem(request.sandbox, workdirs, target, null, deps);
+  const confined = confinedFilesystem(workdirs, target, null, deps);
   const overlaps = withheldOverlaps(
     confined.filesystem.grants,
     withheldTrees(request.root, companions, confined.home, runState(deps)),
@@ -619,23 +623,19 @@ function companionWorkers(root, deps) {
  * @param {import("./types.mjs").SandboxRequest} requested
  */
 function sandboxRoots(requested) {
-  return validateWorkdirSet(
-    (requested.workdirs ?? []).map((path) => resolve(path)),
-    requested.label ?? "workdir",
-  );
+  return validateWorkdirSet((requested.workdirs ?? []).map((path) => resolve(path)));
 }
 
 /**
  * What a confined run grants on the file system (./run-filesystem.mjs), from
  * the machine it runs on: a run and its dry run read it here.
  *
- * @param {import("./types.mjs").SandboxRequest} requested
  * @param {string[]} workdirs  the validated roots
  * @param {any} target
  * @param {string | null} installDir  the harness's install tree, when resolved
  * @param {LaunchDeps} deps
  */
-function confinedFilesystem(requested, workdirs, target, installDir, deps) {
+function confinedFilesystem(workdirs, target, installDir, deps) {
   const home = (deps.homedir ?? homedir)();
   const stateDir = harnessStateDir(target, home);
   refuseMovedState(target, stateDir, deps.env ?? process.env);
@@ -647,7 +647,7 @@ function confinedFilesystem(requested, workdirs, target, installDir, deps) {
   const uid = deps.getuid ? deps.getuid() : typeof process.getuid === "function" ? process.getuid() : 0;
   const configFile = harnessConfigFile(stateDir);
   const { grants } = runFilesystem(
-    { workdirs, label: requested.label ?? "workdir", stateDir, configFile, skillStore, scratchDir, installDir },
+    { workdirs, stateDir, configFile, skillStore, scratchDir, installDir },
     { runtimeDir: harnessRuntimeDir(uid), system: (deps.systemGrants ?? systemGrants)({ home }) },
   );
   // Each as the kernel resolves it, which is how the run's manifest states it.
@@ -815,7 +815,7 @@ function resolveSandbox(requested, target, root, companions, { env, deps, resolv
   // served from, and the operator's credentials (ADR-0042, amended 2026-12-21
   // and 2026-12-22). One list: the run's manifest states the grants checked
   // here, and the sandbox applies that manifest.
-  const placed = confinedFilesystem(requested, workdirs, target, installDir, deps);
+  const placed = confinedFilesystem(workdirs, target, installDir, deps);
   refuseWithheld(withheldOverlaps(placed.filesystem.grants, withheldTrees(root, companions, placed.home, state)));
   if (unresolved) throw unresolved;
 
@@ -1260,17 +1260,8 @@ export function resolveCompanionWorkers(wranglerToml, env = process.env) {
   });
 }
 
-// Operational lines are prefixed `cloister —`, not `harness:dev —`.
-//
-// The old prefix was a SCRIPT NAME, and it outlived the script: harness-dev.mjs
-// stopped being the orchestration when this library took over, and `cloister
-// run` imports launch() in-process rather than spawning it. But every line it
-// printed still said `harness:dev`, so a first-party run LOOKED like a shell-out
-// to the old file — which is exactly the drift this refactor removed. Reported
-// as "harness-dev.mjs being used... feels bad", about output, not behaviour.
-//
-// Both doors (`cloister run`, `task harness:dev`) call this same code, so the
-// prefix names the product rather than whichever door you came through.
+// Operational lines are prefixed `cloister —`: the product's name, whichever
+// command or task a run was started by.
 
 /*
  * Each child a run starts beside the harness runs in a process group of its
@@ -1282,9 +1273,14 @@ export function resolveCompanionWorkers(wranglerToml, env = process.env) {
  * after the run has exited, as five runs once left five, at 8787 to 8791.
  */
 
-/** The ports a run serves at: the router's, the shim's, and each companion Worker's it starts. */
+/** The port of each companion Worker a run starts: one it has a directory for. */
+function companionPorts(/** @type {import("./types.mjs").CompanionWorker[]} */ companions) {
+  return companions.filter((c) => c.dir).map((c) => c.port);
+}
+
+/** The ports a run serves at, no two of them one (`refuseSharedShimPort`): the router's, the shim's, and each companion Worker's it starts. */
 function ownedPorts(/** @type {import("./types.mjs").LaunchPlan} */ plan) {
-  return [ROUTER_PORT, plan.shimPort, ...plan.companions.filter((c) => c.dir).map((c) => c.port)];
+  return [ROUTER_PORT, plan.shimPort, ...companionPorts(plan.companions)];
 }
 
 /**
@@ -1301,14 +1297,6 @@ function ownedPorts(/** @type {import("./types.mjs").LaunchPlan} */ plan) {
  * @returns {Promise<void>}
  */
 export async function assertPortsFree(ports) {
-  const twice = ports.find((port, i) => ports.indexOf(port) !== i);
-  if (twice !== undefined) {
-    // The router's and the companions' differ, so the shim's is one of the two.
-    throw new PreconditionError(
-      `port ${twice} is the harness shim's, and another of the run's own processes serves there: ` +
-        "name the shim another port (HARNESS_SHIM_PORT)",
-    );
-  }
   const held = [];
   for (const port of ports) {
     const at = await addressInUse(port);
@@ -1862,9 +1850,6 @@ function warnIfAuditIsUnauthenticated(plan, log, deps = {}) {
 
 /**
  * The whole pipeline, for a caller that wants the default wiring.
- *
- * Both front doors call THIS. `cloister run` does it in-process; `task
- * harness:dev` does it through the bin. One orchestration, two doors.
  *
  * A run hears every request to stop (../child-processes.mjs) from before it
  * writes anything until everything it started has ended. A stop before the

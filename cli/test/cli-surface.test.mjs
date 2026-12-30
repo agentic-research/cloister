@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { COMMANDS, GLOBAL_OPTIONS, renderHelp, HARNESS_ENV } from "../surface.mjs";
+import { COMMANDS, GLOBAL_OPTIONS, renderHelp } from "../surface.mjs";
 import { render as renderReference } from "../../gen/cli-docs.mjs";
 import { readImports } from "../../lint/lib/script-imports.mjs";
 
@@ -75,65 +75,12 @@ test("the declaration carries no ANSI colour — colour belongs to the renderer"
   assert.deepEqual(colouring, [], "the declaration must not import what colours text");
 });
 
-test("the harness launcher reads every declared env name THROUGH the shared constant", () => {
-  // This rail used to check that the literal strings appeared in
-  // harness-dev.mjs, because cli-run.mjs wrote them and harness-dev.mjs read
-  // them — two literals in two files, and renaming either side left
-  // `cloister run --repo X` silently confining to process.cwd() instead of X.
-  //
-  // cli-run.mjs no longer writes them at all: it passes a typed LaunchRequest
-  // in-process. What remains couplable is the OPERATOR contract — the names a
-  // person types before `task harness:dev` — and the way that stops drifting is
-  // for the door to reference HARNESS_ENV rather than restate the strings.
-  //
-  // So the property tightened: not "the literal appears somewhere" but "the
-  // door reads it from the one declaration". A literal reintroduced alongside
-  // the constant would pass the old check and fail this one.
-  const consumer = readFileSync(resolve(ROOT, "dev/harness-dev.mjs"), "utf8");
-  const unread = Object.keys(HARNESS_ENV)
-    .filter((k) => k !== "sandboxProvider")
-    .filter((k) => !consumer.includes(`HARNESS_ENV.${k}`))
-    .map((k) => `${k} (${HARNESS_ENV[k]})`);
-  assert.deepEqual(
-    unread,
-    [],
-    `harness-dev.mjs no longer reads: ${unread}. The operator contract would drift.`,
-  );
-  assert.ok(
-    consumer.includes("HARNESS_ENV.sandboxProvider"),
-    `harness-dev.mjs no longer implements the ${HARNESS_ENV.sandboxProvider} provider`,
-  );
-
-  // And the names are not ALSO hardcoded next to the constant — which is how a
-  // shared declaration quietly becomes decorative.
-  for (const [key, name] of Object.entries(HARNESS_ENV)) {
-    if (key === "sandboxProvider") continue;
-    assert.ok(
-      !new RegExp(`["'\`]${name}["'\`]`).test(consumer),
-      `harness-dev.mjs hardcodes ${JSON.stringify(name)} alongside HARNESS_ENV.${key}`,
-    );
-  }
-});
-
-test("cloister run does NOT re-launch the harness bin — one orchestration, two doors", () => {
-  // The structural half of the same property. `cloister run` used to spawn
-  // `node dev/harness-dev.mjs`; if it ever does again, the typed
-  // LaunchRequest silently degrades back into env-var strings and the tests
-  // that assert on the request would keep passing while the real path went
-  // through a serializer nothing checks.
-  //
-  // Comment lines are stripped first. The header of cli-run.mjs NAMES
-  // harness-dev.mjs while explaining why it no longer spawns it — a rail that
-  // failed on the explanation would be pressure to delete the explanation.
-  const cliRun = readFileSync(resolve(ROOT, "cli/commands/run.mjs"), "utf8");
-  const code = cliRun.split("\n").filter((l) => !l.trimStart().startsWith("//")).join("\n");
-  assert.doesNotMatch(code, /harness-dev\.mjs/, "cloister run must not re-launch the bin");
-  assert.doesNotMatch(
-    code, /from "node:child_process"/,
-    "cloister run has no reason to spawn anything — the pipeline is called directly",
-  );
-  assert.match(
-    cliRun, /from "\.\.\/lib\/harness\/launch\.mjs"/,
-    "cloister run must call the shared pipeline directly",
-  );
+test("cloister run calls the launch in its own process, and starts no program to read its flags again", () => {
+  // A run handed to another program travels as text, in variables or
+  // arguments: the shape of the confinement would rest on a name two programs
+  // must agree on, and every test of the request would still pass.
+  const file = "cli/commands/run.mjs";
+  const { specifiers } = readImports(file, readFileSync(resolve(ROOT, file), "utf8"));
+  assert.ok(specifiers.includes("../lib/harness/launch.mjs"), "it calls the launch");
+  assert.deepEqual(specifiers.filter((specifier) => /^(node:)?child_process$/.test(specifier)), []);
 });

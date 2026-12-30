@@ -143,7 +143,8 @@ This is a prerequisite for **`cloister run` only**. `task lint`, `task test` and
 local credential to run would be a gate contributors could not run.
 
 **3. Ports 8787 and 8799 free**, and 8810 and up, one for each companion
-Worker the run starts. A run starts only while nothing else holds one of them
+Worker the run starts. A run starts only while nothing else holds one of them,
+and `--shim-port` gives the shim another than 8799
 ([The ports a run serves at](#the-ports-a-run-serves-at)).
 
 **4. Companion Workers (optional).** A run may declare service bindings to other
@@ -217,8 +218,9 @@ nothing, launches nothing.
 It refuses what a run refuses of the command and of `cluster.toml`, with exit
 2: a harness no `[[gateway.harnessTargets]]` row declares, `--audit` for a
 harness that declares no audit mode, a file the parser refuses, a `--repo`
-given twice, inside another, or reaching the checkout. What it finds on the
-machine it reports, and exits 0. When a declared skill is ABSENT, CHANGED or
+given twice, inside another, or reaching the checkout, and a `--shim-port` that
+is another of the run's own ports. What it finds on the machine it reports, and
+exits 0. When a declared skill is ABSENT, CHANGED or
 UNREADABLE, or when a directory every confined run is granted reaches the
 checkout (a checkout under the system's temporary directory on macOS, say), it
 says a run refuses to start; `cloister skills list` is the command that exits
@@ -267,7 +269,7 @@ started by hand binds one in place of `.env.local`. `task lint` refuses one
 | Port on `127.0.0.1` | What serves there |
 |---|---|
 | 8787 | cloister, by `wrangler dev` |
-| 8799, or what `HARNESS_SHIM_PORT` says | the harness shim |
+| 8799, or what `--shim-port` says | the harness shim |
 | 8810 and up | each companion Worker the run starts |
 
 The run, the shim and the harness each reach a server by its port, so what
