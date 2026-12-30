@@ -176,7 +176,7 @@ Finds every *.test.mjs file under cli/test, lint/test, gen/test and dev/test, pl
 ## cloister init
 
 ```
-cloister init --recipe <name> --out <dir> [--port N] [--force]
+cloister init --recipe <name> --out <dir> [--name <name>] [--port N] [--force]
 ```
 
 Scaffold a cluster recipe
@@ -185,6 +185,7 @@ Scaffold a cluster recipe
 |---|---|---|
 | `-r, --recipe <name>` | **required** | recipe to instantiate; a command line without one lists the recipes there are |
 | `-o, --out <dir>` | **required** | destination directory, which does not exist or is empty (unless --force) |
+| `--name <name>` |  | the cluster's name, which compose keeps its state under (default: the name in the cluster.toml --force writes over, or else the destination directory's) |
 | `-p, --port <N>` |  | host port to publish the recipe's edge port on, declared in the scaffold's cluster.toml (default: the port's own number) |
 | `--force` |  | scaffold into a destination directory that is not empty |
 

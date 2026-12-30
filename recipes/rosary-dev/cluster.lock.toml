@@ -5,7 +5,7 @@
 # row. Commit it beside cluster.toml.
 
 schema = "cloister/lockfile/v2"
-cluster = "art-default"
+cluster = "cloister-rosary-dev"
 version = "0.1.0"
 
 [inputs.llo]

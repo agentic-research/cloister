@@ -47,8 +47,8 @@ reaches it, or it is refused.
 Amended again 2026-12-28 (§1, §9): a `cluster.toml` writes no confinement
 grant, wherever its bundle runs.
 
-Amended 2026-12-30 (§7): a cluster's name is one compose takes, and a bundle's
-is a DNS label.
+Amended 2026-12-30 (§7): a cluster's name is one compose takes, a bundle's is a
+DNS label, and a scaffold's cluster has a name of its own.
 
 ## Context
 
@@ -497,12 +497,22 @@ would not say which project runs. To hold a cluster's name to a DNS label as
 well would refuse `my_cluster`, which runs as it is, and a cluster given another
 name starts with no state.
 
+A scaffold's cluster has a name of its own. `cloister init` left the recipe's
+name in it, so two scaffolds of one recipe were one project, with one state
+between them, though `--port` was there to run them side by side
+([ADR-0069](0069-declared-connections.md) §2, amended 2026-12-09). It now names
+the cluster after the scaffold's directory, as npm, cargo and compose name a
+project, or as `--name` says. With `--force` it keeps the name of the cluster
+that is there, as `npm init` keeps a package's, since the state is kept under
+that name.
+
 Held by `cli/test/cluster/emit-compose.test.mjs`, which holds that the file
-names no container, by `cli/test/cluster/names.test.mjs`, and by CI's
-compose-hold job, which starts a second cluster, whose bundle is named as a
-running cluster's is, beside it, runs each of its commands with
-`COMPOSE_PROJECT_NAME` set to a name no cluster there has, and asks the compose
-of each engine which names it takes (`dev/compose-up-images.mjs`).
+names no container, by `cli/test/cluster/names.test.mjs` and
+`cli/test/cluster/cli-init.test.mjs`, and by CI's compose-hold job, which starts
+a second cluster, whose bundle is named as a running cluster's is, beside it,
+runs each of its commands with `COMPOSE_PROJECT_NAME` set to a name no cluster
+there has, and asks the compose of each engine which names it takes
+(`dev/compose-up-images.mjs`).
 
 ### 8. Amendment (2026-12-27): a run starts from its image and its declared state
 

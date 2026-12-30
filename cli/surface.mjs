@@ -239,11 +239,12 @@ export const COMMANDS = [
   },
   {
     name: "init",
-    usage: "cloister init --recipe <name> --out <dir> [--port N] [--force]",
+    usage: "cloister init --recipe <name> --out <dir> [--name <name>] [--port N] [--force]",
     summary: "Scaffold a cluster recipe",
     flags: [
       { flag: "--recipe", short: "-r", value: "<name>", required: true, summary: "recipe to instantiate; a command line without one lists the recipes there are" },
       { flag: "--out", short: "-o", value: "<dir>", required: true, summary: "destination directory, which does not exist or is empty (unless --force)" },
+      { flag: "--name", value: "<name>", summary: "the cluster's name, which compose keeps its state under (default: the name in the cluster.toml --force writes over, or else the destination directory's)" },
       { flag: "--port", short: "-p", value: "<N>", summary: "host port to publish the recipe's edge port on, declared in the scaffold's cluster.toml (default: the port's own number)" },
       { flag: "--force", summary: "scaffold into a destination directory that is not empty" },
     ],

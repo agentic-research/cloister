@@ -6,8 +6,12 @@
 // Run with: node --test cli/test/cluster/names.test.mjs
 
 import assert from "node:assert/strict";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
+import { clusterDirectories } from "../../../lint/lib/clusters.mjs";
+import { readCluster } from "../../lib/cluster/cluster-directory.mjs";
 import { clusterNameProblem, dnsLabelProblem, serviceNameProblem } from "../../lib/cluster/names.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 
@@ -85,4 +89,13 @@ test("each rule takes the names its pattern does, of every one of up to three ch
     }
     names = names.flatMap((name) => characters.map((ch) => name + ch));
   }
+});
+
+// Two clusters of one name are one project to compose: an `up` of either acts on both.
+test("this repository's own cluster and each recipe's have a name of their own (ADR-0078 §7)", async () => {
+  const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+  const directories = clusterDirectories(repository);
+  assert.ok(directories.length > 1);
+  const names = await Promise.all(directories.map(async (dir) => (await readCluster(join(repository, dir))).metadata.name));
+  assert.deepEqual([...new Set(names)], names);
 });

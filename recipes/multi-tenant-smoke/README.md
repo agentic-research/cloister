@@ -81,6 +81,9 @@ cloister cluster generate   # rewrites gateway/ and cluster.compose.yaml from cl
 task up                     # runs cluster.compose.yaml (cloister cluster up --dir .)
 ```
 
+The cluster is named after its directory, here `my-cluster`, or as `cloister init
+--name` says, and compose keeps its state under that name.
+
 The gateway's image is published nowhere: build it in the cloister checkout with
 `task image:load`, which loads it as `cloister:0.1.0`, the name `cluster.toml`
 gives it ([Ship it as a container](https://github.com/agentic-research/cloister/blob/main/GETTING-STARTED.md#9-ship-it-as-a-container)).
