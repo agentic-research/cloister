@@ -55,6 +55,7 @@ import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
   assertTenantPlacements,
   assertTenants,
 } from "./connections.mjs";
+import { assertNames } from "./names.mjs";
 import { WITHHELD } from "./withheld-fields.mjs";
 import { connectionProblem } from "./input-connection.mjs";
 import { undeclared } from "./toml-schema.mjs";
@@ -175,6 +176,10 @@ async function checkCluster(validated) {
       );
     }
   }
+
+  //    4y. The cluster's name, and each bundle's, is one its placements take
+  //        as it is written (ADR-0078 §7).
+  assertNames(validated);
 
   //    4x. The actor's fingerprint is the cluster's published identity: empty,
   //        which opts out of Interlace discovery, or a sha256 digest (see

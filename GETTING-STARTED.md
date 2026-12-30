@@ -552,11 +552,10 @@ guest whose bind directory is missing. A parent that exists but is not a
 directory (a symlink included) is refused.
 
 `runtime plan` validates `cluster.toml` with the same pipeline as
-`task cluster:toml`, so a typo'd key or a duplicate bundle fails here too. An
-exposed port or a connection is allowed only on an external
-`executionMode = "microvm"` bundle (a port with `expose = "none"` is allowed
-anywhere), and such a bundle's name must be a DNS label. §6 grants can't be
-written by hand under `confinement`; they come only from ports and connections.
+`task cluster:toml`, so a typo'd key or a duplicate bundle fails here too. So
+does a connection with a bundle at either end that isn't placed in the
+environment a target row names. §6 grants can't be written by hand under
+`confinement`; they come only from ports and connections.
 
 Apart from those declared channels, the guest has no network at all. There is
 no virtual NIC, UDP is denied, and undeclared loopback ports are refused. That

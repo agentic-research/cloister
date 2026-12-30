@@ -135,7 +135,7 @@ struct InspectCrd $Traits.doc("A CRD file, the environment it is for, and the ki
 }
 
 struct ClusterMetadata $Traits.doc("Names the cluster.") {
-  name    @0 :Text $Traits.doc("The cluster's name. Required. Appears in container labels.");   # e.g. "art-default" — visible in container labels
+  name    @0 :Text $Traits.doc("The cluster's name. Required. Compose runs the cluster as the project of this name: lower-case letters, digits, hyphens and underscores, the first a letter or a digit.");   # e.g. "art-default" — visible in container labels
   version @1 :Text $Traits.doc("The cluster's version, pinned at deploy time. Required.");   # e.g. "0.1.0" — pinned at deploy time
 }
 
@@ -155,7 +155,7 @@ struct ClusterMetadata $Traits.doc("Names the cluster.") {
 #              `[bundles.workerd] host`, and runs wherever its host is
 #              placed.
 struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
-  name        @0 :Text $Traits.doc("The bundle's name. Unique in the cluster. A bundle that a connection touches must be named as a DNS label.");            # e.g. "cloister-router", "mache", "rosary"
+  name        @0 :Text $Traits.doc("The bundle's name. Unique in the cluster, and a DNS label: lower-case letters, digits and hyphens, at most 63, with no hyphen at either end.");            # e.g. "cloister-router", "mache", "rosary"
   description @1 :Text $Traits.doc("One line describing the bundle. Appears in container labels.");            # one-line; surfaces in container labels
 
   kind :union {

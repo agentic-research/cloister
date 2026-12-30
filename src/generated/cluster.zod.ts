@@ -28,7 +28,7 @@ export type SymlinkMode = "preserve" | "refuse" | "resolve";
 /** Names the cluster. */
 export const ClusterMetadataSchema: z.ZodType<ClusterMetadata> = z.lazy(() =>
   z.object({
-    /** The cluster's name. Required. Appears in container labels. */
+    /** The cluster's name. Required. Compose runs the cluster as the project of this name: lower-case letters, digits, hyphens and underscores, the first a letter or a digit. */
     name: z.string().default(""),
     /** The cluster's version, pinned at deploy time. Required. */
     version: z.string().default(""),
@@ -42,7 +42,7 @@ export interface ClusterMetadata {
 /** One unit of deployment in the cluster. */
 export const BundleSchema: z.ZodType<Bundle> = z.lazy(() =>
   z.object({
-    /** The bundle's name. Unique in the cluster. A bundle that a connection touches must be named as a DNS label. */
+    /** The bundle's name. Unique in the cluster, and a DNS label: lower-case letters, digits and hyphens, at most 63, with no hyphen at either end. */
     name: z.string().default(""),
     /** One line describing the bundle. Appears in container labels. */
     description: z.string().default(""),
