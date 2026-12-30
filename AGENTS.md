@@ -23,17 +23,24 @@ from `issue_type` if `owner` is omitted.
 
 `interlace-substrate` is the current workstream. Its threads are rosary's to
 list, with what is open in each: `rsry_thread_list --decade interlace-substrate`.
-What each is for:
+What each is for, and its ADRs up to 0055, the last one sorted by thread:
 
-| Thread | Purpose |
-|---|---|
-| `adrs` | Decision documents |
-| `identity-lease` | notme's lease minter, the wasm certificate verifier, the lease middleware |
-| `discovery` | `.well-known/interlace/` and the capabilities surface |
-| `attestation` | `peer_attestations` in **TrustStore** (ADR-0012), written across objects by ADR-0003's content-addressed handoff |
-| `deployment` | The off-platform story over CF Tunnel / WARP, and the cluster in a pod |
-| `oss-prep` | CLAUDE.md, AGENTS.md, the CI workflows, and the README and ARCHITECTURE kept to the code |
-| `vault` | The credential vault, `vault/` |
+| Thread | Purpose | ADRs |
+|---|---|---|
+| `adrs` | Decision documents | 0008, 0009, 0011, 0012, 0015–0017, 0023, 0025–0031, 0033–0036, 0038, 0040, 0041, 0043, 0045, 0048, 0051, 0052, 0054, 0055 |
+| `identity-lease` | notme's lease minter, the wasm certificate verifier, the lease middleware | 0007, 0053 |
+| `discovery` | `.well-known/interlace/` and the capabilities surface | 0007 |
+| `attestation` | `peer_attestations` in **TrustStore** (ADR-0012), written across objects by ADR-0003's content-addressed handoff | 0007 |
+| `deployment` | The off-platform story over CF Tunnel / WARP, and the cluster in a pod | |
+| `oss-prep` | CLAUDE.md, AGENTS.md, the CI workflows, and the README and ARCHITECTURE kept to the code | |
+| `vault` | The credential vault, `vault/` | 0010, 0013, 0014, 0018, 0019, 0021, 0039, 0042, 0047 |
+| `credential-isolation` | The `cloister/credential-isolation/v1` capability | 0024 |
+| `adversarial` | The red-team rotation, [`docs/security/adversarial-cycles/`](docs/security/adversarial-cycles/) | 0020 |
+
+ADRs 0044, 0046, 0049 and 0050 are in another decade's thread,
+`harness-substrate/compute-substrate`. The `mcp-spec-alignment` thread holds the
+work on cloister as an MCP proxy server, whose draft SEP is in
+[`docs/mcp-seps/`](docs/mcp-seps/).
 
 ## Start your map here
 

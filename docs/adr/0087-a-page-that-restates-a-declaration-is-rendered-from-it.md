@@ -112,6 +112,9 @@ rendered or checked. All were read on 2026-12-04.
 - **CLAUDE.md's rail tables.** The sixteen bundle-isolation invariants are
   declared in `lint/bundle-isolation.mjs`. The rails `task lint` runs are the
   `lint` task's `deps` in `Taskfile.yml`. CLAUDE.md lists both by hand.
+  *Done 2026-12-30: the script alone states its invariants. `lint/README.md`
+  lists the rails, and `lint/test/readme-rails.test.mjs` holds it to the task:
+  each part of `task lint` has a row, and each row names something there is.*
 - **`docs/reference/backend-kinds.md`.** It calls itself "the source of truth
   for the enum". The enum is the `Backend.kind` union in
   `manifest/cloister.capnp`.

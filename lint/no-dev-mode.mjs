@@ -26,7 +26,7 @@
 //   - wrangler.toml, which `wrangler deploy` deploys to Cloudflare: its
 //     `vars`, at the top and in each environment;
 //   - the environment of every bundle in each cluster this repository ships:
-//     its own cluster.toml, whose projections cluster:toml:roundtrip holds to
+//     its own cluster.toml, whose projections cluster:toml:check-drift holds to
 //     it, and each recipe's, as `cloister init` lists them.
 //
 // It refuses:

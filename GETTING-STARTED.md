@@ -596,7 +596,7 @@ each difference ([ADR-0026](docs/adr/0026-tool-composition-model.md), amended
 One more task checks without writing:
 
 ```sh
-task cluster:toml:roundtrip                          # drift gate — task verify runs this
+task cluster:toml:check-drift                        # drift gate — task lint runs this
 ```
 
 `cluster.toml` is the operator surface ([ADR-0025](docs/adr/0025-bidi-toml-pipeline.md));

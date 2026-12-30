@@ -17,6 +17,7 @@ one.
 | `cluster.capnp` | The cluster's declaration, which `cluster.toml` writes: `Cluster`, its bundles, connections and inputs, and `ClusterLock`, the rows of `cluster.lock.toml`. |
 | `cli.capnp` | The JSON outputs of the `cloister` command ([ADR-0077](../docs/adr/0077-cli-is-declared-in-capnp.md)). |
 | `_traits.capnp` | The annotations a schema here is marked with, `$Traits.doc` for one, vendored from ley-line-open. |
+| [`CLAUDE.md`](CLAUDE.md) | What a schema change needs to know, the types written by hand from them first: Claude Code loads it once a session works here. |
 
 ## How it gets used
 

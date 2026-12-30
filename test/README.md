@@ -26,6 +26,7 @@ Top-level files cover cross-cutting surfaces:
 | `obs-log.test.ts` | The structured log: its fields, a value it keeps out, and an error with its causes (`src/obs/log.ts`). |
 | `env.d.ts` | The type of the `env` a test takes from `cloudflare:test`: the gateway's `Env`. |
 | `tsconfig.json` | The type check of the tests (`task type-check`). |
+| [`CLAUDE.md`](CLAUDE.md) | What a new test here needs to know: Claude Code loads it once a session works here. |
 | `helpers/` | Shared test fixtures — `signed-request.ts` builds a valid lease envelope for any test that hits `/mcp`; `disclosure-check.ts` checks a disclosure page's records as a holder of the page and the master key does (interlace-spec 0.2.0-draft `DISCLOSURE.md` §5); `path-suffix.ts` derives what a lease signs in the URL's place (`URL-CANONICALIZATION.md` §5), which the gateway does not; `refuse-rows.ts` makes a store's table refuse rows, for a test of what follows a write that fails, or takes it away, for one of what follows a read that fails. |
 
 ## Subdirectories

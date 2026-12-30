@@ -31,11 +31,6 @@ tasks:
       - task: workspace:test
       - task: audit
 
-  sign:
-    desc: "Build-check LLO's leyline-sign crate (native, default features). Crate pulled via the git dep pinned in rs/crates/cas/Cargo.toml (bead cloister-8f4d3f). LLO owns the unit tests upstream; cloister's boundary check is that the crate compiles cleanly in cloister's dep-resolution graph plus the TS-side integration test in test/wire/signet-verify.test.ts."
-    cmds:
-      - cargo build -p leyline-sign
-
   # `sign:wasm` (cargo-building leyline-sign for wasm32) is gone: the Worker
   # now imports LLO's published, digest-pinned leyline_sign.wasm, which
   # `cloister dev wasm` fetches (cloister-dbe9c3). It also builds

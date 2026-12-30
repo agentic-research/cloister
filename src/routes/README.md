@@ -57,6 +57,7 @@ the declaration and wires the right concrete `EdgeRoute` class into the
 | `http-proxy.ts` | an `httpProxy` route's path and every path beneath it | Relays to the upstream whose URL its binding holds, with the client's path, less the route's `stripPrefix`, beneath that URL. Runs on Cloudflare alone. Per [ADR-0002](../../docs/adr/0002-edge-router-protocol-agnostic-backends.md), amended 2026-12-25. |
 | `relay.ts` | a request handed on whole | Sends the request of `tenant-dispatch.ts`, `notme-identity.ts` or `http-proxy.ts` to its peer alone, following no redirect, and gives the peer's answer, or a 502 when there is none, logged with the binding. Each goes on as it came but for the fields of its connection. Per [ADR-0002](../../docs/adr/0002-edge-router-protocol-agnostic-backends.md), amended 2026-12-25 and 2026-12-26. |
 | `health.ts` | `GET /health` | The gateway is up: a liveness probe's, with no lease. |
+| [`CLAUDE.md`](CLAUDE.md) | none | What a change to a route needs to know, the lease gate's rules first: Claude Code loads it once a session works here. |
 
 What the gateway answers a `GET` with here, it answers a `HEAD` with too,
 without the content, but for the disclosure
@@ -108,8 +109,7 @@ check enforces is one function's to say for all of them (`resolveLeaseGate`).
   [ADR-0002](../../docs/adr/0002-edge-router-protocol-agnostic-backends.md)
   and [`manifest/README.md`](../../manifest/README.md).
 - **Why path matching uses `URLPattern`** — Web Platform standard,
-  workerd-native, no regex maintenance burden. See top-level
-  [`CLAUDE.md`](../../CLAUDE.md).
+  workerd-native, no regex maintenance burden. See [`CLAUDE.md`](CLAUDE.md).
 - **Why bead-create has its own orchestrator** — it makes a bead in the
   gateway's own store, so the bead can wait, out of sight, for its
   attestation. The store's other tools stay intra-DO, and a call of one that

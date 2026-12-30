@@ -21,6 +21,7 @@ the library's one home (`cloister-9ad9eb` / `notme-9af5dd`).
 
 | File | Responsibility |
 |------|----------------|
+| [`CLAUDE.md`](CLAUDE.md) | What a change to the vault needs to know: Claude Code loads it once a session works here. |
 | `NOTICE` | Apache 2.0 §4(c) attribution + lift provenance + the AGPL re-licensing decision. |
 | `src/vault.ts` | What a service may be named (`serviceNameRefusal`), the stored record and the checks a credential passes before it is stored (`validateCredentialPayload`), the `allowedSubs` matcher (`checkAccess`), and what a refusal says. |
 | `src/inject.ts` | The one credential injection ([ADR-0082](../docs/adr/0082-one-credential-injection-applied-by-the-vault-as-declared.md)): the upstream request, computed from the declared strategy, the secret and the caller's request, with no platform types and no I/O. Also what an upstream base is (`upstreamBaseRefusal`), the one function that writes an upstream's URL (`upstreamUrl`), and what of an answer returns, an upstream's or a relay's peer's (`returnedResponse`). |

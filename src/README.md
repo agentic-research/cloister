@@ -35,6 +35,7 @@ The same code runs on workerd and on Cloudflare Workers
 | `harness-shim/` | A program of its own, not a part of the Worker: it signs a lease for a client that signs none ([README](harness-shim/README.md)) |
 | `generated/` | What the schemas and `cluster.toml` render, committed and never edited by hand |
 | `Taskfile.yml` | The tasks that run the Worker and its tests |
+| [`CLAUDE.md`](CLAUDE.md) | What a change to this code needs to know: Claude Code loads it once a session works here |
 
 ## How a request is answered
 

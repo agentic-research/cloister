@@ -927,26 +927,8 @@ test("Taskfile cluster:toml delegates the whole transaction to the product CLI",
   }
 });
 
-test("Taskfile cluster drift gates delegate to the CLI's no-write check", () => {
-  const graph = taskGraph(REPO_ROOT);
-  for (const taskName of [
-    "cluster:toml:roundtrip",
-    "cluster:emit:check-drift",
-  ]) {
-    const task = graph.get(taskName);
-    assert.ok(task, `a Taskfile must declare ${taskName}`);
-    assert.ok(
-      task.cmds.some((cmd) => /node bin\/cloister\.mjs cluster generate --check --dir \./.test(cmd)),
-      `${taskName} must delegate to cloister cluster generate --check`,
-    );
-    for (const cmd of task.cmds) {
-      assert.doesNotMatch(
-        cmd,
-        /(?:toml-to-cluster|cluster-to-toml|emit-gateway|emit-compose)\.mjs/,
-        `${taskName} must not recreate a projection check outside the CLI`,
-      );
-    }
-  }
+test("Taskfile's cluster drift gate is the CLI's no-write check", () => {
+  assert.deepEqual(taskGraph(REPO_ROOT).get("cluster:toml:check-drift")?.cmds, ["node bin/cloister.mjs cluster generate --check --dir ."]);
 });
 
 // ── cloister-cf7a3b Phase 1a: [inputs.*] schema lands in bidi pipeline ───

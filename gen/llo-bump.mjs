@@ -189,10 +189,9 @@ function generatorDigests(assets, families) {
 // ── Writers ──────────────────────────────────────────────────────────────────
 //
 // NO PATTERN MATCHING. `lint:structured-parse` requires a format with a parser
-// to be parsed, and CLAUDE.md records a `name = "X"` TOML regex producing four
-// phantom binding-parity violations before a real parser replaced it. A regex
-// that WRITES is worse than one that reads: a near-miss corrupts the file
-// instead of miscounting.
+// to be parsed: a `name = "X"` TOML regex once gave four phantom binding-parity
+// violations, before a real parser replaced it. A regex that WRITES is worse
+// than one that reads: a near-miss corrupts the file instead of miscounting.
 //
 // But a parse/serialise round-trip is equally wrong here: it drops comments,
 // which a manifest carries and a cluster.toml may.
@@ -411,7 +410,7 @@ function main(argv) {
     const resolves = [...new Set(inputs.map((pin) => dirname(pin.file)))].map((dir) => `node bin/cloister.mjs cluster resolve --dir ${dir}`);
     process.stdout.write(
       `\n  Next: ${resolves.join("\n        ")}\n` +
-      "        task cluster:emit cluster:ts recipes:generate\n" +
+      "        task cluster:toml cluster:ts recipes:generate\n" +
       "        then task lint && task rs:test\n",
     );
   }

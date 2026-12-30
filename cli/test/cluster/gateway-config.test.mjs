@@ -205,7 +205,7 @@ for (const where of DECLARATIONS) {
 }
 
 test("each cluster directory's committed gateway config is what its cluster.toml renders", async () => {
-  // `cluster:emit:check-drift` and `recipes:check` hold the same through the
+  // `cluster:toml:check-drift` and `recipes:check` hold the same through the
   // CLI; this reads the files the host run and compose serve.
   for (const where of DECLARATIONS) {
     const cluster = await parseTomlToCluster(readFileSync(join(REPO, where, "cluster.toml"), "utf8"));

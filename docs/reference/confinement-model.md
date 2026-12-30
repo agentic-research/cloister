@@ -13,8 +13,8 @@ fail-closed policy drives two enforcement planes at once.**
   on the way out (ADR-0082). This is what a
   *bundle* declares in the manifest. The parser holds each cluster's
   declaration to its rules, and `lint:bundle-isolation` holds this repository's
-  clusters and the configs they render (the invariants in
-  [CLAUDE.md](../../CLAUDE.md)).
+  clusters and the configs they render (the invariants
+  [the script](../../lint/bundle-isolation.mjs) states).
 - **The kernel plane** — an OS sandbox (Seatbelt on macOS, Landlock on Linux)
   applied to a *host process* so its filesystem and network reach are cut to an
   allow-list. This is what `cloister-harness` applies today, and what the
