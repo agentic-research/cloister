@@ -67,7 +67,7 @@
  * matching Fetcher) keep their existing fetch-injection behavior.
  */
 
-import { z } from "zod";
+import * as z from "zod";
 
 import { isRecord } from "../../wire/json-object.ts";
 import { upstreamOrigins } from "../../wire/origin.ts";

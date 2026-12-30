@@ -5,7 +5,7 @@
 // the codegen needs a new mapping — extend it, don't
 // hand-author this file.
 
-import { z } from "zod";
+import * as z from "zod";
 
 /** What stops a bundle that is not the declared caller from reaching the target (ADR-0070 §3). */
 export const StrengthSchema = z.enum(["none", "policy", "capability"]);

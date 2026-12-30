@@ -5,7 +5,7 @@
 // the codegen needs a new mapping — extend it, don't
 // hand-author this file.
 
-import { z } from "zod";
+import * as z from "zod";
 
 export const ProtocolModeSchema = z.enum(["current", "next", "auto"]);
 export type ProtocolMode = "current" | "next" | "auto";

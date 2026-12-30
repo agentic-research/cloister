@@ -25,8 +25,12 @@ const SCRIPT = "gen/schema-bridge.mjs";
 const GENERATORS = Object.keys(GENERATED);
 const FILES = Object.values(GENERATED).flatMap(Object.keys);
 
-/** A generator whose one file is the size and checksum of what capnp gives it: another for each schema, and for each edit of one. */
-const SUMS = "cksum > written";
+/**
+ * A generator whose one file is the size and checksum of what capnp gives it:
+ * another for each schema, and for each edit of one. The zod one's follows the
+ * import LLO's writes.
+ */
+const standIn = (generator) => (generator === "zod" ? `{ echo 'import { z } from "zod";'; cksum; } > written` : "cksum > written");
 
 const program = (path, script) => {
   writeFileSync(path, `#!/bin/sh\n${script}\n`);
@@ -48,17 +52,18 @@ function checkout(t) {
   const schemas = [...new Set(Object.values(GENERATED).flatMap(Object.values))];
   const holding = (schema, field) => writeFileSync(join(root, schema), `@0xb1d4f67c8c6e3b${10 + schemas.indexOf(schema)};\nstruct A { ${field} @0 :Text; }\n`);
   for (const schema of schemas) holding(schema, "name");
-  /** Puts `script` in the place of each generator, pinned and cached as one that was fetched. */
-  const generating = (script) => {
+  /** Puts `scriptOf` a generator in the place of each, pinned and cached as one that was fetched. */
+  const generating = (scriptOf) => {
     const binaries = {};
-    for (const name of GENERATORS.map((generator) => `capnpc-schema-bridge-${generator}`)) {
+    for (const generator of GENERATORS) {
+      const name = `capnpc-schema-bridge-${generator}`;
       const path = join(cache, name);
-      program(path, script);
+      program(path, scriptOf(generator));
       binaries[name] = { [assetTarget()]: sha256(readFileSync(path)) };
     }
     writeFileSync(join(root, LOCK_FILE), JSON.stringify({ repo: "example/never-asked", version: "v9.9.9", binaries }));
   };
-  generating(SUMS);
+  generating(standIn);
   /** The script's run, with what it left in its temp directory. */
   const run = (...args) => {
     const { status, stdout, stderr } = spawnSync(process.execPath, [SCRIPT, ...args], {
@@ -76,11 +81,11 @@ test("each file is written, checked, and refused by name once it is not what its
   const text = (file) => readFileSync(join(root, file), "utf8");
   const wrote = (files) => files.map((file) => `schema-bridge: wrote ${file}\n`).join("");
   assert.deepEqual(run(...GENERATORS), { status: 0, stdout: wrote(FILES), stderr: "" });
-  // Two files of one schema are alike here, but for what gofmt does to the Go.
-  const [of, laidOut] = ["src/generated/cluster.zod.ts", "pkg/cluster/cluster.go"].map(text);
-  assert.equal(laidOut, `laid out: -s\n${of}`);
-  assert.equal(text("src/generated/cluster.schema.json"), of);
-  assert.notEqual(text("src/generated/cloister.zod.ts"), of);
+  // Every file of one schema is alike here, but for what is done to the zod and the Go.
+  const [zod, json, go] = ["src/generated/cluster.zod.ts", "src/generated/cluster.schema.json", "pkg/cluster/cluster.go"].map(text);
+  assert.equal(zod, `import * as z from "zod";\n${json}`);
+  assert.equal(go, `laid out: -s\n${json}`);
+  assert.notEqual(text("src/generated/cloister.zod.ts"), zod);
 
   const checked = (stale) => ({
     status: stale.length === 0 ? 0 : 1,
@@ -106,12 +111,14 @@ test("a generator that fails, or writes no one file, writes nothing over the com
   run("zod");
   const [file] = Object.keys(GENERATED.zod);
   const before = readFileSync(join(root, file), "utf8");
+  const whole = standIn("zod");
   for (const [script, refusal] of [
-    [`${SUMS}\necho "no mapping for that" >&2\nexit 3`, /^no mapping for that\n[^\n]*plugin failed: exit code 3\nschema-bridge: Command failed: capnp compile /],
+    [`${whole}\necho "no mapping for that" >&2\nexit 3`, /^no mapping for that\n[^\n]*plugin failed: exit code 3\nschema-bridge: Command failed: capnp compile /],
     ["cat > /dev/null", /^schema-bridge: capnpc-schema-bridge-zod wrote no file of manifest\/cluster\.capnp, where it writes one\n$/],
-    [`${SUMS}\ncat written > again`, /^schema-bridge: capnpc-schema-bridge-zod wrote again and written of manifest\/cluster\.capnp, where it writes one\n$/],
+    [`${whole}\ncat written > again`, /^schema-bridge: capnpc-schema-bridge-zod wrote again and written of manifest\/cluster\.capnp, where it writes one\n$/],
+    ["cksum > written", /^schema-bridge: the zod generator no longer imports `\{ z \}`: keep its text as it writes it\n$/],
   ]) {
-    generating(script);
+    generating(() => script);
     for (const args of [["zod"], ["--check", "zod"]]) {
       const { status, stdout, stderr } = run(...args);
       assert.deepEqual({ status, stdout }, { status: 1, stdout: "" });
