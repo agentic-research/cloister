@@ -166,10 +166,10 @@ namespace = "ops"
 port = 8080
 ```
 
-Cloister writes no policy in that namespace, so `cluster graph` gives the edge
-the strength `none`. A bundle that declares no connection to that Service is
-refused it by its own policy, and who else may reach it is up to policies
-`cluster.toml` does not state.
+No policy of cloister's says who may reach that Service, so `cluster graph`
+gives the edge the strength `none`. A bundle that declares no connection to it
+is refused it by the policy on its own calls. Who else may reach it is up to
+policies `cluster.toml` does not state.
 
 A ConfigMap or Secret kept in a file of its own is read when the placement row
 lists the file:

@@ -859,13 +859,13 @@ export const toLabel = (e) => (e.service?.name ? `${serviceLabel(e.service)}${e.
 /**
  * Why an edge to a Service cloister does not place is "none" (ADR-0070 §3).
  * Strength is about the target: can something that is not a declared caller
- * reach it? Cloister writes a NetworkPolicy only in the namespace of a bundle
- * it places, and the parser refuses such a namespace here. One sentence, so
- * the build's refusal and `cluster graph` give the same reason.
+ * reach it? The policies cloister writes on callers are in the namespaces of
+ * its kubernetes bundles, and the parser refuses such a namespace here. One
+ * sentence, so the build's refusal and `cluster graph` give the same reason.
  */
 export function serviceWhy(s) {
-  return `${serviceLabel(s)} is no bundle, so cloister writes no NetworkPolicy in its namespace, and who else may ` +
-    `reach it is up to policies cluster.toml does not state`;
+  return `${serviceLabel(s)} is no bundle, so no NetworkPolicy cloister writes says who may reach it, which is up to ` +
+    `policies cluster.toml does not state`;
 }
 
 /**

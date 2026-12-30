@@ -833,7 +833,9 @@ and cloister runs neither (forwarded means forwarded, Out of scope).
    lines say it is enforced from kind 0.24 with kind's own node image: kind's
    default network plugin is granted list and watch on `networkpolicies` from
    v0.24.0, not in v0.23.0 (`pkg/build/nodeimage/const_cni.go`), and its
-   manifest is built into the node image.
+   manifest is built into the node image. *Amended 2026-12-30:* the lines say
+   kind 0.32, since an older one lets a pod call the node it runs on, whatever a
+   policy says (the last amendment below).
 6. **A bundle placed `kubernetes` or `knative` is named with a DNS label.**
    Its name is a directory under `--out`, a line of `apply.sh`, and the name
    `cluster lower` gives its workload. It was held to a DNS label only as a
@@ -887,7 +889,7 @@ namespace may hold others. They may call:
 | What | Why it is no narrower |
 |---|---|
 | the bundle's own pods, for a kubernetes bundle | No connection declares a call inside a bundle. The default deny refuses it all the same, until a policy of the operator's admits it |
-| every pod of each namespace a connection reaches | In another bundle's namespace, the policies on its callers say which pods, and at which port. In that of a Service cloister does not place nothing of cloister's does, and cloister reads neither the Service's selector nor its pods' port |
+| every pod of each namespace a connection reaches | In another bundle's namespace, the policies on its callers say which pods, and at which port. In the namespace of a Service cloister does not place, nothing of cloister's does, and cloister reads neither the Service's selector nor its pods' port |
 | every pod of the cluster, when a connection reaches a knative bundle | Knative's ingress answers that call. Which one is installed, and in which namespace, is the cluster's own |
 | port 53 of any address, over UDP and TCP | A cluster's name server may be no pod. On some GKE clusters it answers at 169.254.20.10 or 169.254.169.254 (docs.cloud.google.com, read 2026-12-30) |
 
@@ -899,9 +901,16 @@ bundle that calls any of them declares `outside = "any"`, as one that calls a
 company's API does. A connection to the API server's own Service, `kubernetes`
 in namespace `default`, is refused when `cluster.toml` is parsed if the bundle
 that dials it does not: the policy would admit the namespace, and the call would
-fail. The same is true of a declared Service whose endpoints are no pods of its
-own namespace, one of type `ExternalName` for example, which cloister does not
-read.
+fail. A call to a declared Service whose endpoints are no pods of its own
+namespace, one of type `ExternalName` for example, fails the same way without
+it. Cloister does not read that Service, so it does not say so.
+
+**What holds a policy is the cluster's network, and some let a pod call the node
+it runs on.** kind's does before 0.32. On each release from 0.24.0 to 0.31.0 a
+pod held by this policy reached its own node's kubelet, a pod on that node's
+network, and the API server where it runs on that node. On 0.32.0 and 0.33.0 it
+reached none of them. Every release refused it a host outside and the other node
+(each tried on 2026-12-30, on a cluster of two nodes).
 
 **A bundle that declares `outside = "any"` is given the same object, with a
 selector no pod matches**, so it holds none. `kubectl apply` removes no object it

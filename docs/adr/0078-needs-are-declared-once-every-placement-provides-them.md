@@ -664,7 +664,7 @@ of each bundle what holds it, or that nothing does.
 | the gateway's workerd, wherever the rendered config is served | workerd's `internet` as its Worker's `globalOutbound`, which admits public addresses alone | the no-network Worker as its `globalOutbound` ([ADR-0013](0013-slice-grant-enforcement.md)) |
 | microvm | nothing: refused when `cluster.toml` is parsed. ley-line-open's broker is the engineering (`ley-line-open-e2c5ce`) | the guest: it is started without socket hijacking (ADR-0070), so it has the channels its connections name, and no other network |
 | kubernetes, knative | what the platform gives: its pods leave for any address, and no policy of cloister's holds them | a NetworkPolicy on what its pods may call: the pods its connections reach, and port 53 of any address, where names are looked up ([ADR-0070](0070-placements-and-channel-strength.md) §4, amended 2026-12-30). The cluster's network must enforce it |
-| cloudRun | the same | nothing yet. `inspect` reading what a plan says of a workload's way out is the engineering |
+| cloudRun | what the platform gives: a workload leaves for any address | nothing yet. `inspect` reading what a plan says of a workload's way out is the engineering |
 
 The gateway calls out for its vault alone
 ([ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)).
@@ -706,6 +706,8 @@ holds it (`cloister-1569a0`, and the boundary ADR-0082 names).
   53, since the name server's address is not the same on every cluster and may be
   no pod's. The boundary ADR-0082 names would end both: a bundle that calls
   through it alone needs no other address.
+- **A pod's own node, on some clusters.** kind's network lets a pod call the node
+  it runs on before kind 0.32, whatever a policy says (ADR-0070 §4).
 - **A pod's first moment.** A network may take one to hold a pod that has just
   begun. On kind 0.33.0 each of ten pods reached a host outside until 0.5 to 1.1
   seconds after it began, whether its policy was applied before its workload or

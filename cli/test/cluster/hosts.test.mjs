@@ -920,6 +920,7 @@ test("cluster k8s: no policy admits a Worker inside the pod, and what it writes 
   // The host's policies admit no caller: the Worker that calls it is in its pod.
   assert.deepEqual(objectsIn(emitted.with.files["edge/20-networkpolicy.yaml"]).map((o) => [o.metadata.name, o.spec.policyTypes, o.spec.ingress]), [
     ["cloister-default-deny-ingress", ["Ingress"], undefined],
+    ["cloister-admits-edge", ["Ingress"], undefined],
     ["cloister-calls-edge", ["Egress"], undefined],
   ]);
   // The one address the host's container holds is its connection to `api`,
@@ -1032,8 +1033,8 @@ function asHostDeclared(written, names) {
 const BINDING = ["tool.API", "edge.API"];
 /** The target's workload lists each caller by the process that dials. */
 const CALLER = ["edge (for tool, a Worker inside it).", "edge."];
-/** A policy is named for the connection it admits, which the Worker declares. */
-const POLICY = ["cloister-allow-tool-api", "cloister-allow-edge-api"];
+/** The target's policy says whose connection each of its rules admits. */
+const POLICY = ['connection "api" from "tool"', 'connection "api" from "edge"'];
 
 test("compose: a Worker's edge out of its host is its host's, and only the binding's name says whose", async () => {
   const both = outPair({ env: "compose", edgePlaced: [], apiPlaced: [] });
@@ -1104,7 +1105,7 @@ for (const kind of ["kubernetes", "knative"]) {
   });
 }
 
-test("cluster k8s: a Worker's edge out of its host admits its host's pods, by a policy named for the connection", async () => {
+test("cluster k8s: a Worker's edge out of its host admits its host's pods, by a rule that names the connection", async () => {
   const both = outPair({ env: "prod", edgePlaced: [["prod", "kubernetes", "edge.yaml"]], apiPlaced: [["prod", "kubernetes", "api.yaml"]] });
   const emitted = {};
   for (const [which, toml] of Object.entries(both)) {
@@ -1120,7 +1121,7 @@ test("cluster k8s: a Worker's edge out of its host admits its host's pods, by a 
   assert.deepEqual(asHostDeclared(all(emitted.worker.files), [BINDING, CALLER, POLICY]), all(emitted.host.files));
   // The policy admits the pods that run the Worker, which are its host's, at
   // the port the edge reaches.
-  const allow = objectsIn(emitted.worker.files["api/20-networkpolicy.yaml"]).find((o) => o.metadata.name === "cloister-allow-tool-api");
+  const allow = objectsIn(emitted.worker.files["api/20-networkpolicy.yaml"]).find((o) => o.metadata.name === "cloister-admits-api");
   assert.deepEqual(allow.spec.ingress, [{
     from: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "edge" } }, podSelector: { matchLabels: { "app.kubernetes.io/name": "edge" } } }],
     ports: [{ protocol: "TCP", port: 9000 }],

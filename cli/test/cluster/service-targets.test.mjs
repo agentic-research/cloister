@@ -107,7 +107,7 @@ test("cluster graph shows the edge as none, to a Service with no tier, and says 
     'app → Service "ledger" in namespace "ops", port 8080   [none]   connection "ledger"',
     "  role:    unplaced, to a Service cloister does not place, which has no tier",
     '  carried: kubernetes → Service "ledger" in namespace "ops", port 8080, at its cluster DNS name ledger.ops.svc.cluster.local',
-    '  held by: Service "ledger" in namespace "ops" is no bundle, so cloister writes no NetworkPolicy in its namespace, and who else may reach it is up to policies cluster.toml does not state',
+    '  held by: Service "ledger" in namespace "ops" is no bundle, so no NetworkPolicy cloister writes says who may reach it, which is up to policies cluster.toml does not state',
     "",
     'Hosts outside the cluster, for env "local": 0 bundles declare that they call them, 1 declares none and is kept from them, 0 declare none and are not kept from them',
     "",
@@ -147,7 +147,7 @@ for (const [what, args, message] of [
   ["a kubernetes bundle's own namespace", { connection: { namespace: "db" }, more: bundle("db", { ports: HTTP_PORT }) },
     /namespace "db" is bundle "db"'s own: `cluster k8s` places a kubernetes bundle in a namespace named after it, and the one Service there is that bundle's\. Target bundle "db" and its port/],
   ["a minStrength above none", { connection: { minStrength: "policy" } },
-    /minStrength "policy" is not met — the edge's strength is "none": Service "ledger" in namespace "ops" is no bundle, so cloister writes no NetworkPolicy in its namespace/],
+    /minStrength "policy" is not met — the edge's strength is "none": Service "ledger" in namespace "ops" is no bundle, so no NetworkPolicy cloister writes says who may reach it/],
 ]) {
   test(`cluster.toml refuses by name: ${what}`, async () => {
     await assert.rejects(parseTomlToCluster(toml(args)), message);

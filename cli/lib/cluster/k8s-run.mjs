@@ -168,8 +168,9 @@ export function kindConfig(bridged) {
     ...published,
     "",
     "A NetworkPolicy is enforced by the network plugin in kind's node image,",
-    "from kind 0.24. An older kind, or an older image given with --image,",
-    "accepts one and enforces nothing.",
+    "from kind 0.32. That of kind 0.24 to 0.31 lets a pod call the node it runs",
+    "on all the same, where this cluster's API server is. An older kind, or an",
+    "older image given with --image, accepts a policy and enforces nothing.",
   ], [{ kind: "Cluster", apiVersion: "kind.x-k8s.io/v1alpha4", nodes: [node] }], KIND_CONFIG);
 }
 
@@ -208,7 +209,7 @@ export function runLines({ applies, pathOf, knative }) {
   return [
     ...applies.map((a) => `  ${applyCommand(a.namespace, shellWord(pathOf(a.bundle)))}`),
     `  all of them, in that order: ${script} [arguments for each kubectl apply]`,
-    "  on a new kind cluster (kind 0.24 or newer, with its own node image, enforces the NetworkPolicies):",
+    "  on a new kind cluster (kind 0.32 or newer, with its own node image, enforces the NetworkPolicies):",
     `    kind create cluster --name ${KIND_CLUSTER} --config ${shellWord(pathOf(KIND_CONFIG))}`,
     ...(knative.length === 0 ? [] : [
       `    (install Knative Serving now: ${knative.map((name) => JSON.stringify(name)).join(", ")} ${knative.length === 1 ? "is a Knative Service" : "are Knative Services"})`,

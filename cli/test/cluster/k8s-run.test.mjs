@@ -276,14 +276,14 @@ test("the printed lines are each apply, the script, and the kind commands, every
     "  kubectl apply -n platform -f 'my out/web'",
     "  kubectl apply -f 'my out/loose'",
     "  all of them, in that order: sh 'my out/apply.sh' [arguments for each kubectl apply]",
-    "  on a new kind cluster (kind 0.24 or newer, with its own node image, enforces the NetworkPolicies):",
+    "  on a new kind cluster (kind 0.32 or newer, with its own node image, enforces the NetworkPolicies):",
     `    kind create cluster --name ${KIND_CLUSTER} --config 'my out/kind.conf'`,
     '    (install Knative Serving now: "web" is a Knative Service)',
     `    sh 'my out/apply.sh' --context ${kindContext(KIND_CLUSTER)}`,
   ]);
   const knative = [{ bundle: "web", namespace: "platform" }, { bundle: "api", namespace: "platform" }];
   assert.deepEqual(runLines({ applies: knative, pathOf: (file) => join("out", file), knative: ["web", "api"] }).slice(3), [
-    "  on a new kind cluster (kind 0.24 or newer, with its own node image, enforces the NetworkPolicies):",
+    "  on a new kind cluster (kind 0.32 or newer, with its own node image, enforces the NetworkPolicies):",
     `    kind create cluster --name ${KIND_CLUSTER} --config out/kind.conf`,
     '    (install Knative Serving now: "web", "api" are Knative Services)',
     `    sh out/apply.sh --context ${kindContext(KIND_CLUSTER)}`,
@@ -330,7 +330,7 @@ test("cluster k8s writes apply.sh and kind.conf beside the directories, and prin
       "  kubectl apply -n dolt -f <out>/dolt",
       "  kubectl apply -n orders -f <out>/orders",
       "  all of them, in that order: sh <out>/apply.sh [arguments for each kubectl apply]",
-      "  on a new kind cluster (kind 0.24 or newer, with its own node image, enforces the NetworkPolicies):",
+      "  on a new kind cluster (kind 0.32 or newer, with its own node image, enforces the NetworkPolicies):",
       "    kind create cluster --name cloister --config <out>/kind.conf",
       "    sh <out>/apply.sh --context kind-cloister",
       'cloister cluster k8s: evidenced: "orders" container "orders" args names dolt.dolt.svc.cluster.local:3306: connection "orders-db"',

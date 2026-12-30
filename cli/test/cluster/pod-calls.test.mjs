@@ -3,10 +3,10 @@
 // What a bundle's pods may call on Kubernetes (ADR-0078 §10): the one policy
 // `cluster k8s` writes on it for each bundle it places
 // (cli/lib/cluster/k8s-policies.mjs), and which calls go through with every
-// policy it writes in force. The second is worked out here by the rules the API
-// gives, as `kubectl explain networkpolicy.spec` prints them.
-// dev/lowered-kind.sh makes the same calls on a real cluster, whose network
-// decides.
+// policy it writes in force, after a change to cluster.toml too. The second is
+// worked out here by the rules the API gives, as `kubectl explain
+// networkpolicy.spec` prints them. dev/lowered-kind.sh makes such calls on a
+// real cluster, whose network decides.
 //
 //   node --test cli/test/cluster/pod-calls.test.mjs
 
@@ -37,6 +37,16 @@ const connection = (from, name, target) => ({ from, name, appProtocol: "art.http
 const to = (from, target, name = target) => connection(from, name, { bundle: target, port: "http" });
 const toService = (from, name, namespace) => connection(from, name, { kubernetesService: { name, namespace, port: 8080 } });
 
+/** A bundle placed microvm, which reaches a kubernetes one through the node port `nodePort` gives that one's Service. */
+const guest = (name) => ({
+  name, kind: "external", tier: "cluster", external: { image: `example.com/${name}:1`, executionMode: "microvm" }, placements: [{ env: ENV, kind: "microvm" }],
+});
+const nodePort = (name) => (docs) => {
+  const { spec } = objectIn(docs, "Service", name);
+  spec.type = "NodePort";
+  spec.ports[0].nodePort = 30080;
+};
+
 /** What the policies written for `name`'s calls admit: names looked up, the pods of a namespace, its own pods. */
 const NAMES = { ports: [{ protocol: "UDP", port: 53 }, { protocol: "TCP", port: 53 }] };
 const podsOf = (namespace) => ({ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": namespace } } });
@@ -51,7 +61,7 @@ const EVERY_POD = { namespaceSelector: {} };
 async function applied(bundles, connections = [], edit = {}) {
   const cluster = await parseTomlToCluster(stringify({ metadata: { name: "pod-calls", version: "0.0.1" }, bundles, connections }));
   const opts = { bundles: cluster.bundles, connections: cluster.connections, env: ENV, declared: cluster };
-  const placed = cluster.bundles.filter((b) => placementFor(b, ENV) !== null);
+  const placed = cluster.bundles.filter((b) => ["kubernetes", "knative"].includes(placementFor(b, ENV)));
   const manifests = new Map(placed.map((b) => {
     const text = placementFor(b, ENV) === "knative" ? knativeWorkload(b, opts) : kubernetesWorkload(b, opts);
     return [b.name, edit[b.name] === undefined ? text : editYaml(text, edit[b.name])];
@@ -173,7 +183,7 @@ test("a kubernetes bundle's pods may call its own, those of each namespace its c
   const policy = (name, ...reached) => ({
     apiVersion: "networking.k8s.io/v1",
     kind: "NetworkPolicy",
-    metadata: { name: `cloister-calls-${name}`, namespace: name, labels: { "app.kubernetes.io/managed-by": "cloister" } },
+    metadata: { name: `cloister-calls-${name}`, namespace: name, labels: { "app.kubernetes.io/managed-by": "cloister", "cloister.art/bundle": name } },
     spec: { podSelector: {}, policyTypes: ["Egress"], egress: [{ to: [OWN, ...reached.map(podsOf)] }, NAMES] },
   });
   assert.deepEqual(callsOf(written, "app"), policy("app", "cache", "db", "ops"));
@@ -202,7 +212,7 @@ test("a knative bundle's policy holds its own Service's pods, in the namespace t
   assert.deepEqual(shared, {
     apiVersion: "networking.k8s.io/v1",
     kind: "NetworkPolicy",
-    metadata: { name: "cloister-calls-web", namespace: "platform", labels: { "app.kubernetes.io/managed-by": "cloister" } },
+    metadata: { name: "cloister-calls-web", namespace: "platform", labels: { "app.kubernetes.io/managed-by": "cloister", "cloister.art/bundle": "web" } },
     // The namespace may hold what is no bundle's, so its other pods are not admitted either. It calls nobody, so no rule names a pod.
     spec: { podSelector: { matchLabels: { [KNATIVE_POD]: "web" } }, policyTypes: ["Egress"], egress: [NAMES] },
   });
@@ -228,6 +238,51 @@ test("what a bundle calls is one policy under one name, whatever it declares, so
     policyTypes: ["Egress"],
   });
   for (const labels of [{}, { app: "app" }, { "cloister.art/no-pod": "" }]) assert.equal(selects(outside.spec.podSelector, labels), false);
+});
+
+/**
+ * The policies on a cluster once `kubectl apply` was given those of each run in
+ * turn: an object replaces the one of its name, and none is removed.
+ */
+const onCluster = (...runs) => [...new Map(runs.flatMap(({ policies }) => policies).map((p) => [`${p.metadata.namespace}/${p.metadata.name}`, p])).values()];
+
+test("what cluster.toml declares no more is refused once its directories are applied again, and what it still does goes through", async () => {
+  const PORTS = [{ name: "http", port: 8080, appProtocol: "art.http", expose: "cluster" }, { name: "admin", port: 9090, appProtocol: "art.http", expose: "cluster" }];
+  const bundles = [bundle("app"), calling("caller"), bundle("db"), { ...bundle("store"), ports: PORTS }, bundle("published"), guest("vm")];
+  const store = (port) => connection("caller", "store", { bundle: "store", port });
+  const first = await applied(bundles, [to("app", "db"), to("caller", "db"), store("http"), to("vm", "published")], { published: nodePort("published") });
+  // caller calls db no more, and store at its other port. No microVM dials published any more.
+  const again = await applied(bundles, [to("app", "db"), store("admin")]);
+  const { app, caller, db, store: shop, published } = first.pods;
+  const passerBy = { namespace: "default", labels: {} };
+  const rows = /** @type {const} */ ([
+    ["app → db", app, db, 8080, true, true],
+    ["caller → db", caller, db, 8080, true, false],
+    ["caller → store", caller, shop, 8080, true, false],
+    ["caller → store's other port", caller, shop, 9090, false, true],
+    ["a pod that is no bundle's → published", passerBy, published, 8080, true, false],
+  ]);
+  const now = (policies) => rows.map(([, from, other, port]) => goesThrough(policies, from, other, port));
+  assert.deepEqual(now(onCluster(first)), rows.map((row) => row[4]));
+  assert.deepEqual(now(onCluster(first, again)), rows.map((row) => row[5]));
+  // And a bundle that declared a way out, and does no more, is held again.
+  const held = await applied(bundles.map((b) => (b.name === "caller" ? bundle("caller") : b)));
+  assert.deepEqual([onCluster(first), onCluster(first, held)].map((policies) => goesThrough(policies, caller, OUTSIDE, 443)), [true, false]);
+});
+
+test("every connection into a bundle is admitted, whatever each is called", async () => {
+  // a's "b-c" and a-b's "c" are one text once joined, and Kubernetes takes neither of the other two in a name.
+  const NAMES_TAKEN = [["a", "b-c"], ["a-b", "c"], ["d", "Orders DB_1"], ["e", 'the "main" one; from "a"']];
+  const { policies, pods } = await applied([...NAMES_TAKEN.map(([name]) => bundle(name)), bundle("db")], NAMES_TAKEN.map(([from, name]) => to(from, "db", name)));
+  for (const [from] of NAMES_TAKEN) assert.equal(goesThrough(onCluster({ policies }), pods[from], pods.db, 8080), true, from);
+  // An object's name is a DNS subdomain, and no two objects of a namespace share one.
+  for (const { metadata } of policies) assert.match(metadata.name, /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/);
+  assert.equal(onCluster({ policies }).length, policies.length);
+  // The policy says which connection each of its rules is for, in their order.
+  const { metadata, spec } = policies.find((p) => p.metadata.name === "cloister-admits-db");
+  assert.equal(metadata.annotations["cloister.art/admits"],
+    'connection "b-c" from "a"; connection "c" from "a-b"; connection "Orders DB_1" from "d"; connection "the \\"main\\" one; from \\"a\\"" from "e"');
+  assert.deepEqual(spec.ingress.map(({ from }) => from[0].namespaceSelector), NAMES_TAKEN.map(([from]) => podsOf(from).namespaceSelector));
 });
 
 test("a Worker's connection is its host's pods' to call", async () => {

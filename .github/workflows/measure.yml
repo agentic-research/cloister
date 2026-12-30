@@ -6,50 +6,233 @@ name: measure
 permissions:
   contents: read
 jobs:
-  kinds:
-    name: kind-${{ matrix.v }}
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        v:
-        - 0.24.0
-        - 0.25.0
-        - 0.26.0
-        - 0.27.0
-        - 0.28.0
-        - 0.29.0
-        - 0.30.0
-        - 0.31.0
-        - 0.32.0
-        - 0.33.0
-    env:
-      V: ${{ matrix.v }}
+    timeout-minutes: 15
     steps:
-    - name: This release of kind
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: Tools
       run: |
-        git ls-remote --tags https://github.com/kubernetes-sigs/kind | sed 's#.*refs/tags/##' | grep -E '^v0\.(2[3-9]|3[0-9])' | grep -v '\^' | tr '\n' ' '; echo
-        mkdir -p /tmp/k && cd /tmp/k
-        base=https://github.com/kubernetes-sigs/kind/releases/download/v$V
-        if ! curl -fsSL -o kind-linux-amd64 $base/kind-linux-amd64; then echo "RESULT $V: no such release"; exit 0; fi
-        curl -fsSL -o sum $base/kind-linux-amd64.sha256sum
-        sha256sum -c sum
-        install -m 755 kind-linux-amd64 /tmp/k/kind
-        /tmp/k/kind version
-    - name: What a held pod reaches
-      run: "set +e\n[ -x /tmp/k/kind ] || exit 0\nkind=/tmp/k/kind; k=\"kubectl --context kind-probe\"; IMG=registry.k8s.io/e2e-test-images/agnhost:2.53\nprintf 'kind: Cluster\\napiVersion: kind.x-k8s.io/v1alpha4\\nnodes: [{ role: control-plane }, { role:\
-        \ worker }]\\n' > /tmp/kind.yaml\n$kind create cluster --name probe --config /tmp/kind.yaml --wait 120s > /tmp/kind.txt 2>&1 || { cat /tmp/kind.txt; echo \"RESULT $V: no cluster\"; exit 0; }\ngrep \"Ensuring node image\" /tmp/kind.txt | head -1\n\
-        docker pull -q $IMG > /dev/null; $kind load docker-image $IMG --name probe > /dev/null 2>&1\ndocker run -d --name outside --network kind $IMG netexec --http-port=8123 --udp-port=-1 > /dev/null\npod() { # <namespace> <name> <node> <port> [hostNetwork]\n\
-        \  cat <<ONE\n---\napiVersion: v1\nkind: Pod\nmetadata: { name: $2, namespace: $1, labels: { app: $2 } }\nspec:\n  nodeName: $3\n  hostNetwork: ${5:-false}\n  containers:\n  - { name: c, image: \"$IMG\", imagePullPolicy: IfNotPresent, args: [netexec,\
-        \ --http-port=$4, --udp-port=-1] }\nONE\n}\nW=probe-worker; C=probe-control-plane\n{ for ns in held server deaf open; do printf -- '---\\napiVersion: v1\\nkind: Namespace\\nmetadata: { name: %s }\\n' $ns; done\n  pod held w $W 8080; pod held c\
-        \ $C 8080; pod server w $W 8080; pod server c $C 8080; pod server hw $W 8125 true; pod server hc $C 8125 true; pod deaf w $W 8080; pod deaf c $C 8080; pod open w $W 8080\n} > /tmp/pods.yaml\ncat > /tmp/policies.yaml <<'YAML'\napiVersion: networking.k8s.io/v1\n\
-        kind: NetworkPolicy\nmetadata: { name: calls, namespace: held }\nspec:\n  podSelector: {}\n  policyTypes: [Egress]\n  egress:\n  - to: [{ podSelector: {} }, { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: server } } }, { namespaceSelector:\
-        \ { matchLabels: { kubernetes.io/metadata.name: default } } }]\n  - ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: { name: deny, namespace: deaf }\nspec:\
-        \ { podSelector: {}, policyTypes: [Ingress] }\nYAML\n$k apply -f /tmp/pods.yaml > /dev/null\nfor p in held/w held/c server/w server/c server/hw server/hc deaf/w deaf/c open/w; do $k wait --for=condition=Ready pod/${p#*/} -n ${p%/*} --timeout=120s\
-        \ > /dev/null || $k describe pod ${p#*/} -n ${p%/*} | tail -5; done\nip() { $k get pod $2 -n $1 -o jsonpath='{.status.podIP}'; }\nOUT=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' outside)\nAPI=$($k get svc kubernetes -o jsonpath='{.spec.clusterIP}')\n\
-        ask() { a=$($k exec -n $1 $2 -- /agnhost connect --timeout=3s \"$4\" 2>&1 | head -1); printf 'RESULT %s: %-7s %-52s %s\\n' \"$V\" \"$1/$2\" \"$3\" \"${a:-connected}\"; }\nsweep() {\n  for p in w c; do\n    o=$([ $p = w ] && echo c || echo w)\n\
-        \    ask held $p \"a pod its connections reach, its node\" $(ip server $p):8080\n    ask held $p \"a pod its connections reach, the other node\" $(ip server $o):8080\n    ask held $p \"a pod they do not, its node\" $(ip deaf $p):8080\n    ask held\
-        \ $p \"the API server, by its Service\" $API:443\n    ask held $p \"its own node's kubelet\" $(ip server h$p):10250\n    ask held $p \"the other node's kubelet\" $(ip server h$o):10250\n    ask held $p \"a pod on its own node's network\" $(ip server\
-        \ h$p):8125\n    ask held $p \"a pod on the other node's network\" $(ip server h$o):8125\n    ask held $p \"a host outside\" $OUT:8123\n  done\n  ask open w \"a pod that admits nobody, its node\" $(ip deaf w):8080\n  ask open w \"a pod that admits\
-        \ nobody, the other node\" $(ip deaf c):8080\n}\necho \"RESULT $V: \u2500\u2500\u2500\u2500 no policy\"; sweep\n$k apply -f /tmp/policies.yaml > /dev/null; sleep 8\necho \"RESULT $V: \u2500\u2500\u2500\u2500 with the policies\"; sweep\ntrue\n"
+        kind version
+        kubectl version --client
+        docker version --format '{{.Server.Version}}'
+    - name: the kind check
+      run: |
+        SECONDS=0
+        task smoke:lowered-kind
+        echo "took $SECONDS s"
+  before:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: Tools
+      run: |
+        kind version
+        kubectl version --client
+        docker version --format '{{.Server.Version}}'
+    - name: the kind check, over the code before
+      run: |
+        git fetch -q --depth=1 origin 69be2c8aedb070282b5dfe0cdc0d01a7cf39b7b3
+        git checkout -q FETCH_HEAD -- cli/lib
+        git status --short | head -20
+        if task smoke:lowered-kind; then echo 'PASSED OVER THE CODE BEFORE: the check sees nothing'; exit 1; fi
+        echo 'failed over the code before, as it must'
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: Tools
+      run: |
+        kind version
+        kubectl version --client
+        docker version --format '{{.Server.Version}}'
+    - name: The code before
+      run: |
+        git fetch -q --depth=1 origin 69be2c8aedb070282b5dfe0cdc0d01a7cf39b7b3
+        git worktree add -q --detach /tmp/old 69be2c8aedb070282b5dfe0cdc0d01a7cf39b7b3
+        ln -s "$PWD/node_modules" /tmp/old/node_modules
+        git -C /tmp/old log -1 --format=%s
+        ls /tmp/old/src/generated | wc -l
+    - name: The cluster
+      run: |
+        mkdir -p /tmp/w && cat > /tmp/w/make.py <<'PY'
+        # make.py <directory> <from/name>...: tool (which calls hosts outside), a, a-b, d and db, and those connections into db.
+        import os, sys
+        where, edges = sys.argv[1], [e.split("/", 1) for e in sys.argv[2:]]
+        def bundle(name, port=False, outside=False):
+            out = f'\n[[bundles]]\nname = "{name}"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\nimage = "registry.k8s.io/e2e-test-images/agnhost:2.53"\nentryPoint = "/agnhost"\n'
+            out += 'args = ["netexec", "--http-port=8080"]\n' if port else 'args = ["pause"]\n'
+            if outside: out += 'outside = "any"\n'
+            if port: out += '\n[[bundles.ports]]\nname = "http"\nport = 8080\nappProtocol = "art.http"\nexpose = "cluster"\n'
+            return out + f'\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "{name}.yaml"\n'
+        def connection(source, name):
+            return f'\n[[connections]]\nfrom = "{source}"\nname = "{name}"\nappProtocol = "art.http"\n\n[[connections.targets]]\nenv = "local"\nbundle = "db"\nport = "http"\n'
+        os.makedirs(where, exist_ok=True)
+        text = '[metadata]\nname = "again"\nversion = "0.0.1"\n' + bundle("tool", outside=True) + "".join(bundle(n) for n in ("a", "a-b", "d")) + bundle("db", port=True)
+        open(where + "/cluster.toml", "w").write(text + "".join(connection(s, n) for s, n in edges))
+        PY
+        cat > /tmp/w/lib.sh <<'SH'
+        k() { kubectl --context kind-cloister "$@"; }
+        n=0
+        # put <checkout> <words> <from/name>...: write the cluster with that checkout's cloister, and apply it.
+        put() {
+          local checkout=$1 words=$2; shift 2; n=$((n+1))
+          python3 -I /tmp/w/make.py /tmp/w/c$n "$@"
+          echo "== $words (connections: ${*:-none})"
+          node "$checkout/bin/cloister.mjs" cluster lower --dir /tmp/w/c$n --env local > /tmp/w/lower$n.log 2>&1 || { cat /tmp/w/lower$n.log; return 1; }
+          node "$checkout/bin/cloister.mjs" cluster k8s --dir /tmp/w/c$n --env local --out /tmp/w/c$n/k8s > /tmp/w/k8s$n.log 2>&1 || { cat /tmp/w/k8s$n.log; return 1; }
+          sh /tmp/w/c$n/k8s/apply.sh --context kind-cloister > /tmp/w/apply$n.log 2>&1; local status=$?
+          grep -i "networkpolicy\|error\|invalid" /tmp/w/apply$n.log | grep -v "calls-\|default-deny" || true
+          echo "apply.sh ended $status"
+        }
+        # call <bundle>: what its call to db comes to, once policies have had time to be put in force.
+        call() { local said; said="$(k exec -n "$1" "deployment/$1" -- /agnhost connect --timeout=3s db.db.svc.cluster.local:8080 2>&1 | head -1)"; echo "RESULT $1 -> db: ${said:-connected}"; }
+        calls() { sleep 6; for b in tool a a-b d; do call "$b"; done; }
+        ready() { for b in tool a a-b d db; do k rollout status "deployment/$b" -n "$b" --timeout=180s > /dev/null; done; }
+        SH
+    - name: upgrade
+      run: |
+        . /tmp/w/lib.sh
+        NEW=$PWD
+        kind create cluster --name cloister --wait 120s 2>&1 | tail -3
+        put /tmp/old "the code before" "tool/db" "a/db" ; ready; calls
+        put "$NEW" "this code, with tool's connection taken out" "a/db"; calls
+        echo "== what the code before wrote for a connection"
+        k delete networkpolicies --all-namespaces -l 'app.kubernetes.io/managed-by=cloister,!cloister.art/bundle'
+        calls
+        put "$NEW" "this code, with it put back" "tool/db" "a/db"; calls
+        put "$NEW" "this code, with it taken out again, and nothing deleted" "a/db"; calls
+        echo "== the policies on the cluster"
+        k get networkpolicies --all-namespaces -L cloister.art/bundle
+        k get networkpolicy cloister-admits-db -n db -o jsonpath='{.metadata.annotations.cloister\.art/admits}{"\n"}{.spec.ingress}{"\n"}'
+        kind delete cluster --name cloister
+  names:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: Tools
+      run: |
+        kind version
+        kubectl version --client
+        docker version --format '{{.Server.Version}}'
+    - name: The code before
+      run: |
+        git fetch -q --depth=1 origin 69be2c8aedb070282b5dfe0cdc0d01a7cf39b7b3
+        git worktree add -q --detach /tmp/old 69be2c8aedb070282b5dfe0cdc0d01a7cf39b7b3
+        ln -s "$PWD/node_modules" /tmp/old/node_modules
+        git -C /tmp/old log -1 --format=%s
+        ls /tmp/old/src/generated | wc -l
+    - name: The cluster
+      run: |
+        mkdir -p /tmp/w && cat > /tmp/w/make.py <<'PY'
+        # make.py <directory> <from/name>...: tool (which calls hosts outside), a, a-b, d and db, and those connections into db.
+        import os, sys
+        where, edges = sys.argv[1], [e.split("/", 1) for e in sys.argv[2:]]
+        def bundle(name, port=False, outside=False):
+            out = f'\n[[bundles]]\nname = "{name}"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\nimage = "registry.k8s.io/e2e-test-images/agnhost:2.53"\nentryPoint = "/agnhost"\n'
+            out += 'args = ["netexec", "--http-port=8080"]\n' if port else 'args = ["pause"]\n'
+            if outside: out += 'outside = "any"\n'
+            if port: out += '\n[[bundles.ports]]\nname = "http"\nport = 8080\nappProtocol = "art.http"\nexpose = "cluster"\n'
+            return out + f'\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "{name}.yaml"\n'
+        def connection(source, name):
+            return f'\n[[connections]]\nfrom = "{source}"\nname = "{name}"\nappProtocol = "art.http"\n\n[[connections.targets]]\nenv = "local"\nbundle = "db"\nport = "http"\n'
+        os.makedirs(where, exist_ok=True)
+        text = '[metadata]\nname = "again"\nversion = "0.0.1"\n' + bundle("tool", outside=True) + "".join(bundle(n) for n in ("a", "a-b", "d")) + bundle("db", port=True)
+        open(where + "/cluster.toml", "w").write(text + "".join(connection(s, n) for s, n in edges))
+        PY
+        cat > /tmp/w/lib.sh <<'SH'
+        k() { kubectl --context kind-cloister "$@"; }
+        n=0
+        # put <checkout> <words> <from/name>...: write the cluster with that checkout's cloister, and apply it.
+        put() {
+          local checkout=$1 words=$2; shift 2; n=$((n+1))
+          python3 -I /tmp/w/make.py /tmp/w/c$n "$@"
+          echo "== $words (connections: ${*:-none})"
+          node "$checkout/bin/cloister.mjs" cluster lower --dir /tmp/w/c$n --env local > /tmp/w/lower$n.log 2>&1 || { cat /tmp/w/lower$n.log; return 1; }
+          node "$checkout/bin/cloister.mjs" cluster k8s --dir /tmp/w/c$n --env local --out /tmp/w/c$n/k8s > /tmp/w/k8s$n.log 2>&1 || { cat /tmp/w/k8s$n.log; return 1; }
+          sh /tmp/w/c$n/k8s/apply.sh --context kind-cloister > /tmp/w/apply$n.log 2>&1; local status=$?
+          grep -i "networkpolicy\|error\|invalid" /tmp/w/apply$n.log | grep -v "calls-\|default-deny" || true
+          echo "apply.sh ended $status"
+        }
+        # call <bundle>: what its call to db comes to, once policies have had time to be put in force.
+        call() { local said; said="$(k exec -n "$1" "deployment/$1" -- /agnhost connect --timeout=3s db.db.svc.cluster.local:8080 2>&1 | head -1)"; echo "RESULT $1 -> db: ${said:-connected}"; }
+        calls() { sleep 6; for b in tool a a-b d; do call "$b"; done; }
+        ready() { for b in tool a a-b d db; do k rollout status "deployment/$b" -n "$b" --timeout=180s > /dev/null; done; }
+        SH
+    - name: names
+      run: |
+        . /tmp/w/lib.sh
+        NEW=$PWD
+        kind create cluster --name cloister --wait 120s 2>&1 | tail -3
+        put /tmp/old "the code before, two connections whose names join alike" "a/b-c" "a-b/c"; ready; calls
+        put "$NEW" "this code, the same" "a/b-c" "a-b/c"
+        k delete networkpolicies --all-namespaces -l 'app.kubernetes.io/managed-by=cloister,!cloister.art/bundle'; calls
+        set +e
+        put /tmp/old "the code before, a name Kubernetes takes in no object's name" "d/Orders DB_1"; calls
+        put "$NEW" "this code, the same" "d/Orders DB_1"; calls
+        k get networkpolicy cloister-admits-db -n db -o jsonpath='{.metadata.annotations.cloister\.art/admits}{"\n"}'
+        set -e
+        kind delete cluster --name cloister

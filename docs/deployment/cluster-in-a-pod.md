@@ -128,7 +128,8 @@ the cluster, a node, the cluster's own API server, a cloud's metadata
 server, or a Service whose endpoints are no pods of its namespace, such as
 one of type `ExternalName`. If your cluster adds a sidecar to each pod, the
 policy holds that too. Admit what it calls by a NetworkPolicy of your own,
-in a file the placement row lists in `extraManifests`
+in a file the placement row lists in `extraManifests`. A policy holds only
+where the cluster's network enforces it: kind's does from 0.32
 ([ADR-0070](../adr/0070-placements-and-channel-strength.md) §4).
 
 ## Where inputs run (ADR-0030 §A5, ADR-0089 §5)

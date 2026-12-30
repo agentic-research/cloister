@@ -128,8 +128,8 @@ test("a gateway whose vault has a service to call declares that it calls hosts o
 });
 
 test("a bundle whose connection names the cluster's API server declares that it calls hosts outside", async () => {
-  const toService = (from, name, namespace) =>
-    ({ connections: [{ from, name: "api", appProtocol: "art.http", targets: [{ env: "prod", kubernetesService: { name, namespace, port: 443 } }] }] });
+  const toService = (from, name, namespace, ...before) =>
+    ({ connections: [{ from, name: "api", appProtocol: "art.http", targets: [...before, { env: "prod", kubernetesService: { name, namespace, port: 443 } }] }] });
   const placements = [{ env: "prod", kind: "kubernetes", manifest: "tool.yaml" }];
   const refusal = (from, declares) => ({
     message:
@@ -139,6 +139,15 @@ test("a bundle whose connection names the cluster's API server declares that it 
   });
   await assert.rejects(parse([bundle("tool", { placements })], toService("tool", "kubernetes", "default")), refusal("tool", "tool"));
   assert.ok(callsOutside((await parse([calling("tool", { placements })], toService("tool", "kubernetes", "default"))).bundles[0]));
+  // The target of each environment is asked.
+  const local = (manifest) => ({ env: "local", kind: "kubernetes", manifest });
+  await assert.rejects(
+    parse(
+      [bundle("tool", { placements: [local("tool.yaml"), ...placements] }), bundle("stand-in", { placements: [local("stand-in.yaml")], ports: [port(8080)] })],
+      toService("tool", "kubernetes", "default", { env: "local", bundle: "stand-in", port: "http" }),
+    ),
+    refusal("tool", "tool"),
+  );
   // A Worker calls from its host's pods, so its host declares it.
   const host = (external) => ({ ...idp({ placements }), external: { ...idp().external, ...external } });
   await assert.rejects(parse([host({}), worker("idp")], toService("inner", "kubernetes", "default")), refusal("inner", "idp"));

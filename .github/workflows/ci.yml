@@ -388,7 +388,7 @@ jobs:
   # declared edge works and an UNDECLARED one is refused. The refusal is the
   # point: without it "strength: policy" is asserted and never seen.
   #
-  # kind and kubectl ship on the runner image. kind >= 0.24's own network
+  # kind and kubectl ship on the runner image. kind >= 0.32's own network
   # plugin enforces NetworkPolicy, so no CNI is installed here. The job fails,
   # rather than passing vacuously, if the cluster does not enforce it.
   lowered-kind:

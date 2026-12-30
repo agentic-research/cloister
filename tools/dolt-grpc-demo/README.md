@@ -112,7 +112,7 @@ in `orders.yaml`. `cluster k8s` writes no env vars: it holds the address the
 manifest carries to the declared connection.
 
 NetworkPolicy is only enforced when the CNI enforces it. kind's default CNI
-does from v0.24.
+does from v0.24, and keeps a pod from its own node too from v0.32.
 
 **Demo only:** `dolt.yaml` gives Dolt a passwordless `root@'%'`, so the
 NetworkPolicies are the only thing keeping other pods out. That is the claim

@@ -204,13 +204,13 @@ test("cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objec
   const deny = (ns) => ({
     apiVersion: "networking.k8s.io/v1",
     kind: "NetworkPolicy",
-    metadata: { name: "cloister-default-deny-ingress", namespace: ns, labels: managed },
+    metadata: { name: "cloister-default-deny-ingress", namespace: ns, labels: { ...managed, "cloister.art/bundle": ns } },
     spec: { podSelector: {}, policyTypes: ["Ingress"] },
   });
   const calls = (ns, ...reached) => ({
     apiVersion: "networking.k8s.io/v1",
     kind: "NetworkPolicy",
-    metadata: { name: `cloister-calls-${ns}`, namespace: ns, labels: managed },
+    metadata: { name: `cloister-calls-${ns}`, namespace: ns, labels: { ...managed, "cloister.art/bundle": ns } },
     spec: {
       podSelector: {},
       policyTypes: ["Egress"],
@@ -225,7 +225,10 @@ test("cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objec
     {
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",
-      metadata: { name: "cloister-allow-orders-orders-db", namespace: "dolt", labels: managed },
+      metadata: {
+        name: "cloister-admits-dolt", namespace: "dolt", labels: { ...managed, "cloister.art/bundle": "dolt" },
+        annotations: { "cloister.art/admits": 'connection "orders-db" from "orders"' },
+      },
       spec: {
         podSelector: { matchLabels: { app: "dolt" } },
         policyTypes: ["Ingress"],
@@ -244,8 +247,18 @@ test("cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objec
     },
     calls("dolt"),
   ]);
-  // Nothing connects TO orders, so its namespace admits no caller.
-  assert.deepEqual(docs(byPath["orders/20-networkpolicy.yaml"]), [deny("orders"), calls("orders", "dolt")]);
+  // Nothing connects TO orders, so its namespace admits no caller. The policy on
+  // them is written all the same, in place of the one an earlier run wrote.
+  assert.deepEqual(docs(byPath["orders/20-networkpolicy.yaml"]), [
+    deny("orders"),
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: "cloister-admits-orders", namespace: "orders", labels: { ...managed, "cloister.art/bundle": "orders" } },
+      spec: { podSelector: { matchLabels: { app: "orders" } }, policyTypes: ["Ingress"] },
+    },
+    calls("orders", "dolt"),
+  ]);
 });
 
 test("cluster k8s output is deterministic", async () => {
@@ -437,18 +450,16 @@ test("publishedHostPort refuses a manifest without exactly one Service", () => {
   assert.throws(() => publish([]), /must declare exactly one core v1 Service \(found 0\)/);
 });
 
-test("cluster k8s emits a bridge- NetworkPolicy with no from clause and the two annotations", async () => {
+test("cluster k8s admits a bridged edge by its port alone, in a rule that names no source, and says whose it is", async () => {
   const files = await emit(bridgedToml(), bridgedManifests);
-  const policies = docs(files.find((f) => f.path === "dolt/20-networkpolicy.yaml").content);
-  const bridge = policies.find((p) => p.metadata.name.startsWith("cloister-bridge-"));
-  assert.deepEqual(bridge, {
+  assert.deepEqual(objectIn(docs(files.find((f) => f.path === "dolt/20-networkpolicy.yaml").content), "NetworkPolicy", "cloister-admits-dolt"), {
     apiVersion: "networking.k8s.io/v1",
     kind: "NetworkPolicy",
     metadata: {
-      name: "cloister-bridge-orders-orders-db",
+      name: "cloister-admits-dolt",
       namespace: "dolt",
-      labels: { "app.kubernetes.io/managed-by": "cloister" },
-      annotations: { "cloister.art/bridged-from": "orders", "cloister.art/connection": "orders-db" },
+      labels: { "app.kubernetes.io/managed-by": "cloister", "cloister.art/bundle": "dolt" },
+      annotations: { "cloister.art/admits": 'connection "orders-db" from "orders", through a node port' },
     },
     spec: {
       podSelector: { matchLabels: { app: "dolt" } },
@@ -456,7 +467,6 @@ test("cluster k8s emits a bridge- NetworkPolicy with no from clause and the two 
       ingress: [{ ports: [{ protocol: "TCP", port: 3306 }] }],
     },
   });
-  assert.equal("from" in bridge.spec.ingress[0], false);
   assert.equal(files.some((f) => f.path.startsWith("orders/")), false, "the microvm bundle is not emitted");
 });
 
@@ -471,9 +481,9 @@ test("bridgedEdges reports the connection, ends and host port", async () => {
   assert.deepEqual(edges, [{ connection: "orders-db", from: "orders", dialer: "orders", to: "dolt", port: "mysql", hostPort: 30306 }]);
 });
 
-test("an all-kubernetes fixture emits no bridge policy and no bridged edge", async () => {
-  const files = await emit();
-  assert.equal(files.some((f) => f.content.includes("cloister-bridge-")), false);
+test("an all-kubernetes fixture has no bridged edge, and every rule on a caller names it", async () => {
+  const rules = (await emit()).filter((f) => f.path.endsWith("/20-networkpolicy.yaml")).flatMap((f) => docs(f.content)).flatMap((p) => p.spec.ingress ?? []);
+  assert.deepEqual(rules.map(({ from }) => from?.length), [1]);
   const cluster = await parseTomlToCluster(DEMO_TOML);
   assert.deepEqual(
     bridgedEdges({ bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local", readManifest: (p) => MANIFESTS[p] }),
@@ -1004,7 +1014,7 @@ test("cluster k8s on a knative-only cluster writes each bundle's directory and s
       "  kubectl apply -n platform -f <out>/workqueue",
       "  kubectl apply -n platform -f <out>/reconciler",
       "  all of them, in that order: sh <out>/apply.sh [arguments for each kubectl apply]",
-      "  on a new kind cluster (kind 0.24 or newer, with its own node image, enforces the NetworkPolicies):",
+      "  on a new kind cluster (kind 0.32 or newer, with its own node image, enforces the NetworkPolicies):",
       "    kind create cluster --name cloister --config <out>/kind.conf",
       '    (install Knative Serving now: "workqueue", "reconciler" are Knative Services)',
       "    sh <out>/apply.sh --context kind-cloister",

@@ -48,6 +48,9 @@
 #       - a bundle that declares it calls hosts outside the cluster reaches one,
 #         and the cluster's API server. One that declares none reaches neither,
 #         but for a host's port 53, as `cluster graph` says
+#       - what cluster.toml declares no more is refused once its directories are
+#         applied again, at the end that admitted it, with nothing deleted from
+#         the cluster (ADR-0070 §4)
 #       - a process holds every argument and variable its bundle declares,
 #         byte for byte, read back from /proc: kubelet expanded none of them,
 #         and kubectl's YAML reader read each string as a string (ADR-0074 §4)
@@ -89,9 +92,10 @@
 # The refusals are the ones that matter. Without them this would pass on a
 # cluster that enforces nothing, and "strength: policy" would be a word.
 #
-# Needs: kind (>= 0.24, whose network plugin enforces NetworkPolicy), kubectl,
-# docker, node, and curl for the kubernetes and knative scenarios. Run from
-# the repository root: `task smoke:lowered-kind` or `task smoke:lowered-knative`.
+# Needs: kind (>= 0.32: an older one lets a pod call the node it runs on,
+# whatever a NetworkPolicy says), kubectl, docker, node, and curl for the
+# kubernetes and knative scenarios. Run from the repository root:
+# `task smoke:lowered-kind` or `task smoke:lowered-knative`.
 #
 #   KEEP_CLUSTER=1   leave the kind cluster up afterwards, and the container
 #                    that stands for a host outside it, to look around
@@ -532,6 +536,23 @@ if [ "$SCENARIO" != "knative" ]; then
   # And the allowed edge still works after the policy has settled, so the
   # refusals above are the policies and not a server that went away.
   must_connect "caller → server, still" caller deployment/caller "$hostport"
+
+  if [ "$SCENARIO" = "kubernetes" ]; then
+    say "what cluster.toml declares no more is refused, once its directories are applied again"
+    # vm dials published no more, so published admits nobody, and reader no
+    # longer calls hosts outside. passer-by and reader reached both above.
+    # Nothing is deleted from the cluster: `cluster k8s` writes each policy
+    # again under the name it had, and applying it replaces the one before.
+    node "$ROOT/dev/lowered-kind-edits.mjs" "$WORK"
+    node "$ROOT/bin/cloister.mjs" cluster lower --dir "$WORK" --env "$ENV_NAME"
+    node "$ROOT/bin/cloister.mjs" cluster k8s --dir "$WORK" --env "$ENV_NAME" --out "$WORK/again" --locked --fail-on unknown
+    sh "$WORK/again/apply.sh" --context "$CONTEXT"
+    held=()
+    must_be_refused "passer-by ✗ published, which no connection reaches any more" default pod/passer-by "$PUBLISHED" & held+=("$!")
+    must_be_refused "reader ✗ a host outside the cluster, which it declares no more" reader deployment/reader "$outside:8080" & held+=("$!")
+    all_held "${held[@]}"
+    must_connect "caller → server, which is still declared" caller deployment/caller "$hostport"
+  fi
 else
   say "wait for the workloads"
   for bundle in api client outsider; do

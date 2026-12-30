@@ -6,9 +6,8 @@
 // A connection between two bundles is held at both of its ends:
 //
 //   - at the bundle it reaches. A kubernetes bundle's namespace refuses every
-//     caller (`defaultDeny`), and one policy for each connection into it
-//     admits that caller's pods, on that connection's port (`allowEdge`, or
-//     `allowBridge` for a dial through a node port);
+//     caller (`defaultDeny`), and a second policy admits the caller of each
+//     connection into it, on that connection's port (`admits`);
 //   - at the bundle that declares it. Its pods may call what its connections
 //     name, and nothing else (`mayCall`), unless it declares that it calls
 //     hosts outside the cluster (`callsAny`).
@@ -18,6 +17,10 @@
 // which namespaces, and holds a bundle's pods where the other end has no policy
 // of cloister's: a host outside, a Service cloister does not place, and a
 // Knative Service.
+//
+// At each end it is one object that holds all of a bundle's connections.
+// `kubectl apply` removes nothing it is no longer given, so with an object for
+// each connection, one taken out of cluster.toml would go on being admitted.
 //
 // The policies that select one pod add up: it may do what any of them admits
 // (`NetworkPolicySpec`, `networking/v1`). So an operator's own policy admits
@@ -31,8 +34,11 @@ export const MANAGED_BY = Object.freeze({ "app.kubernetes.io/managed-by": "clois
 /** The file of a bundle's directory that holds its policies, applied after its manifest. */
 export const POLICY_FILE = "20-networkpolicy.yaml";
 
-/** The pods of a knative bundle: Knative puts its label on every pod of a Service. */
-export const knativePods = (service) => ({ matchLabels: { [KNATIVE_POD_LABEL]: service } });
+/** The labels of a knative bundle's pods: Knative puts its own on every pod of a Service. */
+export const knativePods = (service) => ({ [KNATIVE_POD_LABEL]: service });
+
+/** A selector of the pods that have `labels`, which is every pod where there are none. */
+const having = (labels) => (Object.keys(labels).length === 0 ? {} : { matchLabels: { ...labels } });
 
 /** Every pod of the namespace called `name`, by the label the API gives each namespace. */
 const podsIn = (name) => ({ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": name } } });
@@ -42,62 +48,54 @@ const NO_POD = Object.freeze({
   matchExpressions: ["Exists", "DoesNotExist"].map((operator) => ({ key: "cloister.art/no-pod", operator })),
 });
 
-const networkPolicy = (metadata, spec) => ({ apiVersion: "networking.k8s.io/v1", kind: "NetworkPolicy", metadata, spec });
-
-/** A kubernetes bundle's namespace admits no caller that another policy does not. */
-export function defaultDeny(ns) {
-  return networkPolicy(
-    { name: "cloister-default-deny-ingress", namespace: ns, labels: { ...MANAGED_BY } },
-    { podSelector: {}, policyTypes: ["Ingress"] },
-  );
-}
-
-/** One declared connection into a kubernetes bundle: its caller's pods, on its port. */
-export function allowEdge(conn, source, target, podPort) {
-  return networkPolicy(
-    { name: `cloister-allow-${conn.from}-${conn.name}`, namespace: target.name, labels: { ...MANAGED_BY } },
-    {
-      podSelector: { matchLabels: { ...target.selector } },
-      policyTypes: ["Ingress"],
-      ingress: [
-        {
-          from: [{ ...podsIn(source.name), podSelector: { matchLabels: { ...source.selector } } }],
-          ports: [{ protocol: "TCP", port: podPort }],
-        },
-      ],
-    },
-  );
-}
-
-/** One connection a microvm bundle declares into a kubernetes bundle, which arrives through the node port. */
-export function allowBridge(conn, target, podPort) {
-  return networkPolicy(
-    {
-      name: `cloister-bridge-${conn.from}-${conn.name}`,
-      namespace: target.name,
-      labels: { ...MANAGED_BY },
-      annotations: { "cloister.art/bridged-from": conn.from, "cloister.art/connection": conn.name },
-    },
-    {
-      podSelector: { matchLabels: { ...target.selector } },
-      policyTypes: ["Ingress"],
-      // No `from`: traffic arrives through the node port, so there is no
-      // in-cluster source to select.
-      ingress: [{ ports: [{ protocol: "TCP", port: podPort }] }],
-    },
-  );
-}
-
-/** The one policy on what a bundle's pods may call. */
-const calls = (bundle, namespace, spec, annotations) => networkPolicy(
-  {
-    name: `cloister-calls-${bundle}`,
+/**
+ * A policy written for `bundle`, which its label names. `namespace` is "" where
+ * the bundle's manifest states none, and it is applied where that is.
+ */
+const policy = (bundle, name, namespace, spec, annotations) => ({
+  apiVersion: "networking.k8s.io/v1",
+  kind: "NetworkPolicy",
+  metadata: {
+    name,
     ...(namespace === "" ? {} : { namespace }),
-    labels: { ...MANAGED_BY },
+    labels: { ...MANAGED_BY, "cloister.art/bundle": bundle },
     ...(annotations === undefined ? {} : { annotations }),
   },
   spec,
-);
+});
+
+/** A kubernetes bundle's namespace, which is its name, admits no caller that another policy does not. */
+export const defaultDeny = (bundle) =>
+  policy(bundle, "cloister-default-deny-ingress", bundle, { podSelector: {}, policyTypes: ["Ingress"] });
+
+/**
+ * Who may call a kubernetes bundle: a rule for each connection into it, in the
+ * order cluster.toml declares them, and so nobody where there is none. A rule
+ * names the caller's pods and the port they reach. A dial from a microvm bundle
+ * arrives through a node port, which no pod is the source of, so its rule names
+ * the port alone, and admits every source there (ADR-0070 §3).
+ *
+ * @param {string} bundle
+ * @param {object} pods the labels its Service selects its pods by, or {} where it exposes no port
+ * @param {Array<{connection: {from: string, name: string}, source: {namespace: string, labels: object} | null, port: number | string}>} callers
+ *   `source` is the caller's pods, or null for a dial through a node port
+ */
+export function admits(bundle, pods, callers) {
+  const spec = { podSelector: having(pods), policyTypes: ["Ingress"] };
+  const name = `cloister-admits-${bundle}`;
+  if (callers.length === 0) return policy(bundle, name, bundle, spec);
+  const ingress = callers.map(({ source, port }) => ({
+    ...(source === null ? {} : { from: [{ ...podsIn(source.namespace), podSelector: having(source.labels) }] }),
+    ports: [{ protocol: "TCP", port }],
+  }));
+  // Each rule's connection, for whoever reads the policy on the cluster.
+  const rules = callers.map(({ connection, source }) =>
+    `connection ${JSON.stringify(connection.name)} from ${JSON.stringify(connection.from)}${source === null ? ", through a node port" : ""}`);
+  return policy(bundle, name, bundle, { ...spec, ingress }, { "cloister.art/admits": rules.join("; ") });
+}
+
+/** The one policy on what a bundle's pods may call. */
+const calls = (bundle, namespace, spec, annotations) => policy(bundle, `cloister-calls-${bundle}`, namespace, spec, annotations);
 
 /**
  * What the pods of a bundle may call, where it does not declare that it calls
@@ -116,14 +114,10 @@ const calls = (bundle, namespace, spec, annotations) => networkPolicy(
  * An address that is no pod's is refused at every other port: a host outside,
  * a node, and the cluster's own API server.
  *
- * It is one object, whatever the bundle calls. `kubectl apply` removes nothing
- * it is no longer given, so with an object for each connection, a connection
- * taken out of cluster.toml would go on being admitted.
- *
  * @param {string} bundle
  * @param {object} at
  * @param {string} at.namespace the bundle's pods' namespace, or "" when its manifest states none
- * @param {object} at.pods the selector of its pods there: `{}` for every pod of a namespace that is its own
+ * @param {object} at.pods the labels of its pods there, or {} for every pod of a namespace that is its own
  * @param {string[]} at.reached the namespaces its connections reach
  * @param {boolean} at.throughKnative whether one of them reaches a knative bundle
  */
@@ -131,7 +125,7 @@ export function mayCall(bundle, { namespace, pods, reached, throughKnative }) {
   const ownPods = Object.keys(pods).length === 0 ? [{ podSelector: {} }] : [];
   const to = throughKnative ? [{ namespaceSelector: {} }] : [...ownPods, ...reached.map(podsIn)];
   return calls(bundle, namespace, {
-    podSelector: pods,
+    podSelector: having(pods),
     policyTypes: ["Egress"],
     egress: [
       // A rule with an empty `to` "matches all destinations"
