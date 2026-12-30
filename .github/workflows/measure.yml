@@ -5,13 +5,17 @@ on:
 permissions:
   contents: read
 jobs:
-  composes:
+  upgrade:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          ref: main
+          path: old
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -29,7 +33,7 @@ jobs:
           version: 3.55.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install Node dependencies
-        run: task deps:node
+        run: task deps:node && (cd old && task deps:node)
       - name: The small cluster
         run: |
           mkdir -p /tmp/shop
@@ -74,6 +78,7 @@ jobs:
           [bundles.external]
           args = [ "httpd", "-f", "-p", "8081" ]
           image = "shop-tool:1"
+          state = "web-data"
 
           [[bundles.ports]]
           appProtocol = "art.http"
@@ -91,110 +96,41 @@ jobs:
           env = "compose"
           port = "http"
           TOML
-      - name: cluster up, given each compose
+      - name: From podman-compose to Docker Compose
         run: |
           set +e
-          X=/tmp/shop; C="node $GITHUB_WORKSPACE/bin/cloister.mjs cluster"
-          podman pull -q docker.io/library/busybox; podman tag docker.io/library/busybox shop-tool:1
-          $C generate --dir $X
-          python3 -m venv /tmp/pc160 && /tmp/pc160/bin/pip install -q podman-compose==1.6.0
-          python3 -m venv /tmp/pc106 && /tmp/pc106/bin/pip install -q podman-compose==1.0.6
-          try() {
-            echo "== $1"; shift
-            env "$@" timeout 200 $C up --detach --dir $X > /tmp/out.txt 2> /tmp/err.txt; echo "ended $?"
-            sed 's/^/  out: /' /tmp/out.txt | cut -c1-420; sed 's/^/  err: /' /tmp/err.txt | cut -c1-520
-            echo "  containers: $(podman ps -a --format '{{.Names}} {{.State}}' | tr '\n' ',')"
-            echo "  networks: $(podman network ls --format '{{.Name}}' | tr '\n' ',')"
-          }
-          try "podman, whose compose is podman-compose 1.6.0" PODMAN_COMPOSE_PROVIDER=/tmp/pc160/bin/podman-compose
-          try "podman, whose compose is podman-compose 1.0.6" PODMAN_COMPOSE_PROVIDER=/tmp/pc106/bin/podman-compose
-          try "podman-compose by itself" COMPOSE_CMD=/tmp/pc160/bin/podman-compose
-          try "a program that is not there" COMPOSE_CMD=/tmp/none/docker-compose
-          try "docker, of a command it has not" COMPOSE_CMD="docker nocompose"
-          systemctl --user stop podman.socket podman.service
-          try "podman, whose socket is not started" A=1
+          X=/tmp/shop; NEW="node $GITHUB_WORKSPACE/bin/cloister.mjs cluster"; OLD="node $GITHUB_WORKSPACE/old/bin/cloister.mjs cluster"
           systemctl --user start podman.socket
-          try "podman, with Docker Compose" A=1
-          $C down --destroy --dir $X; echo "down ended $?"
-          try "PODMAN_COMPOSE_PROVIDER names Docker Compose" PODMAN_COMPOSE_PROVIDER=/usr/libexec/docker/cli-plugins/docker-compose
-          env PODMAN_COMPOSE_PROVIDER=/tmp/pc160/bin/podman-compose $C down --destroy --dir $X; echo "down by podman-compose ended $?"
-          echo "  containers: $(podman ps -a --format '{{.Names}} {{.State}}' | tr '\n' ',')  networks: $(podman network ls --format '{{.Name}}' | tr '\n' ',')"
-      - name: cluster up, given nerdctl
-        run: |
-          set +e
-          mkdir -p /tmp/nerdctl; cd /tmp/nerdctl
-          gh release download --repo containerd/nerdctl --pattern 'nerdctl-full-*-linux-amd64.tar.gz' --pattern SHA256SUMS
-          grep "$(ls nerdctl-full-*)" SHA256SUMS | sha256sum -c -
-          sudo tar -C /usr/local -xzf nerdctl-full-*-linux-amd64.tar.gz
-          sudo systemctl daemon-reload; sudo systemctl start buildkit
-          cd "$GITHUB_WORKSPACE"; X=/tmp/shop; C="node $GITHUB_WORKSPACE/bin/cloister.mjs cluster"
-          echo "== nerdctl, as root"
-          sudo env "PATH=$PATH" COMPOSE_CMD="nerdctl compose" $C up --detach --dir $X > /tmp/out.txt 2> /tmp/err.txt; echo "ended $?"
-          sed 's/^/  out: /' /tmp/out.txt | cut -c1-420; sed 's/^/  err: /' /tmp/err.txt | cut -c1-520
-          echo "== nerdctl, as the user"
-          env COMPOSE_CMD="nerdctl compose" $C up --detach --dir $X > /tmp/out.txt 2> /tmp/err.txt; echo "ended $?"
-          sed 's/^/  out: /' /tmp/out.txt | cut -c1-420; sed 's/^/  err: /' /tmp/err.txt | cut -c1-520
-  distributions:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: What each distribution's build says it is
-        run: |
-          set +e
-          ask='say() { echo "-- $*"; "$@" > /tmp/o 2> /tmp/e; echo "ended $?"; sed "s/^/  out: /" /tmp/o | head -5; sed "s/^/  err: /" /tmp/e | cut -c1-300 | head -6; }; say podman compose version; say docker compose version; say docker-compose version; say docker-compose --version; ls -l /usr/libexec/docker/cli-plugins /usr/lib/docker/cli-plugins 2>/dev/null'
-          run() { echo "══════ $1: $2"; docker run --rm --privileged "$1" sh -c "($2) > /tmp/i.log 2>&1; echo install ended \$?; tail -2 /tmp/i.log; $ask"; }
-          export DEBIAN_FRONTEND=noninteractive
-          run ubuntu:24.04 "apt-get update -q; apt-get install -y -q podman docker-compose-v2"
-          run ubuntu:26.04 "apt-get update -q; apt-get install -y -q podman docker-compose-v2"
-          run debian:13 "apt-get update -q; apt-get install -y -q podman docker-compose"
-          run fedora:latest "dnf install -y -q podman docker-compose"
-          run fedora:latest "dnf install -y -q podman podman-compose"
-          run ubuntu:24.04 "apt-get update -q; apt-get install -y -q podman podman-compose"
-          run ubuntu:24.04 "apt-get update -q; apt-get install -y -q podman"
-          true
-  backup:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: A named volume, copied out
-        run: |
-          set +e
-          mkdir -p /tmp/img && cd /tmp/img
-          cat > Dockerfile <<'D'
-          FROM docker.io/library/busybox
-          RUN mkdir /data && chown 65532:65532 /data && chmod 755 /data
-          USER 65532:65532
-          D
-          cat > c.yaml <<'YAML'
-          name: art-default
-          services:
-            router:
-              image: kept:1
-              command: ["sh", "-c", "mkdir -p /data/x && echo kept > /data/x/one.sqlite && chmod 600 /data/x/one.sqlite && sleep 600"]
-              volumes: ["cloister-do:/data"]
-          volumes:
-            cloister-do: {}
-          YAML
-          for E in docker podman; do
-            echo "══════ $E"
-            [ $E = podman ] && systemctl --user start podman.socket
-            $E build -q -t kept:1 . ; $E compose -f c.yaml up -d 2>&1 | tail -2; sleep 2; $E compose -f c.yaml down 2>&1 | tail -2
-            $E volume ls --format '{{.Name}}'
-            echo "inspect: $($E volume inspect art-default_cloister-do | head -c 600)"
-            M=$($E volume inspect -f '{{.Mountpoint}}' art-default_cloister-do); echo "mountpoint: $M ($?)"
-            mkdir -p /tmp/backup-$E
-            cp -a "$M" /tmp/backup-$E/; echo "cp -a as $(id -un) ended $?"; find /tmp/backup-$E | head
-            rm -rf /tmp/backup-$E; mkdir -p /tmp/backup-$E
-            if [ $E = docker ]; then sudo cp -a "$M" /tmp/backup-$E/; echo "sudo cp -a ended $?"; sudo find /tmp/backup-$E -printf '%p %u:%g %m\n'
-            else podman unshare cp -a "$M" /tmp/backup-$E/; echo "podman unshare cp -a ended $?"; podman unshare find /tmp/backup-$E -printf '%p %u:%g %m\n'; fi
-            # Copied through a container that is made and never started.
-            $E compose -f c.yaml create 2>&1 | tail -1
-            I=$($E ps -a -q --filter label=com.docker.compose.project=art-default | head -1); mkdir -p /tmp/by-$E
-            $E cp "$I:/data" /tmp/by-$E/; echo "$E cp ended $?"; find /tmp/by-$E -printf '%p %u:%g %m\n'
-            $E compose -f c.yaml down --volumes 2>&1 | tail -1
+          podman pull -q docker.io/library/busybox; podman tag docker.io/library/busybox shop-tool:1
+          $NEW generate --dir $X
+          D=/usr/libexec/docker/cli-plugins/docker-compose
+          for v in 1.6.0 1.0.6; do python3 -m venv /tmp/pc$v && /tmp/pc$v/bin/pip install -q podman-compose==$v; done
+          say() { sed 's/^/    | /' /tmp/o.txt | cut -c1-400 | tail -${1:-30}; }
+          state() { echo "  containers: $(podman ps -a --format '{{.Names}} {{.State}}' | tr '\n' ',')"; echo "  networks: $(podman network ls --format '{{.Name}}' | tr '\n' ',')  volumes: $(podman volume ls --format '{{.Name}}' | tr '\n' ',')"; }
+          web() { podman ps -q --filter label=com.docker.compose.project=shop --filter label=cloister.bundle=web | head -1; }
+          started() {
+            env PODMAN_COMPOSE_PROVIDER=/tmp/pc$1/bin/podman-compose timeout 200 $OLD up --detach --dir $X > /tmp/o.txt 2>&1; echo "main's up by podman-compose $1 ended $?"; say 8
+            podman exec $(web) sh -c 'echo marker-'$1' > /data/marker'; state
+          }
+          clean() { podman rm -f -a > /dev/null 2>&1; podman network prune -f > /dev/null 2>&1; podman volume prune -a -f > /dev/null 2>&1 || podman volume prune -f > /dev/null 2>&1; state; }
+          for v in 1.6.0 1.0.6; do
+            echo "══════════ (a) $v: up with Docker Compose over what podman-compose started"
+            started $v
+            podman inspect $(web) --format '{{json .Config.Labels}}' | cut -c1-900
+            for n in 1 2; do env PODMAN_COMPOSE_PROVIDER=$D timeout 200 $NEW up --detach --dir $X > /tmp/o.txt 2>&1; echo "up $n by Docker Compose ended $?"; say; done
+            echo "  marker: $(podman exec $(web) cat /data/marker)"; state
+            clean
+            echo "══════════ (b) $v: down by podman-compose, then up by Docker Compose"
+            started $v
+            env PODMAN_COMPOSE_PROVIDER=/tmp/pc$v/bin/podman-compose timeout 200 $NEW down --dir $X > /tmp/o.txt 2>&1; echo "down by podman-compose ended $?"; say; state
+            env PODMAN_COMPOSE_PROVIDER=$D timeout 200 $NEW up --detach --dir $X > /tmp/o.txt 2>&1; echo "up by Docker Compose ended $?"; say
+            echo "  marker: $(podman exec $(web) cat /data/marker)"; state
+            clean
+            echo "══════════ (c) $v: down by Docker Compose, then up by it"
+            started $v
+            env PODMAN_COMPOSE_PROVIDER=$D timeout 200 $NEW down --dir $X > /tmp/o.txt 2>&1; echo "down by Docker Compose ended $?"; say; state
+            env PODMAN_COMPOSE_PROVIDER=$D timeout 200 $NEW up --detach --dir $X > /tmp/o.txt 2>&1; echo "up by Docker Compose ended $?"; say
+            echo "  marker: $(podman exec $(web) cat /data/marker)"; state
+            clean
           done
           true

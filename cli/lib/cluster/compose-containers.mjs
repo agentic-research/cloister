@@ -94,6 +94,8 @@ function startedAt({ State: { StartedAt } }) {
 const isOneOff = (row) => labelsOf(row)[ONE_OFF_LABEL] === "True";
 /** Whether a compose file of cloister's made a container. One an operator added to the cluster's project carries no label of cloister's. */
 const isCloisters = (row) => labelsOf(row)[BUNDLE_LABEL] !== undefined && !isOneOff(row);
+/** Which of `services` have a container of cloister's, running or not. */
+export const servicesLeft = (rows, services) => services.filter((service) => rows.some((row) => isCloisters(row) && labelsOf(row)[SERVICE_LABEL] === service));
 /** The order containers are removed in: podman removes none whose network namespace another has joined. */
 const joinedFirst = (a, b) => Number(joinedId(a) === null) - Number(joinedId(b) === null);
 /** Whether a bundle's container runs in the network namespace of another. */
