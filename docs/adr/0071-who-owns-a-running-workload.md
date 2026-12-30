@@ -371,8 +371,7 @@ up` and `cloister cluster down` remove, of the cluster's project
 
 `up` removes the containers before it starts compose, so that a bundle given
 another name finds its port of the host's free. It starts nothing where one
-cannot be removed. `down` goes on, since taking down the rest does not rest on
-it, and ends with 1.
+cannot be removed. `down` takes down the others all the same, and ends with 1.
 
 What stays:
 

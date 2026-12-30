@@ -48,8 +48,9 @@
 //      its bundle no longer needs, so that the bundle's name is one address,
 //      and the networks they were on. It keeps the state, and leaves an
 //      operator's own container of the cluster's project, and its network, as
-//      they were. So does `down`, after a `generate` that no `up` followed: the
-//      operator's container has ended by then, and starts again.
+//      they were. So does `down --destroy`, after a `generate` that no `up`
+//      followed, though it removes the state of the bundles that are declared:
+//      the operator's container has ended by then, and starts again.
 //
 // Each `cloister cluster` command runs with COMPOSE_PROJECT_NAME set to a name
 // no cluster here has. Compose reads it before the name a file gives, and a
@@ -463,10 +464,11 @@ try {
 
   declareLeaving({ loopbackOnly: false, other: null });
   if (debug) engine("stop", debug.id);
-  r = inLeaves("down");
+  r = inLeaves("down", "--destroy");
   check(r.status === 0 && `${services(LEAVES_PROJECT)}` === "debug", `down leaves no container of the cluster's, one the file no longer names among them (exit ${r.status}, ${services(LEAVES_PROJECT)})`);
   check(`${projectNetworks(LEAVES_PROJECT)}` === theirs, `nor a network but the one the operator's is on (${projectNetworks(LEAVES_PROJECT)})`);
-  check(tryEngine("volume", "inspect", `${LEAVES_PROJECT}_other-data`).status === 0 && r.stdout.includes(`  after: running; its state stays, in the volume ${LEAVES_PROJECT}_other-data`), "and keeps the state, and says where");
+  const statesLeft = ["gw-data", "other-data"].filter((state) => tryEngine("volume", "inspect", `${LEAVES_PROJECT}_${state}`).status === 0);
+  check(`${statesLeft}` === "other-data" && r.stdout.includes(`  after: running; its state stays, in the volume ${LEAVES_PROJECT}_other-data`), `and keeps the state of the bundle that has left, says where, and removes gw's, which --destroy asks (${statesLeft} kept)`);
   const again = tryEngine("start", debug?.id ?? "");
   check(again.status === 0 && running("debug", LEAVES_PROJECT)?.up, `and the operator's container, which had ended, starts again (exit ${again.status}${again.stderr.trim() === "" ? "" : `, ${again.stderr.trim()}`})`);
 } catch (error) {
