@@ -136,10 +136,12 @@ cloister cluster k8s --env local --out ./out
 
 For each bundle placed `kubernetes`, cloister checks the manifest you rendered
 against the ports you declared, copies it unchanged, and writes a namespace
-with a default-deny `NetworkPolicy` and one policy per declared connection.
-One more policy holds what the bundle's own pods may call: what its connections
-name, unless it declares `outside = "any"`. It reads rendered YAML, not Helm
-charts.
+with three `NetworkPolicy` objects. One refuses every caller, one admits the
+callers your connections declare, and one holds the bundle's own pods to calling
+what its connections name, unless it declares `outside = "any"`. Each keeps its
+name whatever you declare, so once you have taken a connection out of
+`cluster.toml`, applying the directory again refuses it. It reads rendered YAML,
+not Helm charts.
 
 It reads the addresses each container starts with: its environment (through
 `envFrom`, `valueFrom` and `$(VAR)` references), args and command. An address

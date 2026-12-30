@@ -192,6 +192,7 @@ export const GUARANTEES = Object.freeze([
           test(K8S, "cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objects"),
           test(POD_CALLS, "a call goes through where a connection declares it, and an undeclared one is refused at the bundle that makes it"),
           test(POD_CALLS, "a kubernetes bundle's pods may call its own, those of each namespace its connections reach, and any address at port 53"),
+          test(POD_CALLS, "what cluster.toml declares no more is refused once its directories are applied again, and what it still does goes through"),
           ci("lowered-kind", "smoke:lowered-kind"),
         ],
         gaps: [

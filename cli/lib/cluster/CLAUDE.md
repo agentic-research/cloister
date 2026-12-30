@@ -177,6 +177,9 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   Kubernetes (`cli/lib/cluster/k8s-policies.mjs`), and the config rendered for
   the gateway names no network service. Don't give an internal network a name an
   open one had: compose keeps the open one, and says nothing.
+- **What follows the declaration on Kubernetes is one object a bundle, always
+  written** (ADR-0070 §4). `kubectl apply` removes nothing it is no longer given,
+  so with an object for each connection, one taken out would go on being admitted.
 - **A `perTenant` bundle runs once per tenant** (`perTenant: Bool` on
   BundleSpec, default false; ADR-0034, `cloister-cedcf3`). The compose file runs
   it as one service per tenant (`tenantInstances`); every other placement runs a

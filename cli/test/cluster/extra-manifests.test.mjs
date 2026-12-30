@@ -25,7 +25,7 @@ import { addressNotes, KUBECTL_READS, lockedManifestProblems, lowerK8s, nodePort
 import { manifestFiles, placementManifests } from "../../lib/cluster/connections.mjs";
 import { emitK8sDir, lowerDir, main as clusterMain } from "../../commands/cluster.mjs";
 import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
-import { named, objectIn, objectsIn } from "../fixtures/parsed.mjs";
+import { admittedFrom, named, objectIn, objectsIn } from "../fixtures/parsed.mjs";
 
 // ── the cluster: `web` calls `api`, both placed kubernetes ────────────────
 
@@ -214,7 +214,9 @@ test("the Service may be in a file of its own, and is held to the declared port 
   const row = { api: { extra: ["api-service.yaml"] } };
   const lowered = await lower(toml(row), split);
   // The policy selects the Service's pods, and admits the declared caller.
-  assert.match(contentOf(lowered, "api/20-networkpolicy.yaml"), /name: cloister-allow-web-api\n[\s\S]*podSelector:\n {4}matchLabels:\n {6}app: api\n/);
+  const admits = objectIn(objectsIn(contentOf(lowered, "api/20-networkpolicy.yaml")), "NetworkPolicy", "cloister-admits-api");
+  assert.deepEqual(admits.spec.podSelector, { matchLabels: { app: "api" } });
+  assert.deepEqual(admittedFrom(contentOf(lowered, "api/20-networkpolicy.yaml")), ["web"]);
   await refuses(
     lower(toml(row), { ...split, "api-service.yaml": yamlOf(service("api", { appProtocol: "art.grpc" })) }),
     /^bundle "api" manifest api-service\.yaml: Service "api" port "http" has appProtocol "art\.grpc", but cluster\.toml declares "art\.http"$/,

@@ -310,7 +310,10 @@ is its host's, and every reader takes it so through one function,
   and its `name`, and the Worker is its `from`. Its binding's external
   service is `<worker>.<binding>`, and the NetworkPolicy that admits the
   host's pods is `cloister-allow-<worker>-<connection>`. Every message
-  names the Worker, and the host that dials for it.
+  names the Worker, and the host that dials for it. *Amended 2026-12-30:* it is
+  a rule of the target's one policy that admits them, and the policy says that
+  the rule is for the Worker's connection
+  ([ADR-0070](0070-placements-and-channel-strength.md) §4).
 
 Building it showed that the second bullet's argument rests on more than it
 states. "A Worker end does not weaken it" holds when the host's process

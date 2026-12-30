@@ -226,7 +226,7 @@ declared connection reaches it too, as `cluster graph` says the edge is
     nothing reaches it, and no connection may target it.
   - `cluster`: reachable only through declared connections. On `microvm` it is
     a §6 bind socket that only a connecting bundle's grant names; on
-    `kubernetes`, the per-edge NetworkPolicies admit only declared sources.
+    `kubernetes`, NetworkPolicies admit only declared sources.
   - `edge`: everything `cluster` is, AND reachable from outside the cluster's
     declared edges. On a developer machine (`microvm`, `cloister cluster
     up`), that is the host: TCP on `127.0.0.1:<port>`, loopback only, never
