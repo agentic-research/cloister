@@ -935,8 +935,15 @@ node -e '
 > shell either: a value reaches the Worker from a file it is named, or as a
 > `--var`. See [config sources](docs/reference/config-sources.md).
 
-Production deploys use `wrangler secret put <NAME>` instead of
-`.env.local`. `POST /mcp` requires a Signet lease cert, which notme issues
+A deployment on Cloudflare reads no `.env.local`. It gives each setting its
+value in `wrangler.toml`'s `[vars]`, or on the deploy's command line, as
+`--var NAME:value`. It gives each secret (`RECEIPT_SIGNING_KEY`, and the
+variable an `env://` key source names) with `wrangler secret put NAME`. Give no
+setting that way: a deploy replaces a secret with the `[vars]` entry of its
+name, an empty one too
+([ADR-0090 §5](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+
+`POST /mcp` requires a Signet lease cert, which notme issues
 ([§5](#5-smoke-tests)).
 
 Under workerd (the image, `task serve:local`, compose), the gateway reads

@@ -13,11 +13,11 @@ ADR-0010 (vault slices as the eventual binding substrate). Enforcement:
 
 | Source | Committed? | Read by | Holds |
 |---|---|---|---|
-| `wrangler.toml [vars]` | yes | Cloudflare (prod), `wrangler dev` **and** the worker tests | the prod var surface; `= ""` defaults for secrets |
+| `wrangler.toml [vars]` | yes | Cloudflare (prod), `wrangler dev` **and** the worker tests | each setting of the gateway, empty where a deployment gives the value; no secret |
 | `config.capnp` bindings | yes | `cloister cluster generate` (`task cluster:toml`), which renders `gateway/config.capnp` from it and `cluster.toml`, the config `workerd serve` serves (the image, `task serve:local`) | the workerd launch surface: every binding the gateway's code reads whatever the cluster, with no address or URL in it (the placement gives each address at launch, ADR-0075 §14); a connection's binding is written from `cluster.toml` |
 | `.env.local` | no (gitignored) | `wrangler dev`, named it by every launch (`task dev`, `cloister run`, `task cluster:dev`) | dev `VAULT_KEK_SOURCE` + `DEV_VAULT_KEK`, optional `INTERLACE_ROOT_PUBKEY`, and any other value of yours |
 | a run's `gateway.env` | no (outside the checkout) | `wrangler dev`, named it after `.env.local` by `cloister run` | the ADR-0042 dev-mode seams (`CLOISTER_MODE=dev`, `DEV_CA_MASTER`, `DEV_VAULT_SEED`, …), every one, an unused one empty |
-| prod secrets | no | `wrangler secret put` / CF dashboard | real prod values for the `= ""` keys |
+| prod secrets | no | Cloudflare (prod), given each by `wrangler secret put` or the dashboard | `RECEIPT_SIGNING_KEY`, and the variable an `env://` `VAULT_KEK_SOURCE` names |
 
 No launch reads a `.dev.vars`, and the checkout holds none: see below.
 
@@ -115,8 +115,17 @@ Miniflare's own readers.
 
 ### Cloudflare (prod)
 
-Reads `wrangler.toml [vars]`, with real secret values supplied out-of-band via
-`wrangler secret put`. `.env.local` and a run's file never exist in prod.
+```
+wrangler deploy --var  >  wrangler.toml [vars]
+```
+
+A deployment gives each setting its value in one of the two. A secret is in
+neither. `wrangler secret put` gives it to the deployed Worker, and a deploy
+keeps it, unless it binds a value of the same name, which takes the secret's
+place though it is empty. wrangler says so in a check of its own, which it runs
+only when it is interactive or given `--strict`. So `[vars]` has no entry for a
+secret, and `lint:binding-parity` refuses one (ADR-0090 §5, amended
+2026-12-29). `.env.local` and a run's file never exist in prod.
 
 ## Ownership: one source of truth per binding (cloister-21f273)
 
@@ -129,10 +138,10 @@ binding substrate, the interim rule is:
   gateway reads as unset, so a value of one in `.env.local` never reaches a
   run. Every other key is `.env.local`'s. `cli/test/harness/run-variables.test.mjs`
   holds the names to the ones TypeScript's checker finds the gateway reading.
-- **The `= ""` defaults in `wrangler.toml [vars]` are prod placeholders**, filled
-  by `wrangler secret put`. An empty value never means "off" on a gated path —
-  ADR-0053 makes the lease gate fail **closed** unless `CLOISTER_MODE=dev` is
-  explicit (cloister-21e42e).
+- **The `= ""` entries of `wrangler.toml [vars]` are settings a deployment
+  gives a value**, there or as `--var`. An empty value never means "off" on a
+  gated path — ADR-0053 makes the lease gate fail **closed** unless
+  `CLOISTER_MODE=dev` is explicit (cloister-21e42e).
 
 The end state (ADR-0010) moves secrets/config into vault slices so there is a
 single authoritative place, retiring the multi-file overlap entirely. That

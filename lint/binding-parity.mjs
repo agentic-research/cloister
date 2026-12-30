@@ -45,7 +45,10 @@
 //     which is what the image serves (`cluster:emit:check-drift` holds it to
 //     what cluster.toml renders).
 //   - Cloudflare: wrangler.toml, parsed: its [vars], [durable_objects] and
-//     [[services]], at the top and in each [env.*].
+//     [[services]], at the top and in each [env.*]. A secret the code reads by
+//     name (SECRET_BINDINGS, src/core-env.ts) is in none of them: a deployment
+//     gives it with `wrangler secret put`, and a deploy replaces it with a
+//     [vars] entry of its name (ADR-0090 §5, amended 2026-12-29).
 //
 // A name the code computes (a backend's binding or URL var, the actor's public
 // key, a tenant's binding) is read through `bindingNamed`, so it is not one of
@@ -95,6 +98,7 @@ import { parse as parseToml } from "smol-toml";
 import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, WORKER_ENTRY, WORKER_MODULE, keySourceVariable } from "../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER, gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
+import { SECRET_BINDINGS } from "../src/core-env.ts";
 import { clusterDirectories } from "./lib/clusters.mjs";
 import { COMPUTED_READER, CONFIGURED_READS, NAME_TYPES, envReads } from "./lib/env-reads.mjs";
 import { evalGatewayConfig } from "./lib/workerd-config.mjs";
@@ -128,7 +132,6 @@ export const isDevModeName = (name) => name === MODE || isDevInput(name);
  */
 export const DECLARED_ASYMMETRY = {
   KEK_HELPER:    "workerd-only: the local sign-only KEK helper (ADR-0014 / ADR-0019) has no CF analogue; CF uses vault slices",
-  KEK_HELPER_TOKEN: "workerd-only: the caller token the vault sends KEK_HELPER (ADR-0019, amended 2026-12-23), bound where the helper is; the CF path binds no helper, so no token",
   // The five the render writes onto the gateway's Worker (ADR-0090 §2, §6,
   // ADR-0075 §18). Only the workerd entry, src/index.ts, reads the first
   // three (renderedDeclaration, src/gateway.ts). The Cloudflare entry,
@@ -557,16 +560,35 @@ export function namespaceClassViolations(directories, reads, exportedClass) {
 }
 
 /**
+ * What is wrong with how `path` declares the secret `name`, or null (ADR-0090
+ * §5, amended 2026-12-29). The workerd path binds it as a text, from its
+ * host's environment. The Cloudflare path has no entry of its name: a
+ * deployment gives a secret with `wrangler secret put`, and a deploy replaces
+ * it with a [vars] entry of its name.
+ */
+function secretProblem(path, name) {
+  const kind = path.bindings.get(name);
+  if (path.path !== "cloudflare") {
+    if (kind === undefined) return `missing from ${path.file}`;
+    return kind === "text" ? null : `declared as ${kind} in ${path.file}, where a secret is a text`;
+  }
+  return kind === undefined ? null : (
+    `declared in ${path.file}: a deploy replaces the secret of that name with the entry, an empty one too. ` +
+    "Remove the entry, and give the secret with `wrangler secret put`"
+  );
+}
+
+/**
  * Every violation in the checkout at `root`, whose one-sided bindings are
- * `asymmetry`'s keys, but for a binding nothing reads, which
- * `unreadBindingViolations` reports.
+ * `asymmetry`'s keys and whose secrets are `secrets`, but for a binding
+ * nothing reads, which `unreadBindingViolations` reports.
  *
  * @returns {{ name: string, problem: string }[]} `name` is a binding's name;
  *   for a value of the environment's types that loses them, or a name that
  *   comes from somewhere other than a declaration, its `file:line`; and for a
  *   name a declaration gives, the declaration and the place in it
  */
-export function findViolations(root = ROOT, asymmetry = DECLARED_ASYMMETRY) {
+export function findViolations(root = ROOT, asymmetry = DECLARED_ASYMMETRY, secrets = SECRET_BINDINGS) {
   const { reads, erasures, names, declaredNames, exportedClass } = envReads(root);
   const directories = directoryPaths(root);
   const own = directories.find((d) => d.directory === ".");
@@ -584,6 +606,14 @@ export function findViolations(root = ROOT, asymmetry = DECLARED_ASYMMETRY) {
     const where = readAt(at);
     const declared = paths.filter(({ bindings }) => bindings.has(name));
     const as = (path) => `declared as ${path.bindings.get(name)} in ${path.file}`;
+    if (secrets.includes(name)) {
+      for (const path of paths) {
+        const problem = secretProblem(path, name);
+        if (problem !== null) out.push({ name, problem: `${where}, is a secret, and ${problem}` });
+      }
+      if (Object.hasOwn(asymmetry, name)) out.push({ name, problem: "carries a declared asymmetry, and is a secret, which is held as one: delete the entry" });
+      continue;
+    }
     if (Object.hasOwn(asymmetry, name)) {
       if (declared.length !== 1) {
         out.push({ name, problem: `${where}, carries a declared asymmetry, and is declared on ${declared.length === 0 ? "neither path" : "both paths: delete the entry"}` });

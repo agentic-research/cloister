@@ -73,6 +73,21 @@ export type BindingName<K extends BindingKind = BindingKind, P extends Deploymen
 export type ConfiguredName = string;
 
 /**
+ * The values core reads that are secrets. A deployment gives each from its
+ * store of secrets, and writes it in no configuration file:
+ *
+ *   - under workerd, by an env row of the gateway's host that names a secret
+ *     (ADR-0074 §4). The render refuses one written as a literal;
+ *   - on Cloudflare, by `wrangler secret put`. wrangler.toml's `[vars]` has no
+ *     entry of its name, since a deploy replaces a secret with the entry of
+ *     its name, an empty one too. lint:binding-parity refuses one.
+ *
+ * The vault's key is one more, by the name a deployment gives it
+ * (`env://NAME`, ADR-0014).
+ */
+export const SECRET_BINDINGS = ["RECEIPT_SIGNING_KEY", "KEK_HELPER_TOKEN"] as const satisfies readonly (keyof CoreEnv)[];
+
+/**
  * What `env` binds at `name`, of whatever kind, or undefined, as it is when
  * `name` is undefined or empty.
  *
