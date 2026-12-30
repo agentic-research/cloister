@@ -399,8 +399,12 @@ test("functions that call one another give each file any of them reaches, whiche
     assert.deepEqual(followed(functions, asked, give), asked.map((at) => reached(functions, at)));
   }), {
     numRuns: 400,
-    // While the first is unsettled, the third comes through what was found of the second.
-    examples: [[{ functions: [{ calls: [1, 2], gives: true }, { calls: [0], gives: false }, { calls: [1], gives: false }], asked: [0, 2], give: "name" }]],
+    examples: [
+      // While the first is unsettled, the third comes through what was found of the second.
+      [{ functions: [{ calls: [1, 2], gives: true }, { calls: [0], gives: false }, { calls: [1], gives: false }], asked: [0, 2], give: "name" }],
+      // The third comes through the last, which rests on the second, which has itself come to rest on the first.
+      [{ functions: [{ calls: [1, 2], gives: true }, { calls: [0, 3], gives: false }, { calls: [3], gives: false }, { calls: [1], gives: false }], asked: [0, 2], give: "name" }],
+    ],
   });
 });
 
