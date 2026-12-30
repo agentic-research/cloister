@@ -116,8 +116,9 @@ a bundle declared `runs = "job"`), or a Knative Service. It never
 overwrites a manifest that exists. `cluster k8s` holds each manifest to
 the declared ports and connections, copies it unchanged, and adds its
 namespace and its NetworkPolicies. Beside them it writes `apply.sh`, which
-applies each directory, and `kind.conf`, for a local kind cluster. Neither
-command applies anything. The
+applies each directory, `leftovers.sh`, which lists the bundles on the cluster
+that have none, and `kind.conf`, for a local kind cluster. Neither command
+applies anything. The
 [CLI reference](../reference/cli.md#cloister-cluster-k8s) says what
 `cluster k8s` checks and refuses.
 
@@ -135,7 +136,31 @@ where the cluster's network enforces it: kind's does from 0.32
 After a change to `cluster.toml`, run `cluster k8s` again and apply what it
 writes. Each policy replaces the one before, so a connection you took out is
 refused. A bundle you took out runs until you delete it, since applying the
-other directories deletes nothing.
+other directories deletes nothing. List what is left:
+
+```sh
+sh k8s/leftovers.sh --context <context>
+# bundle "cart" in namespace "cart"
+```
+
+It lists the bundles of this `cluster.toml` and env alone, and one that you now
+apply in another namespace with the namespace it left
+([ADR-0071](../adr/0071-who-owns-a-running-workload.md)). What to delete depends
+on where the bundle was placed:
+
+- **`kubernetes`:** its namespace, which is the bundle's own:
+  `kubectl delete namespace cart`. A volume its manifest claims goes too where
+  `kubectl get pv` gives it the reclaim policy `Delete`.
+- **`knative`:** its Knative Service, its policy, and whatever else its manifest
+  held, since other bundles may be in the namespace:
+  `kubectl delete -n shop service.serving.knative.dev/cart networkpolicy/cloister-calls-cart`.
+
+Don't delete a bundle's policies alone. Its pods would run on with nothing to
+hold them, and `leftovers.sh` would no longer list it.
+
+It lists bundles, and not their objects. When a bundle you still declare gives
+one up, or moves from `kubernetes` to `knative` in the namespace it has, delete
+what it ran as before.
 
 ## Where inputs run (ADR-0030 §A5, ADR-0089 §5)
 

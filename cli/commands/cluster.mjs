@@ -246,6 +246,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
   const { lowerK8s, bridgedEdges, addressNotes } = await import("../lib/cluster/emit-k8s.mjs");
   const cluster = await readCluster(root);
   const lowering = {
+    cluster: cluster.metadata.name,
     bundles: cluster.bundles.map(checkableBundle),
     connections: cluster.connections ?? [],
     env,
@@ -300,10 +301,10 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
     throw new ClusterUsageError(`no bundle is placed "kubernetes" or "knative" for env "${env}"`);
   }
   // How what is written is run, beside it: the script that applies every
-  // directory, and a kind cluster they can be applied to (ADR-0070 §4,
-  // amendment of 2026-12-08).
+  // directory, the one that lists what is left, and a kind cluster they can be
+  // applied to (ADR-0070 §4, amendment of 2026-12-08; ADR-0071).
   const { runFiles } = await import("../lib/cluster/k8s-run.mjs");
-  const run = runFiles({ applies, bridged });
+  const run = runFiles({ cluster: lowering.cluster, env, applies, bridged });
   const writes = [...files, ...run];
   const expected = new Set(writes.map((f) => f.path));
   const stale = existsSync(out)
@@ -448,7 +449,7 @@ export async function main(argv, deps = {}) {
       const written = await emitK8sDir({ root: selectedRoot, env: args.env, out: resolve(process.cwd(), outDir), locked: args.locked, failOn });
       for (const f of [...written.files, ...written.run]) log(`cloister cluster k8s: wrote ${join(outDir, f)}`);
       // How it is run: each directory's apply, the script that is all of
-      // them, and a kind cluster to run it on.
+      // them, the one that lists what is left, and a kind cluster to run it on.
       const { runLines, KIND_CONFIG } = await import("../lib/cluster/k8s-run.mjs");
       const pathOf = (file) => join(outDir, file);
       for (const line of runLines({ applies: written.applies, pathOf, knative: written.checked.map((k) => k.bundle) })) log(line);
