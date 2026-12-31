@@ -189,6 +189,7 @@ interface ShimStream {
   write(s: string, done?: () => void): void;
   on(event: "error", cb: (error: { code?: string }) => void): void;
   off(event: "error", cb: (error: { code?: string }) => void): void;
+  listenerCount(event: "error"): number;
 }
 
 declare const process: {

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 
 import { main as cliMain } from "../index.mjs";
+import { unread } from "./fixtures/unread-output.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
@@ -267,6 +268,23 @@ test("unknown top-level command fails with usage", () => {
   const r = run(["surprise"]);
   assert.equal(r.status, 2);
   assert.match(r.stderr, /unknown command/);
+});
+
+test("a command whose output nobody reads ends with the status a shell gives SIGPIPE, and says nothing", async () => {
+  // Help answers before any command runs, and is written by the entry.
+  for (const args of [["--help"], ["cluster", "graph"], ["cluster", "graph", "--json"]]) {
+    assert.deepEqual(await unread([CLI, ...args], { cwd: REPO_ROOT }), { status: 141, signal: null, stderr: "" }, args.join(" "));
+  }
+});
+
+test("a command whose output cannot be written for another reason says why, and exits with 1", (t) => {
+  // A file opened to be read takes no write.
+  const unwritable = openSync(CLI, "r");
+  t.after(() => closeSync(unwritable));
+  for (const args of [["--help"], ["cluster", "graph"]]) {
+    const r = spawnSync("node", [CLI, ...args], { cwd: REPO_ROOT, encoding: "utf8", stdio: ["ignore", unwritable, "pipe"], timeout: 30_000 });
+    assert.deepEqual([r.status, r.stderr], [1, "cloister: output cannot be written (EBADF)\n"], args.join(" "));
+  }
 });
 
 test("artifacts pull dispatches to the lockfile-backed preview", () => {

@@ -45,6 +45,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** The one thing the bundle runs: the CLI, as bin/cloister.mjs runs it. */
 const ENTRY = `
 import { main } from "./cli/index.mjs";
+import { endOnFailedOutput } from "./cli/lib/child-processes.mjs";
+endOnFailedOutput();
 process.exitCode = await main(process.argv.slice(2));
 `;
 
