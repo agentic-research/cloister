@@ -60,12 +60,12 @@ export function socketDir(socketPath, bundleName, field) {
 }
 
 /**
- * The unix socket a connection dials in `env`, or null when its target there
- * is not one. Every caller dials the port's own path: a placement row cannot
- * renumber a socket port (ADR-0075 §11).
+ * The unix socket a connection dials in the compose env, or null when its
+ * target there is not one. Every caller dials the port's own path: a placement
+ * row cannot renumber a socket port (ADR-0075 §11).
  */
-export function connectionSocket(c, env, bundles) {
-  const target = c.targets.find((t) => t.env === env);
+function connectionSocket(c, bundles) {
+  const target = c.targets.find((t) => t.env === COMPOSE_ENV);
   const port = target ? (bundles.get(target.bundle)?.ports ?? []).find((p) => p.name === target.port) : null;
   if (!isSocketPort(port)) return null;
   return { to: target.bundle, port: port.name, path: posix.normalize(port.socket), field: `port "${port.name}" socket` };
@@ -103,8 +103,8 @@ export function tenantSocketPath(baseSocket, tenantName, bundleName, field) {
 }
 
 /**
- * Where a connection's source dials, in `env`, a port served on a unix socket
- * (ADR-0075 §9, §11), or null when its target there is not one.
+ * Where a connection's source dials, in the compose env, a port served on a
+ * unix socket (ADR-0075 §9, §11), or null when its target there is not one.
  *
  * A `perTenant` target with tenants is one container per tenant, each binding
  * in a directory of its own. The connection reaches the one tenant it names
@@ -116,10 +116,10 @@ export function tenantSocketPath(baseSocket, tenantName, bundleName, field) {
  *   `path` is normalized: the tenant's own path when one is named, else the
  *   port's declared socket.
  */
-export function connectionDial(c, env, cluster, bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, b]))) {
-  const dial = connectionSocket(c, env, bundles);
+export function connectionDial(c, cluster, bundles) {
+  const dial = connectionSocket(c, bundles);
   if (!dial) return null;
-  const addressed = connectionTenant(c, env, cluster, bundles);
+  const addressed = connectionTenant(c, cluster, bundles);
   if (addressed === null) return { ...dial, tenant: "" };
   if ("unaddressed" in addressed) return { ...dial, unaddressed: addressed.unaddressed };
   return { ...dial, tenant: addressed.tenant, path: tenantSocketPath(dial.path, addressed.tenant, dial.to, dial.field) };
@@ -132,11 +132,11 @@ export function connectionDial(c, env, cluster, bundles = new Map((cluster.bundl
  * service's name is the host its peers dial (ADR-0075 §20), so two bundles
  * that would run one name are refused.
  */
-export function bundleServices(cluster, env = COMPOSE_ENV) {
+export function bundleServices(cluster) {
   const services = new Map();
   for (const b of cluster.bundles ?? []) {
     if (!external(b)) continue;
-    const tenants = b.perTenant === true ? tenantInstances(b.name, cluster, env) : [];
+    const tenants = b.perTenant === true ? tenantInstances(b.name, cluster) : [];
     services.set(b.name, tenants.length ? tenants.map((t) => `${b.name}-${t.name}`) : [b.name]);
   }
   const runs = new Map();
@@ -162,8 +162,6 @@ export function bundleServices(cluster, env = COMPOSE_ENV) {
  * `<bundle>-<tenant>`.
  *
  * @param {object} cluster a parsed cluster
- * @param {string} env the environment connections are read for: the one the
- *   compose file is written for
  * @returns {{
  *   dirs: Array<{dir: string, volume: string, holders: string[]}>,
  *   binds: Array<{service: string, bundle: string, tenant: string, path: string, dir: string}>,
@@ -174,13 +172,13 @@ export function bundleServices(cluster, env = COMPOSE_ENV) {
  *   path is normalized. `dirs` is in directory order, holders in the order
  *   cluster.toml declares them, binders before callers.
  */
-export function socketPlan(cluster, env = COMPOSE_ENV) {
+export function socketPlan(cluster) {
   const bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
   const tenantsOf = new Map();
   for (const b of cluster.bundles ?? []) {
-    tenantsOf.set(b.name, external(b) && b.perTenant === true ? tenantInstances(b.name, cluster, env) : []);
+    tenantsOf.set(b.name, external(b) && b.perTenant === true ? tenantInstances(b.name, cluster) : []);
   }
-  const services = bundleServices(cluster, env);
+  const services = bundleServices(cluster);
   const servicesOf = (name) => services.get(name) ?? [name];
 
   const binds = [];
@@ -227,7 +225,7 @@ export function socketPlan(cluster, env = COMPOSE_ENV) {
   for (const c of normalizeConnections(cluster.connections ?? [])) {
     const dialer = dialerOf(c, bundles);
     if (!external(bundles.get(dialer))) continue;
-    const dial = connectionDial(c, env, cluster, bundles);
+    const dial = connectionDial(c, cluster, bundles);
     if (!dial || dial.unaddressed || !external(bundles.get(dial.to))) continue;
     for (const service of servicesOf(dialer)) {
       dials.push({ service, from: c.from, to: dial.to, connection: c.name, tenant: dial.tenant, path: dial.path, dir: socketDir(dial.path, dial.to, dial.field) });

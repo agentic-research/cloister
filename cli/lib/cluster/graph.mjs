@@ -297,8 +297,8 @@ export function clusterGraph(cluster, env) {
   const bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, checkableBundle(b)]));
   // Edges of the compose cluster are read against what compose runs.
   const view = composeView(cluster);
-  const plan = socketPlan(view.cluster, view.env);
-  const nets = networkPlan(view.cluster, view.env);
+  const plan = socketPlan(view.cluster);
+  const nets = networkPlan(view.cluster);
   const edges = [];
   const elsewhere = [];
   const connections = normalizeConnections(cluster.connections ?? []);
@@ -402,7 +402,7 @@ export function clusterGraph(cluster, env) {
   }
 
   const counts = Object.fromEntries(STRENGTHS.map((s) => [s, edges.filter((e) => e.strength === s).length]));
-  const services = bundleServices(view.cluster, view.env);
+  const services = bundleServices(view.cluster);
   const outside = [...declared.values()].map((b) => outsideOf(b, { env, declared, nets, services })).filter((row) => row !== null);
   return { env, edges, elsewhere, counts, outside };
 }

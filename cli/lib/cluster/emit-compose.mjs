@@ -28,7 +28,7 @@ import { existsSync } from "node:fs";
 import { linkedImages, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs";
 import { PUBLISH_ADDRESS, attachedAs, connectionEdgeOf, edgePortsOf, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
 import { composeView, secretVariableLines, secretVariables } from "./compose-placement.mjs";
-import { STRENGTHS, envSource, isExposed, isSocketPort, listenAddresses, placedTenants, rowValue, startOf } from "./connections.mjs";
+import { COMPOSE_ENV, STRENGTHS, envSource, isExposed, isSocketPort, listenAddresses, placedTenants, rowValue, startOf } from "./connections.mjs";
 import { hostNameOf, inputHosts, placedEnvRows } from "./hosts.mjs";
 import { hostStart } from "./worker-connections.mjs";
 import { bindPath, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
@@ -48,7 +48,7 @@ import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "./limits.mjs";
  */
 function assertConnectionsLowered(netPlan, udsPlan, view) {
   for (const edge of netPlan.edges) {
-    const where = `emit-compose: connection "${edge.connection}" (${edge.from} → ${edge.to}) for env "${view.env}"`;
+    const where = `emit-compose: connection "${edge.connection}" (${edge.from} → ${edge.to}) for env "${COMPOSE_ENV}"`;
     if (edge.kind === "unjoined") {
       const gone = view.skipped.find((s) => s.name === edge.missing);
       const broker = "An edge across two placements needs a broker that nothing lowers yet";
@@ -64,8 +64,8 @@ function assertConnectionsLowered(netPlan, udsPlan, view) {
       // kind, the edge crosses two placements, and the row is one of two fixes.
       throw new Error(
         `${where} has an end compose does not run: "${edge.missing}" is not a service here because ${gone.reason}. ` +
-          `Add \`[[bundles.placements]] env = "${view.env}", kind = "compose"\` to "${edge.missing}"` +
-          (gone.kind === null ? "" : `, or remove the connection's target in env "${view.env}": ${broker.charAt(0).toLowerCase()}${broker.slice(1)}`),
+          `Add \`[[bundles.placements]] env = "${COMPOSE_ENV}", kind = "compose"\` to "${edge.missing}"` +
+          (gone.kind === null ? "" : `, or remove the connection's target in env "${COMPOSE_ENV}": ${broker.charAt(0).toLowerCase()}${broker.slice(1)}`),
       );
     }
     if (edge.kind === "unaddressed") throw new Error(`${where} cannot be addressed: ${edge.reason}`);
@@ -99,9 +99,9 @@ const SECRET_MESSAGE = "set it to the secret this file's header names";
  * @returns {Map<string, {variable: string, secret: string, key: string, bundle: string, row: string}>}
  *   keyed `bundle\0row`
  */
-function composeSecrets(cluster, env) {
+function composeSecrets(cluster) {
   try {
-    return secretVariables(cluster.bundles, env);
+    return secretVariables(cluster.bundles);
   } catch (error) {
     throw new Error(`emit-compose: ${error.message}`, { cause: error });
   }
@@ -134,13 +134,9 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   // What compose runs: the external bundles placed `compose` in the compose
   // env. Everything below reads this view, not the cluster as declared, so a
   // bundle that is not run is not mounted, attached, or handed an address.
-  const view = composeView(declared, opts.env);
+  const view = composeView(declared);
   const cluster = view.cluster;
-  const ociByBundle = opts.ociByBundle ?? new Map();
   const warn = opts.warn ?? console.warn;
-  // ADR-0083: the lock's pins for operator images, and every image this file
-  // cannot pin, which its header names.
-  const pins = { images: opts.images ?? new Map(), unpinned: new Map() };
   // CLOISTER_DO_BIND: when set to a host directory, each declared state is
   // kept in a directory of its name there, bind-mounted at /data,
   // instead of a named volume: the cluster's state is then an owned,
@@ -160,16 +156,30 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
     throw new Error(`emit-compose: ${problems.length} input host problem(s):\n${problems.map((p) => `  - ${p}`).join("\n")}`);
   }
 
+  // The image each bundle runs, as the lock pins it, and each image this file
+  // cannot pin, with the services that run it, which its header names
+  // (ADR-0083). A bundle's image is resolved once, so one that has none is
+  // said once, however many of its instances run.
+  const pins = { ociByInput, ociByBundle: opts.ociByBundle ?? new Map(), images: opts.images ?? new Map() };
+  const images = new Map();
+  const unpinned = new Map();
+  const imageOf = (b, service) => {
+    if (!images.has(b.name)) images.set(b.name, resolveBundleImageOrWarn(b, colocation.get(b.name) ?? [], pins, warn));
+    const image = images.get(b.name);
+    if (image && !parseImageRef(image).digest) unpinned.set(image, [...(unpinned.get(image) ?? []), service]);
+    return image;
+  };
+
   // One volume per socket directory, mounted only into the bundles that bind
   // in it or have a connection to one that does (ADR-0075 §5, §11).
-  const udsPlan = socketPlan(cluster, view.env);
+  const udsPlan = socketPlan(cluster);
   // One network per pair of bundles a connection joins, holding its two ends
   // and no one else; no service is left on compose's shared `default`
   // (ADR-0075 §6, §7).
-  const netPlan = networkPlan(cluster, view.env);
+  const netPlan = networkPlan(cluster);
   assertConnectionsLowered(netPlan, udsPlan, view);
   // The variable that holds each secret a bundle reads, or a refusal by name.
-  const secrets = composeSecrets(cluster, view.env);
+  const secrets = composeSecrets(cluster);
   // A relay runs the image the gateway's host runs, by the same reference
   // (ADR-0091): it is where cloister's own programs are.
   const relayImage = (b, relay) => {
@@ -180,9 +190,7 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
           `that runs the image of the bundle that runs the gateway's Worker. No bundle of this cluster does (ADR-0091)`,
       );
     }
-    const image = resolveBundleImage(host.kind.external.image, colocation.get(host.name) ?? [], ociByInput, host.name, ociByBundle, pins.images) ?? "";
-    if (image && !parseImageRef(image).digest) pins.unpinned.set(image, [...(pins.unpinned.get(image) ?? []), relay.service]);
-    return image;
+    return imageOf(host, relay.service);
   };
 
   // The file is one document, built here and written by compose-file.mjs,
@@ -192,12 +200,12 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
     "Regenerate via `cloister cluster generate` after editing cluster.toml.",
     "",
     `Cluster: ${cluster.metadata.name} v${cluster.metadata.version}`,
-    `${cluster.bundles.length} bundle(s), ${netPlan.edges.length} connection(s) for env "${view.env}"`,
+    `${cluster.bundles.length} bundle(s), ${netPlan.edges.length} connection(s) for env "${COMPOSE_ENV}"`,
   ];
   if ((cluster.inputs ?? []).length > 0) {
     header.push(`${cluster.inputs.length} input(s); each runs in its tenancy host, in the bundle of its name, or outside the cluster (ADR-0089 §5)`);
   }
-  header.push("", `Runs the bundles placed "compose" for env "${view.env}".`);
+  header.push("", `Runs the bundles placed "compose" for env "${COMPOSE_ENV}".`);
   for (const s of view.skipped) header.push(`Not run: ${s.name} — ${s.reason}.`);
   header.push(...secretsHeader(secrets));
 
@@ -210,6 +218,7 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   // name is kept by two services.
   const stateVolumes = new Map();
 
+  const file = { declared, services, stateVolumes, doBindPath, exists, colocation, udsPlan, netPlan, secrets, imageOf, relayImage };
   for (const b of cluster.bundles) {
     if (!("external" in b.kind)) {
       // A Worker inside another bundle's workerd has no service: it runs in
@@ -217,12 +226,10 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
       continue;
     }
     // A perTenant bundle runs one container per tenant, and has one at least.
-    const tenants = b.perTenant === true ? placedTenants(b.name, cluster, view.env) : [null];
-    for (const tenant of tenants) {
-      emitBundleContainer(services, b, cluster, colocation, tenant, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists, secrets, relayImage);
-    }
+    const tenants = b.perTenant === true ? placedTenants(b.name, cluster) : [null];
+    for (const tenant of tenants) emitBundleContainer(b, tenant, file);
   }
-  header.push(...unpinnedHeader(pins.unpinned));
+  header.push(...unpinnedHeader(unpinned));
 
   const volumes = new ComposeMap();
   // tmpfs with /tmp semantics (mode 1777), and BOTH halves are load-bearing.
@@ -290,11 +297,11 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
  *      when their oci packages name one image — `<identifier>@<digest>`
  *      when digest-pinned, else `<identifier>:<version>`, else bare
  *      `<identifier>` (registry default). Two images derive neither;
- *   4. else warn loudly and return the (empty) `ext.image` — `compose up`
- *      fails, not this emitter, and a blank image is never shipped silently.
+ *   4. else warn loudly and return an empty one — `compose up` fails, not
+ *      this emitter, and a blank image is never shipped silently.
  */
-function resolveBundleImageOrWarn(ext, colocatedInputs, ociByInput, bundleName, ociByBundle = new Map(), warn = console.warn, images = new Map()) {
-  const image = resolveBundleImage(ext.image, colocatedInputs, ociByInput, bundleName, ociByBundle, images);
+function resolveBundleImageOrWarn({ name: bundleName, kind: { external } }, colocatedInputs, { ociByInput, ociByBundle, images }, warn) {
+  const image = resolveBundleImage(external.image, colocatedInputs, ociByInput, bundleName, ociByBundle, images);
   if (image) return image;
   const linked = linkedImages(colocatedInputs, ociByInput);
   warn(
@@ -306,12 +313,12 @@ function resolveBundleImageOrWarn(ext, colocatedInputs, ociByInput, bundleName, 
         `and no packages[].oci from an input that runs in it (${colocatedInputs.join(", ") || "none"}). ` +
         `Set image in cluster.toml or add an oci package to the input's server.json (ADR-0038).`,
   );
-  return ext.image;
+  return "";
 }
 
 /**
- * Write the compose service of one bundle instance into `services`. If
- * `tenant` is non-null, this is a perTenant fanout instance — the
+ * Write the compose service of one bundle instance into the file's `services`.
+ * If `tenant` is non-null, this is a perTenant fanout instance — the
  * service name gets the `-<tenant.name>` suffix, the
  * environment gets `TENANT_ID` + `TENANT_MODE` + `TENANT_MATCH_VALUE`
  * + `TENANT_SOCKET` (Phase 3 piece 1), and, when the bundle declares
@@ -325,18 +332,18 @@ function resolveBundleImageOrWarn(ext, colocatedInputs, ociByInput, bundleName, 
  * (`connectionDial`, ADR-0075 §12).
  *
  * Per cloister-cedcf3 Phase 2 piece 2 + Phase 3 pieces 1, 2, 3.
+ *
+ * @param {object} b the bundle
+ * @param {{name: string, mode: string, matchValue: string} | null} tenant
+ * @param {object} file what every service of the file is written from: what
+ *   `emitCompose` read or worked out of the cluster, and the parts of the file
+ *   this adds to
  */
-function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolumes, ociByInput = new Map(), doBindPath = "", ociByBundle = new Map(), warn = console.warn, udsPlan = socketPlan(cluster), netPlan = networkPlan(cluster), pins = { images: new Map(), unpinned: new Map() }, declared = cluster, exists = undefined, secrets = new Map(), relayImage) {
+function emitBundleContainer(b, tenant, { declared, services, stateVolumes, doBindPath, exists, colocation, udsPlan, netPlan, secrets, imageOf, relayImage }) {
   const ext = b.kind.external;
   const colocatedInputs = colocation.get(b.name) ?? [];
   const serviceName = tenant ? `${b.name}-${tenant.name}` : b.name;
-  // ADR-0038: operator ext.image wins; else derive from a linked input's
-  // self-declared packages[].oci; else a loud warning + empty image. Either
-  // way the lock's digest is what runs when it pins one (ADR-0083 §1).
-  const image = resolveBundleImageOrWarn(ext, colocatedInputs, ociByInput, b.name, ociByBundle, warn, pins.images);
-  if (image && !parseImageRef(image).digest) {
-    pins.unpinned.set(image, [...(pins.unpinned.get(image) ?? []), serviceName]);
-  }
+  const image = imageOf(b, serviceName);
 
   // No `container_name`: compose names the container within the file's
   // project, as it names each volume and network the file declares, so two
@@ -372,7 +379,7 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
   // container on a network of the host finds it.
   const { flags, environment: hostEnvironment } = hostStart(declared, b, (r) => {
     const edge = connectionEdgeOf(r.bundle, r.connection, netPlan);
-    if (!edge) throw new Error(`emit-compose: bundle "${r.bundle}" reads connection "${r.connection}" as "${r.name}", which has no target for env "${netPlan.env}"`);
+    if (!edge) throw new Error(`emit-compose: bundle "${r.bundle}" reads connection "${r.connection}" as "${r.name}", which has no target for env "${COMPOSE_ENV}"`);
     return edge.kind === "socket" ? `unix:${edge.path}` : edge.hostPort;
   }, serviceName);
   // What the bundle starts with, as every placement lowers it (`startOf`):
@@ -383,7 +390,7 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
   // becomes where compose gives the port: 0.0.0.0 on the container's own
   // networks, 127.0.0.1 for a port nothing may reach or its program serves on
   // loopback alone (ADR-0078 §5, ADR-0091).
-  const addresses = listenAddresses(b, netPlan.env);
+  const addresses = listenAddresses(b, COMPOSE_ENV);
   const start = startOf(ext, addresses);
   if (start.command.length > 0) svc.set("entrypoint", start.command.map(quoted));
   if (start.args.length > 0) svc.set("command", [...start.args, ...flags].map(quoted));
@@ -416,7 +423,7 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
   // operator who wants the port on the LAN says so in a compose overlay. The
   // host port is the port's own number unless the bundle's placement row
   // names another (ADR-0069 §2, amendment 2026-12-09); the container's stays.
-  const edge = edgePortsOf(b, netPlan.env);
+  const edge = edgePortsOf(b);
   if (edge.length > 0 && tenant) {
     // Every tenant's instance would ask for the same host port. Publishing
     // none of them, with a comment, would drop the need the declaration
@@ -481,7 +488,7 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
     }
     if (source === "connection") {
       const edge = connectionEdgeOf(b.name, e.connection, netPlan);
-      if (!edge) throw new Error(`${where} is bound to connection "${e.connection}", which has no target for env "${netPlan.env}"`);
+      if (!edge) throw new Error(`${where} is bound to connection "${e.connection}", which has no target for env "${COMPOSE_ENV}"`);
       if (edge.address === "") {
         throw new Error(`${where}: connection "${e.connection}" speaks "${edge.appProtocol}", which has no URL form here. Set the variable with a literal value for this placement (it is reached at ${edge.hostPort})`);
       }
