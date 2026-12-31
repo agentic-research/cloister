@@ -6,7 +6,7 @@ name: measure
 permissions:
   contents: read
 jobs:
-  upgrade:
+  try-upgrade:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -25,7 +25,8 @@ jobs:
         version: 3.55.0
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+      run: |-
+        task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
     - name: file up/cluster.toml
       run: |
         mkdir -p $(dirname /tmp/w/up/cluster.toml)
@@ -79,11 +80,15 @@ jobs:
         if (step === "share") has("given", "/given", { nfs });
         if (step === "image") has("tools", "/tools", { image: { reference: given } });
         // What the refusal says: a claim in the bundle's manifest, and apart from it a volume that names the claim.
-        if (step === "claim") {
-          has("given", "/given", { persistentVolumeClaim: { claimName: "share" } });
-          docs.push({ apiVersion: "v1", kind: "PersistentVolumeClaim", metadata: { name: "share", namespace: "web" }, spec: { accessModes: ["ReadOnlyMany"], resources: { requests: { storage: "1Mi" } } } });
-          const spec = { capacity: { storage: "1Mi" }, accessModes: ["ReadOnlyMany"], persistentVolumeReclaimPolicy: "Retain", claimRef: { namespace: "web", name: "share" }, nfs };
-          writeFileSync(join(dir, "share.apart"), stringify({ apiVersion: "v1", kind: "PersistentVolume", metadata: { name: "share" }, spec }));
+        const attributes = { server: given, share: "/srv/share" };
+        if (step === "driver") has("given", "/given", { csi: { driver: "nfs.csi.k8s.io", volumeAttributes: attributes } });
+        const source = step === "bound" ? { csi: { driver: "nfs.csi.k8s.io", volumeHandle: "share", volumeAttributes: attributes } } : { nfs };
+        const [name, size] = [step === "bound" ? "driven" : "share", "1Mi"];
+        if (["claim", "bound"].includes(step)) {
+          has("given", "/given", { persistentVolumeClaim: { claimName: name } });
+          docs.push({ apiVersion: "v1", kind: "PersistentVolumeClaim", metadata: { name, namespace: "web" }, spec: { accessModes: ["ReadOnlyMany"], resources: { requests: { storage: size } } } });
+          const spec = { capacity: { storage: size }, accessModes: ["ReadOnlyMany"], persistentVolumeReclaimPolicy: "Retain", claimRef: { namespace: "web", name }, ...source };
+          writeFileSync(join(dir, "share.apart"), stringify({ apiVersion: "v1", kind: "PersistentVolume", metadata: { name }, spec }));
         }
         write("web.yaml", docs);
         END_OF_FILE
@@ -96,7 +101,7 @@ jobs:
         say() { echo "== $*"; }
         NEW="node $1/bin/cloister.mjs"; OLD="node $2/bin/cloister.mjs"; D=$3; T=/tmp/up; H=$(dirname "$0")
         IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
-        mkdir -p $T; rm -rf $T/claimed $T/tagged $T/pinned
+        mkdir -p $T; rm -rf $T/claimed $T/tagged $T/pinned $T/driven $T/bound
         HOST=192.0.2.1; TOOLS=busybox@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         if [ "$4" != only-files ]; then
           sudo apt-get install -y -q nfs-kernel-server > /tmp/apt.log 2>&1 || tail -3 /tmp/apt.log
@@ -116,10 +121,13 @@ jobs:
         cp -R $T/claimed $T/tagged; node "$H/edit.mjs" "$1" $T/tagged image busybox:1.37; say "and an image as a volume, by a tag"; k8s $T/tagged tagged; echo "  and with --locked:"; k8s $T/tagged tagged --locked
         echo "  the old code with --locked: $($OLD cluster k8s --dir $T/tagged --env local --out $T/out-old --locked > $T/said 2>&1; echo $?) $(grep -v wrote $T/said | cut -c1-200)"
         cp -R $T/claimed $T/pinned; node "$H/edit.mjs" "$1" $T/pinned image "$TOOLS"; say "by its digest, with --locked"; k8s $T/pinned pinned --locked
+        cp -R "$D" $T/driven; node "$H/edit.mjs" "$1" $T/driven driver "$HOST"; say "the share by what a driver of the cluster's is told"; k8s $T/driven driven
+        echo "  and not strictly:"; $NEW cluster k8s --dir $T/driven --env local --out $T/out-driven > $T/said 2>&1; echo "  ended $?"; grep -A1 "unknown" $T/said | cut -c1-400
+        cp -R $T/driven $T/bound; node "$H/edit.mjs" "$1" $T/bound bound "$HOST"; say "what the note says: the driver's volume by a claim"; k8s $T/bound bound
         [ "$4" = only-files ] && exit 0
         K="kubectl --context kind-up"
         apply() { sh "$T/out-$1/apply.sh" --context kind-up > $T/applied 2>&1; echo "  apply ended $?"; cut -c1-300 $T/applied; $K -n web rollout status deployment/web --timeout=100s 2>&1 | tail -1; sleep 6; }
-        reads() { P=$($K -n web get pods -l app.kubernetes.io/name=web --field-selector=status.phase=Running -o jsonpath='{range .items[?(!@.metadata.deletionTimestamp)]}{.metadata.name}{"\n"}{end}' | tail -1); echo "  $P reads: $($K -n web exec "$P" -c web -- cat /given/word 2>&1 | cut -c1-200)"; }
+        reads() { P=$($K -n web get pods -l app.kubernetes.io/name=web --field-selector=status.phase=Running --sort-by=.metadata.creationTimestamp -o name | tail -1); echo "  $P reads: $($K -n web exec "$P" -c web -- cat /given/word 2>&1 | cut -c1-200)"; }
         say "what the old code wrote, applied"; apply before; reads
         echo "  the pod's own call to that machine: $($K -n web exec "$P" -c web -- /agnhost connect --timeout=4s "$HOST:2049" 2>&1 | head -1 | cut -c1-120)"
         say "the volume applied apart, then what the new code wrote over it"; $K apply -f $T/claimed/share.apart; apply claimed; reads
@@ -129,6 +137,12 @@ jobs:
         say "a pod that no manifest shows, in the namespace that cluster k8s wrote"
         printf '{apiVersion: v1, kind: Pod, metadata: {name: other, namespace: web}, spec: {containers: [{name: main, image: "%s", args: [pause], volumeMounts: [{name: given, mountPath: /given}]}], volumes: [{name: given, nfs: {server: "%s", path: /srv/share}}]}}' "$IMAGE" "$HOST" | $K apply -f - 2>&1 | cut -c1-300
         $K -n web wait --for=condition=Ready pod/other --timeout=60s; echo "  it reads: $($K -n web exec other -- cat /given/word 2>&1 | cut -c1-200)"
+        say "a driver of the cluster's that serves a pod's own volumes, and claims"
+        for f in rbac-csi-nfs csi-nfs-controller csi-nfs-node; do curl -fsSL --retry 2 -m 60 "https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/v4.9.0/deploy/v4.9.0/$f.yaml" -o /tmp/part.yaml || curl -fsSL --retry 2 -m 60 "https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/v4.9.0/deploy/$f.yaml" -o /tmp/part.yaml || echo "not fetched: $f"; $K apply -f /tmp/part.yaml 2>&1 | tail -1 | cut -c1-160; done
+        printf '{apiVersion: storage.k8s.io/v1, kind: CSIDriver, metadata: {name: nfs.csi.k8s.io}, spec: {attachRequired: false, podInfoOnMount: true, volumeLifecycleModes: [Persistent, Ephemeral]}}' | $K apply -f -
+        $K -n kube-system rollout status daemonset/csi-nfs-node --timeout=200s 2>&1 | tail -1; sleep 8
+        apply driven; reads; $K delete persistentvolumeclaim share -n web --wait=false; $K delete persistentvolume share --wait=false
+        say "the same by a claim, as the note says"; $K apply -f $T/bound/share.apart; apply bound; reads; $K get persistentvolumeclaim -n web 2>&1 | cut -c1-160 | sed 's/^/    /'
         true
         END_OF_FILE
     - name: old
@@ -140,91 +154,198 @@ jobs:
     - name: ask
       run: |
         bash /tmp/w/upgrade.sh $PWD /tmp/old /tmp/w/up
-  knative:
+  try-knative:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - name: file values.json
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: |-
+        task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: file fn/cluster.toml
       run: |
-        mkdir -p $(dirname /tmp/w/values.json)
-        cat > /tmp/w/values.json <<'END_OF_FILE'
-        {"awsElasticBlockStore": {"volumeID": "v"}, "azureDisk": {"diskName": "d", "diskURI": "https://a.blob.core.windows.net/c/d.vhd"}, "azureFile": {"secretName": "s", "shareName": "t"}, "cephfs": {"monitors": ["m"]}, "cinder": {"volumeID": "v"}, "configMap": {"name": "c"}, "csi": {"driver": "d.example.com"}, "downwardAPI": {"items": []}, "emptyDir": {}, "ephemeral": {"volumeClaimTemplate": {"spec": {"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "1Mi"}}}}}, "fc": {"targetWWNs": ["50060e801049cfd1"], "lun": 0}, "flexVolume": {"driver": "example.com/d"}, "flocker": {"datasetName": "d"}, "gcePersistentDisk": {"pdName": "p"}, "gitRepo": {"repository": "https://example.com/r.git"}, "glusterfs": {"endpoints": "e", "path": "p"}, "hostPath": {"path": "/tmp"}, "image": {"reference": "r.example.com/i:1", "pullPolicy": "IfNotPresent"}, "iscsi": {"targetPortal": "10.0.0.1:3260", "iqn": "iqn.2001-04.com.example:storage", "lun": 0}, "nfs": {"server": "s", "path": "/"}, "persistentVolumeClaim": {"claimName": "c"}, "photonPersistentDisk": {"pdID": "p"}, "portworxVolume": {"volumeID": "v"}, "projected": {"sources": [{"configMap": {"name": "c"}}]}, "quobyte": {"registry": "h:1", "volume": "v"}, "rbd": {"monitors": ["m"], "image": "i"}, "scaleIO": {"gateway": "g", "system": "s", "volumeName": "v", "secretRef": {"name": "s"}}, "secret": {"secretName": "s"}, "storageos": {"volumeName": "v"}, "vsphereVolume": {"volumePath": "p"}}
+        mkdir -p $(dirname /tmp/w/fn/cluster.toml)
+        cat > /tmp/w/fn/cluster.toml <<'END_OF_FILE'
+        [metadata]
+        name = "fn"
+        version = "0.1.0"
+
+        # A Knative bundle whose pods read a share on another machine.
+        [[bundles]]
+        name = "fn"
+        description = "Serves what a share holds."
+        tier = "cluster"
+        kind = "external"
+
+        [[bundles.placements]]
+        env = "local"
+        kind = "knative"
+        manifest = "fn.yaml"
+
+        [[bundles.placements.ports]]
+        name = "http"
+        port = 80
+
+        [[bundles.ports]]
+        name = "http"
+        port = 8080
+        appProtocol = "art.http"
+        expose = "cluster"
+
+        [bundles.external]
+        image = "registry.k8s.io/e2e-test-images/agnhost:2.53@sha256:99c6b4bb4a1e1df3f0b3752168c89358794d02258ebebc26bf21c29399011a85"
+        entryPoint = "/agnhost"
+        args = ["netexec", "--http-port=8080"]
         END_OF_FILE
-    - name: file knative.py
+    - name: file fn.mjs
       run: |
-        mkdir -p $(dirname /tmp/w/knative.py)
-        cat > /tmp/w/knative.py <<'END_OF_FILE'
-        import json, subprocess, sys
-        K = ["kubectl", "--context", "kind-known"]
-        values = json.load(open(sys.argv[1]))
-        def asked(volume, mount=None):
-            service = {"apiVersion": "serving.knative.dev/v1", "kind": "Service", "metadata": {"name": "one", "namespace": "default"}, "spec": {"template": {"spec": {
-                "containers": [{"image": "registry.k8s.io/e2e-test-images/agnhost:2.53", "volumeMounts": [{"name": "v", "mountPath": "/given", **(mount or {})}]}], "volumes": [{"name": "v", **volume}]}}}}
-            p = subprocess.run([*K, "create", "--dry-run=server", "-f", "-"], input=json.dumps(service), capture_output=True, text=True, timeout=60)
-            return "taken" if p.returncode == 0 else (p.stdout + p.stderr).replace("\n", " ")[-330:]
-        print("== each kind of volume in a Knative Service")
-        for name in sorted(values): print(f"  {name}: {asked({name: values[name]})}")
-        print("  a claim, mounted to be read alone:", asked({"persistentVolumeClaim": {"claimName": "c", "readOnly": True}}, {"readOnly": True}))
-        print("  an image, mounted to be read alone:", asked({"image": values["image"]}, {"readOnly": True}))
-        print("  a volume that names no kind:", asked({}))
+        mkdir -p $(dirname /tmp/w/fn.mjs)
+        cat > /tmp/w/fn.mjs <<'END_OF_FILE'
+        // Give the Knative bundle's Service a volume: node fn.mjs <checkout> <cluster directory> <share | claim> <server>
+        import { readFileSync, writeFileSync } from "node:fs";
+        import { createRequire } from "node:module";
+        import { join } from "node:path";
+        const [root, dir, step, server] = process.argv.slice(2);
+        const { parseAllDocuments, stringify } = createRequire(join(root, "package.json"))("yaml");
+        const docs = parseAllDocuments(readFileSync(join(dir, "fn.yaml"), "utf8")).map((d) => d.toJSON()).filter((o) => o && o.kind !== "PersistentVolumeClaim");
+        const { spec } = docs.find((o) => o.kind === "Service").spec.template;
+        const nfs = { server, path: "/srv/share" };
+        spec.volumes = [{ name: "given", ...(step === "share" ? { nfs } : { persistentVolumeClaim: { claimName: "share", readOnly: true } }) }];
+        spec.containers[0].volumeMounts = [{ name: "given", mountPath: "/given", readOnly: true }];
+        if (step === "claim") {
+          docs.push({ apiVersion: "v1", kind: "PersistentVolumeClaim", metadata: { name: "share", namespace: "fn" }, spec: { accessModes: ["ReadOnlyMany"], resources: { requests: { storage: "1Mi" } } } });
+          writeFileSync(join(dir, "share.apart"), stringify({ apiVersion: "v1", kind: "PersistentVolume", metadata: { name: "share" }, spec: {
+            capacity: { storage: "1Mi" }, accessModes: ["ReadOnlyMany"], persistentVolumeReclaimPolicy: "Retain", claimRef: { namespace: "fn", name: "share" }, nfs } }));
+        }
+        writeFileSync(join(dir, "fn.yaml"), docs.map((o) => stringify(o)).join("---\n"));
         END_OF_FILE
-    - name: file knative.sh
+    - name: file fn.sh
       run: |
-        mkdir -p $(dirname /tmp/w/knative.sh)
-        cat > /tmp/w/knative.sh <<'END_OF_FILE'
-        # Which kinds of volume Knative takes in a Service, as it is released: asked of its webhooks, and nothing is made.
+        mkdir -p $(dirname /tmp/w/fn.sh)
+        cat > /tmp/w/fn.sh <<'END_OF_FILE'
+        # A share in a Knative bundle's pod: refused in-line, and by the claim that the refusal names, on a cluster whose Knative is as released and then told to take one. $1: the checkout, $2: the cluster directory, $3: only-files
         set +e
-        V=knative-v1.24.0
-        kind create cluster --name known --wait 150s 2>&1 | tail -1
-        K="kubectl --context kind-known"
+        say() { echo "== $*"; }
+        NEW="node $1/bin/cloister.mjs"; D=$2; T=/tmp/fn; H=$(dirname "$0"); HOST=192.0.2.1
+        mkdir -p $T
+        if [ "$3" != only-files ]; then
+          sudo apt-get install -y -q nfs-kernel-server > /tmp/apt.log 2>&1 || tail -3 /tmp/apt.log
+          sudo mkdir -p /srv/share; echo "a word from outside" | sudo tee /srv/share/word > /dev/null; sudo chmod -R a+rX /srv
+          echo "/srv/share *(ro,insecure,no_subtree_check)" | sudo tee /etc/exports > /dev/null; sudo exportfs -ra; sudo systemctl restart nfs-kernel-server
+          kind create cluster --name fn --wait 150s 2>&1 | tail -1
+          HOST=$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | tr ' ' '\n' | grep -m1 '\.')
+        fi
+        k8s() { $NEW cluster k8s --dir "$D" --env local --out "$T/out-$1" --fail-on unknown --locked > $T/said 2>&1; echo "  ended $?"; cut -c1-640 $T/said | grep "^cloister cluster k8s: \|^  bundle\|^A \|^Knative\|^Take" | grep -v "wrote" | head -24; }
+        $NEW cluster lower --dir "$D" --env local > $T/said 2>&1; echo "  lower ended $?"; node "$H/fn.mjs" "$1" "$D" share "$HOST"
+        say "the share in the Service"; k8s refused; node "$H/fn.mjs" "$1" "$D" claim "$HOST"; say "by a claim"; k8s claimed
+        [ "$3" = only-files ] && exit 0
+        K="kubectl --context kind-fn"; V=knative-v1.24.0
         for url in https://github.com/knative/serving/releases/download/$V/serving-crds.yaml https://github.com/knative/serving/releases/download/$V/serving-core.yaml; do
           curl -fsSL --retry 2 -m 60 -o /tmp/part.yaml "$url" || echo "not fetched: $url"
           $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1 || { sleep 5; $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1; echo "applied again: $?"; }
         done
-        $K wait --for=condition=Available deployment --all -n knative-serving --timeout=300s | tail -1
-        python3 /tmp/w/knative.py /tmp/w/values.json
-        echo "== what its config-features says of volumes"
-        $K -n knative-serving get configmap config-features -o jsonpath='{.data._example}' | grep -i -B7 "volume" | grep -v "^--$" | cut -c1-200 | head -90
+        $K wait --for=condition=Available deployment --all -n knative-serving --timeout=300s | tail -1; sleep 5
+        $K apply -f "$D/share.apart"
+        apply() { sh "$T/out-claimed/apply.sh" --context kind-fn > $T/applied 2>&1; echo "  apply ended $?"; grep -v "^Warning" $T/applied | cut -c1-420; }
+        say "applied, Knative as it is released"; apply
+        say "applied, where it is told to take a claim"; $K patch configmap/config-features -n knative-serving --type merge --patch '{"data":{"kubernetes.podspec-persistent-volume-claim":"enabled"}}'; sleep 10; apply
+        for i in $(seq 1 30); do P=$($K -n fn get pods -l serving.knative.dev/service=fn -o name | tail -1); [ -n "$P" ] && break; sleep 2; done
+        $K -n fn wait --for=condition=Ready "$P" --timeout=120s 2>&1 | cut -c1-200
+        C=$($K -n fn get "$P" -o jsonpath='{.spec.containers[0].name}'); echo "  $P ($C) reads: $($K -n fn exec "$P" -c "$C" -- cat /given/word 2>&1 | cut -c1-200)"
+        echo "  its own call to that machine: $($K -n fn exec "$P" -c "$C" -- /agnhost connect --timeout=4s "$HOST:2049" 2>&1 | head -1 | cut -c1-120)"
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/w/knative.sh
-  driver:
+        bash /tmp/w/fn.sh $PWD /tmp/w/fn
+  knative:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - name: file driver.sh
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: |-
+        task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-knative
       run: |
-        mkdir -p $(dirname /tmp/w/driver.sh)
-        cat > /tmp/w/driver.sh <<'END_OF_FILE'
-        # Whom a driver of the cluster's calls for a pod's own volume, where whoever runs the cluster has it serve such volumes.
-        set +e
-        say() { echo "== $*"; }
-        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
-        sudo apt-get install -y -q nfs-kernel-server > /tmp/apt.log 2>&1 || tail -3 /tmp/apt.log
-        sudo mkdir -p /srv/share; echo "a word from outside" | sudo tee /srv/share/word > /dev/null; sudo chmod -R a+rX /srv
-        echo "/srv/share *(ro,insecure,no_subtree_check)" | sudo tee /etc/exports > /dev/null; sudo exportfs -ra; sudo systemctl restart nfs-kernel-server
-        kind create cluster --name known --wait 150s 2>&1 | tail -1
-        K="kubectl --context kind-known"
-        HOST=$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | tr ' ' '\n' | grep -m1 '\.')
-        $K create namespace web > /dev/null; sleep 3
-        printf '{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: cloister-calls-web, namespace: web}, spec: {podSelector: {}, policyTypes: [Egress], egress: [{ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]}]}}' | $K apply -f -
-        for f in rbac-csi-nfs csi-nfs-controller csi-nfs-node; do curl -fsSL --retry 2 -m 60 "https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/v4.9.0/deploy/v4.9.0/$f.yaml" -o /tmp/part.yaml || curl -fsSL --retry 2 -m 60 "https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/v4.9.0/deploy/$f.yaml" -o /tmp/part.yaml || echo "not fetched: $f"; $K apply -f /tmp/part.yaml 2>&1 | tail -1 | cut -c1-160; done
-        printf '{apiVersion: storage.k8s.io/v1, kind: CSIDriver, metadata: {name: nfs.csi.k8s.io}, spec: {attachRequired: false, podInfoOnMount: true, volumeLifecycleModes: [Persistent, Ephemeral]}}' | $K apply -f -
-        $K -n kube-system rollout status daemonset/csi-nfs-node --timeout=200s 2>&1 | tail -1; sleep 8
-        say "the driver serves a pod's own volume, which names a server outside the cluster"
-        printf '{apiVersion: v1, kind: Pod, metadata: {name: five, namespace: web}, spec: {containers: [{name: main, image: "%s", args: [pause], volumeMounts: [{name: given, mountPath: /given}]}], volumes: [{name: given, csi: {driver: nfs.csi.k8s.io, volumeAttributes: {server: "%s", share: /srv/share, mountOptions: "nfsvers=4.1"}}}]}}' "$IMAGE" "$HOST" | $K apply -f - 2>&1 | cut -c1-300
-        $K -n web wait --for=condition=Ready pod/five --timeout=100s 2>&1 | cut -c1-160; sleep 5
-        echo "  the pod calls that server itself: $($K -n web exec five -- /agnhost connect --timeout=4s "$HOST:2049" 2>&1 | head -1 | cut -c1-120)"
-        echo "  it reads: $($K -n web exec five -- cat /given/word 2>&1 | cut -c1-200)"; echo "  mounted: $($K -n web exec five -- grep /given /proc/mounts | cut -c1-200)"
-        echo "  who is connected there: $(sudo ss -tnH state established '( sport = :2049 )' | awk '{print $4}' | tr '\n' ' '); the node is $(docker inspect known-control-plane -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')"
-        $K -n web get events --field-selector involvedObject.name=five -o jsonpath='{range .items[*]}{.reason}: {.message}{"\n"}{end}' | grep -v "^Scheduled\|^Pull\|^Created\|^Started" | tail -2 | cut -c1-500
-        say "its Namespace at the level restricted takes such a pod: $($K label namespace web pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=v1.37 2>&1 | grep -v Warning | cut -c1-200)"
-        printf '{apiVersion: v1, kind: Pod, metadata: {name: six, namespace: web}, spec: {securityContext: {runAsNonRoot: true, runAsUser: 1000, seccompProfile: {type: RuntimeDefault}}, containers: [{name: main, image: "%s", args: [pause], securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}, volumeMounts: [{name: given, mountPath: /given}]}], volumes: [{name: given, csi: {driver: nfs.csi.k8s.io, volumeAttributes: {server: "%s", share: /srv/share, mountOptions: "nfsvers=4.1"}}}]}}' "$IMAGE" "$HOST" | $K apply -f - 2>&1 | cut -c1-300
-        $K -n web wait --for=condition=Ready pod/six --timeout=60s 2>&1 | cut -c1-160; echo "  it reads: $($K -n web exec six -- cat /given/word 2>&1 | cut -c1-200)"
-        true
-        END_OF_FILE
-    - name: ask
+        SECONDS=0
+        task smoke:lowered-knative
+        echo "took $SECONDS s"
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: |-
+        task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-kind
       run: |
-        bash /tmp/w/driver.sh
+        SECONDS=0
+        task smoke:lowered-kind
+        echo "took $SECONDS s"
+  drafted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: |-
+        task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-drafted
+      run: |
+        SECONDS=0
+        task smoke:lowered-drafted
+        echo "took $SECONDS s"

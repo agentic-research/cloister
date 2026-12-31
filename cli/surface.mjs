@@ -581,7 +581,8 @@ export const COMMANDS = [
       "refused otherwise, and so is the hostPort of any other port of a container. " +
       "Each pod of a bundle, kubernetes or knative, is a guest of its node (ADR-0078 §12): one that asks " +
       "for its node's network, processes or files, for a privileged container, or for less to hold it " +
-      "there, is refused by the field that asks. Each container keeps what its bundle declares of root's " +
+      "there, is refused by the field that asks. So is one with a volume that its node gets from elsewhere, such as an nfs share: " +
+      "a volume is what the pod's namespace holds, a claim or an image. Each container keeps what its bundle declares of root's " +
       "rights and no more (needsRoot, and a port below 1024), and its securityContext says so: it drops " +
       "the others, sets allowPrivilegeEscalation to false and names a seccompProfile. One that does not " +
       "is refused, with what to write. " +
@@ -612,17 +613,17 @@ export const COMMANDS = [
       "its kind: a ConfigMap or Secret reference that resolves to nothing, a " +
       "declared connection that neither a value nor a NetworkPolicy of the manifest names, or a port " +
       "with expose = \"edge\" at which the " +
-      "manifest admits only the declared callers, or a Namespace of a kubernetes bundle that asks for no " +
-      "level (unknown). --fail-on refuses the " +
-      "kinds it names, before anything is written. ADR-0069 §1, ADR-0070 §2-4. With --locked, a container whose image has no digest, " +
-      "or that runs its bundle's image by another digest, is refused before anything is written. " +
+      "manifest admits only the declared callers, a Namespace of a kubernetes bundle that asks for no " +
+      "level, or what a manifest says to a driver of the cluster's for a volume (csi, volumeAttributes) (unknown). --fail-on refuses the " +
+      "kinds it names, before anything is written. ADR-0069 §1, ADR-0070 §2-4. With --locked, an image that a container runs or a pod has " +
+      "as a volume is refused where it has no digest, or is its bundle's by another digest, before anything is written. " +
       "A bundle's image is the one every placement runs, by the digest cluster.toml writes or " +
       "cluster.lock.toml pins (ADR-0083 §1, §5).",
     flags: [
       { flag: "--out", value: "<dir>", required: true, summary: "output directory (may exist, but only with files this run writes)" },
       { flag: "--env", value: "<name>", default: "local", summary: "environment whose placements and targets are lowered" },
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory holding cluster.toml" },
-      { flag: "--locked", summary: "refuse a container image that is not pinned by digest, or runs its bundle's image by another digest (ADR-0083 §5)" },
+      { flag: "--locked", summary: "refuse an image that is not pinned by digest, or is its bundle's by another digest (ADR-0083 §5)" },
       { flag: "--fail-on", value: "<kinds>", summary: "exit 3, with nothing written, when a note of these kinds is reported: unknown (for CI). Exit 1 means the manifests were refused or could not be read, 2 that it was called wrongly" },
     ],
     seeAlso: "docs/adr/0070-placements-and-channel-strength.md",

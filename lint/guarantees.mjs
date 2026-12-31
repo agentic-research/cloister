@@ -59,6 +59,12 @@ const POD_NO_MANIFEST_SHOWS = (may) => gap(
   "An admission policy that `cluster k8s` writes for each bundle's pods (ADR-0078 §12)",
 );
 
+const WHAT_A_DRIVER_GETS = gap(
+  "A volume that a driver of the cluster's makes of what the manifest says to it may come from a server that no connection declares: " +
+    "`cluster k8s` prints an `unknown` note, which `--fail-on unknown` refuses (ADR-0078 §12)",
+  "A connection that names such a driver, as one names a Service that cloister does not place (ADR-0069 §1)",
+);
+
 const BETWEEN_BUNDLES = (placement) => gap(
   `A call between two bundles ${placement} is admitted by the channel it is given, and is not authenticated per ` +
     "call, held to a scope or recorded",
@@ -131,6 +137,7 @@ export const GUARANTEES = Object.freeze([
         checks: [
           test(LOCKED, "kubernetes: an image with no digest, or its bundle's image by another digest, is refused"),
           test(LOCKED, "`cluster k8s --locked` refuses a manifest lowered before its image was pinned, and writes nothing"),
+          test(LOCKED, "`cluster k8s --locked` refuses an image that a pod has as a volume by a tag, and takes it by its digest"),
           test(IMAGE_PINS, "a lowered Kubernetes workload runs the lock's digest, and says whether its image is pinned"),
           ci("lowered-kind", "smoke:lowered-kind"),
           test(FAIL_ON, "--locked on a Kubernetes plan: an image by tag, which a locked run refuses, is contradicted, so --fail-on contradicted exits 3"),
@@ -217,6 +224,8 @@ export const GUARANTEES = Object.freeze([
           test(K8S_PRIVILEGES, "a container's manifest says that it keeps none of root's rights, can gain none, and has its system calls filtered"),
           test(K8S_PRIVILEGES, "a bundle's declaration is the most its containers may keep, and one may keep less"),
           test(K8S_PRIVILEGES, "cluster k8s refuses each pod that Kubernetes' level baseline refuses, and says what it asks for"),
+          test(K8S_PRIVILEGES, "a pod's volume is its namespace's, a claim or an image, and none that its node gets for it"),
+          test(K8S_PRIVILEGES, "what a driver of the cluster's makes of what a manifest says to it is said, and --fail-on unknown refuses it"),
           test(K8S_PRIVILEGES, "the Namespace that cluster k8s writes has the cluster refuse a pod that asks for what is its node's, by the rules of a named release"),
           test(MANIFEST_TOKENS, "a pod holds a token for its cluster's API server where its bundle declares that it calls that server, and each other pod's manifest says that it holds none"),
           test(MANIFEST_TOKENS, "cluster lower writes whether a pod holds a token, by what its bundle declares, and cluster k8s takes what it writes"),
@@ -228,7 +237,11 @@ export const GUARANTEES = Object.freeze([
         ],
         gaps: [
           NAMES_ANYWHERE,
-          POD_NO_MANIFEST_SHOWS("keeps the rights of root's that its runtime gives, and holds its account's token, unless what makes it says otherwise"),
+          WHAT_A_DRIVER_GETS,
+          POD_NO_MANIFEST_SHOWS(
+            "keeps the rights of root's that its runtime gives, and holds its account's token, unless what makes it says otherwise, and its " +
+              "node may mount a share for it",
+          ),
           gap(
             "A bundle that calls a Service cloister does not place may call any pod of that Service's namespace, and one " +
               "that calls a Knative Service any pod of the cluster: cloister reads neither what the Service selects nor " +
@@ -248,6 +261,7 @@ export const GUARANTEES = Object.freeze([
           test(K8S, "a knative bundle runs its Knative Service alone: any other workload in its manifest is refused, and an object that runs no pod is not"),
           test(PRIVILEGES, "knative: a lowered container is given no right, which Knative refuses: one that keeps any has the runtime's others taken from it by name"),
           test(K8S_PRIVILEGES, "a pod is held so in each kind of bundle: one a microVM dials, one that serves nothing, and a Knative one"),
+          test(K8S_PRIVILEGES, "a pod's volume is its namespace's, a claim or an image, and none that its node gets for it"),
           test(MANIFEST_TOKENS, "whatever runs a pod, its manifest says that it holds no token, in a kubernetes bundle and in a Knative one"),
           test(MANIFEST_SCOPE, "a bundle's manifest holds no object of a kind of Kubernetes' own or Knative's that is in no namespace, in a kubernetes bundle and in a Knative one"),
           test(MANIFEST_RIGHTS, "no program is given a right by which it could change what holds it there, reach past its bundle, or give itself another"),
@@ -267,6 +281,7 @@ export const GUARANTEES = Object.freeze([
               "cluster, such as a mesh's own route: `cluster k8s` copies a kind that it does not know (ADR-0070 §2)",
             "ADR-0082's boundary authenticates a caller on ingress, whichever way it came",
           ),
+          WHAT_A_DRIVER_GETS,
           POD_NO_MANIFEST_SHOWS(
             "keeps the rights of root's that its runtime gives, and holds its account's token, unless what makes it says otherwise, and may " +
               "ask for what is its node's. The bundle's own program is given no right to make one (ADR-0078 §15)",

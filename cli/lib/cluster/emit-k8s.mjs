@@ -63,7 +63,7 @@ import { isDeepStrictEqual } from "node:util";
 import { yamlStreamText } from "../yaml-text.mjs";
 
 import { MANAGED_BY, POLICY_FILE, admits, assertLabelled, callsAny, defaultDeny, knativePods, mayCall } from "./k8s-policies.mjs";
-import { GUESTS_ONLY, holdManifests, levelOf } from "./k8s-privileges.mjs";
+import { driverVolumes, GUESTS_ONLY, holdManifests, levelOf } from "./k8s-privileges.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_SERVICE, KNATIVE_VISIBILITY_LABEL, KNATIVE_WORKLOADS, isClusterLocal } from "./knative-routes.mjs";
 import { addressesIn, clusterService, configSources, containerStrings } from "./manifest-addresses.mjs";
 import { isObject, manifestObjects } from "./manifest-objects.mjs";
@@ -579,7 +579,8 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  * @returns {{files: Array<{path: string, content: string}>, applies: Array, checked: Array,
  *            references: Array, unreferenced: Array, unread: Array,
  *            edgePorts: Parameters<typeof import("./manifest-policies.mjs").edgeNotes>[0],
- *            published: Array<{bundle: string, port: string, hostPort: number}>, images: Array}}
+ *            published: Array<{bundle: string, port: string, hostPort: number}>, images: Array,
+ *            drivers: Parameters<typeof import("./k8s-privileges.mjs").driverNotes>[0]}}
  *   `files` is deterministic: kubernetes bundles in declaration order, files
  *   `<bundle>/00-namespace.yaml` (when needed), `<bundle>/10-<manifest
  *   basename>`, `<bundle>/20-networkpolicy.yaml`. A bundle whose manifest is
@@ -596,7 +597,9 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  *   with `expose = "edge"`, but for one a microvm bundle dials, with the callers
  *   its bundle's manifest admits to it (`edgeNotes`, manifest-policies.mjs), and
  *   `published` each node port that a Service states for such a port. `images`
- *   is every image a container runs, for `--locked`.
+ *   is every image a container runs or a pod has as a volume, for `--locked`.
+ *   `drivers` is each volume that a driver of the cluster's makes of what the
+ *   manifest says to it (`driverNotes`, k8s-privileges.mjs).
  */
 export function lowerK8s({ cluster, bundles: declared, connections: all, env, readManifest }) {
   assertLabelled({ cluster, env });
@@ -959,10 +962,11 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
   ];
   // The images in each file, for `--locked` (ADR-0083 §5).
   const images = [...manifests].flatMap(([bundle, own]) => own.map((f) => ({ bundle, path: f.path, images: podImages(f.objects) })));
+  const drivers = [...manifests].flatMap(([bundle, own]) => own.flatMap((f) => driverVolumes(f.objects).map((volume) => ({ bundle, ...volume }))));
   const published = placed.flatMap((b) => inspected.get(b.name).nodePorts.map((p) => ({ bundle: b.name, ...p })));
   return {
     files, applies, checked, references: [...found.references, ...named], unreferenced: found.unreferenced.filter((c) => !isNamed(c)),
-    unread: found.unread, edgePorts, levels, published, images,
+    unread: found.unread, edgePorts, levels, drivers, published, images,
   };
 }
 

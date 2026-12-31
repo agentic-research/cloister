@@ -195,8 +195,50 @@ test("a pod's volume is its namespace's, a claim or an image, and none that its 
   // One that names no kind is a directory of the pod's own. A kind that no list has is not known to be its namespace's.
   assert.deepEqual(await saidOf([bundle("app")], { app: having({}, { nfs: null }, { emptyDir: null }) }), []);
   assert.deepEqual(await saidOf([bundle("app")], { app: having({ secret: { secretName: "s" } }, { share: {} }, { iscsi: {} }) }), [asksFor("share", 1), asksFor("iscsi", 2)]);
-  const share = (docs) => { template(docs, "app", "Service").spec.volumes = [{ name: "v0", nfs: { server: "192.0.2.1", path: "/srv" } }]; };
-  assert.deepEqual(await saidOf([bundle("app", "knative")], { app: share }), [asksFor("nfs").replace("Deployment", () => "Service")]);
+  const share = (name, kind) => (docs) => { template(docs, name, kind).spec.volumes = [{ name: "v0", nfs: { server: "192.0.2.1", path: "/srv" } }]; };
+  assert.deepEqual(await saidOf([bundle("app", "knative")], { app: share("app", "Service") }), [asksFor("nfs").replace("Deployment", () => "Service")]);
+  // A claim takes its place, which Knative takes where its cluster is told to.
+  const A_CLAIM = "A directory of a node's, a share or a disk reaches a pod by a claim (persistentVolumeClaim), from a PersistentVolume that whoever runs the cluster applies.";
+  const KNATIVE = "Knative takes a claim where whoever runs the cluster enables it (kubernetes.podspec-persistent-volume-claim, in ConfigMap config-features).";
+  const nextOf = async (...given) => (await k8s(...given).then(() => assert.fail("it is refused"), (error) => error.message)).split("ADR-0069 §1).\n")[1].split("\n");
+  const [app, fn] = [bundle("app"), bundle("fn", "knative")];
+  assert.deepEqual(await nextOf([app, fn], { app: share("app") }), [A_CLAIM]);
+  assert.deepEqual(await nextOf([app, fn], { app: share("app"), fn: share("fn", "Service") }), [A_CLAIM, KNATIVE]);
+});
+
+test("what a driver of the cluster's makes of what a manifest says to it is said, and --fail-on unknown refuses it", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "cloister-k8s-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let runs = 0;
+  const run = async (placed, volume, ...flags) => {
+    const app = bundle("app", placed);
+    const { manifests } = await declared([app]);
+    writeFileSync(join(dir, "cluster.toml"), stringify({ metadata: { name: "pod-calls", version: "0.0.1" }, bundles: [app] }));
+    writeFileSync(join(dir, "app.yaml"), editYaml(manifests.app, (docs) => { template(docs, "app", placed === "knative" ? "Service" : "Deployment").spec.volumes = [{ name: "data", ...volume }]; }));
+    const said = [];
+    const code = await clusterMain(["k8s", "--dir", dir, "--env", "prod", "--out", join(dir, `out-${++runs}`), ...flags], { log: (line) => said.push(line), errLog: (line) => said.push(line) });
+    const at = said.findIndex((line) => line.includes("driver"));
+    return { code, said: at < 0 ? [] : said.slice(at, at + 2) };
+  };
+  const served = (more) => ({ csi: { driver: "disk.example.com", ...more } });
+  const noted = (workload) => [
+    `cloister cluster k8s: unknown: "app" ${workload} volume "data" is what the cluster's driver "disk.example.com" makes of its volumeAttributes, which may name a server that no connection declares; not read (ADR-0078 §12)`,
+    "  where that driver serves a claim, claim it (persistentVolumeClaim), from a PersistentVolume that whoever runs the cluster applies",
+  ];
+  const attributes = { volumeAttributes: { server: "192.0.2.1", share: "/srv" } };
+  for (const [placed, volume, strict, said] of /** @type {const} */ ([
+    ["kubernetes", served(attributes), EXIT_FINDINGS, noted('Deployment "app"')],
+    ["knative", served(attributes), EXIT_FINDINGS, noted('Service "app"')],
+    // A driver that is told nothing gives what whoever runs the cluster has it give any pod.
+    ["kubernetes", served({}), 0, []],
+    ["kubernetes", served({ volumeAttributes: {} }), 0, []],
+    ["kubernetes", served({ volumeAttributes: null }), 0, []],
+    ["kubernetes", { persistentVolumeClaim: { claimName: "data" } }, 0, []],
+    ["kubernetes", { csi: null }, 0, []],
+  ])) {
+    assert.deepEqual(await run(placed, volume), { code: 0, said }, JSON.stringify(volume));
+    assert.deepEqual(await run(placed, volume, "--fail-on", "unknown"), { code: strict, said }, JSON.stringify(volume));
+  }
 });
 
 test("a node's own directory comes to a pod by a claim, and the volume that gives it is not the bundle's", async () => {
