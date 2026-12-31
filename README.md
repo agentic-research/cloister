@@ -153,7 +153,7 @@ port with `expose = "edge"`, and your manifest says which callers those are.
 address is any host, in a URL, a DSN or a bare `host:port`. The build fails on an
 address that names another bundle with no declared connection, or a port no
 connection reaches; on a cluster DNS name no connection declares; and on a
-name in a bundle's own namespace that is not that bundle's Service.
+name in a bundle's own namespace that is no Service of its manifest.
 
 A Service cloister does not place, such as one another team runs, is a
 connection's target by its name, namespace and port:

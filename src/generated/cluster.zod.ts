@@ -987,7 +987,7 @@ export const KubernetesServiceTargetSchema: z.ZodType<KubernetesServiceTarget> =
   z.object({
     /** The Service's name, a DNS-1123 label. */
     name: z.string().default(""),
-    /** The Service's namespace: a DNS-1123 label. Not the namespace of a bundle placed kubernetes, which holds only that bundle's Service. */
+    /** The Service's namespace: a DNS-1123 label. Not the namespace of a bundle placed kubernetes, which holds the Services of that bundle's manifest alone. */
     namespace: z.string().default(""),
     /** The Service port a caller dials (its spec.ports[].port), 1-65535. */
     port: z.number().int().nonnegative().default(0),

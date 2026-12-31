@@ -17,6 +17,7 @@ import { clusterGraph } from "../../lib/cluster/graph.mjs";
 import { addressNotes } from "../../lib/cluster/emit-k8s.mjs";
 import { mayCall } from "../../lib/cluster/k8s-policies.mjs";
 import { edgeNotes, holdCalls, holdCallers } from "../../lib/cluster/manifest-policies.mjs";
+import { servicesOf } from "../../lib/cluster/manifest-services.mjs";
 import { ANY_HOST } from "../../lib/cluster/outside.mjs";
 import { CLUSTER, ENV, HTTP, KNATIVE_POD, OUTSIDE, applied, bundle, declared, entryOpens, goesThrough, guest, lowered, peerNames, selects, to, toService } from "../fixtures/kubernetes-cluster.mjs";
 import { editYaml, headerOf, named, objectIn, objectsIn } from "../fixtures/parsed.mjs";
@@ -31,29 +32,57 @@ const policy = (name, ...ingress) => ({ apiVersion: "networking.k8s.io/v1", kind
 // ── each rule, held to what is declared ───────────────────────────────────
 
 /**
- * web's pods, by the numbers of the ports they name: those its Service selects,
- * and a workload beside them that gives two of the names to other ports.
+ * web's pods, by the numbers of the ports they name: two that a Service may send
+ * to, one of which gives another port the number that `http` is in the other, and
+ * a workload beside them that gives two of the names to other ports.
  */
-const PODS = { web: { http: 8080, admin: 9090, side: 7070 }, worker: { http: 7071, admin: 9090, side: 7072 } };
+const PODS = { web: { http: 8080, admin: 9090, side: 7070 }, spare: { http: 8081, admin: 8080, side: 7070 }, worker: { http: 7071, admin: 9090, side: 7072 } };
 const deployment = (name) => ({
   apiVersion: "apps/v1", kind: "Deployment", metadata: { name },
   spec: { template: { metadata: { labels: { app: name } }, spec: { containers: [{ name, ports: Object.entries(PODS[name]).map(([port, containerPort]) => ({ name: port, containerPort })) }] } } },
 });
+/** A Service "web", or `name`, that presents each of `ports` of bundle web to the pods of `selector`, at the port of theirs that `at` gives. */
+const serviceOf = (ports, selector, at, name = "web") => ({
+  apiVersion: "v1", kind: "Service", metadata: { name },
+  spec: { selector, ports: ports.map((p) => ({ name: p.name, port: p.port, appProtocol: p.appProtocol, targetPort: at(p.name) })) },
+});
+/** Which numbers each of `ports` is in a pod of a manifest that holds `objects` (`servicesOf`). */
+const numbersIn = (ports, objects) => servicesOf({ name: "web", ports }, [{ path: "web.yaml", label: "web.yaml", objects }], { bridged: false }).numbersIn;
+const declaredPort = (name, port, expose) => ({ name, port, appProtocol: "art.http", expose });
+
 /** Who is declared to reach web, and where: every pod of orders and of billing, and those of the Knative Service queue. */
 const DIALS = [["orders", {}, "admin"], ["billing", {}, "admin"], ["billing", {}, "side"], ["platform", { [KNATIVE_POD]: "queue" }, "admin"]];
-const held = (podSelector, rule, at) => holdCallers(
-  [{ label: "web.yaml", objects: [deployment("web"), deployment("worker"), { ...policy("theirs"), spec: { podSelector, policyTypes: ["Ingress"], ingress: [rule] } }] }],
+const WEB_PORTS = [declaredPort("http", 80, "edge"), declaredPort("admin", 90, "cluster"), declaredPort("side", 70, "cluster")];
+/**
+ * web's manifest with a Service for the pods of each workload of `behind`. One goes
+ * to the numbers of its ports. Two go to their names, since one rule of a policy
+ * opens a number in every pod it selects.
+ */
+const behindServices = (...behind) => {
+  const objects = [
+    ...Object.keys(PODS).map(deployment),
+    ...behind.map((app) => serviceOf(WEB_PORTS, { app }, (name) => (behind.length === 1 ? PODS[app][name] : name), app)),
+  ];
+  return { behind, objects, numbersIn: numbersIn(WEB_PORTS, objects) };
+};
+const held = (web, podSelector, rule) => holdCallers(
+  [{ label: "web.yaml", objects: [...web.objects, { ...policy("theirs"), spec: { podSelector, policyTypes: ["Ingress"], ingress: [rule] } }] }],
   {
-    bundle: "web", env: ENV, selector: { app: "web" },
-    callers: DIALS.map(([namespace, labels, port]) => ({ source: { namespace, labels }, port: at[port] })),
-    open: [{ name: "http", at: at.http }],
+    bundle: "web", env: ENV, numbersIn: web.numbersIn, open: [{ name: "http", at: ["http"] }],
+    callers: DIALS.map(([namespace, labels, port]) => ({ source: { namespace, labels }, port })),
   },
 );
-/** The same, said of one call: web's own pods call one another, anyone reaches http, and each of those the port it dials. */
-const isDeclared = (caller, port, protocol) =>
-  caller?.namespace === "web" ||
-  (protocol === "TCP" && (port === PODS.web.http ||
-    DIALS.some(([namespace, labels, dialled]) => port === PODS.web[dialled] && caller?.namespace === namespace && selects({ matchLabels: labels }, caller.labels))));
+/**
+ * The same, said of one call to a pod of `app`: web's own pods call one another,
+ * anyone reaches http, and each of those the port it dials. A pod that a Service
+ * sends to has each at its own number, and the others wherever those have it.
+ */
+const isDeclared = ({ behind }, caller, app, port, protocol) => {
+  const at = (name) => (behind.includes(app) ? [app] : behind).some((one) => PODS[one][name] === port);
+  return caller?.namespace === "web" ||
+    (protocol === "TCP" && (at("http") ||
+      DIALS.some(([namespace, labels, dialled]) => at(dialled) && caller?.namespace === namespace && selects({ matchLabels: labels }, caller.labels))));
+};
 
 /** What a rule may name namespaces by, and pods, and the peers that these make. */
 const NAMESPACES = [
@@ -78,34 +107,37 @@ const PEERS = [
 
 /** What a rule may name ports by. */
 const ENTRIES = [
-  undefined, ...[8080, 9090, 7070, "http", "admin", "side"].map((port) => ({ port })), ...[8080, 8081, 9090].map((endPort) => ({ port: 8080, endPort })), { port: 9090, endPort: 9090 },
+  undefined, ...[8080, 8081, 9090, 7070, "http", "admin", "side"].map((port) => ({ port })), ...[8080, 8081, 9090].map((endPort) => ({ port: 8080, endPort })), { port: 9090, endPort: 9090 },
   { protocol: "TCP" }, { protocol: "TCP", port: 8080 }, { protocol: "UDP" }, { protocol: "UDP", port: 9090 }, { protocol: "SCTP", port: 8080 },
 ];
-const SELECTORS = [{}, { matchLabels: { app: "web" } }, { matchLabels: { app: "worker" } }, { matchExpressions: [oneOf("app", "web", "worker")] }, { matchExpressions: [oneOf("app", "web")] }];
+const SELECTORS = [
+  {}, ...Object.keys(PODS).map((app) => ({ matchLabels: { app } })),
+  ...[["web", "worker"], ["web", "spare"], ["web"]].map((apps) => ({ matchExpressions: [oneOf("app", ...apps)] })),
+];
 /** Every pod those peers may tell apart, and an address that is no pod's. */
 const CALLERS = [OUTSIDE, ...["web", "orders", "billing", "platform", "elsewhere"].flatMap((namespace) => [{}, { team: "shop" }].flatMap((namespaceLabels) =>
   [{}, { app: "a" }, { [KNATIVE_POD]: "queue" }, { [KNATIVE_POD]: "other" }, { [KNATIVE_POD]: "queue", app: "a" }].map((labels) => ({ namespace, namespaceLabels, labels }))))];
 
 test("a rule is taken exactly when cluster.toml declares each call it admits, whichever way it names the callers and the ports", () => {
-  // Every port those entries may tell apart.
-  const calls = Object.entries(PODS).flatMap(([name, ports]) => [8080, 8081, 9090, 7070, 7071, 7072, 5000].flatMap((port) => ["TCP", "UDP", "SCTP"].map((protocol) => ({ pod: { labels: { app: name }, ports }, port, protocol }))));
+  // Every port those entries may tell apart, one inside the widest of them that is nobody's among these.
+  const calls = Object.entries(PODS).flatMap(([app, ports]) => [8080, 8081, 8500, 9090, 7070, 7071, 7072, 5000].flatMap((port) => ["TCP", "UDP", "SCTP"].map((protocol) => ({ pod: { labels: { app }, ports }, port, protocol }))));
   const from = new Map(PEERS.map((peer) => [peer, CALLERS.filter((caller) => peer === undefined || peerNames(peer, "web", caller))]));
 
   const seen = { taken: 0, refused: 0 };
   const wrong = [];
   for (const podSelector of SELECTORS) for (const entry of ENTRIES) {
     const opened = calls.filter(({ pod, port, protocol }) => selects(podSelector, pod.labels) && (entry === undefined || entryOpens(entry, pod, port, protocol)));
-    for (const peer of PEERS) for (const at of [PODS.web, { http: "http", admin: "admin", side: "side" }]) {
-      const undeclared = from.get(peer).some((caller) => opened.some(({ port, protocol }) => !isDeclared(caller, port, protocol)));
+    for (const peer of PEERS) for (const web of [behindServices("web"), behindServices("web", "spare")]) {
+      const undeclared = from.get(peer).some((caller) => opened.some(({ pod, port, protocol }) => !isDeclared(web, caller, pod.labels.app, port, protocol)));
       let taken = true;
       try {
-        held(podSelector, { ...(peer && { from: [peer] }), ...(entry && { ports: [entry] }) }, at);
+        held(web, podSelector, { ...(peer && { from: [peer] }), ...(entry && { ports: [entry] }) });
       } catch (error) {
         assert.match(error.message, /and cluster\.toml says who calls "web"/);
         taken = false;
       }
       seen[taken ? "taken" : "refused"] += 1;
-      if (taken === undeclared) wrong.push({ taken, podSelector, peer, entry, at });
+      if (taken === undeclared) wrong.push({ taken, podSelector, peer, entry, behind: web.behind });
     }
   }
   assert.deepEqual(wrong.slice(0, 5), []);
@@ -117,7 +149,7 @@ test("each peer and each port of a rule is read, each rule of a policy, and each
   const [orders, elsewhere] = [inNamespace("orders"), inNamespace("elsewhere")];
   const good = { from: [orders], ports: [{ port: 9090 }] };
   const run = (...policies) => holdCallers([{ label: "web.yaml", objects: [deployment("web")] }, ...policies.map((p) => ({ label: `${p.metadata.name}.yaml`, objects: [p] }))], {
-    bundle: "web", env: ENV, selector: { app: "web" }, callers: [{ source: { namespace: "orders", labels: {} }, port: 9090 }], open: [],
+    bundle: "web", env: ENV, numbersIn: behindServices("web").numbersIn, callers: [{ source: { namespace: "orders", labels: {} }, port: "admin" }], open: [],
   });
   // One that isolates a pod and admits nobody adds nothing, whichever way that is written.
   assert.deepEqual(run(policy("good", good), policy("none"), { ...policy("bare"), spec: { podSelector: {} } }, { ...policy("calls"), spec: { podSelector: {}, policyTypes: ["Egress"], egress: [{}] } }), []);
@@ -131,22 +163,38 @@ test("each peer and each port of a rule is read, each rule of a policy, and each
   ]) assert.throws(() => run(...policies), says, what);
 });
 
-test("a port's name is each number a container gives it, in the pods a policy may select or the Service does", () => {
+test("a port's name is the number a pod's own containers give it, in each pod a policy may select or the Service does", () => {
   const pods = (labels, ports, init = []) => ({
     apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "d" },
     spec: { template: { metadata: { labels }, spec: { initContainers: [{ name: "i", ports: init }], containers: [{ name: "c", ports }] } } },
   });
-  const run = (at, entry, ...workloads) => holdCallers([{ label: "web.yaml", objects: [...workloads, policy("p", { ports: [entry] })] }],
-    { bundle: "web", env: ENV, selector: { app: "web", tier: "front" }, callers: [], open: [{ name: "http", at }] }).length;
+  const PORT = [declaredPort("http", 80, "edge")];
   const front = { app: "web", tier: "front" };
+  /** How many callers a policy on `podSelector` admits at `entry`, where a Service sends http to port `at` of the pods in front. */
+  const run = (at, entry, workloads, podSelector = {}) => {
+    const objects = [...workloads, serviceOf(PORT, front, () => at)];
+    return holdCallers([{ label: "web.yaml", objects: [...objects, { ...policy("p"), spec: { podSelector, ingress: [{ ports: [entry] }] } }] }],
+      { bundle: "web", env: ENV, callers: [], open: [{ name: "http", at: [at] }], numbersIn: numbersIn(PORT, objects) }).length;
+  };
   const http = { name: "http", containerPort: 8080 };
   // An init container may serve one too.
-  assert.equal(run(8080, { port: "http" }, pods(front, [], [http])), 1);
+  assert.equal(run(8080, { port: "http" }, [pods(front, [], [http])]), 1);
   // A port of another protocol is none that a rule for TCP names.
-  assert.equal(run(8080, { port: "http" }, pods(front, [http]), pods({ app: "dns" }, [{ ...http, containerPort: 53, protocol: "UDP" }])), 1);
-  assert.throws(() => run(8080, { port: "http" }, pods(front, [http]), pods({ app: "cache" }, [{ ...http, containerPort: 6379 }])), /at TCP port "http",/);
+  assert.equal(run(8080, { port: "http" }, [pods(front, [http]), pods({ app: "dns" }, [{ ...http, containerPort: 53, protocol: "UDP" }])]), 1);
+  assert.throws(() => run(8080, { port: "http" }, [pods(front, [http]), pods({ app: "cache" }, [{ ...http, containerPort: 6379 }])]), /at TCP port "http",/);
   // The Service selects by each of its labels.
-  assert.throws(() => run("http", { port: 6379 }, pods(front, [http]), pods({ app: "web", tier: "back" }, [{ ...http, containerPort: 6379 }])), /at TCP port 6379,/);
+  assert.throws(() => run("http", { port: 6379 }, [pods(front, [http]), pods({ app: "web", tier: "back" }, [{ ...http, containerPort: 6379 }])]), /at TCP port 6379,/);
+  // What the port is in one pod may be another port in the next, though one Service sends to both.
+  const two = [pods({ ...front, turn: "a" }, [http]), pods({ ...front, turn: "b" }, [{ ...http, containerPort: 8081 }])];
+  assert.equal(run("http", { port: "http" }, two), 1);
+  assert.equal(run("http", { port: 8081 }, two, { matchLabels: { turn: "b" } }), 1);
+  assert.throws(() => run("http", { port: 8080 }, two, { matchLabels: { turn: "b" } }), /at TCP port 8080,/);
+  assert.throws(() => run("http", { port: 8080 }, two), /at TCP port 8080,/);
+  // Of pods that the manifest does not show, what the Service writes is all that is known.
+  for (const [at, taken, refused] of [["http", "http", 8080], [8080, 8080, "http"]]) {
+    assert.equal(run(at, { port: taken }, []), 1);
+    assert.throws(() => run(at, { port: refused }, []), new RegExp(`at TCP port ${JSON.stringify(refused)},`));
+  }
 });
 
 // ── a bundle with a port that callers of any kind reach ───────────────────
@@ -524,7 +572,7 @@ test("two ports of a Service that reach one port of its pods have one expose", a
   for (const targetPort of [8080, "http"]) {
     await assert.rejects(
       publishedBy([WEB], same(targetPort)),
-      /Service "web" sends port "admin" and port "http" to one port of its pods \(8080\), and cluster\.toml gives the second alone expose = "edge"\. .*Give the two one expose, or a port each/,
+      /: Service "web" port "admin" goes to the port of its pods that port "http" goes to \(8080\), and cluster\.toml gives the second alone expose = "edge"\. Whoever reaches the second reaches the first, so an edge into "admin" would not be held at "policy" \(ADR-0070 §3\)\. Give the two one expose, or a port each$/,
     );
   }
   const open = { ...WEB, ports: WEB.ports.map((p) => ({ ...p, expose: "edge" })) };
@@ -540,8 +588,9 @@ test("a manifest lowered for a bundle with such a port says who reaches it, and 
     '"web-edge" here admits every source there. Narrow it to the callers you have.',
     "",
     "What brings a caller there from outside the cluster is yours to add: an Ingress or an",
-    'HTTPRoute. The Service stays ClusterIP: it has port "admin" too, which cluster.toml',
-    "does not let callers of any kind reach.",
+    'HTTPRoute, or a second Service of type NodePort or LoadBalancer, for port "http" alone.',
+    'The one here stays ClusterIP: it has port "admin" too, which cluster.toml does not let',
+    "callers of any kind reach.",
   ];
   const header = await last(SHOP);
   assert.deepEqual(header.slice(-says.length).map((line) => line.trim()), says);

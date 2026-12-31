@@ -78,6 +78,7 @@ const PRIVILEGES = "cli/test/cluster/privileges.test.mjs";
 const K8S_PRIVILEGES = "cli/test/cluster/k8s-privileges.test.mjs";
 const POD_CALLS = "cli/test/cluster/pod-calls.test.mjs";
 const MANIFEST_POLICIES = "cli/test/cluster/manifest-policies.test.mjs";
+const MANIFEST_SERVICES = "cli/test/cluster/manifest-services.test.mjs";
 const STATE = "cli/test/cluster/state.test.mjs";
 const WORKSPACE = "cli/test/cluster/workspace.test.mjs";
 const NO_DEV_MODE = "lint/test/no-dev-mode.test.mjs";
@@ -204,6 +205,7 @@ export const GUARANTEES = Object.freeze([
           test(POD_CALLS, "a call goes through where a connection declares it, and an undeclared one is refused at the bundle that makes it"),
           test(POD_CALLS, "a kubernetes bundle's pods may call its own, those of each namespace its connections reach, and any address at port 53"),
           test(POD_CALLS, "what cluster.toml declares no more is refused once its directories are applied again, and what it still does goes through"),
+          test(MANIFEST_SERVICES, "a declared caller gets through where a Service presents its port, and nowhere else: ${what}"),
           test(MANIFEST_POLICIES, "a rule is taken exactly when cluster.toml declares each call it admits, whichever way it names the callers and the ports"),
           test(MANIFEST_POLICIES, "a rule on what a bundle's pods may call is taken exactly when the policy written for the bundle admits each call it does"),
           test(PRIVILEGES, "kubernetes: a lowered container has every right taken from it, and is given back those its program keeps"),

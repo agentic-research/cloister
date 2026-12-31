@@ -1415,7 +1415,7 @@
         },
         "namespace": {
           "type": "string",
-          "description": "The Service's namespace: a DNS-1123 label. Not the namespace of a bundle placed kubernetes, which holds only that bundle's Service."
+          "description": "The Service's namespace: a DNS-1123 label. Not the namespace of a bundle placed kubernetes, which holds the Services of that bundle's manifest alone."
         },
         "port": {
           "type": "integer",

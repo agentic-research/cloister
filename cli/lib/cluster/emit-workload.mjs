@@ -349,7 +349,11 @@ const opened = (policy, edge, kept) => [
   "What brings a caller there from outside the cluster is yours to add: an Ingress or an",
   ...(kept.length === 0
     ? ["HTTPRoute, or the type NodePort or LoadBalancer on the Service."]
-    : [`HTTPRoute. The Service stays ClusterIP: it has ${portNames(kept)} too, which cluster.toml`, "does not let callers of any kind reach."]),
+    : [
+      `HTTPRoute, or a second Service of type NodePort or LoadBalancer, for ${portNames(edge)} alone.`,
+      `The one here stays ClusterIP: it has ${portNames(kept)} too, which cluster.toml does not let`,
+      "callers of any kind reach.",
+    ]),
 ];
 
 /**

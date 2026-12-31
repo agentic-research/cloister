@@ -73,6 +73,15 @@ export const containerImages = (objects) =>
   podsIn(objects).flatMap(({ workload, containers }) =>
     containers.map(({ name, spec }) => ({ workload, container: name, image: typeof spec.image === "string" ? spec.image : "" })));
 
+/** The labels a pod's template gives it, and the names its containers give their TCP ports. */
+const templateOf = ({ metadata, containers }) => ({
+  labels: isRecord(metadata.labels) ? metadata.labels : {},
+  ports: containers
+    .flatMap(({ spec }) => list(spec.ports))
+    .filter((p) => typeof p?.name === "string" && typeof p.containerPort === "number" && (p.protocol || "TCP") === "TCP")
+    .map((p) => ({ name: p.name, number: p.containerPort })),
+});
+
 /**
  * Each pod a manifest's workloads run, by the labels its template gives it, and
  * the names its containers give their TCP ports. A container need not list a
@@ -81,18 +90,24 @@ export const containerImages = (objects) =>
  *
  * @returns {Array<{labels: object, ports: Array<{name: string, number: number}>}>}
  */
-export const podTemplates = (objects) =>
-  podsIn(objects).map(({ metadata, containers }) => ({
-    labels: isRecord(metadata.labels) ? metadata.labels : {},
-    ports: containers
-      .flatMap(({ spec }) => list(spec.ports))
-      .filter((p) => typeof p?.name === "string" && typeof p.containerPort === "number" && (p.protocol ?? "TCP") === "TCP")
-      .map((p) => ({ name: p.name, number: p.containerPort })),
-  }));
+export const podTemplates = (objects) => podsIn(objects).map(templateOf);
 
-/** The pods of a manifest that a Service selects by `selector`. */
-export const servicePods = (objects, selector) =>
-  podTemplates(objects).filter(({ labels }) => Object.entries(selector).every(([key, value]) => ownMember(labels, key) === value));
+/**
+ * `pods`, or where a manifest shows none, one that stands for them: a controller
+ * may make them from an object of its own. It has `labels`, and what it calls its
+ * ports is not known.
+ */
+export const orUnseen = (pods, labels) => (pods.length > 0 ? pods : [{ labels, ports: [], unseen: true }]);
+
+/**
+ * What a NetworkPolicy's rule for `port` opens in `pod`: its number, or for a name
+ * each number that the pod's own containers give it, and so none where none does.
+ */
+export const opensAt = (port, pod) =>
+  (typeof port === "number" || pod.unseen ? [port] : pod.ports.filter(({ name }) => name === port).map(({ number }) => number));
+
+/** Whether what has labels has each of `selector`, as a Service selects the pods it sends to. */
+export const isSelected = (selector) => ({ labels }) => Object.entries(selector).every(([key, value]) => ownMember(labels, key) === value);
 
 /**
  * What `port` is in `pods`: its number, or for a name each number their
@@ -114,12 +129,12 @@ export function portNumbers(port, pods) {
  * One is reported where it is present and is not `0` or null, which the API
  * reads as not set. So a value the API would refuse is reported too.
  *
- * @returns {Array<{workload: string, container: string, port: unknown, protocol: unknown, value: unknown}>}
+ * @returns {Array<{workload: string, pod: ReturnType<typeof podTemplates>[number], container: string, port: unknown, protocol: unknown, value: unknown}>}
  *   `port` and `protocol` are those of the container's port, and `value` the host's
  */
 export const hostPorts = (objects) =>
-  podsIn(objects).flatMap(({ workload, containers }) =>
-    containers.flatMap(({ name, spec }) =>
+  podsIn(objects).flatMap((pod) =>
+    pod.containers.flatMap(({ name, spec }) =>
       list(spec.ports)
         .filter((p) => isRecord(p) && ![undefined, null, 0].includes(p.hostPort))
-        .map((p) => ({ workload, container: name, port: p.containerPort, protocol: p.protocol ?? "TCP", value: p.hostPort }))));
+        .map((p) => ({ workload: pod.workload, pod: templateOf(pod), container: name, port: p.containerPort, protocol: p.protocol || "TCP", value: p.hostPort }))));
