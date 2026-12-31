@@ -60,8 +60,8 @@ schema cannot:
   only where the bundle is placed compose or microvm, which present it to the
   bundle's peers (ADR-0091 §5);
 - an `appProtocol` being a blessed `art.*` label or a vendor `x-` label;
-- a placement's `kind` being one cloister knows, and an `executionMode` one
-  the host runtime implements;
+- a placement's `kind` being one cloister knows, `compose` for env `compose`
+  alone (ADR-0070 §2), and an `executionMode` one the host runtime implements;
 - a hypervisor-tier bundle, which one that names no `tier` is, saying why
   (`hypervisorRationale`), and a `process` bundle saying what it needs
   (`executionModeRationale`);

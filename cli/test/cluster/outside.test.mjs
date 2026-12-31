@@ -92,7 +92,7 @@ test("a bundle that declares it calls hosts outside is refused where a guest run
   const giving = PLACEMENT_KINDS.filter((kind) => kind !== "microvm");
   assert.deepEqual(giving, ["compose", "kubernetes", "knative", "cloudRun"]);
   for (const kind of giving) {
-    const { bundles: [tool] } = await parse([calling("tool", { placements: [{ env: "prod", kind }] })]);
+    const { bundles: [tool] } = await parse([calling("tool", { placements: [{ env: "compose", kind }] })]);
     assert.ok(callsOutside(tool), kind);
   }
 });
@@ -307,8 +307,6 @@ test("the graph says what each other placement gives a bundle, and nothing of on
   assert.deepEqual(saidOf(await placed("cloudRun"), "tool", "prod"),
     ["", "none", "a workload placed cloudRun leaves for any address: nothing cloister writes says what one may call"]);
   assert.deepEqual(clusterGraph(await placed("kubernetes"), "compose").outside, []);
-  // The compose file is written for one environment.
-  assert.deepEqual(saidOf(await placed("compose", "staging"), "tool", "staging"), ["", "none", 'nothing runs "tool": the compose file is written for env "compose" alone']);
 });
 
 test("the graph prints how many bundles leave the cluster, then each reason once, with the bundles it is said of", () => {

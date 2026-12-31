@@ -346,7 +346,8 @@ always was (ADR-0070 §2), and that includes mache joining the gateway by
 name. Once a cluster declares placements, a bundle named mache is not
 special.
 *Retired by §16: no bundle joins a namespace by its name, and a cluster this
-applied to is refused when it is parsed, with the row to write.*
+applied to is refused when it is parsed, with the row to write. ADR-0070 §2's
+own rule ended on 2026-12-31.*
 
 **What it does to strength.** Nothing new. A wire that touches the host is
 `none`, with the bundle that joins named, as §6 already said. The reason is

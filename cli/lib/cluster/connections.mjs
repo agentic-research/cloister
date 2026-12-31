@@ -95,7 +95,8 @@ export const CONSTRUCTED_KINDS = Object.freeze(["microvm", "compose"]);
 
 /**
  * The env `emit-compose` writes a compose file for. A bundle placed `compose`
- * in this env is a service in that file (ADR-0070 §2 amendment 2026-11-19).
+ * in this env is a service in that file, and a placement row of that kind
+ * names no other env (ADR-0070 §2, amendments of 2026-11-19 and 2026-12-31).
  */
 export const COMPOSE_ENV = "compose";
 export const FORWARDED_KINDS = Object.freeze(["kubernetes", "knative", "cloudRun"]);
@@ -457,6 +458,16 @@ function assertPlacements(b) {
           `(the bundle declares ${JSON.stringify(b.executionMode)}) — the two must agree`,
       );
     }
+    // One compose file is written, for one env. A row that placed a bundle
+    // `compose` for another would say that it runs there, and nothing would
+    // run it.
+    if (p.kind === "compose" && p.env !== COMPOSE_ENV) {
+      throw new Error(
+        `${where}: kind "compose" runs a bundle from the compose file, which is written for env "${COMPOSE_ENV}" alone, so ` +
+          `nothing would run it in env "${p.env}". Write env = "${COMPOSE_ENV}" in the row, or, where the bundle has a row for ` +
+          `env "${COMPOSE_ENV}", take this one out (ADR-0070 §2)`,
+      );
+    }
     if (CONSTRUCTED_KINDS.includes(p.kind) && (p.name ?? "") !== "") {
       throw new Error(
         `${where}: kind "${p.kind}" is constructed by cloister and named after the bundle; it takes no \`name\` ` +
@@ -745,17 +756,16 @@ function portNameProblem(name) {
  * its port and its connections are read through its host (ADR-0089 §4).
  */
 function endpointProblem(b, env) {
-  const rows = b.placements ?? [];
   const kind = placementFor(b, env);
   if (kind === null) {
     return `has no placement for env "${env}" — declare a [[bundles.placements]] row ` +
       `(a bundle with no rows at all is placed implicitly: "microvm" if that is its executionMode, else "compose")`;
   }
-  // One compose file is written, for one env. A connection declared for
-  // any other env between compose bundles would be accepted here and then
-  // lowered by nothing.
+  // One compose file is written, for one env. A bundle with no rows is placed
+  // `compose` in every env, and a connection declared for any other between
+  // two of them would be accepted here and then lowered by nothing.
   if (kind === "compose" && env !== COMPOSE_ENV) {
-    return `is placed "compose" for env "${env}"${rows.length === 0 ? ` (implicitly: it has executionMode ${JSON.stringify(b.executionMode)} and no placements)` : ""}, ` +
+    return `is placed "compose" for env "${env}" (implicitly: it has executionMode ${JSON.stringify(b.executionMode)} and no placements), ` +
       `and compose lowers connections only for env "${COMPOSE_ENV}": give the connection a target row for env "${COMPOSE_ENV}", ` +
       `or place the bundle for "${env}" as something that is lowered there`;
   }
@@ -1830,10 +1840,9 @@ export function assertEnvBindings(bundles, connections) {
  * would serve the relay's number, or one the relay does not dial.
  */
 function assertPresentedNumbers(b) {
-  const env = (b.placements ?? []).find((p) => p.kind === "compose")?.env ?? COMPOSE_ENV;
   const written = [...(b?.kind?.external?.args ?? []), ...envRowsOf(b).map((row) => row?.value)].map(text);
   const taken = new Set(written.flatMap((w) => addressTokens(w).tokens).filter((t) => t.form !== "HOST").map((t) => t.port));
-  for (const { name, port, program } of relayedPorts(checkableBundle(b), env)) {
+  for (const { name, port, program } of relayedPorts(checkableBundle(b), COMPOSE_ENV)) {
     if (taken.has(name)) continue;
     throw new Error(
       `bundle "${b.name}" port "${name}" is served on loopback alone (loopbackOnly), so compose presents it on ${port} with ` +

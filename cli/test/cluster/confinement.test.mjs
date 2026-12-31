@@ -33,7 +33,7 @@ const PLACED = {
   "as a process": tool('executionMode = "process"\nexecutionModeRationale = "a fixture"'),
   ...Object.fromEntries(["compose", "kubernetes", "knative", "cloudRun"].map((kind) => [
     `by ${kind}`,
-    tool(`\n[[bundles.placements]]\nenv = "one"\nkind = "${kind}"`),
+    tool(`\n[[bundles.placements]]\nenv = "compose"\nkind = "${kind}"`),
   ])),
   "inside another's workerd": `${HEAD}
 [[bundles]]

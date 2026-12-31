@@ -1075,18 +1075,11 @@ const placed = (cluster, name, rows, executionMode) => {
   return cluster;
 };
 
-test("emitCompose: with no placement anywhere, every external bundle is run, and the file says that is why", () => {
-  const yaml = emitCompose(httpCluster({ a: 0, vm: 0 }, []));
-  assert.match(yaml, /^# No bundle declares a placement, so every external bundle is run here\.$/m);
-  assert.match(yaml, /^  a:$/m);
-  assert.match(yaml, /^  vm:$/m);
-});
-
-test("emitCompose: once a bundle declares a placement, only bundles placed compose for the compose env are run", () => {
+test("emitCompose: only bundles placed compose for the compose env are run, and the file names each other one and why", () => {
   const cluster = httpCluster({ a: 0, vm: 0, k8s: 0, elsewhere: 0, both: 0 }, []);
   placed(cluster, "vm", [], "microvm");                                   // implicitly microvm
   placed(cluster, "k8s", [["compose", "kubernetes"]]);
-  placed(cluster, "elsewhere", [["prod", "compose"]]);                    // compose, but not in this env
+  placed(cluster, "elsewhere", [["prod", "kubernetes"]]);
   placed(cluster, "both", [["local", "microvm"], ["compose", "compose"]], "microvm");
   const yaml = emitCompose(cluster);
   assert.match(yaml, /^# Runs the bundles placed "compose" for env "compose"\.$/m);
@@ -1097,6 +1090,15 @@ test("emitCompose: once a bundle declares a placement, only bundles placed compo
   assert.match(yaml, /^# Not run: k8s — it is placed "kubernetes" for env "compose"\.$/m);
   assert.match(yaml, /^# Not run: elsewhere — it has placements, and none is for env "compose"\.$/m);
   assert.doesNotMatch(yaml, /alone\.(vm|k8s|elsewhere)/, "a bundle that is not run is on no network");
+});
+
+test("emitCompose: a microVM bundle is no compose service in a cluster that declares no placement either (ADR-0070 §2)", () => {
+  const cluster = httpCluster({ a: 0, vm: 0 }, []);
+  placed(cluster, "vm", [], "microvm");
+  const yaml = emitCompose(cluster);
+  assert.match(yaml, /^  a:$/m);
+  assert.doesNotMatch(yaml, /^  vm:$/m);
+  assert.match(yaml, /^# Not run: vm — it is placed "microvm" for env "compose" \(implicitly, from its executionMode\)\.$/m);
 });
 
 test("emitCompose: a connection to a bundle compose does not run is refused, naming why it is not run", () => {

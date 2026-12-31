@@ -414,7 +414,7 @@ export const PlacementSpecSchema: z.ZodType<PlacementSpec> = z.lazy(() =>
   z.object({
     /** The environment this row applies to, for example 'local'. Unique per bundle. */
     env: z.string().default(""),
-    /** Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own. */
+    /** Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it, 'compose' for env 'compose' alone. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own. */
     kind: z.string().default(""),
     /** Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'. */
     manifest: z.string().default(""),

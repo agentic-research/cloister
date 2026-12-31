@@ -302,6 +302,8 @@ One compatibility rule, stated and not inferred per bundle: a cluster in
 which no bundle declares any placement row is emitted as before, with every
 external bundle run, and the file says that is why. The first placement row
 anywhere ends it.
+*Ended 2026-12-31, below: a cluster with no placement row is read as any
+other.*
 
 What `compose` lowers, and does not:
 
@@ -316,6 +318,30 @@ from: that is worked out per wire from who holds the socket directory or the
 network. A kind-level strength for compose would be a guess.
 
 The env name `compose` is fixed. One cluster.toml yields one compose file.
+
+**Amendment (2026-12-31, `cloister-ca2582`): compose runs the bundles placed
+`compose` for env `compose`, and no others.** Two readings of a placement did
+not agree with what ran.
+
+- A row of kind `compose` could name any environment, and the compose file is
+  written for one. A bundle with `env = "local"` and `kind = "compose"` was
+  started by nothing: the file left it out, and `cluster up --env local`
+  skipped it as a service in that file. So a row of kind `compose` names env
+  `compose`, and one for another env is refused when `cluster.toml` is parsed.
+  A bundle with no rows that is not a microVM is still placed `compose` in
+  every env, and compose runs it.
+- The compatibility rule above is ended. In a cluster with no placement row,
+  compose ran a bundle with `executionMode = "microvm"` as a plain container,
+  while `cluster graph` and `cluster up --env` read it as a microVM. One
+  function now says where a bundle with no rows runs, for compose too
+  (`placementFor`). A bundle that is a microVM in one environment and a compose
+  service in another has a row for each, as mache has here.
+
+`cluster up` names each bundle compose does not run, and why, as
+`cluster up --env` does. It refuses a cluster that has none for compose to run
+before it asks the engine anything. The container an earlier run made of a
+bundle compose no longer runs is removed by the next `cluster up`, or by
+`cluster down` where compose has none left to run (ADR-0071).
 
 **Amendment (2026-11-18): the addresses a manifest dials are held to the
 declared connections.** This section says a forwarded manifest is parsed for

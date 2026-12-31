@@ -74,6 +74,16 @@ test("down removes what the file no longer names: each container before compose 
   ]);
 });
 
+test("a cluster whose file runs nothing any more is taken down whole (ADR-0070 §2)", async (t) => {
+  const { code, happened, errors, left } = await down(t, {
+    text: "name: shop\n\nservices: {}\n",
+    containers: [container("vm", { networks: ["shop_alone.vm"] })],
+    networks: ["shop_alone.vm"],
+  });
+  assert.deepEqual([code, errors, left], [0, [], []]);
+  for (const line of ["docker rm --volumes c-vm", COMPOSE, "docker network rm shop_alone.vm"]) assert.ok(happened.includes(line), happened.join("\n"));
+});
+
 test("a container down cannot remove keeps compose from nothing, and down ends with 1, or with compose's own status when that failed too (ADR-0071)", async (t) => {
   for (const [status, code] of [[0, 1], [3, 3]]) {
     const r = await down(t, { containers: [container("idle", { unstoppable: true })], networks: ["shop_alone.old"], status });

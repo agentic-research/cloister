@@ -121,7 +121,7 @@ test("a gateway host placed where nothing gives it its gateway/ directory is ref
     (e) => e.message.includes(`its "kubernetes" placement for env "local" does not give it one`),
   );
   // compose gives it the directory.
-  assert.equal(gatewayHost(await parseTomlToCluster(cluster(host({ rest: `\n[[bundles.placements]]\nenv = "local"\nkind = "compose"\n` })))).name, "edge");
+  assert.equal(gatewayHost(await parseTomlToCluster(cluster(host({ rest: `\n[[bundles.placements]]\nenv = "compose"\nkind = "compose"\n` })))).name, "edge");
 });
 
 test("two hosts that each name their own Worker the gateway's are refused, by name", async () => {

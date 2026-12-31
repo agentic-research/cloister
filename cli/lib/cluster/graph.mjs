@@ -131,7 +131,6 @@ function socketHeld({ dir, bound, callers, undeclared }) {
  */
 function composeConnection(c, nets, plan) {
   const edge = connectionEdgeOf(c.from, c.name, nets);
-  if (!edge) return { strength: "none", why: `the compose file is written for env "${nets.env}", and this connection has no target there` };
   if (edge.kind === "socket") {
     const over = `socket ${edge.path}`;
     const reach = connectionSocketExposure(edge.from, edge.connection, plan);
@@ -222,7 +221,6 @@ function processOutside(bundle, kind, whose, { env, nets, services }) {
   if (MANIFEST_KINDS.includes(kind)) return podsOutside(bundle, whose, env);
   if (kind !== "compose") return { strength: "none", why: `a workload placed ${kind} leaves for any address: nothing cloister writes says what one may call` };
   const containers = services.get(bundle.name);
-  if (containers === undefined) return { strength: "none", why: `nothing runs "${bundle.name}": the compose file is written for env "${nets.env}" alone` };
   const one = containers.length === 1;
   const open = wayOutOf(containers[0], nets);
   if (open === null) {
