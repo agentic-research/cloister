@@ -5,88 +5,270 @@ name: measure
     - claude/measure-default-cluster
 permissions:
   contents: read
-env:
-  IMG: mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
 jobs:
-  docker:
+  count:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-    - name: docker
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: files
       run: |
-        set +e
-        echo IyBTdGFuZHMgZm9yIHRoZSBnYXRld2F5OiBsb29rcyBlYWNoIHBlZXIncyBuYW1lIHVwIG9uY2UsIHdoZW4gaXQgc3RhcnRzLCBhbmQgZGlhbHMgdGhhdCBhZGRyZXNzIGZvciBnb29kLCBhcyB3b3JrZXJkIGRvZXMuCmltcG9ydCBodHRwLnNlcnZlciwgb3MsIHNpZ25hbCwgc29ja2V0LCBzeXMsIHVybGxpYi5yZXF1ZXN0CnNpZ25hbC5zaWduYWwoc2lnbmFsLlNJR1RFUk0sIGxhbWJkYSAqXzogb3MuX2V4aXQoMCkpCmF0ID0ge30KZm9yIG5hbWUgaW4gb3MuZW52aXJvblsiUEVFUlMiXS5zcGxpdCgpOgogICAgdHJ5OiBhdFtuYW1lXSA9IHNvY2tldC5nZXRob3N0YnluYW1lKG5hbWUpCiAgICBleGNlcHQgT1NFcnJvciBhcyBlOiBhdFtuYW1lXSA9IE5vbmUKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgc2FpZCA9IFtdCiAgICAgICAgZm9yIG5hbWUsIGFkZHJlc3MgaW4gYXQuaXRlbXMoKToKICAgICAgICAgICAgaWYgYWRkcmVzcyBpcyBOb25lOiBzYWlkLmFwcGVuZChmIntuYW1lfTogbm8gc3VjaCBuYW1lIHdoZW4gaXQgc3RhcnRlZCIpOyBjb250aW51ZQogICAgICAgICAgICB0cnk6IHNhaWQuYXBwZW5kKGYie25hbWV9OiAiICsgdXJsbGliLnJlcXVlc3QudXJsb3BlbihmImh0dHA6Ly97YWRkcmVzc306ODAwMC8iLCB0aW1lb3V0PTIpLnJlYWQoKS5kZWNvZGUoKSkKICAgICAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOiBzYWlkLmFwcGVuZChmIntuYW1lfToge3R5cGUoZSkuX19uYW1lX199IikKICAgICAgICBib2R5ID0gIjsgIi5qb2luKHNhaWQpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MTAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > gw.py
-        echo aW1wb3J0IGh0dHAuc2VydmVyLCBvcywgc2lnbmFsLCBzeXMKc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSkKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgYm9keSA9IGIib2sgIiArIG9zLmVudmlyb24uZ2V0KCJTQVlTIiwgIiIpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MDAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > peer.py
-        echo IyBXaGljaCBhZGRyZXNzIGEgY29udGFpbmVyIHRoYXQgaXMgbWFkZSBhbmV3IGhhcywgYW5kIHdoZXRoZXIgYSBnYXRld2F5IHRoYXQgbG9va2VkIGl0cyBuYW1lIHVwIG9uY2Ugc3RpbGwgcmVhY2hlcyBpdDoKIyBhZGRyLnB5IDxsYWJlbD4gPGRvY2tlciBjb21tYW5kLi4uPi4gRWFjaCBwcm9ncmFtIGlzIGFza2VkIGJ5IGl0cyBvd24gbG9vcGJhY2sgZmlyc3QsIHNvICJkb2VzIG5vdCBsaXN0ZW4geWV0IiBpcyB0b2xkIGZyb20gImlzIG5vdCB0aGVyZSIuCmltcG9ydCBqc29uLCBvcywgc3VicHJvY2Vzcywgc3lzLCB0aW1lCmxhYmVsLCBkb2NrZXIgPSBzeXMuYXJndlsxXSwgc3lzLmFyZ3ZbMjpdCklNRyA9IG9zLmVudmlyb25bIklNRyJdOyBoZXJlID0gb3MuZ2V0Y3dkKCkKcHJvamVjdCA9ICJhZGRyIiArICIiLmpvaW4oYyBmb3IgYyBpbiBsYWJlbCBpZiBjLmlzYWxudW0oKSkubG93ZXIoKQpkZWYgcnVuKGFyZ3MsIHRpbWVvdXQ9OTApOgogICAgdHJ5OiByID0gc3VicHJvY2Vzcy5ydW4oYXJncywgY2FwdHVyZV9vdXRwdXQ9VHJ1ZSwgdGV4dD1UcnVlLCB0aW1lb3V0PXRpbWVvdXQpOyByZXR1cm4gci5yZXR1cm5jb2RlLCByLnN0ZG91dCwgci5zdGRlcnIKICAgIGV4Y2VwdCBzdWJwcm9jZXNzLlRpbWVvdXRFeHBpcmVkOiByZXR1cm4gInRpbWVvdXQiLCAiIiwgIiIKZGVmIHdyaXRlKHBlZXI9IjEiLCBndz0iMSIsIHByb2c9IjEiLCBwcm9ncmFtPSIvcGVlci5weSIpOgogICAgdm9sID0gbGFtYmRhIGY6IGYnICAgIHZvbHVtZXM6IFsie2hlcmV9L3tmfTove2Z9OnJvIl1cbicKICAgIG9wZW4oZiJ7cHJvamVjdH0ueWFtbCIsICJ3Iikud3JpdGUoZiIiIm5hbWU6IHtwcm9qZWN0fQpzZXJ2aWNlczoKICBndzoKICAgIGltYWdlOiAie0lNR30iCiAgICBjb21tYW5kOiBbInB5dGhvbjMiLCAiL2d3LnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBQRUVSUzogInBlZXIgcHJvZyIsIFY6ICJ7Z3d9IiB9fQp7dm9sKCJndy5weSIpfSAgICBuZXR3b3JrczogWyJiZXR3ZWVuLmd3LnBlZXIiLCAiYmV0d2Vlbi5ndy5wcm9nIl0KICBwZWVyOgogICAgaW1hZ2U6ICJ7SU1HfSIKICAgIGNvbW1hbmQ6IFsicHl0aG9uMyIsICJ7cHJvZ3JhbX0iXQogICAgZW52aXJvbm1lbnQ6IHt7IFNBWVM6ICJ7cGVlcn0iIH19Cnt2b2woInBlZXIucHkiKX0gICAgbmV0d29ya3M6IFsiYmV0d2Vlbi5ndy5wZWVyIl0KICBwcm9nLmh0dHA6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi1jIiwgImltcG9ydCBzaWduYWwsb3MsdGltZTsgc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSk7IHRpbWUuc2xlZXAoMWU2KSJdCiAgICBuZXR3b3JrczoKICAgICAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBhbGlhc2VzOiBbInByb2ciXSB9fQogIHByb2c6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi9wZWVyLnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBTQVlTOiAie3Byb2d9IiB9fQp7dm9sKCJwZWVyLnB5Iil9ICAgIG5ldHdvcmtfbW9kZTogInNlcnZpY2U6cHJvZy5odHRwIgpuZXR3b3JrczoKICBiZXR3ZWVuLmd3LnBlZXI6IHt7IGludGVybmFsOiB0cnVlIH19CiAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBpbnRlcm5hbDogdHJ1ZSB9fQoiIiIpCmRlZiBzdGF0ZSgpOgogICAgcm93cyA9IHt9CiAgICBfLCBvdXQsIF8gPSBydW4oZG9ja2VyICsgWyJwcyIsICItYXEiLCAiLS1uby10cnVuYyIsICItLWZpbHRlciIsIGYibGFiZWw9Y29tLmRvY2tlci5jb21wb3NlLnByb2plY3Q9e3Byb2plY3R9Il0pCiAgICBmb3IgaSBpbiBvdXQuc3BsaXQoKToKICAgICAgICBjb2RlLCBvLCBfID0gcnVuKGRvY2tlciArIFsiaW5zcGVjdCIsIGldKQogICAgICAgIGlmIGNvZGUgIT0gMDogY29udGludWUKICAgICAgICBkID0ganNvbi5sb2FkcyhvKVswXQogICAgICAgIG5ldHMgPSB7ay5zcGxpdCgiXyIsIDEpWy0xXTogdiBmb3IgaywgdiBpbiAoZFsiTmV0d29ya1NldHRpbmdzIl1bIk5ldHdvcmtzIl0gb3Ige30pLml0ZW1zKCl9CiAgICAgICAgcm93c1tkWyJDb25maWciXVsiTGFiZWxzIl1bImNvbS5kb2NrZXIuY29tcG9zZS5zZXJ2aWNlIl1dID0gZGljdChpZD1kWyJJZCJdLCBhdD1kWyJTdGF0ZSJdWyJTdGFydGVkQXQiXSwgcnVucz1kWyJTdGF0ZSJdWyJTdGF0dXMiXSwKICAgICAgICAgICAgaXA9e2s6IHYuZ2V0KCJJUEFkZHJlc3MiKSBvciAiLSIgZm9yIGssIHYgaW4gbmV0cy5pdGVtcygpfSwgbWFjPXtrOiB2LmdldCgiTWFjQWRkcmVzcyIpIG9yICItIiBmb3IgaywgdiBpbiBuZXRzLml0ZW1zKCl9KQogICAgcmV0dXJuIHJvd3MKZGVmIGh0dHAoaWQsIHBvcnQsIHdhaXQpOgogICAgY29kZSwgbywgZSA9IHJ1bihkb2NrZXIgKyBbImV4ZWMiLCBpZCwgInB5dGhvbjMiLCAiLWMiLCBmImltcG9ydCB1cmxsaWIucmVxdWVzdCBhcyB1OyBwcmludCh1LnVybG9wZW4oJ2h0dHA6Ly8xMjcuMC4wLjE6e3BvcnR9LycsIHRpbWVvdXQ9e3dhaXR9KS5yZWFkKCkuZGVjb2RlKCkpIl0sIDYwKQogICAgcmV0dXJuIG8uc3RyaXAoKSBpZiBjb2RlID09IDAgZWxzZSBOb25lCmJlZm9yZSA9IHt9CmRlZiBzdGVwKG5hbWUpOgogICAgZ2xvYmFsIGJlZm9yZQogICAgdCA9IHRpbWUudGltZSgpOyBjb2RlLCBvLCBlID0gcnVuKGRvY2tlciArIFsiY29tcG9zZSIsICItZiIsIGYie3Byb2plY3R9LnlhbWwiLCAidXAiLCAiLWQiXSk7IG5vdyA9IHN0YXRlKCk7IGRpZCA9IFtdCiAgICBmb3IgcywgbmV0IGluICgoInBlZXIiLCAiYmV0d2Vlbi5ndy5wZWVyIiksICgicHJvZy5odHRwIiwgImJldHdlZW4uZ3cucHJvZyIpLCAoImd3IiwgTm9uZSkpOgogICAgICAgIGEsIGIgPSBiZWZvcmUuZ2V0KHMpLCBub3cuZ2V0KHMpCiAgICAgICAgaWYgYiBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IGFic2VudCIpOyBjb250aW51ZQogICAgICAgIGhvdyA9ICJuZXciIGlmIGEgaXMgTm9uZSBvciBhWyJpZCJdICE9IGJbImlkIl0gZWxzZSAicmVzdGFydGVkIiBpZiBhWyJhdCJdICE9IGJbImF0Il0gZWxzZSAiYXMgaXQgd2FzIgogICAgICAgIGlmIG5ldCBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IHtob3d9Iik7IGNvbnRpbnVlCiAgICAgICAgd2FzLCB0aGVuID0gKGFbImlwIl0uZ2V0KG5ldCwgIi0iKSBpZiBhIGVsc2UgIi0iKSwgYlsiaXAiXS5nZXQobmV0LCAiLSIpCiAgICAgICAgbWFjID0gIiIgaWYgYSBpcyBOb25lIGVsc2UgIiwgdGhlIHNhbWUgTUFDIiBpZiBhWyJtYWMiXS5nZXQobmV0KSA9PSBiWyJtYWMiXS5nZXQobmV0KSBlbHNlICIsIGFub3RoZXIgTUFDIgogICAgICAgIGRpZC5hcHBlbmQoZiJ7c30ge2hvd30sIHt0aGVuIGlmIHdhcyBpbiAoJy0nLCB0aGVuKSBlbHNlIHdhcyArICcgLT4gJyArIHRoZW59IiArICgiIFRIRSBTQU1FIiBpZiBhIGFuZCB3YXMgPT0gdGhlbiBhbmQgaG93ICE9ICJhcyBpdCB3YXMiIGVsc2UgIiBBTk9USEVSIiBpZiBhIGFuZCB3YXMgIT0gdGhlbiBlbHNlICIiKSArIChtYWMgaWYgaG93ICE9ICJhcyBpdCB3YXMiIGFuZCBhIGVsc2UgIiIpKQogICAgZm9yIHMgaW4gKCJwZWVyIiwgInByb2ciKToKICAgICAgICByID0gbm93LmdldChzKQogICAgICAgIGlmIHIgYW5kIHJbInJ1bnMiXSA9PSAicnVubmluZyI6CiAgICAgICAgICAgIGZvciBfIGluIHJhbmdlKDQwKToKICAgICAgICAgICAgICAgIGlmIGh0dHAoclsiaWQiXSwgODAwMCwgMyk6IGJyZWFrCiAgICAgICAgICAgICAgICB0aW1lLnNsZWVwKDAuMjUpCiAgICBzYWlkLCBzaW5jZSA9IE5vbmUsIHRpbWUudGltZSgpCiAgICBpZiBub3cuZ2V0KCJndyIsIHt9KS5nZXQoInJ1bnMiKSA9PSAicnVubmluZyI6CiAgICAgICAgd2hpbGUgVHJ1ZToKICAgICAgICAgICAgc2FpZCA9IGh0dHAobm93WyJndyJdWyJpZCJdLCA4MTAwLCAxNSkKICAgICAgICAgICAgaWYgc2FpZCBhbmQgc2FpZC5jb3VudCgib2siKSA9PSAyIG9yIHRpbWUudGltZSgpIC0gc2luY2UgPiAyNTogYnJlYWsKICAgICAgICAgICAgdGltZS5zbGVlcCgwLjUpCiAgICBwcmludChmIntsYWJlbH0gfCB7bmFtZX06IHVwIHtjb2RlfSB8IHsnOyAnLmpvaW4oZGlkKX0gfCBndzoge3NhaWR9IChhZnRlciB7dGltZS50aW1lKCkgLSBzaW5jZTouMWZ9IHMpIiwgZmx1c2g9VHJ1ZSkKICAgIGlmIGNvZGUgIT0gMDogcHJpbnQoIiAgICAgIiArICgoZSBvciBvKS5zdHJpcCgpLnNwbGl0bGluZXMoKSBvciBbIi0iXSlbLTFdWzozMDBdLCBmbHVzaD1UcnVlKQogICAgYmVmb3JlID0gbm93CmRlZiBsb3NlKCpzZXJ2aWNlcyk6CiAgICBmb3IgcyBpbiBzZXJ2aWNlczogcnVuKGRvY2tlciArIFsia2lsbCIsIGJlZm9yZVtzXVsiaWQiXV0pCmRlZiBybSgqc2VydmljZXMpOgogICAgZm9yIHMgaW4gc2VydmljZXM6IHJ1bihkb2NrZXIgKyBbInJtIiwgIi1mIiwgYmVmb3JlW3NdWyJpZCJdXSkKd3JpdGUoKTsgc3RlcCgidGhlIGZpcnN0IHN0YXJ0IikKd3JpdGUocGVlcj0iMiIpOyBzdGVwKCJ0aGUgcGVlcidzIGVudmlyb25tZW50IGNoYW5nZWQiKQp3cml0ZShwZWVyPSIyYiIpOyBzdGVwKCJhbmQgYWdhaW4iKQpsb3NlKCJwZWVyIik7IHJtKCJwZWVyIik7IHN0ZXAoInRoZSBwZWVyIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCmxvc2UoInBlZXIiKTsgc3RlcCgidGhlIHBlZXIga2lsbGVkLCBpdHMgY29udGFpbmVyIGxlZnQiKQpsb3NlKCJwcm9nLmh0dHAiKTsgbG9zZSgicHJvZyIpOyBybSgicHJvZyIsICJwcm9nLmh0dHAiKTsgc3RlcCgidGhlIHJlbGF5IGFuZCBpdHMgcHJvZ3JhbSBraWxsZWQgYW5kIHJlbW92ZWQiKQpsb3NlKCJndyIpOyBybSgiZ3ciKTsgc3RlcCgidGhlIGdhdGV3YXkga2lsbGVkIGFuZCByZW1vdmVkIikKbG9zZSgiZ3ciKTsgbG9zZSgicGVlciIpOyBybSgiZ3ciLCAicGVlciIpOyBzdGVwKCJib3RoIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCnJ1bihkb2NrZXIgKyBbImNvbXBvc2UiLCAiLWYiLCBmIntwcm9qZWN0fS55YW1sIiwgImRvd24iLCAiLXQiLCAiMiJdKQpiZWZvcmUgPSB7fQp3cml0ZShwcm9ncmFtPSIvbm8tc3VjaC5weSIpOyBzdGVwKCJhIGZpcnN0IHN0YXJ0IHdpdGggYSBwZWVyIHRoYXQgZW5kcyBhdCBvbmNlIikKd3JpdGUocGVlcj0iNCIpOyBzdGVwKCJhbmQgdGhlbiB0aGF0IHBlZXIgbWVuZGVkIikKcm0oInBlZXIiKTsgc3RlcCgiYW5kIG1hZGUgYW5ldyBvbmNlIG1vcmUiKQpydW4oZG9ja2VyICsgWyJjb21wb3NlIiwgIi1mIiwgZiJ7cHJvamVjdH0ueWFtbCIsICJkb3duIiwgIi10IiwgIjIiXSkK | base64 -d > addr.py
-        D="docker"
-        for i in 1 2 3; do $D pull -q $IMG > /dev/null 2>&1 && break; sleep 2; done
-
-        echo "engine: $($D version --format '{{.Server.Version}}') compose $($D compose version --short)"
-        timeout 400 python3 addr.py runner $D
-        true
-  podman:
+        cat > /tmp/count.mjs <<'END_OF_FILE'
+        // What published manifests' containers say of their node and of root's rights: node count.mjs <dir of manifests> <checkout>
+        import { readFileSync, readdirSync } from "node:fs";
+        import { join } from "node:path";
+        const [dir, root] = process.argv.slice(2);
+        const { manifestObjects } = await import(join(root, "cli/lib/cluster/manifest-objects.mjs"));
+        const list = (v) => (Array.isArray(v) ? v : []);
+        const PATHS = { Pod: ["spec"], CronJob: ["spec", "jobTemplate", "spec", "template", "spec"], PodTemplate: ["template", "spec"] };
+        const KINDS = new Set(["Deployment", "DaemonSet", "StatefulSet", "ReplicaSet", "Job", "ReplicationController", "Pod", "CronJob", "PodTemplate"]);
+        const at = (o, path) => path.reduce((v, k) => v?.[k], o);
+        const total = { files: 0, apps: 0, workloads: 0, containers: 0, all3: 0, none3: 0, dropAll: 0, ape: 0, seccomp: 0, nonRoot: 0, reach: 0, reachFiles: 0 };
+        const added = {}, reaches = {};
+        for (const f of readdirSync(dir).sort()) {
+          let objects;
+          try { objects = manifestObjects(readFileSync(join(dir, f), "utf8"), f); } catch (e) { console.log(`${f}: not read: ${String(e.message).slice(0, 160)}`); continue; }
+          const row = { workloads: 0, containers: 0, all3: 0, dropAll: 0, ape: 0, seccomp: 0, nonRoot: 0, services: 0 };
+          const why = new Set();
+          for (const o of objects) {
+            if (o.kind === "Service" && o.apiVersion === "v1") row.services++;
+            if (!KINDS.has(o.kind)) continue;
+            const pod = at(o, PATHS[o.kind] ?? ["spec", "template", "spec"]);
+            if (!pod) continue;
+            row.workloads++;
+            for (const k of ["hostNetwork", "hostPID", "hostIPC"]) if (pod[k]) why.add(k);
+            for (const v of list(pod.volumes)) if (v?.hostPath) why.add("hostPath");
+            if (list(pod.securityContext?.sysctls).length) why.add("sysctls");
+            if (pod.securityContext?.seccompProfile?.type === "Unconfined") why.add("seccomp Unconfined");
+            const notes = at(o, [...(PATHS[o.kind] ?? ["spec", "template", "spec"]).slice(0, -1), "metadata", "annotations"]) ?? {};
+            for (const [k, v] of Object.entries(notes)) if (k.startsWith("container.apparmor.security.beta.kubernetes.io/") && v === "unconfined") why.add("AppArmor unconfined");
+            for (const c of [...list(pod.initContainers), ...list(pod.containers)]) {
+              row.containers++;
+              const s = c.securityContext ?? {};
+              if (s.privileged) why.add("privileged");
+              if (s.procMount === "Unmasked") why.add("procMount");
+              if (s.seccompProfile?.type === "Unconfined") why.add("seccomp Unconfined");
+              if (s.appArmorProfile?.type === "Unconfined") why.add("AppArmor unconfined");
+              for (const p of list(c.ports)) if (p?.hostPort) why.add("hostPort");
+              for (const a of list(s.capabilities?.add)) { why.add(`+${a}`); added[a] = (added[a] ?? 0) + 1; }
+              const d = list(s.capabilities?.drop).some((x) => String(x).toUpperCase() === "ALL");
+              const e = s.allowPrivilegeEscalation === false;
+              const p = ["RuntimeDefault", "Localhost"].includes(s.seccompProfile?.type ?? pod.securityContext?.seccompProfile?.type);
+              if (d) row.dropAll++; if (e) row.ape++; if (p) row.seccomp++;
+              if ((s.runAsNonRoot ?? pod.securityContext?.runAsNonRoot) === true) row.nonRoot++;
+              if (d && e && p) row.all3++;
+              if (!d && !e && !p) total.none3++;
+            }
+          }
+          total.files++;
+          if (row.workloads === 0) continue;
+          total.apps++;
+          for (const k of ["workloads", "containers", "all3", "dropAll", "ape", "seccomp", "nonRoot"]) total[k] += row[k];
+          if (why.size) total.reachFiles++;
+          for (const w of why) reaches[w] = (reaches[w] ?? 0) + 1;
+          console.log(`${f.replace(".yaml", "")}: ${row.workloads} workloads, ${row.services} Services, ${row.containers} containers: all three ${row.all3}, drop ALL ${row.dropAll}, no escalation ${row.ape}, seccomp ${row.seccomp}, runAsNonRoot ${row.nonRoot} | ${[...why].join(", ") || "-"}`);
+        }
+        console.log("TOTAL", JSON.stringify(total));
+        console.log("reaching, by files", JSON.stringify(reaches));
+        console.log("added", JSON.stringify(added));
+        END_OF_FILE
+        cat > /tmp/real.txt <<'END_OF_FILE'
+        knative-crds https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-crds.yaml
+        knative-core https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-core.yaml
+        kourier https://github.com/knative-extensions/net-kourier/releases/download/knative-v1.24.0/kourier.yaml
+        cert-manager https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml
+        ingress-nginx https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.12.0/deploy/static/provider/kind/deploy.yaml
+        metallb https://raw.githubusercontent.com/metallb/metallb/v0.14.9/config/manifests/metallb-native.yaml
+        calico https://raw.githubusercontent.com/projectcalico/calico/v3.29.1/manifests/calico.yaml
+        argo-cd https://raw.githubusercontent.com/argoproj/argo-cd/v2.13.2/manifests/install.yaml
+        flux https://github.com/fluxcd/flux2/releases/download/v2.4.0/install.yaml
+        prometheus-operator https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.79.2/bundle.yaml
+        metrics-server https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
+        strimzi https://github.com/strimzi/strimzi-kafka-operator/releases/download/0.45.0/strimzi-cluster-operator-0.45.0.yaml
+        bookinfo https://raw.githubusercontent.com/istio/istio/1.24.2/samples/bookinfo/platform/kube/bookinfo.yaml
+        guestbook https://raw.githubusercontent.com/kubernetes/examples/master/guestbook/all-in-one/guestbook-all-in-one.yaml
+        online-boutique https://raw.githubusercontent.com/GoogleCloudPlatform/microservices-demo/v0.10.2/release/kubernetes-manifests.yaml
+        longhorn https://raw.githubusercontent.com/longhorn/longhorn/v1.7.2/deploy/longhorn.yaml
+        gateway-api https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.2.1/experimental-install.yaml
+        contour https://raw.githubusercontent.com/projectcontour/contour/v1.30.1/examples/render/contour.yaml
+        keda https://github.com/kedacore/keda/releases/download/v2.16.1/keda-2.16.1.yaml
+        rook-crds https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/crds.yaml
+        rook-operator https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/operator.yaml
+        cnpg https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.25/releases/cnpg-1.25.0.yaml
+        tekton https://storage.googleapis.com/tekton-releases/pipeline/previous/v0.66.0/release.yaml
+        emojivoto https://run.linkerd.io/emojivoto.yml
+        cassandra https://raw.githubusercontent.com/kubernetes/examples/master/cassandra/cassandra-statefulset.yaml
+        flannel https://github.com/flannel-io/flannel/releases/download/v0.26.2/kube-flannel.yml
+        kured https://github.com/kubereboot/kured/releases/download/1.17.0/kured-1.17.0-dockerhub.yaml
+        sealed-secrets https://github.com/bitnami-labs/sealed-secrets/releases/download/v0.27.3/controller.yaml
+        external-secrets-crds https://raw.githubusercontent.com/external-secrets/external-secrets/v0.12.1/deploy/crds/bundle.yaml
+        dashboard https://raw.githubusercontent.com/kubernetes/dashboard/v2.7.0/aio/deploy/recommended.yaml
+        argo-workflows https://github.com/argoproj/argo-workflows/releases/download/v3.6.2/install.yaml
+        node-problem https://raw.githubusercontent.com/kubernetes/node-problem-detector/v0.8.20/deployment/node-problem-detector.yaml
+        nvidia-plugin https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.0/deployments/static/nvidia-device-plugin.yml
+        local-path https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.30/deploy/local-path-storage.yaml
+        kyverno https://github.com/kyverno/kyverno/releases/download/v1.13.2/install.yaml
+        gatekeeper https://raw.githubusercontent.com/open-policy-agent/gatekeeper/v3.18.1/deploy/gatekeeper.yaml
+        vitess https://raw.githubusercontent.com/vitessio/vitess/v21.0.1/examples/operator/operator.yaml
+        elastic https://download.elastic.co/downloads/eck/2.16.0/crds.yaml
+        END_OF_FILE
+    - name: fetch
+      run: |
+        mkdir -p /tmp/real
+        while read -r name url; do
+          [ -n "$name" ] || continue
+          curl -fsSL --retry 2 -m 60 -o "/tmp/real/$name.yaml" "$url" || { echo "not fetched: $name"; rm -f "/tmp/real/$name.yaml"; }
+        done < /tmp/real.txt
+        ls /tmp/real | wc -l
+    - name: count
+      run: |
+        node /tmp/count.mjs /tmp/real "$PWD"
+  admits:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-    - name: podman
+    - name: files
       run: |
-        set +e
-        echo IyBTdGFuZHMgZm9yIHRoZSBnYXRld2F5OiBsb29rcyBlYWNoIHBlZXIncyBuYW1lIHVwIG9uY2UsIHdoZW4gaXQgc3RhcnRzLCBhbmQgZGlhbHMgdGhhdCBhZGRyZXNzIGZvciBnb29kLCBhcyB3b3JrZXJkIGRvZXMuCmltcG9ydCBodHRwLnNlcnZlciwgb3MsIHNpZ25hbCwgc29ja2V0LCBzeXMsIHVybGxpYi5yZXF1ZXN0CnNpZ25hbC5zaWduYWwoc2lnbmFsLlNJR1RFUk0sIGxhbWJkYSAqXzogb3MuX2V4aXQoMCkpCmF0ID0ge30KZm9yIG5hbWUgaW4gb3MuZW52aXJvblsiUEVFUlMiXS5zcGxpdCgpOgogICAgdHJ5OiBhdFtuYW1lXSA9IHNvY2tldC5nZXRob3N0YnluYW1lKG5hbWUpCiAgICBleGNlcHQgT1NFcnJvciBhcyBlOiBhdFtuYW1lXSA9IE5vbmUKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgc2FpZCA9IFtdCiAgICAgICAgZm9yIG5hbWUsIGFkZHJlc3MgaW4gYXQuaXRlbXMoKToKICAgICAgICAgICAgaWYgYWRkcmVzcyBpcyBOb25lOiBzYWlkLmFwcGVuZChmIntuYW1lfTogbm8gc3VjaCBuYW1lIHdoZW4gaXQgc3RhcnRlZCIpOyBjb250aW51ZQogICAgICAgICAgICB0cnk6IHNhaWQuYXBwZW5kKGYie25hbWV9OiAiICsgdXJsbGliLnJlcXVlc3QudXJsb3BlbihmImh0dHA6Ly97YWRkcmVzc306ODAwMC8iLCB0aW1lb3V0PTIpLnJlYWQoKS5kZWNvZGUoKSkKICAgICAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOiBzYWlkLmFwcGVuZChmIntuYW1lfToge3R5cGUoZSkuX19uYW1lX199IikKICAgICAgICBib2R5ID0gIjsgIi5qb2luKHNhaWQpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MTAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > gw.py
-        echo aW1wb3J0IGh0dHAuc2VydmVyLCBvcywgc2lnbmFsLCBzeXMKc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSkKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgYm9keSA9IGIib2sgIiArIG9zLmVudmlyb24uZ2V0KCJTQVlTIiwgIiIpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MDAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > peer.py
-        echo IyBXaGljaCBhZGRyZXNzIGEgY29udGFpbmVyIHRoYXQgaXMgbWFkZSBhbmV3IGhhcywgYW5kIHdoZXRoZXIgYSBnYXRld2F5IHRoYXQgbG9va2VkIGl0cyBuYW1lIHVwIG9uY2Ugc3RpbGwgcmVhY2hlcyBpdDoKIyBhZGRyLnB5IDxsYWJlbD4gPGRvY2tlciBjb21tYW5kLi4uPi4gRWFjaCBwcm9ncmFtIGlzIGFza2VkIGJ5IGl0cyBvd24gbG9vcGJhY2sgZmlyc3QsIHNvICJkb2VzIG5vdCBsaXN0ZW4geWV0IiBpcyB0b2xkIGZyb20gImlzIG5vdCB0aGVyZSIuCmltcG9ydCBqc29uLCBvcywgc3VicHJvY2Vzcywgc3lzLCB0aW1lCmxhYmVsLCBkb2NrZXIgPSBzeXMuYXJndlsxXSwgc3lzLmFyZ3ZbMjpdCklNRyA9IG9zLmVudmlyb25bIklNRyJdOyBoZXJlID0gb3MuZ2V0Y3dkKCkKcHJvamVjdCA9ICJhZGRyIiArICIiLmpvaW4oYyBmb3IgYyBpbiBsYWJlbCBpZiBjLmlzYWxudW0oKSkubG93ZXIoKQpkZWYgcnVuKGFyZ3MsIHRpbWVvdXQ9OTApOgogICAgdHJ5OiByID0gc3VicHJvY2Vzcy5ydW4oYXJncywgY2FwdHVyZV9vdXRwdXQ9VHJ1ZSwgdGV4dD1UcnVlLCB0aW1lb3V0PXRpbWVvdXQpOyByZXR1cm4gci5yZXR1cm5jb2RlLCByLnN0ZG91dCwgci5zdGRlcnIKICAgIGV4Y2VwdCBzdWJwcm9jZXNzLlRpbWVvdXRFeHBpcmVkOiByZXR1cm4gInRpbWVvdXQiLCAiIiwgIiIKZGVmIHdyaXRlKHBlZXI9IjEiLCBndz0iMSIsIHByb2c9IjEiLCBwcm9ncmFtPSIvcGVlci5weSIpOgogICAgdm9sID0gbGFtYmRhIGY6IGYnICAgIHZvbHVtZXM6IFsie2hlcmV9L3tmfTove2Z9OnJvIl1cbicKICAgIG9wZW4oZiJ7cHJvamVjdH0ueWFtbCIsICJ3Iikud3JpdGUoZiIiIm5hbWU6IHtwcm9qZWN0fQpzZXJ2aWNlczoKICBndzoKICAgIGltYWdlOiAie0lNR30iCiAgICBjb21tYW5kOiBbInB5dGhvbjMiLCAiL2d3LnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBQRUVSUzogInBlZXIgcHJvZyIsIFY6ICJ7Z3d9IiB9fQp7dm9sKCJndy5weSIpfSAgICBuZXR3b3JrczogWyJiZXR3ZWVuLmd3LnBlZXIiLCAiYmV0d2Vlbi5ndy5wcm9nIl0KICBwZWVyOgogICAgaW1hZ2U6ICJ7SU1HfSIKICAgIGNvbW1hbmQ6IFsicHl0aG9uMyIsICJ7cHJvZ3JhbX0iXQogICAgZW52aXJvbm1lbnQ6IHt7IFNBWVM6ICJ7cGVlcn0iIH19Cnt2b2woInBlZXIucHkiKX0gICAgbmV0d29ya3M6IFsiYmV0d2Vlbi5ndy5wZWVyIl0KICBwcm9nLmh0dHA6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi1jIiwgImltcG9ydCBzaWduYWwsb3MsdGltZTsgc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSk7IHRpbWUuc2xlZXAoMWU2KSJdCiAgICBuZXR3b3JrczoKICAgICAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBhbGlhc2VzOiBbInByb2ciXSB9fQogIHByb2c6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi9wZWVyLnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBTQVlTOiAie3Byb2d9IiB9fQp7dm9sKCJwZWVyLnB5Iil9ICAgIG5ldHdvcmtfbW9kZTogInNlcnZpY2U6cHJvZy5odHRwIgpuZXR3b3JrczoKICBiZXR3ZWVuLmd3LnBlZXI6IHt7IGludGVybmFsOiB0cnVlIH19CiAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBpbnRlcm5hbDogdHJ1ZSB9fQoiIiIpCmRlZiBzdGF0ZSgpOgogICAgcm93cyA9IHt9CiAgICBfLCBvdXQsIF8gPSBydW4oZG9ja2VyICsgWyJwcyIsICItYXEiLCAiLS1uby10cnVuYyIsICItLWZpbHRlciIsIGYibGFiZWw9Y29tLmRvY2tlci5jb21wb3NlLnByb2plY3Q9e3Byb2plY3R9Il0pCiAgICBmb3IgaSBpbiBvdXQuc3BsaXQoKToKICAgICAgICBjb2RlLCBvLCBfID0gcnVuKGRvY2tlciArIFsiaW5zcGVjdCIsIGldKQogICAgICAgIGlmIGNvZGUgIT0gMDogY29udGludWUKICAgICAgICBkID0ganNvbi5sb2FkcyhvKVswXQogICAgICAgIG5ldHMgPSB7ay5zcGxpdCgiXyIsIDEpWy0xXTogdiBmb3IgaywgdiBpbiAoZFsiTmV0d29ya1NldHRpbmdzIl1bIk5ldHdvcmtzIl0gb3Ige30pLml0ZW1zKCl9CiAgICAgICAgcm93c1tkWyJDb25maWciXVsiTGFiZWxzIl1bImNvbS5kb2NrZXIuY29tcG9zZS5zZXJ2aWNlIl1dID0gZGljdChpZD1kWyJJZCJdLCBhdD1kWyJTdGF0ZSJdWyJTdGFydGVkQXQiXSwgcnVucz1kWyJTdGF0ZSJdWyJTdGF0dXMiXSwKICAgICAgICAgICAgaXA9e2s6IHYuZ2V0KCJJUEFkZHJlc3MiKSBvciAiLSIgZm9yIGssIHYgaW4gbmV0cy5pdGVtcygpfSwgbWFjPXtrOiB2LmdldCgiTWFjQWRkcmVzcyIpIG9yICItIiBmb3IgaywgdiBpbiBuZXRzLml0ZW1zKCl9KQogICAgcmV0dXJuIHJvd3MKZGVmIGh0dHAoaWQsIHBvcnQsIHdhaXQpOgogICAgY29kZSwgbywgZSA9IHJ1bihkb2NrZXIgKyBbImV4ZWMiLCBpZCwgInB5dGhvbjMiLCAiLWMiLCBmImltcG9ydCB1cmxsaWIucmVxdWVzdCBhcyB1OyBwcmludCh1LnVybG9wZW4oJ2h0dHA6Ly8xMjcuMC4wLjE6e3BvcnR9LycsIHRpbWVvdXQ9e3dhaXR9KS5yZWFkKCkuZGVjb2RlKCkpIl0sIDYwKQogICAgcmV0dXJuIG8uc3RyaXAoKSBpZiBjb2RlID09IDAgZWxzZSBOb25lCmJlZm9yZSA9IHt9CmRlZiBzdGVwKG5hbWUpOgogICAgZ2xvYmFsIGJlZm9yZQogICAgdCA9IHRpbWUudGltZSgpOyBjb2RlLCBvLCBlID0gcnVuKGRvY2tlciArIFsiY29tcG9zZSIsICItZiIsIGYie3Byb2plY3R9LnlhbWwiLCAidXAiLCAiLWQiXSk7IG5vdyA9IHN0YXRlKCk7IGRpZCA9IFtdCiAgICBmb3IgcywgbmV0IGluICgoInBlZXIiLCAiYmV0d2Vlbi5ndy5wZWVyIiksICgicHJvZy5odHRwIiwgImJldHdlZW4uZ3cucHJvZyIpLCAoImd3IiwgTm9uZSkpOgogICAgICAgIGEsIGIgPSBiZWZvcmUuZ2V0KHMpLCBub3cuZ2V0KHMpCiAgICAgICAgaWYgYiBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IGFic2VudCIpOyBjb250aW51ZQogICAgICAgIGhvdyA9ICJuZXciIGlmIGEgaXMgTm9uZSBvciBhWyJpZCJdICE9IGJbImlkIl0gZWxzZSAicmVzdGFydGVkIiBpZiBhWyJhdCJdICE9IGJbImF0Il0gZWxzZSAiYXMgaXQgd2FzIgogICAgICAgIGlmIG5ldCBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IHtob3d9Iik7IGNvbnRpbnVlCiAgICAgICAgd2FzLCB0aGVuID0gKGFbImlwIl0uZ2V0KG5ldCwgIi0iKSBpZiBhIGVsc2UgIi0iKSwgYlsiaXAiXS5nZXQobmV0LCAiLSIpCiAgICAgICAgbWFjID0gIiIgaWYgYSBpcyBOb25lIGVsc2UgIiwgdGhlIHNhbWUgTUFDIiBpZiBhWyJtYWMiXS5nZXQobmV0KSA9PSBiWyJtYWMiXS5nZXQobmV0KSBlbHNlICIsIGFub3RoZXIgTUFDIgogICAgICAgIGRpZC5hcHBlbmQoZiJ7c30ge2hvd30sIHt0aGVuIGlmIHdhcyBpbiAoJy0nLCB0aGVuKSBlbHNlIHdhcyArICcgLT4gJyArIHRoZW59IiArICgiIFRIRSBTQU1FIiBpZiBhIGFuZCB3YXMgPT0gdGhlbiBhbmQgaG93ICE9ICJhcyBpdCB3YXMiIGVsc2UgIiBBTk9USEVSIiBpZiBhIGFuZCB3YXMgIT0gdGhlbiBlbHNlICIiKSArIChtYWMgaWYgaG93ICE9ICJhcyBpdCB3YXMiIGFuZCBhIGVsc2UgIiIpKQogICAgZm9yIHMgaW4gKCJwZWVyIiwgInByb2ciKToKICAgICAgICByID0gbm93LmdldChzKQogICAgICAgIGlmIHIgYW5kIHJbInJ1bnMiXSA9PSAicnVubmluZyI6CiAgICAgICAgICAgIGZvciBfIGluIHJhbmdlKDQwKToKICAgICAgICAgICAgICAgIGlmIGh0dHAoclsiaWQiXSwgODAwMCwgMyk6IGJyZWFrCiAgICAgICAgICAgICAgICB0aW1lLnNsZWVwKDAuMjUpCiAgICBzYWlkLCBzaW5jZSA9IE5vbmUsIHRpbWUudGltZSgpCiAgICBpZiBub3cuZ2V0KCJndyIsIHt9KS5nZXQoInJ1bnMiKSA9PSAicnVubmluZyI6CiAgICAgICAgd2hpbGUgVHJ1ZToKICAgICAgICAgICAgc2FpZCA9IGh0dHAobm93WyJndyJdWyJpZCJdLCA4MTAwLCAxNSkKICAgICAgICAgICAgaWYgc2FpZCBhbmQgc2FpZC5jb3VudCgib2siKSA9PSAyIG9yIHRpbWUudGltZSgpIC0gc2luY2UgPiAyNTogYnJlYWsKICAgICAgICAgICAgdGltZS5zbGVlcCgwLjUpCiAgICBwcmludChmIntsYWJlbH0gfCB7bmFtZX06IHVwIHtjb2RlfSB8IHsnOyAnLmpvaW4oZGlkKX0gfCBndzoge3NhaWR9IChhZnRlciB7dGltZS50aW1lKCkgLSBzaW5jZTouMWZ9IHMpIiwgZmx1c2g9VHJ1ZSkKICAgIGlmIGNvZGUgIT0gMDogcHJpbnQoIiAgICAgIiArICgoZSBvciBvKS5zdHJpcCgpLnNwbGl0bGluZXMoKSBvciBbIi0iXSlbLTFdWzozMDBdLCBmbHVzaD1UcnVlKQogICAgYmVmb3JlID0gbm93CmRlZiBsb3NlKCpzZXJ2aWNlcyk6CiAgICBmb3IgcyBpbiBzZXJ2aWNlczogcnVuKGRvY2tlciArIFsia2lsbCIsIGJlZm9yZVtzXVsiaWQiXV0pCmRlZiBybSgqc2VydmljZXMpOgogICAgZm9yIHMgaW4gc2VydmljZXM6IHJ1bihkb2NrZXIgKyBbInJtIiwgIi1mIiwgYmVmb3JlW3NdWyJpZCJdXSkKd3JpdGUoKTsgc3RlcCgidGhlIGZpcnN0IHN0YXJ0IikKd3JpdGUocGVlcj0iMiIpOyBzdGVwKCJ0aGUgcGVlcidzIGVudmlyb25tZW50IGNoYW5nZWQiKQp3cml0ZShwZWVyPSIyYiIpOyBzdGVwKCJhbmQgYWdhaW4iKQpsb3NlKCJwZWVyIik7IHJtKCJwZWVyIik7IHN0ZXAoInRoZSBwZWVyIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCmxvc2UoInBlZXIiKTsgc3RlcCgidGhlIHBlZXIga2lsbGVkLCBpdHMgY29udGFpbmVyIGxlZnQiKQpsb3NlKCJwcm9nLmh0dHAiKTsgbG9zZSgicHJvZyIpOyBybSgicHJvZyIsICJwcm9nLmh0dHAiKTsgc3RlcCgidGhlIHJlbGF5IGFuZCBpdHMgcHJvZ3JhbSBraWxsZWQgYW5kIHJlbW92ZWQiKQpsb3NlKCJndyIpOyBybSgiZ3ciKTsgc3RlcCgidGhlIGdhdGV3YXkga2lsbGVkIGFuZCByZW1vdmVkIikKbG9zZSgiZ3ciKTsgbG9zZSgicGVlciIpOyBybSgiZ3ciLCAicGVlciIpOyBzdGVwKCJib3RoIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCnJ1bihkb2NrZXIgKyBbImNvbXBvc2UiLCAiLWYiLCBmIntwcm9qZWN0fS55YW1sIiwgImRvd24iLCAiLXQiLCAiMiJdKQpiZWZvcmUgPSB7fQp3cml0ZShwcm9ncmFtPSIvbm8tc3VjaC5weSIpOyBzdGVwKCJhIGZpcnN0IHN0YXJ0IHdpdGggYSBwZWVyIHRoYXQgZW5kcyBhdCBvbmNlIikKd3JpdGUocGVlcj0iNCIpOyBzdGVwKCJhbmQgdGhlbiB0aGF0IHBlZXIgbWVuZGVkIikKcm0oInBlZXIiKTsgc3RlcCgiYW5kIG1hZGUgYW5ldyBvbmNlIG1vcmUiKQpydW4oZG9ja2VyICsgWyJjb21wb3NlIiwgIi1mIiwgZiJ7cHJvamVjdH0ueWFtbCIsICJkb3duIiwgIi10IiwgIjIiXSkK | base64 -d > addr.py
-
-        systemctl --user start podman.socket; export DOCKER_HOST=unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock
-        D="docker"
-        for i in 1 2 3; do $D pull -q $IMG > /dev/null 2>&1 && break; sleep 2; done
-
-        echo "engine: $(podman --version) compose $($D compose version --short)"
-        timeout 400 python3 addr.py podman $D
-        true
-    - name: podman as root
+        cat > /tmp/admits.mjs <<'END_OF_FILE'
+        // What a namespace labelled for a Pod Security level refuses, one field at a time: node admits.mjs <kubectl context>
+        import { spawnSync } from "node:child_process";
+        const kubectl = (args, input) => spawnSync("kubectl", args, { input, encoding: "utf8", timeout: 30000 });
+        for (const level of ["baseline", "restricted"]) {
+          kubectl(["create", "namespace", `is-${level}`]);
+          kubectl(["label", "namespace", `is-${level}`, `pod-security.kubernetes.io/enforce=${level}`]);
+        }
+        console.log(kubectl(["version"]).stdout.trim().replace(/\n/g, " | "));
+        const HELD = { allowPrivilegeEscalation: false, runAsNonRoot: true, capabilities: { drop: ["ALL"] }, seccompProfile: { type: "RuntimeDefault" } };
+        const c = (securityContext, more = {}) => ({ spec: { containers: [{ name: "c", image: "x.invalid/y:1", securityContext, ...more }] } });
+        const p = (spec, metadata = {}) => ({ metadata, spec: { containers: [{ name: "c", image: "x.invalid/y:1", securityContext: HELD }], ...spec } });
+        const held = (more) => c({ ...HELD, ...more });
+        const CAPS = ["AUDIT_CONTROL", "AUDIT_READ", "AUDIT_WRITE", "BLOCK_SUSPEND", "BPF", "CHECKPOINT_RESTORE", "CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH", "FOWNER", "FSETID", "IPC_LOCK", "IPC_OWNER", "KILL", "LEASE", "LINUX_IMMUTABLE", "MAC_ADMIN", "MAC_OVERRIDE", "MKNOD", "NET_ADMIN", "NET_BIND_SERVICE", "NET_BROADCAST", "NET_RAW", "PERFMON", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYSLOG", "SYS_ADMIN", "SYS_BOOT", "SYS_CHROOT", "SYS_MODULE", "SYS_NICE", "SYS_PACCT", "SYS_PTRACE", "SYS_RAWIO", "SYS_RESOURCE", "SYS_TIME", "SYS_TTY_CONFIG", "WAKE_ALARM"];
+        const VOLUMES = { emptyDir: {}, hostPath: { path: "/" }, configMap: { name: "a" }, secret: { secretName: "a" }, downwardAPI: { items: [] }, projected: { sources: [] }, persistentVolumeClaim: { claimName: "a" }, ephemeral: { volumeClaimTemplate: { spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: "1Gi" } } } } }, csi: { driver: "x.example" }, nfs: { server: "a", path: "/" }, iscsi: { targetPortal: "1.2.3.4:3260", iqn: "iqn.a", lun: 0 }, image: { reference: "x.invalid/y:1" } };
+        const cases = {
+          "says nothing": c(undefined), "held": c(HELD),
+          privileged: held({ privileged: true, allowPrivilegeEscalation: undefined }), "privileged: false": held({ privileged: false }),
+          hostPID: p({ hostPID: true }), hostIPC: p({ hostIPC: true }), hostNetwork: p({ hostNetwork: true }), "hostUsers: false": p({ hostUsers: false }), "hostUsers: true": p({ hostUsers: true }),
+          shareProcessNamespace: p({ shareProcessNamespace: true }),
+          hostPort: held({}), "host IP of a port": held({}),
+          ...Object.fromEntries(CAPS.map((name) => [`+${name}`, held({ capabilities: { drop: ["ALL"], add: [name] } })])),
+          "+CAP_NET_ADMIN": held({ capabilities: { drop: ["ALL"], add: ["CAP_NET_ADMIN"] } }), "+net_admin": held({ capabilities: { drop: ["ALL"], add: ["net_admin"] } }), "+ALL": held({ capabilities: { drop: ["ALL"], add: ["ALL"] } }), "+all": held({ capabilities: { drop: ["ALL"], add: ["all"] } }), "+an unknown one": held({ capabilities: { drop: ["ALL"], add: ["NO_SUCH"] } }),
+          "drops nothing": held({ capabilities: undefined }), "drops all": held({ capabilities: { drop: ["all"] } }), "drops CAP_ALL": held({ capabilities: { drop: ["CAP_ALL"] } }), "drops NET_RAW alone": held({ capabilities: { drop: ["NET_RAW"] } }),
+          "escalation true": held({ allowPrivilegeEscalation: true }), "escalation unset": held({ allowPrivilegeEscalation: undefined }),
+          "seccomp unset": held({ seccompProfile: undefined }), "seccomp Unconfined": held({ seccompProfile: { type: "Unconfined" } }), "seccomp Localhost": held({ seccompProfile: { type: "Localhost", localhostProfile: "a.json" } }),
+          "seccomp Unconfined of the pod, the container's RuntimeDefault": p({ securityContext: { seccompProfile: { type: "Unconfined" } } }), "seccomp of the pod alone": { spec: { securityContext: { seccompProfile: { type: "RuntimeDefault" } }, containers: [{ name: "c", image: "x.invalid/y:1", securityContext: { ...HELD, seccompProfile: undefined } }] } },
+          "procMount Unmasked": held({ procMount: "Unmasked" }), "procMount Unmasked, in a user namespace": { spec: { hostUsers: false, containers: [{ name: "c", image: "x.invalid/y:1", securityContext: { ...HELD, procMount: "Unmasked" } }] } },
+          "AppArmor Unconfined": held({ appArmorProfile: { type: "Unconfined" } }), "AppArmor RuntimeDefault": held({ appArmorProfile: { type: "RuntimeDefault" } }), "AppArmor Localhost": held({ appArmorProfile: { type: "Localhost", localhostProfile: "a" } }),
+          "AppArmor by annotation": p({}, { annotations: { "container.apparmor.security.beta.kubernetes.io/c": "unconfined" } }), "seccomp by annotation": p({}, { annotations: { "seccomp.security.alpha.kubernetes.io/pod": "unconfined" } }),
+          "SELinux type spc_t": held({ seLinuxOptions: { type: "spc_t" } }), "SELinux type container_t": held({ seLinuxOptions: { type: "container_t" } }), "SELinux user": held({ seLinuxOptions: { user: "system_u" } }), "SELinux role": held({ seLinuxOptions: { role: "system_r" } }), "SELinux level": held({ seLinuxOptions: { level: "s0:c1,c2" } }),
+          "sysctl kernel.shm_rmid_forced": p({ securityContext: { sysctls: [{ name: "kernel.shm_rmid_forced", value: "1" }] } }), "sysctl net.ipv4.ip_unprivileged_port_start": p({ securityContext: { sysctls: [{ name: "net.ipv4.ip_unprivileged_port_start", value: "0" }] } }), "sysctl kernel.msgmax": p({ securityContext: { sysctls: [{ name: "kernel.msgmax", value: "1" }] } }), "sysctl net.core.somaxconn": p({ securityContext: { sysctls: [{ name: "net.core.somaxconn", value: "1" }] } }),
+          "runs as root": held({ runAsNonRoot: undefined, runAsUser: 0 }), "runAsNonRoot unset": held({ runAsNonRoot: undefined }), "runAsUser 0 of the pod": p({ securityContext: { runAsUser: 0 } }),
+          hostProcess: { spec: { hostNetwork: true, securityContext: { windowsOptions: { hostProcess: true, runAsUserName: "NT AUTHORITY\\SYSTEM" } }, containers: [{ name: "c", image: "x.invalid/y:1", securityContext: { runAsNonRoot: true } }] } },
+          "a probe of another host": held({}), "a hook of another host": held({}), "a probe with no host": held({}),
+          ...Object.fromEntries(Object.entries(VOLUMES).map(([kind, v]) => [`volume ${kind}`, p({ volumes: [{ name: "v", [kind]: v }] })])),
+          "an init container privileged": p({ initContainers: [{ name: "i", image: "x.invalid/y:1", securityContext: { privileged: true } }] }),
+          "a mount with propagation": { spec: { volumes: [{ name: "v", emptyDir: {} }], containers: [{ name: "c", image: "x.invalid/y:1", securityContext: HELD, volumeMounts: [{ name: "v", mountPath: "/v", mountPropagation: "Bidirectional" }] }] } },
+          "a service account's token": p({ automountServiceAccountToken: true }),
+          "an ephemeral container": p({ ephemeralContainers: [{ name: "e", image: "x.invalid/y:1", securityContext: { privileged: true } }] }),
+          "a restartable init container privileged": p({ initContainers: [{ name: "i", image: "x.invalid/y:1", restartPolicy: "Always", securityContext: { privileged: true } }] }),
+          "a device by its resource": { spec: { containers: [{ name: "c", image: "x.invalid/y:1", securityContext: HELD, resources: { limits: { "nvidia.com/gpu": "1" } } }] } },
+          "a field the API does not know": p({ hostNetworks: true }),
+          "privileged in another letter case": held({ Privileged: true }),
+          "privileged as a text": held({ privileged: "true" }),
+        };
+        cases.hostPort.spec.containers[0].ports = [{ containerPort: 80, hostPort: 8080 }];
+        cases["host IP of a port"].spec.containers[0].ports = [{ containerPort: 80, hostIP: "0.0.0.0" }];
+        cases["a probe of another host"].spec.containers[0].livenessProbe = { httpGet: { port: 80, host: "10.0.0.1" } };
+        cases["a hook of another host"].spec.containers[0].lifecycle = { postStart: { httpGet: { port: 80, host: "10.0.0.1" } } };
+        cases["a probe with no host"].spec.containers[0].livenessProbe = { httpGet: { port: 80 } };
+        for (const [name, pod] of Object.entries(cases)) {
+          const said = ["default", "is-baseline", "is-restricted"].map((ns) => {
+            const body = JSON.stringify({ apiVersion: "v1", kind: "Pod", ...pod, metadata: { ...pod.metadata, name: "t", namespace: ns } });
+            const r = kubectl(["create", "--dry-run=server", "-o", "name", "-f", "-"], body);
+            if (r.status === 0) return `taken${r.stderr.trim() ? ` (${r.stderr.trim().slice(0, 160)})` : ""}`;
+            return r.stderr.trim().replace(/^Error from server( \(\w+\))?: error when creating "STDIN": /, "").replace(/^Error from server( \(\w+\))?: /, "").replace(/^pods "t" is forbidden: violates PodSecurity /, "REFUSED ").slice(0, 330);
+          });
+          console.log(`CASE ${name}: none=${said[0]} || baseline=${said[1]} || restricted=${said[2]}`);
+        }
+        END_OF_FILE
+    - name: cluster
       run: |
-        set +e
-        echo IyBTdGFuZHMgZm9yIHRoZSBnYXRld2F5OiBsb29rcyBlYWNoIHBlZXIncyBuYW1lIHVwIG9uY2UsIHdoZW4gaXQgc3RhcnRzLCBhbmQgZGlhbHMgdGhhdCBhZGRyZXNzIGZvciBnb29kLCBhcyB3b3JrZXJkIGRvZXMuCmltcG9ydCBodHRwLnNlcnZlciwgb3MsIHNpZ25hbCwgc29ja2V0LCBzeXMsIHVybGxpYi5yZXF1ZXN0CnNpZ25hbC5zaWduYWwoc2lnbmFsLlNJR1RFUk0sIGxhbWJkYSAqXzogb3MuX2V4aXQoMCkpCmF0ID0ge30KZm9yIG5hbWUgaW4gb3MuZW52aXJvblsiUEVFUlMiXS5zcGxpdCgpOgogICAgdHJ5OiBhdFtuYW1lXSA9IHNvY2tldC5nZXRob3N0YnluYW1lKG5hbWUpCiAgICBleGNlcHQgT1NFcnJvciBhcyBlOiBhdFtuYW1lXSA9IE5vbmUKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgc2FpZCA9IFtdCiAgICAgICAgZm9yIG5hbWUsIGFkZHJlc3MgaW4gYXQuaXRlbXMoKToKICAgICAgICAgICAgaWYgYWRkcmVzcyBpcyBOb25lOiBzYWlkLmFwcGVuZChmIntuYW1lfTogbm8gc3VjaCBuYW1lIHdoZW4gaXQgc3RhcnRlZCIpOyBjb250aW51ZQogICAgICAgICAgICB0cnk6IHNhaWQuYXBwZW5kKGYie25hbWV9OiAiICsgdXJsbGliLnJlcXVlc3QudXJsb3BlbihmImh0dHA6Ly97YWRkcmVzc306ODAwMC8iLCB0aW1lb3V0PTIpLnJlYWQoKS5kZWNvZGUoKSkKICAgICAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOiBzYWlkLmFwcGVuZChmIntuYW1lfToge3R5cGUoZSkuX19uYW1lX199IikKICAgICAgICBib2R5ID0gIjsgIi5qb2luKHNhaWQpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MTAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > gw.py
-        echo aW1wb3J0IGh0dHAuc2VydmVyLCBvcywgc2lnbmFsLCBzeXMKc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSkKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgYm9keSA9IGIib2sgIiArIG9zLmVudmlyb24uZ2V0KCJTQVlTIiwgIiIpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MDAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > peer.py
-        echo IyBXaGljaCBhZGRyZXNzIGEgY29udGFpbmVyIHRoYXQgaXMgbWFkZSBhbmV3IGhhcywgYW5kIHdoZXRoZXIgYSBnYXRld2F5IHRoYXQgbG9va2VkIGl0cyBuYW1lIHVwIG9uY2Ugc3RpbGwgcmVhY2hlcyBpdDoKIyBhZGRyLnB5IDxsYWJlbD4gPGRvY2tlciBjb21tYW5kLi4uPi4gRWFjaCBwcm9ncmFtIGlzIGFza2VkIGJ5IGl0cyBvd24gbG9vcGJhY2sgZmlyc3QsIHNvICJkb2VzIG5vdCBsaXN0ZW4geWV0IiBpcyB0b2xkIGZyb20gImlzIG5vdCB0aGVyZSIuCmltcG9ydCBqc29uLCBvcywgc3VicHJvY2Vzcywgc3lzLCB0aW1lCmxhYmVsLCBkb2NrZXIgPSBzeXMuYXJndlsxXSwgc3lzLmFyZ3ZbMjpdCklNRyA9IG9zLmVudmlyb25bIklNRyJdOyBoZXJlID0gb3MuZ2V0Y3dkKCkKcHJvamVjdCA9ICJhZGRyIiArICIiLmpvaW4oYyBmb3IgYyBpbiBsYWJlbCBpZiBjLmlzYWxudW0oKSkubG93ZXIoKQpkZWYgcnVuKGFyZ3MsIHRpbWVvdXQ9OTApOgogICAgdHJ5OiByID0gc3VicHJvY2Vzcy5ydW4oYXJncywgY2FwdHVyZV9vdXRwdXQ9VHJ1ZSwgdGV4dD1UcnVlLCB0aW1lb3V0PXRpbWVvdXQpOyByZXR1cm4gci5yZXR1cm5jb2RlLCByLnN0ZG91dCwgci5zdGRlcnIKICAgIGV4Y2VwdCBzdWJwcm9jZXNzLlRpbWVvdXRFeHBpcmVkOiByZXR1cm4gInRpbWVvdXQiLCAiIiwgIiIKZGVmIHdyaXRlKHBlZXI9IjEiLCBndz0iMSIsIHByb2c9IjEiLCBwcm9ncmFtPSIvcGVlci5weSIpOgogICAgdm9sID0gbGFtYmRhIGY6IGYnICAgIHZvbHVtZXM6IFsie2hlcmV9L3tmfTove2Z9OnJvIl1cbicKICAgIG9wZW4oZiJ7cHJvamVjdH0ueWFtbCIsICJ3Iikud3JpdGUoZiIiIm5hbWU6IHtwcm9qZWN0fQpzZXJ2aWNlczoKICBndzoKICAgIGltYWdlOiAie0lNR30iCiAgICBjb21tYW5kOiBbInB5dGhvbjMiLCAiL2d3LnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBQRUVSUzogInBlZXIgcHJvZyIsIFY6ICJ7Z3d9IiB9fQp7dm9sKCJndy5weSIpfSAgICBuZXR3b3JrczogWyJiZXR3ZWVuLmd3LnBlZXIiLCAiYmV0d2Vlbi5ndy5wcm9nIl0KICBwZWVyOgogICAgaW1hZ2U6ICJ7SU1HfSIKICAgIGNvbW1hbmQ6IFsicHl0aG9uMyIsICJ7cHJvZ3JhbX0iXQogICAgZW52aXJvbm1lbnQ6IHt7IFNBWVM6ICJ7cGVlcn0iIH19Cnt2b2woInBlZXIucHkiKX0gICAgbmV0d29ya3M6IFsiYmV0d2Vlbi5ndy5wZWVyIl0KICBwcm9nLmh0dHA6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi1jIiwgImltcG9ydCBzaWduYWwsb3MsdGltZTsgc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSk7IHRpbWUuc2xlZXAoMWU2KSJdCiAgICBuZXR3b3JrczoKICAgICAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBhbGlhc2VzOiBbInByb2ciXSB9fQogIHByb2c6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi9wZWVyLnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBTQVlTOiAie3Byb2d9IiB9fQp7dm9sKCJwZWVyLnB5Iil9ICAgIG5ldHdvcmtfbW9kZTogInNlcnZpY2U6cHJvZy5odHRwIgpuZXR3b3JrczoKICBiZXR3ZWVuLmd3LnBlZXI6IHt7IGludGVybmFsOiB0cnVlIH19CiAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBpbnRlcm5hbDogdHJ1ZSB9fQoiIiIpCmRlZiBzdGF0ZSgpOgogICAgcm93cyA9IHt9CiAgICBfLCBvdXQsIF8gPSBydW4oZG9ja2VyICsgWyJwcyIsICItYXEiLCAiLS1uby10cnVuYyIsICItLWZpbHRlciIsIGYibGFiZWw9Y29tLmRvY2tlci5jb21wb3NlLnByb2plY3Q9e3Byb2plY3R9Il0pCiAgICBmb3IgaSBpbiBvdXQuc3BsaXQoKToKICAgICAgICBjb2RlLCBvLCBfID0gcnVuKGRvY2tlciArIFsiaW5zcGVjdCIsIGldKQogICAgICAgIGlmIGNvZGUgIT0gMDogY29udGludWUKICAgICAgICBkID0ganNvbi5sb2FkcyhvKVswXQogICAgICAgIG5ldHMgPSB7ay5zcGxpdCgiXyIsIDEpWy0xXTogdiBmb3IgaywgdiBpbiAoZFsiTmV0d29ya1NldHRpbmdzIl1bIk5ldHdvcmtzIl0gb3Ige30pLml0ZW1zKCl9CiAgICAgICAgcm93c1tkWyJDb25maWciXVsiTGFiZWxzIl1bImNvbS5kb2NrZXIuY29tcG9zZS5zZXJ2aWNlIl1dID0gZGljdChpZD1kWyJJZCJdLCBhdD1kWyJTdGF0ZSJdWyJTdGFydGVkQXQiXSwgcnVucz1kWyJTdGF0ZSJdWyJTdGF0dXMiXSwKICAgICAgICAgICAgaXA9e2s6IHYuZ2V0KCJJUEFkZHJlc3MiKSBvciAiLSIgZm9yIGssIHYgaW4gbmV0cy5pdGVtcygpfSwgbWFjPXtrOiB2LmdldCgiTWFjQWRkcmVzcyIpIG9yICItIiBmb3IgaywgdiBpbiBuZXRzLml0ZW1zKCl9KQogICAgcmV0dXJuIHJvd3MKZGVmIGh0dHAoaWQsIHBvcnQsIHdhaXQpOgogICAgY29kZSwgbywgZSA9IHJ1bihkb2NrZXIgKyBbImV4ZWMiLCBpZCwgInB5dGhvbjMiLCAiLWMiLCBmImltcG9ydCB1cmxsaWIucmVxdWVzdCBhcyB1OyBwcmludCh1LnVybG9wZW4oJ2h0dHA6Ly8xMjcuMC4wLjE6e3BvcnR9LycsIHRpbWVvdXQ9e3dhaXR9KS5yZWFkKCkuZGVjb2RlKCkpIl0sIDYwKQogICAgcmV0dXJuIG8uc3RyaXAoKSBpZiBjb2RlID09IDAgZWxzZSBOb25lCmJlZm9yZSA9IHt9CmRlZiBzdGVwKG5hbWUpOgogICAgZ2xvYmFsIGJlZm9yZQogICAgdCA9IHRpbWUudGltZSgpOyBjb2RlLCBvLCBlID0gcnVuKGRvY2tlciArIFsiY29tcG9zZSIsICItZiIsIGYie3Byb2plY3R9LnlhbWwiLCAidXAiLCAiLWQiXSk7IG5vdyA9IHN0YXRlKCk7IGRpZCA9IFtdCiAgICBmb3IgcywgbmV0IGluICgoInBlZXIiLCAiYmV0d2Vlbi5ndy5wZWVyIiksICgicHJvZy5odHRwIiwgImJldHdlZW4uZ3cucHJvZyIpLCAoImd3IiwgTm9uZSkpOgogICAgICAgIGEsIGIgPSBiZWZvcmUuZ2V0KHMpLCBub3cuZ2V0KHMpCiAgICAgICAgaWYgYiBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IGFic2VudCIpOyBjb250aW51ZQogICAgICAgIGhvdyA9ICJuZXciIGlmIGEgaXMgTm9uZSBvciBhWyJpZCJdICE9IGJbImlkIl0gZWxzZSAicmVzdGFydGVkIiBpZiBhWyJhdCJdICE9IGJbImF0Il0gZWxzZSAiYXMgaXQgd2FzIgogICAgICAgIGlmIG5ldCBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IHtob3d9Iik7IGNvbnRpbnVlCiAgICAgICAgd2FzLCB0aGVuID0gKGFbImlwIl0uZ2V0KG5ldCwgIi0iKSBpZiBhIGVsc2UgIi0iKSwgYlsiaXAiXS5nZXQobmV0LCAiLSIpCiAgICAgICAgbWFjID0gIiIgaWYgYSBpcyBOb25lIGVsc2UgIiwgdGhlIHNhbWUgTUFDIiBpZiBhWyJtYWMiXS5nZXQobmV0KSA9PSBiWyJtYWMiXS5nZXQobmV0KSBlbHNlICIsIGFub3RoZXIgTUFDIgogICAgICAgIGRpZC5hcHBlbmQoZiJ7c30ge2hvd30sIHt0aGVuIGlmIHdhcyBpbiAoJy0nLCB0aGVuKSBlbHNlIHdhcyArICcgLT4gJyArIHRoZW59IiArICgiIFRIRSBTQU1FIiBpZiBhIGFuZCB3YXMgPT0gdGhlbiBhbmQgaG93ICE9ICJhcyBpdCB3YXMiIGVsc2UgIiBBTk9USEVSIiBpZiBhIGFuZCB3YXMgIT0gdGhlbiBlbHNlICIiKSArIChtYWMgaWYgaG93ICE9ICJhcyBpdCB3YXMiIGFuZCBhIGVsc2UgIiIpKQogICAgZm9yIHMgaW4gKCJwZWVyIiwgInByb2ciKToKICAgICAgICByID0gbm93LmdldChzKQogICAgICAgIGlmIHIgYW5kIHJbInJ1bnMiXSA9PSAicnVubmluZyI6CiAgICAgICAgICAgIGZvciBfIGluIHJhbmdlKDQwKToKICAgICAgICAgICAgICAgIGlmIGh0dHAoclsiaWQiXSwgODAwMCwgMyk6IGJyZWFrCiAgICAgICAgICAgICAgICB0aW1lLnNsZWVwKDAuMjUpCiAgICBzYWlkLCBzaW5jZSA9IE5vbmUsIHRpbWUudGltZSgpCiAgICBpZiBub3cuZ2V0KCJndyIsIHt9KS5nZXQoInJ1bnMiKSA9PSAicnVubmluZyI6CiAgICAgICAgd2hpbGUgVHJ1ZToKICAgICAgICAgICAgc2FpZCA9IGh0dHAobm93WyJndyJdWyJpZCJdLCA4MTAwLCAxNSkKICAgICAgICAgICAgaWYgc2FpZCBhbmQgc2FpZC5jb3VudCgib2siKSA9PSAyIG9yIHRpbWUudGltZSgpIC0gc2luY2UgPiAyNTogYnJlYWsKICAgICAgICAgICAgdGltZS5zbGVlcCgwLjUpCiAgICBwcmludChmIntsYWJlbH0gfCB7bmFtZX06IHVwIHtjb2RlfSB8IHsnOyAnLmpvaW4oZGlkKX0gfCBndzoge3NhaWR9IChhZnRlciB7dGltZS50aW1lKCkgLSBzaW5jZTouMWZ9IHMpIiwgZmx1c2g9VHJ1ZSkKICAgIGlmIGNvZGUgIT0gMDogcHJpbnQoIiAgICAgIiArICgoZSBvciBvKS5zdHJpcCgpLnNwbGl0bGluZXMoKSBvciBbIi0iXSlbLTFdWzozMDBdLCBmbHVzaD1UcnVlKQogICAgYmVmb3JlID0gbm93CmRlZiBsb3NlKCpzZXJ2aWNlcyk6CiAgICBmb3IgcyBpbiBzZXJ2aWNlczogcnVuKGRvY2tlciArIFsia2lsbCIsIGJlZm9yZVtzXVsiaWQiXV0pCmRlZiBybSgqc2VydmljZXMpOgogICAgZm9yIHMgaW4gc2VydmljZXM6IHJ1bihkb2NrZXIgKyBbInJtIiwgIi1mIiwgYmVmb3JlW3NdWyJpZCJdXSkKd3JpdGUoKTsgc3RlcCgidGhlIGZpcnN0IHN0YXJ0IikKd3JpdGUocGVlcj0iMiIpOyBzdGVwKCJ0aGUgcGVlcidzIGVudmlyb25tZW50IGNoYW5nZWQiKQp3cml0ZShwZWVyPSIyYiIpOyBzdGVwKCJhbmQgYWdhaW4iKQpsb3NlKCJwZWVyIik7IHJtKCJwZWVyIik7IHN0ZXAoInRoZSBwZWVyIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCmxvc2UoInBlZXIiKTsgc3RlcCgidGhlIHBlZXIga2lsbGVkLCBpdHMgY29udGFpbmVyIGxlZnQiKQpsb3NlKCJwcm9nLmh0dHAiKTsgbG9zZSgicHJvZyIpOyBybSgicHJvZyIsICJwcm9nLmh0dHAiKTsgc3RlcCgidGhlIHJlbGF5IGFuZCBpdHMgcHJvZ3JhbSBraWxsZWQgYW5kIHJlbW92ZWQiKQpsb3NlKCJndyIpOyBybSgiZ3ciKTsgc3RlcCgidGhlIGdhdGV3YXkga2lsbGVkIGFuZCByZW1vdmVkIikKbG9zZSgiZ3ciKTsgbG9zZSgicGVlciIpOyBybSgiZ3ciLCAicGVlciIpOyBzdGVwKCJib3RoIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCnJ1bihkb2NrZXIgKyBbImNvbXBvc2UiLCAiLWYiLCBmIntwcm9qZWN0fS55YW1sIiwgImRvd24iLCAiLXQiLCAiMiJdKQpiZWZvcmUgPSB7fQp3cml0ZShwcm9ncmFtPSIvbm8tc3VjaC5weSIpOyBzdGVwKCJhIGZpcnN0IHN0YXJ0IHdpdGggYSBwZWVyIHRoYXQgZW5kcyBhdCBvbmNlIikKd3JpdGUocGVlcj0iNCIpOyBzdGVwKCJhbmQgdGhlbiB0aGF0IHBlZXIgbWVuZGVkIikKcm0oInBlZXIiKTsgc3RlcCgiYW5kIG1hZGUgYW5ldyBvbmNlIG1vcmUiKQpydW4oZG9ja2VyICsgWyJjb21wb3NlIiwgIi1mIiwgZiJ7cHJvamVjdH0ueWFtbCIsICJkb3duIiwgIi10IiwgIjIiXSkK | base64 -d > addr.py
-
-        sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; export DOCKER_HOST=unix:///run/podman/podman.sock
-        D="docker"
-        for i in 1 2 3; do $D pull -q $IMG > /dev/null 2>&1 && break; sleep 2; done
-
-        echo "engine: $(sudo podman --version) as root, compose $($D compose version --short)"
-        timeout 400 python3 addr.py podmanroot $D
-        true
-  dind:
+        kind version
+        kind create cluster --name admits --wait 120s
+    - name: ask
+      run: |
+        node /tmp/admits.mjs
+  rights:
     runs-on: ubuntu-latest
     timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        v:
-        - 20.10.24
-        - 24.0.9
-        - 27.5.1
-        - 28.5.2
-        - 29.10.2
-    env:
-      V: ${{ matrix.v }}
     steps:
-    - name: dind
+    - name: files
       run: |
-        set +e
-        echo IyBTdGFuZHMgZm9yIHRoZSBnYXRld2F5OiBsb29rcyBlYWNoIHBlZXIncyBuYW1lIHVwIG9uY2UsIHdoZW4gaXQgc3RhcnRzLCBhbmQgZGlhbHMgdGhhdCBhZGRyZXNzIGZvciBnb29kLCBhcyB3b3JrZXJkIGRvZXMuCmltcG9ydCBodHRwLnNlcnZlciwgb3MsIHNpZ25hbCwgc29ja2V0LCBzeXMsIHVybGxpYi5yZXF1ZXN0CnNpZ25hbC5zaWduYWwoc2lnbmFsLlNJR1RFUk0sIGxhbWJkYSAqXzogb3MuX2V4aXQoMCkpCmF0ID0ge30KZm9yIG5hbWUgaW4gb3MuZW52aXJvblsiUEVFUlMiXS5zcGxpdCgpOgogICAgdHJ5OiBhdFtuYW1lXSA9IHNvY2tldC5nZXRob3N0YnluYW1lKG5hbWUpCiAgICBleGNlcHQgT1NFcnJvciBhcyBlOiBhdFtuYW1lXSA9IE5vbmUKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgc2FpZCA9IFtdCiAgICAgICAgZm9yIG5hbWUsIGFkZHJlc3MgaW4gYXQuaXRlbXMoKToKICAgICAgICAgICAgaWYgYWRkcmVzcyBpcyBOb25lOiBzYWlkLmFwcGVuZChmIntuYW1lfTogbm8gc3VjaCBuYW1lIHdoZW4gaXQgc3RhcnRlZCIpOyBjb250aW51ZQogICAgICAgICAgICB0cnk6IHNhaWQuYXBwZW5kKGYie25hbWV9OiAiICsgdXJsbGliLnJlcXVlc3QudXJsb3BlbihmImh0dHA6Ly97YWRkcmVzc306ODAwMC8iLCB0aW1lb3V0PTIpLnJlYWQoKS5kZWNvZGUoKSkKICAgICAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOiBzYWlkLmFwcGVuZChmIntuYW1lfToge3R5cGUoZSkuX19uYW1lX199IikKICAgICAgICBib2R5ID0gIjsgIi5qb2luKHNhaWQpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MTAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > gw.py
-        echo aW1wb3J0IGh0dHAuc2VydmVyLCBvcywgc2lnbmFsLCBzeXMKc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSkKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgYm9keSA9IGIib2sgIiArIG9zLmVudmlyb24uZ2V0KCJTQVlTIiwgIiIpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MDAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > peer.py
-        echo IyBXaGljaCBhZGRyZXNzIGEgY29udGFpbmVyIHRoYXQgaXMgbWFkZSBhbmV3IGhhcywgYW5kIHdoZXRoZXIgYSBnYXRld2F5IHRoYXQgbG9va2VkIGl0cyBuYW1lIHVwIG9uY2Ugc3RpbGwgcmVhY2hlcyBpdDoKIyBhZGRyLnB5IDxsYWJlbD4gPGRvY2tlciBjb21tYW5kLi4uPi4gRWFjaCBwcm9ncmFtIGlzIGFza2VkIGJ5IGl0cyBvd24gbG9vcGJhY2sgZmlyc3QsIHNvICJkb2VzIG5vdCBsaXN0ZW4geWV0IiBpcyB0b2xkIGZyb20gImlzIG5vdCB0aGVyZSIuCmltcG9ydCBqc29uLCBvcywgc3VicHJvY2Vzcywgc3lzLCB0aW1lCmxhYmVsLCBkb2NrZXIgPSBzeXMuYXJndlsxXSwgc3lzLmFyZ3ZbMjpdCklNRyA9IG9zLmVudmlyb25bIklNRyJdOyBoZXJlID0gb3MuZ2V0Y3dkKCkKcHJvamVjdCA9ICJhZGRyIiArICIiLmpvaW4oYyBmb3IgYyBpbiBsYWJlbCBpZiBjLmlzYWxudW0oKSkubG93ZXIoKQpkZWYgcnVuKGFyZ3MsIHRpbWVvdXQ9OTApOgogICAgdHJ5OiByID0gc3VicHJvY2Vzcy5ydW4oYXJncywgY2FwdHVyZV9vdXRwdXQ9VHJ1ZSwgdGV4dD1UcnVlLCB0aW1lb3V0PXRpbWVvdXQpOyByZXR1cm4gci5yZXR1cm5jb2RlLCByLnN0ZG91dCwgci5zdGRlcnIKICAgIGV4Y2VwdCBzdWJwcm9jZXNzLlRpbWVvdXRFeHBpcmVkOiByZXR1cm4gInRpbWVvdXQiLCAiIiwgIiIKZGVmIHdyaXRlKHBlZXI9IjEiLCBndz0iMSIsIHByb2c9IjEiLCBwcm9ncmFtPSIvcGVlci5weSIpOgogICAgdm9sID0gbGFtYmRhIGY6IGYnICAgIHZvbHVtZXM6IFsie2hlcmV9L3tmfTove2Z9OnJvIl1cbicKICAgIG9wZW4oZiJ7cHJvamVjdH0ueWFtbCIsICJ3Iikud3JpdGUoZiIiIm5hbWU6IHtwcm9qZWN0fQpzZXJ2aWNlczoKICBndzoKICAgIGltYWdlOiAie0lNR30iCiAgICBjb21tYW5kOiBbInB5dGhvbjMiLCAiL2d3LnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBQRUVSUzogInBlZXIgcHJvZyIsIFY6ICJ7Z3d9IiB9fQp7dm9sKCJndy5weSIpfSAgICBuZXR3b3JrczogWyJiZXR3ZWVuLmd3LnBlZXIiLCAiYmV0d2Vlbi5ndy5wcm9nIl0KICBwZWVyOgogICAgaW1hZ2U6ICJ7SU1HfSIKICAgIGNvbW1hbmQ6IFsicHl0aG9uMyIsICJ7cHJvZ3JhbX0iXQogICAgZW52aXJvbm1lbnQ6IHt7IFNBWVM6ICJ7cGVlcn0iIH19Cnt2b2woInBlZXIucHkiKX0gICAgbmV0d29ya3M6IFsiYmV0d2Vlbi5ndy5wZWVyIl0KICBwcm9nLmh0dHA6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi1jIiwgImltcG9ydCBzaWduYWwsb3MsdGltZTsgc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSk7IHRpbWUuc2xlZXAoMWU2KSJdCiAgICBuZXR3b3JrczoKICAgICAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBhbGlhc2VzOiBbInByb2ciXSB9fQogIHByb2c6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi9wZWVyLnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBTQVlTOiAie3Byb2d9IiB9fQp7dm9sKCJwZWVyLnB5Iil9ICAgIG5ldHdvcmtfbW9kZTogInNlcnZpY2U6cHJvZy5odHRwIgpuZXR3b3JrczoKICBiZXR3ZWVuLmd3LnBlZXI6IHt7IGludGVybmFsOiB0cnVlIH19CiAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBpbnRlcm5hbDogdHJ1ZSB9fQoiIiIpCmRlZiBzdGF0ZSgpOgogICAgcm93cyA9IHt9CiAgICBfLCBvdXQsIF8gPSBydW4oZG9ja2VyICsgWyJwcyIsICItYXEiLCAiLS1uby10cnVuYyIsICItLWZpbHRlciIsIGYibGFiZWw9Y29tLmRvY2tlci5jb21wb3NlLnByb2plY3Q9e3Byb2plY3R9Il0pCiAgICBmb3IgaSBpbiBvdXQuc3BsaXQoKToKICAgICAgICBjb2RlLCBvLCBfID0gcnVuKGRvY2tlciArIFsiaW5zcGVjdCIsIGldKQogICAgICAgIGlmIGNvZGUgIT0gMDogY29udGludWUKICAgICAgICBkID0ganNvbi5sb2FkcyhvKVswXQogICAgICAgIG5ldHMgPSB7ay5zcGxpdCgiXyIsIDEpWy0xXTogdiBmb3IgaywgdiBpbiAoZFsiTmV0d29ya1NldHRpbmdzIl1bIk5ldHdvcmtzIl0gb3Ige30pLml0ZW1zKCl9CiAgICAgICAgcm93c1tkWyJDb25maWciXVsiTGFiZWxzIl1bImNvbS5kb2NrZXIuY29tcG9zZS5zZXJ2aWNlIl1dID0gZGljdChpZD1kWyJJZCJdLCBhdD1kWyJTdGF0ZSJdWyJTdGFydGVkQXQiXSwgcnVucz1kWyJTdGF0ZSJdWyJTdGF0dXMiXSwKICAgICAgICAgICAgaXA9e2s6IHYuZ2V0KCJJUEFkZHJlc3MiKSBvciAiLSIgZm9yIGssIHYgaW4gbmV0cy5pdGVtcygpfSwgbWFjPXtrOiB2LmdldCgiTWFjQWRkcmVzcyIpIG9yICItIiBmb3IgaywgdiBpbiBuZXRzLml0ZW1zKCl9KQogICAgcmV0dXJuIHJvd3MKZGVmIGh0dHAoaWQsIHBvcnQsIHdhaXQpOgogICAgY29kZSwgbywgZSA9IHJ1bihkb2NrZXIgKyBbImV4ZWMiLCBpZCwgInB5dGhvbjMiLCAiLWMiLCBmImltcG9ydCB1cmxsaWIucmVxdWVzdCBhcyB1OyBwcmludCh1LnVybG9wZW4oJ2h0dHA6Ly8xMjcuMC4wLjE6e3BvcnR9LycsIHRpbWVvdXQ9e3dhaXR9KS5yZWFkKCkuZGVjb2RlKCkpIl0sIDYwKQogICAgcmV0dXJuIG8uc3RyaXAoKSBpZiBjb2RlID09IDAgZWxzZSBOb25lCmJlZm9yZSA9IHt9CmRlZiBzdGVwKG5hbWUpOgogICAgZ2xvYmFsIGJlZm9yZQogICAgdCA9IHRpbWUudGltZSgpOyBjb2RlLCBvLCBlID0gcnVuKGRvY2tlciArIFsiY29tcG9zZSIsICItZiIsIGYie3Byb2plY3R9LnlhbWwiLCAidXAiLCAiLWQiXSk7IG5vdyA9IHN0YXRlKCk7IGRpZCA9IFtdCiAgICBmb3IgcywgbmV0IGluICgoInBlZXIiLCAiYmV0d2Vlbi5ndy5wZWVyIiksICgicHJvZy5odHRwIiwgImJldHdlZW4uZ3cucHJvZyIpLCAoImd3IiwgTm9uZSkpOgogICAgICAgIGEsIGIgPSBiZWZvcmUuZ2V0KHMpLCBub3cuZ2V0KHMpCiAgICAgICAgaWYgYiBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IGFic2VudCIpOyBjb250aW51ZQogICAgICAgIGhvdyA9ICJuZXciIGlmIGEgaXMgTm9uZSBvciBhWyJpZCJdICE9IGJbImlkIl0gZWxzZSAicmVzdGFydGVkIiBpZiBhWyJhdCJdICE9IGJbImF0Il0gZWxzZSAiYXMgaXQgd2FzIgogICAgICAgIGlmIG5ldCBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IHtob3d9Iik7IGNvbnRpbnVlCiAgICAgICAgd2FzLCB0aGVuID0gKGFbImlwIl0uZ2V0KG5ldCwgIi0iKSBpZiBhIGVsc2UgIi0iKSwgYlsiaXAiXS5nZXQobmV0LCAiLSIpCiAgICAgICAgbWFjID0gIiIgaWYgYSBpcyBOb25lIGVsc2UgIiwgdGhlIHNhbWUgTUFDIiBpZiBhWyJtYWMiXS5nZXQobmV0KSA9PSBiWyJtYWMiXS5nZXQobmV0KSBlbHNlICIsIGFub3RoZXIgTUFDIgogICAgICAgIGRpZC5hcHBlbmQoZiJ7c30ge2hvd30sIHt0aGVuIGlmIHdhcyBpbiAoJy0nLCB0aGVuKSBlbHNlIHdhcyArICcgLT4gJyArIHRoZW59IiArICgiIFRIRSBTQU1FIiBpZiBhIGFuZCB3YXMgPT0gdGhlbiBhbmQgaG93ICE9ICJhcyBpdCB3YXMiIGVsc2UgIiBBTk9USEVSIiBpZiBhIGFuZCB3YXMgIT0gdGhlbiBlbHNlICIiKSArIChtYWMgaWYgaG93ICE9ICJhcyBpdCB3YXMiIGFuZCBhIGVsc2UgIiIpKQogICAgZm9yIHMgaW4gKCJwZWVyIiwgInByb2ciKToKICAgICAgICByID0gbm93LmdldChzKQogICAgICAgIGlmIHIgYW5kIHJbInJ1bnMiXSA9PSAicnVubmluZyI6CiAgICAgICAgICAgIGZvciBfIGluIHJhbmdlKDQwKToKICAgICAgICAgICAgICAgIGlmIGh0dHAoclsiaWQiXSwgODAwMCwgMyk6IGJyZWFrCiAgICAgICAgICAgICAgICB0aW1lLnNsZWVwKDAuMjUpCiAgICBzYWlkLCBzaW5jZSA9IE5vbmUsIHRpbWUudGltZSgpCiAgICBpZiBub3cuZ2V0KCJndyIsIHt9KS5nZXQoInJ1bnMiKSA9PSAicnVubmluZyI6CiAgICAgICAgd2hpbGUgVHJ1ZToKICAgICAgICAgICAgc2FpZCA9IGh0dHAobm93WyJndyJdWyJpZCJdLCA4MTAwLCAxNSkKICAgICAgICAgICAgaWYgc2FpZCBhbmQgc2FpZC5jb3VudCgib2siKSA9PSAyIG9yIHRpbWUudGltZSgpIC0gc2luY2UgPiAyNTogYnJlYWsKICAgICAgICAgICAgdGltZS5zbGVlcCgwLjUpCiAgICBwcmludChmIntsYWJlbH0gfCB7bmFtZX06IHVwIHtjb2RlfSB8IHsnOyAnLmpvaW4oZGlkKX0gfCBndzoge3NhaWR9IChhZnRlciB7dGltZS50aW1lKCkgLSBzaW5jZTouMWZ9IHMpIiwgZmx1c2g9VHJ1ZSkKICAgIGlmIGNvZGUgIT0gMDogcHJpbnQoIiAgICAgIiArICgoZSBvciBvKS5zdHJpcCgpLnNwbGl0bGluZXMoKSBvciBbIi0iXSlbLTFdWzozMDBdLCBmbHVzaD1UcnVlKQogICAgYmVmb3JlID0gbm93CmRlZiBsb3NlKCpzZXJ2aWNlcyk6CiAgICBmb3IgcyBpbiBzZXJ2aWNlczogcnVuKGRvY2tlciArIFsia2lsbCIsIGJlZm9yZVtzXVsiaWQiXV0pCmRlZiBybSgqc2VydmljZXMpOgogICAgZm9yIHMgaW4gc2VydmljZXM6IHJ1bihkb2NrZXIgKyBbInJtIiwgIi1mIiwgYmVmb3JlW3NdWyJpZCJdXSkKd3JpdGUoKTsgc3RlcCgidGhlIGZpcnN0IHN0YXJ0IikKd3JpdGUocGVlcj0iMiIpOyBzdGVwKCJ0aGUgcGVlcidzIGVudmlyb25tZW50IGNoYW5nZWQiKQp3cml0ZShwZWVyPSIyYiIpOyBzdGVwKCJhbmQgYWdhaW4iKQpsb3NlKCJwZWVyIik7IHJtKCJwZWVyIik7IHN0ZXAoInRoZSBwZWVyIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCmxvc2UoInBlZXIiKTsgc3RlcCgidGhlIHBlZXIga2lsbGVkLCBpdHMgY29udGFpbmVyIGxlZnQiKQpsb3NlKCJwcm9nLmh0dHAiKTsgbG9zZSgicHJvZyIpOyBybSgicHJvZyIsICJwcm9nLmh0dHAiKTsgc3RlcCgidGhlIHJlbGF5IGFuZCBpdHMgcHJvZ3JhbSBraWxsZWQgYW5kIHJlbW92ZWQiKQpsb3NlKCJndyIpOyBybSgiZ3ciKTsgc3RlcCgidGhlIGdhdGV3YXkga2lsbGVkIGFuZCByZW1vdmVkIikKbG9zZSgiZ3ciKTsgbG9zZSgicGVlciIpOyBybSgiZ3ciLCAicGVlciIpOyBzdGVwKCJib3RoIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCnJ1bihkb2NrZXIgKyBbImNvbXBvc2UiLCAiLWYiLCBmIntwcm9qZWN0fS55YW1sIiwgImRvd24iLCAiLXQiLCAiMiJdKQpiZWZvcmUgPSB7fQp3cml0ZShwcm9ncmFtPSIvbm8tc3VjaC5weSIpOyBzdGVwKCJhIGZpcnN0IHN0YXJ0IHdpdGggYSBwZWVyIHRoYXQgZW5kcyBhdCBvbmNlIikKd3JpdGUocGVlcj0iNCIpOyBzdGVwKCJhbmQgdGhlbiB0aGF0IHBlZXIgbWVuZGVkIikKcm0oInBlZXIiKTsgc3RlcCgiYW5kIG1hZGUgYW5ldyBvbmNlIG1vcmUiKQpydW4oZG9ja2VyICsgWyJjb21wb3NlIiwgIi1mIiwgZiJ7cHJvamVjdH0ueWFtbCIsICJkb3duIiwgIi10IiwgIjIiXSkK | base64 -d > addr.py
-
-        docker run -d --privileged --name engine -v $PWD:$PWD docker:$V-dind > /dev/null
-        for i in $(seq 90); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done
-        D="docker exec -w $PWD engine docker"
-        if ! $D compose version > /dev/null 2>&1; then
-          curl -sSfL -o compose https://github.com/docker/compose/releases/download/v2.27.3/docker-compose-linux-x86_64 && chmod +x compose
-          docker exec engine mkdir -p /usr/local/libexec/docker/cli-plugins && docker cp compose engine:/usr/local/libexec/docker/cli-plugins/docker-compose > /dev/null
-        fi
-        for i in 1 2 3; do $D pull -q $IMG > /dev/null 2>&1 && break; sleep 2; done
-
-        echo "engine: $($D version --format '{{.Server.Version}}') compose $($D compose version --short)"
-        timeout 400 python3 addr.py $V $D
-        true
+        cat > /tmp/rights.mjs <<'END_OF_FILE'
+        // What each way of writing a container's rights gives its first process, on a real cluster: node rights.mjs
+        import { spawnSync } from "node:child_process";
+        const kubectl = (args, input) => spawnSync("kubectl", args, { input, encoding: "utf8", timeout: 60000, maxBuffer: 64 * 1024 * 1024 });
+        kubectl(["create", "namespace", "rights"]);
+        const IMAGE = "busybox:1.37";
+        const READ = ["sh", "-c", "grep -E '^(Uid|CapEff|CapBnd|CapPrm|NoNewPrivs|Seccomp):' /proc/self/status | tr -s '\\t ' ' ' | tr '\\n' ' '; echo; cat /proc/self/attr/current 2>/dev/null; echo"];
+        const caps = (add, drop) => ({ capabilities: { ...(drop && { drop }), ...(add && { add }) } });
+        const CASES = {
+          "says nothing": [undefined],
+          "drop ALL": [caps(null, ["ALL"])], "drop all": [caps(null, ["all"])], "drop CAP_ALL": [caps(null, ["CAP_ALL"])], "drop cap_all": [caps(null, ["cap_all"])], "drop All": [caps(null, ["All"])],
+          "drop NET_RAW": [caps(null, ["NET_RAW"])], "drop CAP_NET_RAW": [caps(null, ["CAP_NET_RAW"])], "drop net_raw": [caps(null, ["net_raw"])], "drop an unknown one": [caps(null, ["NO_SUCH"])],
+          "add NET_ADMIN": [caps(["NET_ADMIN"], ["ALL"])], "add CAP_NET_ADMIN": [caps(["CAP_NET_ADMIN"], ["ALL"])], "add net_admin": [caps(["net_admin"], ["ALL"])], "add cap_net_admin": [caps(["cap_net_admin"], ["ALL"])],
+          "add an unknown one": [caps(["NO_SUCH"], ["ALL"])], "add ALL drop ALL": [caps(["ALL"], ["ALL"])], "add ALL": [caps(["ALL"], null)], "add all": [caps(["all"], null)], "add ALL drop NET_ADMIN": [caps(["ALL"], ["NET_ADMIN"])],
+          "add and drop the same": [caps(["NET_ADMIN"], ["NET_ADMIN"])], "add CHOWN drop CHOWN": [caps(["CHOWN"], ["CHOWN"])], "add CHOWN drop ALL, CHOWN": [caps(["CHOWN"], ["ALL", "CHOWN"])],
+          "no escalation": [{ allowPrivilegeEscalation: false }], "escalation": [{ allowPrivilegeEscalation: true, ...caps(null, ["ALL"]) }],
+          "privileged": [{ privileged: true }], "privileged, drop ALL": [{ privileged: true, ...caps(null, ["ALL"]) }], "privileged, RuntimeDefault": [{ privileged: true, seccompProfile: { type: "RuntimeDefault" } }],
+          "user 1000": [{ runAsUser: 1000 }], "user 1000, add NET_ADMIN": [{ runAsUser: 1000, ...caps(["NET_ADMIN"], ["ALL"]) }],
+          "seccomp of the pod": [undefined, { seccompProfile: { type: "RuntimeDefault" } }], "seccomp Unconfined over the pod's": [{ seccompProfile: { type: "Unconfined" } }, { seccompProfile: { type: "RuntimeDefault" } }], "seccomp RuntimeDefault over the pod's Unconfined": [{ seccompProfile: { type: "RuntimeDefault" } }, { seccompProfile: { type: "Unconfined" } }],
+          "capabilities of the pod": [undefined, { capabilities: { drop: ["ALL"] } }],
+          "runAsNonRoot, an image of a named user": [{ runAsNonRoot: true }, undefined, "memcached:1.6-alpine"], "runAsNonRoot, an image that names none": [{ runAsNonRoot: true }],
+          "in a user namespace": [undefined, undefined, undefined, { hostUsers: false }], "in a user namespace, privileged": [{ privileged: true }, undefined, undefined, { hostUsers: false }],
+        };
+        const name = (i) => `c${i}`;
+        const said = new Map();
+        for (const [i, [title, [context, pod, image, more]]] of Object.entries(CASES).entries()) {
+          const body = { apiVersion: "v1", kind: "Pod", metadata: { name: name(i), namespace: "rights" }, spec: { restartPolicy: "Never", terminationGracePeriodSeconds: 0, ...more, ...(pod && { securityContext: pod }), containers: [{ name: "c", image: image ?? IMAGE, command: READ, ...(context && { securityContext: context }) }] } };
+          const r = kubectl(["create", "--validate=ignore", "-f", "-"], JSON.stringify(body));
+          if (r.status !== 0) said.set(title, `REFUSED by the API: ${r.stderr.trim().replace(/\s+/g, " ").slice(0, 300)}`);
+        }
+        for (const deadline = Date.now() + 100000; Date.now() < deadline;) {
+          const { items } = JSON.parse(kubectl(["get", "pods", "-n", "rights", "-o", "json"]).stdout);
+          const waits = items.filter(({ status }) => !["Succeeded", "Failed"].includes(status.phase) && !/Error|BackOff/.test(status.containerStatuses?.[0]?.state?.waiting?.reason ?? ""));
+          if (waits.length === 0) break;
+          spawnSync("sleep", ["2"]);
+        }
+        const { items } = JSON.parse(kubectl(["get", "pods", "-n", "rights", "-o", "json"]).stdout);
+        for (const [i, title] of Object.keys(CASES).entries()) {
+          if (said.has(title)) { console.log(`RIGHTS ${title}: ${said.get(title)}`); continue; }
+          const row = items.find(({ metadata }) => metadata.name === name(i));
+          const state = row?.status.containerStatuses?.[0]?.state ?? {};
+          const why = state.waiting ? `waiting: ${state.waiting.reason}: ${state.waiting.message ?? ""}` : "";
+          const log = kubectl(["logs", "-n", "rights", name(i)]).stdout.trim().replace(/\s+/g, " ");
+          console.log(`RIGHTS ${title}: ${row?.status.phase} ${why.slice(0, 300)} ${log}`);
+        }
+        console.log(kubectl(["get", "nodes", "-o", "wide", "--no-headers"]).stdout.trim());
+        END_OF_FILE
+    - name: cluster
+      run: |
+        kind version
+        kind create cluster --name rights --wait 120s
+    - name: ask
+      run: |
+        node /tmp/rights.mjs
