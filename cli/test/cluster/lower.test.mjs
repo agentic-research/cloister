@@ -186,6 +186,7 @@ test("an env row is written by what it is: a literal, an address for this placem
         { name: "LOG_LEVEL", value: "debug" },
         { name: "DB_PASSWORD", valueFrom: { secretKeyRef: { name: "orders-db", key: "latest" } } },
       ],
+      securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] }, seccompProfile: { type: "RuntimeDefault" } },
     });
     assert.match(header(orders), /^Written for this placement:\n {2}- env PAYMENTS_URL: the address of connection "payments", with "\/v1" appended$/m);
     assert.match(header(orders), /^For you to provide:\n {2}- env DB_PASSWORD: create Secret "orders-db" with key "latest" in namespace "orders"/m);
@@ -713,6 +714,14 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     const values = declaredProcess(await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8")), "values", "local");
     assert.deepEqual(values.argv.slice(4), [...AS_DECLARED, ...KIND_REFERENCES]);
     assert.ok(smokeScript().includes(SMOKE_READBACK_LINE), `dev/lowered-kind.sh does not read values' process back: ${SMOKE_READBACK_LINE}`);
+    // What each program keeps of root's rights, which the smoke asks the kernel of the ones that go on running.
+    const contexts = written.map((file) => [file, containerOf(readFileSync(join(dir, file), "utf8")).securityContext]);
+    assert.deepEqual(contexts.filter(([, context]) => context.runAsUser === 0).map(([file, { capabilities }]) => [file, capabilities.add.length]), [["published.yaml", 7]]);
+    assert.deepEqual(contexts.filter(([, context]) => context.capabilities.add !== undefined).map(([file]) => file), ["published.yaml"]);
+    smokeRuns(
+      'for bundle in server caller stranger; do must_keep "$bundle" "deployment/$bundle" "$NO_RIGHTS" refused; done',
+      'must_keep front deployment/front "$NO_RIGHTS" refused', 'must_keep published deployment/published "$ROOTS_RIGHTS" allowed',
+    );
     // And the script names the same bundles this file declares.
     for (const bundle of ["server", "caller", "stranger", "probe", "reader", "published", "vm", "front", "values"]) assert.ok(smokeScript().includes(bundle), `dev/lowered-kind.sh does not mention "${bundle}"`);
   });
@@ -1124,9 +1133,18 @@ test("the Knative smoke's cluster.toml lowers and passes cluster k8s, with the g
     assert.deepEqual(written, ["web.yaml", "api.yaml", "client.yaml", "outsider.yaml"]);
     const [web] = objectsIn(readFileSync(join(dir, "web.yaml"), "utf8"));
     assert.deepEqual([web.apiVersion, web.metadata.namespace, web.metadata.labels["networking.knative.dev/visibility"]], ["serving.knative.dev/v1", "web", "cluster-local"]);
-    // The two addresses the smoke reads back: kubernetes → knative on 80, knative → kubernetes on 8080.
+    // The two addresses the smoke reads back: kubernetes → knative on 80, and knative → kubernetes on 80 too, where api listens.
     assert.equal(containerOf(readFileSync(join(dir, "client.yaml"), "utf8")).env[0].value, "http://web.web.svc.cluster.local");
-    assert.equal(web.spec.template.spec.containers[0].env[0].value, "http://api.api.svc.cluster.local:8080");
+    assert.equal(web.spec.template.spec.containers[0].env[0].value, "http://api.api.svc.cluster.local");
+    // What each program keeps of root's rights, which the smoke asks the kernel.
+    const [rooted, atAPort, ...others] = written.map((file) => objectsIn(readFileSync(join(dir, file), "utf8")).find((o) => o.spec?.template).spec.template.spec.containers[0].securityContext);
+    assert.deepEqual([rooted.runAsUser, rooted.capabilities.add, rooted.capabilities.drop.length], [0, undefined, 7]);
+    assert.deepEqual([atAPort.runAsUser, atAPort.capabilities], [undefined, { add: ["NET_BIND_SERVICE"], drop: ["ALL"] }]);
+    assert.deepEqual(others.map(({ runAsUser, capabilities }) => [runAsUser, capabilities]), [[undefined, { drop: ["ALL"] }], [undefined, { drop: ["ALL"] }]]);
+    smokeRuns(
+      'must_keep web "pod/$pod" "$ROOTS_RIGHTS" allowed web', 'must_keep api deployment/api "$LOW_PORT_RIGHT" refused',
+      'for bundle in client outsider; do must_keep "$bundle" "deployment/$bundle" "$NO_RIGHTS" refused; done',
+    );
     const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
     assert.deepEqual(checked.references.map((r) => [r.bundle, r.to]).sort(), [["client", "web"], ["web", "api"]]);
     // The three calls into Knative's ingress or a host outside that the smoke

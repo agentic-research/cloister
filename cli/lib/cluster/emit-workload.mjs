@@ -54,6 +54,7 @@ import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "
 import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
 import { dialerOf, placedConnections, placedEnvRows } from "./hosts.mjs";
+import { needsRoot, rightsOf } from "./privileges.mjs";
 import { hostStart, workerConnections } from "./worker-connections.mjs";
 
 
@@ -297,6 +298,54 @@ function resourcesOf(bundle) {
 }
 
 /**
+ * The rights a container runtime gives a container whose manifest names none,
+ * by the names Linux gives them: containerd's, as kind 0.33.0 gives them.
+ */
+const RUNTIME_RIGHTS = Object.freeze([
+  "AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "MKNOD",
+  "NET_BIND_SERVICE", "NET_RAW", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT",
+]);
+
+/**
+ * A container's `securityContext`: the rights its program keeps (`rightsOf`,
+ * ADR-0078 §11), no way to gain another, and the filter on system calls that a
+ * runtime applies to a container unless Kubernetes tells it not to, which is
+ * its default. A bundle that needs root is started as user 0, whatever user its
+ * image names.
+ *
+ * Kubernetes takes every right from a container and gives back those it keeps.
+ * Knative 1.24.0 refuses a Service that gives its container a right, so one
+ * that keeps any has the runtime's others taken from it by name.
+ *
+ * @param {object} bundle
+ * @param {string} env
+ * @param {"kubernetes" | "knative"} kind
+ */
+function securityContext(bundle, env, kind) {
+  const kept = rightsOf(bundle, env);
+  const capabilities = kind === "knative" && kept.length > 0
+    ? { drop: RUNTIME_RIGHTS.filter((right) => !kept.includes(right)) }
+    : { ...(kept.length > 0 ? { add: kept } : {}), drop: ["ALL"] };
+  return {
+    ...(needsRoot(bundle) ? { runAsUser: 0 } : {}),
+    allowPrivilegeEscalation: false,
+    capabilities,
+    seccompProfile: { type: "RuntimeDefault" },
+  };
+}
+
+/** What a lowered manifest's header says of the rights its program keeps. */
+const rightsLines = (bundle) => needsRoot(bundle)
+  ? [
+    "Its program starts as root, with none of root's rights that cluster.toml does not ask for",
+    "(needsRoot, ADR-0078 §11).",
+  ]
+  : [
+    "Its program has none of root's rights that cluster.toml does not ask for (ADR-0078 §11). One",
+    "that changes a file's owner, or goes on as another user, needs needsRoot = true there.",
+  ];
+
+/**
  * A container's `command` and `args`, from the bundle's start (`startOf`),
  * each only when it has one, and each item as kubelet passes it on
  * (`kubeletLiteral`). An address token in args is where the pod listens
@@ -398,6 +447,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
     ...(ports.length ? { ports: ports.map((p) => ({ name: p.name, containerPort: p.listen })) } : {}),
     ...(rows.length ? { env: rows } : {}),
     ...(resources.limits ? { resources } : {}),
+    securityContext: securityContext(bundle, env, "kubernetes"),
   };
   const labels = () => ({ [LABEL]: name });
   const metadata = () => ({ name, namespace: name, labels: labels() });
@@ -454,7 +504,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
   const header = headerOf({
     name, env, external, source, literal, bound, secrets, inside, pinnedBy, resources,
     what: `a ${job ? "Job" : "Deployment"}${edge.length ? ", a Service and a NetworkPolicy" : ports.length ? " and a Service" : ""}`,
-    tail: [...admitted(name, callers, bridges), ...(edge.length ? ["", ...opened(policy, edge.map((p) => p.name), kept)] : [])],
+    tail: [...rightsLines(bundle), "", ...admitted(name, callers, bridges), ...(edge.length ? ["", ...opened(policy, edge.map((p) => p.name), kept)] : [])],
   });
   return yamlStreamText(header, objects, `the manifest lowered for "${name}"`);
 }
@@ -496,6 +546,7 @@ export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, 
     ports: [{ name: wires[0], containerPort: port.listen }],
     ...(rows.length ? { env: rows } : {}),
     ...(resources.limits ? { resources } : {}),
+    securityContext: securityContext(bundle, env, "knative"),
   };
   const service = {
     apiVersion: "serving.knative.dev/v1",
@@ -508,6 +559,8 @@ export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, 
     name, env, external, source, literal, bound, secrets, inside, pinnedBy, resources,
     what: "a Knative Service",
     tail: [
+      ...rightsLines(bundle),
+      "",
       `Peers dial it on port ${port.port}; its container listens on ${port.listen}.`,
       port.expose === "edge"
         ? "It has a route from outside the cluster (expose = \"edge\")."

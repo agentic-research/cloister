@@ -450,10 +450,10 @@ jobs:
   # the bundle it names really gets in. Two tenants of one bundle each try the
   # other's socket and are refused. A target reached over HTTP is tried the
   # same way, by name, by address, and through the host (§6), and every
-  # container tries a host outside the cluster (ADR-0078 §10). It also has
-  # docker parse every compose file this repository commits. Both checks run
-  # on docker and on podman, which ship on the runner image with docker's
-  # compose plugin.
+  # container tries a host outside the cluster (ADR-0078 §10) and what root
+  # may do (§11). It also has docker parse every compose file this repository
+  # commits. Both checks run on docker and on podman, which ship on the runner
+  # image with docker's compose plugin.
   compose-hold:
     name: compose-hold (start the emitted compose file and try every socket)
     needs: [lint]

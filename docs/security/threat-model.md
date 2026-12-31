@@ -15,6 +15,15 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > that it is open — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2026-12-31 — what a container may do as root
+
+A bundle whose program needs root says so, and any other container keeps none of
+root's rights (ADR-0078 §11).
+
+| Row | Change | Test |
+|---|---|---|
+| §13.15 | **Added**: a container keeps no right of root's that its bundle does not ask for | `cli/test/cluster/privileges.test.mjs`, `cli/test/cluster/compose-up.test.mjs`, `cli/test/runtime/emit-host-launch-plan.test.mjs`, and the `compose-hold`, `lowered-kind` and `lowered-knative` CI jobs |
+
 ## Status update 2026-12-31 — what starts a gateway asks first
 
 What starts the gateway from a cluster directory's files compares them with what
@@ -2576,6 +2585,19 @@ its `[bundles.external]` table. This section is of a bundle that does not.
 | **Mitigation** | Under compose each network its container is on is internal: the engine gives it no route out of the cluster, and looks up no name outside for it. A guest in a microVM has the channels its connections name, and no other network. The config rendered for the gateway sends what the gateway's Worker requests with no binding to the no-network Worker, and names no network service (Inv 22). On Kubernetes and Knative a NetworkPolicy on its pods admits those its connections reach, and port 53 of any address, where names are looked up, and one in its manifest that admits more is refused (ADR-0070 §4). `cloister cluster graph` says of each bundle what holds it, or that nothing does. |
 | **Residual risk** | A bundle that declares a way out calls any host. Under compose one whose port is published on the host leaves by that port's network, whether it declares a way out or not, since Docker publishes no port from an internal one; where that is the gateway's, its config holds its Worker all the same. Where the engine runs as root, a container reaches what its host serves on every address, at the network's own address there. On Kubernetes the cluster's network must enforce the policy, and a policy applied apart from the manifest is not read. The network may take a moment to hold a pod that has just begun, and some let a pod call the node it runs on whatever a policy says (ADR-0070 §4). The cluster's name server looks up a name outside for any pod. A peer that has a way out may send on what it is asked to: the gateway's vault sends a request to the upstream its service declares, and to no other (W.17). |
 | **Test ref** | The `compose-hold` CI job (`task smoke:compose-hold`) has each container of a running cluster ask for a host outside, by name and by address, on Docker and on podman, and the `lowered-kind` and `lowered-knative` jobs have pods ask for one on a kind cluster. `cli/test/cluster/pod-calls.test.mjs` (`a call goes through where a connection declares it, and an undeclared one is refused at the bundle that makes it`) holds the policies, `cli/test/cluster/manifest-policies.test.mjs` (`a rule on what a bundle's pods may call is taken exactly when the policy written for the bundle admits each call it does`) those of a manifest, `cli/test/cluster/outside.test.mjs` (`a container has a way out exactly when its bundle declares that it calls hosts outside, or publishes a port, by a network no other bundle's is on`) holds the networks, and `lint/test/bundle-isolation.test.mjs` (`Inv 22 — nothing in the config names a network service unless the bundle whose workerd serves it declares that it calls hosts outside the cluster (ADR-0078 §10)`) the config. **OPEN**: no placement holds a bundle to a host by its name (`cloister-1569a0`). Cloud Run holds no bundle in, and ADR-0078 §10 names the work. On Cloudflare nothing holds the gateway's Worker |
+
+## 13.15 What a container may do as root (ADR-0078 §11)
+
+A bundle says that its program needs root by `needsRoot = true` in its
+`[bundles.external]` table. This section is of a container under compose or on
+Kubernetes, whose kernel is its host's.
+
+| Aspect | Detail |
+|---|---|
+| **Attack** | A program in a container, or one that took it over, uses a right of root's that its engine gave it unasked: it opens a raw socket and writes frames of its own to the network it is on, or comes to root by a set-user-ID program of its image's. |
+| **Mitigation** | A container keeps none of root's rights and can gain none, whatever user its image starts it as. One whose bundle declares that its program needs root keeps root's rights over its own container's files, users and processes, and a program told a port below 1024 the right to listen there. No bundle is given a raw socket, a device, a mount or a change to a network. The runtime's filter on system calls is on: an engine applies it by default, and the manifests `cloister cluster lower` writes ask Kubernetes for it. |
+| **Residual risk** | The kernel is shared, so a flaw in it is reached from any container; each microVM has a kernel of its own. A bundle that declares `needsRoot` holds those rights over all its container holds, the state it is given among it. A program that needs none of them and starts as root is root in name in its container, and owns what root owns there. |
+| **Test ref** | The `compose-hold` CI job (`task smoke:compose-hold`) asks the kernel what the first process of each container of a running cluster may do, on Docker and on podman, and has a program in each try to open a raw socket, change a file's owner and go on as another user. The `lowered-kind` and `lowered-knative` jobs ask the kernel the same of pods on a kind cluster, and have each try to change a file's owner. `cli/test/cluster/privileges.test.mjs` (`compose: a program keeps none of root's rights, one whose bundle needs root those over its container's files and users, and each the one its port asks for`, `compose: each tenant's instance keeps what its bundle's program does`, `compose: a relay keeps the right its own port asks for, and a program the one the number it is told does`, `each service of this repository's clusters keeps none of root's rights`) holds what compose is given, and (`kubernetes: a lowered container has every right taken from it, and is given back those its program keeps`, `knative: a lowered container is given no right, which Knative refuses: one that keeps any has the runtime's others taken from it by name`) what a lowered manifest is. **OPEN**: an operator's own manifest, or one lowered before the amendment, says for itself what its containers keep, and nothing reads it (ADR-0078 §11 names the work) |
 
 ## 14. Cross-references
 

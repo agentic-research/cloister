@@ -115,6 +115,13 @@ Stated here because a reader would otherwise find them one at a time
   holds it in yet
   ([ADR-0078](adr/0078-needs-are-declared-once-every-placement-provides-them.md)
   §10). `cluster graph` says which it is for each bundle.
+- **What a container keeps of root's rights is cloister's to say only where it
+  writes the container.** One whose program needs root says `needsRoot = true`,
+  and any other keeps none, under compose and in a manifest `cluster lower`
+  writes. A manifest of the operator's own says it for itself, and nothing reads
+  that yet
+  ([ADR-0078](adr/0078-needs-are-declared-once-every-placement-provides-them.md)
+  §11).
 
 This document covers the system as it is implemented today. The decisions
 behind it are in the ADRs. Every one, with its **current** design status, is

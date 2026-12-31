@@ -38,8 +38,10 @@ import { ComposeMap, Interpolation, Required, composeText, joined, quoted } from
 import { STATE_PATH } from "./state.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_MOUNT, gatewayHost } from "./gateway-host.mjs";
 import { composeStateMount } from "./compose-state.mjs";
+import { ROOT, heldTo } from "./compose-privileges.mjs";
 import { relayService } from "./compose-relay.mjs";
 import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "./limits.mjs";
+import { needsRoot, rightsOf } from "./privileges.mjs";
 
 /**
  * Every connection with a target in the compose env is one this emitter
@@ -368,6 +370,14 @@ function emitBundleContainer(b, tenant, { declared, services, stateVolumes, doBi
     );
   }
   svc.set("labels", labels);
+
+  // The program keeps the rights its bundle declares, and those its ports ask
+  // for, and no others (ADR-0078 §11).
+  if (needsRoot(b)) {
+    svc.note("Started as root, whose rights it keeps over the files and users of its container (needsRoot, ADR-0078 §11).");
+    svc.set("user", ROOT);
+  }
+  heldTo(svc, rightsOf(b, COMPOSE_ENV));
 
   // A bundle that is a Worker reads its connections as service bindings, not
   // variables (ADR-0075 §14). Compose gives the address of each one that
