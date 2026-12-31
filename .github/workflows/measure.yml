@@ -6,53 +6,164 @@ name: measure
 permissions:
   contents: read
 jobs:
-  users:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - name: Which user each pinned image runs as
-      run: "grep -ohE 'ghcr\\.io/agentic-research/[a-z-]+@sha256:[0-9a-f]{64}' cluster.compose.yaml recipes/*/cluster.compose.yaml | sort -u > images.txt\n{ cat images.txt; echo registry.k8s.io/e2e-test-images/agnhost:2.53; echo mcr.microsoft.com/cbl-mariner/base/python; for i in postgres:16-alpine redis:7-alpine nginx:alpine mariadb:11 rabbitmq:4-alpine memcached:alpine; do echo docker.io/library/$i; done; } > all.txt\nwhile read -r i; do\n  docker pull -q \"$i\" > /dev/null 2>&1 || { echo \"not pulled: $i\"; continue; }\n  echo \"$i user=$(docker image inspect \"$i\" --format '{{json .Config.User}} volumes={{json .Config.Volumes}} entry={{json .Config.Entrypoint}}')\"\ndone < all.txt\n"
-  caps:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        engine:
-        - docker
-        - podman
-        - podman-root
-    env:
-      ENGINE: ${{ matrix.engine }}
-    steps:
-    - name: The engine
-      run: "case \"$ENGINE\" in\n  podman) systemctl --user start podman.socket; echo \"DOCKER_HOST=unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock\" >> \"$GITHUB_ENV\";;\n  podman-root) sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; echo \"DOCKER_HOST=unix:///run/podman/podman.sock\" >> \"$GITHUB_ENV\";;\nesac\n"
-    - name: The files
-      run: "IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c\nmkdir -p w/s; cd w\ncat > s/status.py <<'PY'\nimport os, socket\nf = dict(l.split(\":\\t\", 1) for l in open(\"/proc/self/status\").read().splitlines() if \":\\t\" in l)\ndef try_(what):\n    try: what(); return \"yes\"\n    except Exception as e: return type(e).__name__\ndef low():\n    s = socket.socket(); s.bind((\"0.0.0.0\", 80)); s.close()\ndef raw():\n    socket.socket(socket.AF_PACKET, socket.SOCK_RAW).close()\ndef chown():\n    open(\"/tmp/x\", \"w\").close(); os.chown(\"/tmp/x\", 1234, 1234)\ndef user():\n    if os.fork() == 0:\n        try: os.setgid(1234); os.setuid(1234); os._exit(0)\n        except Exception: os._exit(1)\n    if os.wait()[1] != 0: raise PermissionError()\nprint(\"uid\", os.getuid(), \"| CapEff\", f[\"CapEff\"].strip(), \"CapBnd\", f[\"CapBnd\"].strip(), \"| NoNewPrivs\", f[\"NoNewPrivs\"].strip(), \"Seccomp\", f[\"Seccomp\"].strip(),\n      \"| port 80\", try_(low), \"raw\", try_(raw), \"chown\", try_(chown), \"setuid\", try_(user),\n      \"| unprivileged from\", open(\"/proc/sys/net/ipv4/ip_unprivileged_port_start\").read().strip())\nPY\ncat > c.yaml <<'YAML'\nname: caps\nx-held: &held\n  cap_drop: [ALL]\n  security_opt: [no-new-privileges]\nx-colon: &colon\n  cap_drop: [ALL]\n  security_opt: [\"no-new-privileges:true\"]\nservices:\n  plain: { image: \"mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c\", command: [\"python3\", \"/s/status.py\"], volumes: [\"./s:/s:ro\"] }\n  held: { <<: *held, image: \"mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c\", command: [\"python3\", \"/s/status.py\"], volumes: [\"./s:/s:ro\"] }\n  colon: { <<: *colon, image: \"mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c\", command: [\"python3\", \"/s/status.py\"], volumes: [\"./s:/s:ro\"] }\n  heldnobody: { <<: *held, image: \"mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c\", user: \"65534:65534\", command: [\"python3\", \"/s/status.py\"], volumes: [\"./s:/s:ro\"] }\n  bindadd: { <<: *held, cap_add: [NET_BIND_SERVICE], image: \"mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c\", command: [\"python3\", \"/s/status.py\"], volumes: [\"./s:/s:ro\"] }\n  bindaddnobody: { <<: *held, cap_add: [NET_BIND_SERVICE], user: \"65534:65534\", image: \"mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c\", command: [\"python3\", \"/s/status.py\"], volumes: [\"./s:/s:ro\"] }\n  filesusers: { <<: *held, cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, SETGID, SETUID], image: \"mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c\", command: [\"python3\", \"/s/status.py\"], volumes: [\"./s:/s:ro\"] }\nYAML\n"
-    - name: What a process may do, by the options it is started with
-      run: "set +e\ncd w; docker info --format '{{.ServerVersion}} {{json .SecurityOptions}} root={{.DockerRootDir}}'\nfor s in plain held colon heldnobody bindadd bindaddnobody filesusers; do\n  docker compose -f c.yaml run --rm -T $s > out.txt 2>&1; echo \"$s ($?): $(grep -v -i 'pull\\|creat\\|network\\|container' out.txt | tail -2 | tr '\\n' ' ')\"\ndone\n"
-    - name: Images that start as root
-      run: "set +e\ncd w\ncat > real.yaml <<'YAML'\nname: real\nservices:\n  NAME:\n    image: \"IMAGE\"\n    OPTIONS\n    environment: { POSTGRES_PASSWORD: x, MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: \"1\", MYSQL_ALLOW_EMPTY_PASSWORD: \"1\", RABBITMQ_NODENAME: \"r@localhost\" }\nYAML\nfor i in postgres:16-alpine redis:7-alpine nginx:alpine mariadb:11 memcached:alpine; do\n  n=$(echo $i | cut -d: -f1)\n  for how in none held filesusers; do\n    case $how in\n      none) o=\"labels: { a: b }\";;\n      held) o=\"cap_drop: [ALL]\\n    security_opt: [no-new-privileges]\";;\n      filesusers) o=\"cap_drop: [ALL]\\n    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, SETGID, SETUID]\\n    security_opt: [no-new-privileges]\";;\n    esac\n    sed -e \"s/NAME/$n/\" -e \"s#IMAGE#docker.io/library/$i#\" -e \"s/OPTIONS/$o/\" real.yaml > one.yaml\n    docker compose -f one.yaml up -d > up.txt 2>&1 || tail -2 up.txt\n    sleep 9\n    id=$(docker compose -f one.yaml ps -a -q | head -1)\n    state=$(docker inspect \"$id\" --format '{{.State.Status}} {{.State.ExitCode}}')\n    who=$(docker top \"$id\" 2>/dev/null | awk 'NR>1{print $1}' | sort -u | tr '\\n' ',')\n    echo \"$i $how: $state, processes of: $who, last word: $(docker logs \"$id\" 2>&1 | grep -v '^$' | tail -1 | cut -c1-150)\"\n    docker compose -f one.yaml down -v -t 1 > /dev/null 2>&1\n  done\ndone\n"
   engines:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
         v:
+        - '20.10'
         - '23'
         - '24'
         - '25'
         - '26'
         - '27'
-        - 28.0.0
         - '28'
         - '29'
     env:
       V: ${{ matrix.v }}
     steps:
     - name: The questions
-      run: "mkdir -p ask\ncat > ask/dial.py <<'PY'\nimport socket, sys, urllib.request\ndef ask(ip, port=8123):\n    s = socket.socket(); s.settimeout(3)\n    try: s.connect((ip, port)); return \"connected\"\n    except OSError as e: return e.strerror or str(e)\nme = socket.gethostbyname(socket.gethostname()); first = \".\".join(me.split(\".\")[:3] + [\"1\"])\ntry: peer = str(urllib.request.urlopen(\"http://peer:8000/\", timeout=4).status)\nexcept Exception as e: peer = str(e)\nprint(\"me\", me, \"peer\", peer, \"first\", first, \"=\", ask(first) if first != me else \"is me\", \"|\", \" \".join(ip + \"=\" + ask(ip) for ip in sys.argv[1:]))\nPY\ncat > ask/l2.py <<'PY'\n# A container's root asks the host by frames of its own: is a frame for one of the host's addresses answered?\nimport fcntl, os, socket, struct, sys, time\ndev = [d for d in os.listdir(\"/sys/class/net\") if d != \"lo\"][0]\nmac = bytes.fromhex(open(f\"/sys/class/net/{dev}/address\").read().strip().replace(\":\", \"\"))\nme = socket.inet_aton(socket.gethostbyname(socket.gethostname()))\ntry: s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))\nexcept PermissionError: print(\"no raw socket\"); sys.exit()\ns.bind((dev, 3)); s.settimeout(0.5)\ndef ask(ip):\n    want = socket.inet_aton(ip)\n    s.send(b\"\\xff\" * 6 + mac + b\"\\x08\\x06\" + struct.pack(\"!HHBBH\", 1, 0x800, 6, 4, 1) + mac + me + b\"\\0\" * 6 + want)\n    end = time.time() + 2\n    while time.time() < end:\n        try: f = s.recv(2048)\n        except TimeoutError: continue\n        if f[12:14] == b\"\\x08\\x06\" and f[20:22] == b\"\\0\\x02\" and f[28:32] == want: return f[22:28]\ndef csum(b):\n    if len(b) % 2: b += b\"\\0\"\n    t = sum(struct.unpack(\"!%dH\" % (len(b) // 2), b)); t = (t >> 16) + (t & 0xffff); return ~(t + (t >> 16)) & 0xffff\ndef syn(ip, to):\n    dst = socket.inet_aton(ip); port = 8123\n    tcp = struct.pack(\"!HHIIBBHHH\", 40001, port, 1, 0, 5 << 4, 2, 1024, 0, 0)\n    pseudo = me + dst + struct.pack(\"!BBH\", 0, 6, len(tcp))\n    tcp = tcp[:16] + struct.pack(\"!H\", csum(pseudo + tcp)) + tcp[18:]\n    head = struct.pack(\"!BBHHHBBH4s4s\", 0x45, 0, 20 + len(tcp), 1, 0, 64, 6, 0, me, dst)\n    head = head[:10] + struct.pack(\"!H\", csum(head)) + head[12:]\n    s.send(to + mac + b\"\\x08\\0\" + head + tcp)\n    end = time.time() + 2\n    while time.time() < end:\n        try: f = s.recv(2048)\n        except TimeoutError: continue\n        if f[12:14] == b\"\\x08\\0\" and f[23] == 6 and f[26:30] == dst: return \"SYN-ACK\" if f[47] & 0x12 == 0x12 else \"RST\"\n    return \"no answer\"\nfor ip in sys.argv[1:]:\n    to = ask(ip)\n    print(ip, \"ARP\", \"no answer\" if to is None else \"answered,\", \"\" if to is None else syn(ip, to), end=\" | \")\nprint()\nPY\n"
-    - name: What of its host a container on an internal network reaches
-      run: "set +e\nIMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c\ndocker pull -q $IMG > /dev/null\ndocker run -d --privileged --name engine docker:$V-dind > /dev/null\nfor i in $(seq 90); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done\nD=\"docker exec engine docker\"\necho \"\u2500\u2500 $($D version --format '{{.Server.Version}} api {{.Server.APIVersion}}') $($D info --format '{{.ServerVersion}} {{json .SecurityOptions}}')\"\ndocker save $IMG | docker exec -i engine docker load | tail -1 > /dev/null\nID=$($D images -q | head -1)\ndocker exec -d engine sh -c 'while true; do printf \"HTTP/1.0 200 OK\\r\\n\\r\\nserved\" | nc -l -p 8123; done'\ndocker cp $PWD/ask engine:/ask > /dev/null\n$D network create --internal plain | tail -1 | cut -c1-12\n$D network create open | tail -1 | cut -c1-12\necho \"isolated: $($D network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated iso 2>&1 | tail -1 | cut -c1-200)\"\necho \"inhibit: $($D network create --internal -o com.docker.network.bridge.inhibit_ipv4=true inh 2>&1 | tail -1 | cut -c1-200)\"\nfor n in plain iso inh; do\n  $D network inspect $n --format '{{.Name}} internal={{.Internal}} ipam={{json .IPAM.Config}} options={{json .Options}}' 2>&1 | tail -1\ndone\nHOST=$(docker exec engine sh -c \"ip -o -4 addr | awk '{print \\$2, \\$4}' | cut -d/ -f1 | tr '\\n' ';'\")\necho \"the engine's host: $HOST\"\nADDR=$(docker exec engine sh -c \"ip -o -4 addr | awk '{print \\$4}' | cut -d/ -f1 | grep -v '^127' | tr '\\n' ' '\")\nfor n in plain iso inh; do\n  $D network inspect $n > /dev/null 2>&1 || continue\n  $D rm -f peer > /dev/null 2>&1; $D run -d --name peer --network $n $ID python3 -m http.server 8000 > /dev/null; sleep 1\n  echo \"$n dial: $($D run --rm --network $n -v /ask:/ask:ro $ID python3 /ask/dial.py $ADDR 2>&1 | tail -1)\"\n  echo \"$n frames: $($D run --rm --network $n -v /ask:/ask:ro $ID python3 /ask/l2.py $ADDR 2>&1 | tail -1)\"\n  echo \"$n frames without capabilities: $($D run --rm --cap-drop ALL --network $n -v /ask:/ask:ro $ID python3 /ask/l2.py $ADDR 2>&1 | tail -1)\"\n  $D rm -f both > /dev/null 2>&1; $D create --name both --network $n -p 127.0.0.1:18080:8000 $ID python3 -m http.server 8000 > /dev/null; $D network connect open both; $D start both > /dev/null 2>&1; sleep 1\n  echo \"$n with an open one: published $(docker exec engine wget -T 4 -q -O /dev/null http://127.0.0.1:18080/ 2>&1 && echo answers || echo no) outside $($D exec both python3 -c 'import socket; s=socket.create_connection((\"1.1.1.1\",443),4); print(\"connected\")' 2>&1 | tail -1)\"\ndone\n"
+      run: |
+        mkdir -p ask
+        cat > ask/dial.py <<'PY'
+        import socket, sys, urllib.request
+        def ask(ip, port=8123):
+            s = socket.socket(); s.settimeout(3)
+            try: s.connect((ip, port)); return "connected"
+            except OSError as e: return e.strerror or str(e)
+        me = socket.gethostbyname(socket.gethostname()); first = ".".join(me.split(".")[:3] + ["1"])
+        try: peer = str(urllib.request.urlopen("http://peer:8000/", timeout=4).status)
+        except Exception as e: peer = str(e)
+        print("me", me, "peer", peer, "first", first, "=", ask(first) if first != me else "is me", "|", " ".join(ip + "=" + ask(ip) for ip in sys.argv[1:]))
+        PY
+        cat > ask/l2.py <<'PY'
+        # A container's root asks the host by frames of its own: is a frame for one of the host's addresses answered?
+        import fcntl, os, socket, struct, sys, time
+        dev = [d for d in os.listdir("/sys/class/net") if d != "lo"][0]
+        mac = bytes.fromhex(open(f"/sys/class/net/{dev}/address").read().strip().replace(":", ""))
+        me = socket.inet_aton(socket.gethostbyname(socket.gethostname()))
+        try: s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+        except PermissionError: print("no raw socket"); sys.exit()
+        s.bind((dev, 3)); s.settimeout(0.5)
+        def ask(ip):
+            want = socket.inet_aton(ip)
+            s.send(b"\xff" * 6 + mac + b"\x08\x06" + struct.pack("!HHBBH", 1, 0x800, 6, 4, 1) + mac + me + b"\0" * 6 + want)
+            end = time.time() + 2
+            while time.time() < end:
+                try: f = s.recv(2048)
+                except (TimeoutError, socket.timeout): continue
+                if f[12:14] == b"\x08\x06" and f[20:22] == b"\0\x02" and f[28:32] == want: return f[22:28]
+        def csum(b):
+            if len(b) % 2: b += b"\0"
+            t = sum(struct.unpack("!%dH" % (len(b) // 2), b)); t = (t >> 16) + (t & 0xffff); return ~(t + (t >> 16)) & 0xffff
+        def syn(ip, to):
+            dst = socket.inet_aton(ip); port = 8123
+            tcp = struct.pack("!HHIIBBHHH", 40001, port, 1, 0, 5 << 4, 2, 1024, 0, 0)
+            pseudo = me + dst + struct.pack("!BBH", 0, 6, len(tcp))
+            tcp = tcp[:16] + struct.pack("!H", csum(pseudo + tcp)) + tcp[18:]
+            head = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(tcp), 1, 0, 64, 6, 0, me, dst)
+            head = head[:10] + struct.pack("!H", csum(head)) + head[12:]
+            s.send(to + mac + b"\x08\0" + head + tcp)
+            end = time.time() + 2
+            while time.time() < end:
+                try: f = s.recv(2048)
+                except (TimeoutError, socket.timeout): continue
+                if f[12:14] == b"\x08\0" and f[23] == 6 and f[26:30] == dst: return "SYN-ACK" if f[47] & 0x12 == 0x12 else "RST"
+            return "no answer"
+        for ip in sys.argv[1:]:
+            to = ask(ip)
+            print(ip, "ARP", "no answer" if to is None else "answered,", "" if to is None else syn(ip, to), end=" | ")
+        print()
+        PY
+    - name: The option on this Docker
+      run: "set +e\nIMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c\ndocker run -d --privileged --name engine docker:$V-dind > /dev/null\nfor i in $(seq 90); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done\nD=\"docker exec engine docker\"\necho \"\u2500\u2500 $($D version --format '{{.Server.Version}} api {{.Server.APIVersion}}') components $($D version --format '{{json .Server}}' | cut -c1-200)\"\nfor i in 1 2 3; do $D pull -q $IMG > /dev/null 2>&1 && break; sleep 2; done\ndocker exec -d engine sh -c 'while true; do printf \"HTTP/1.0 200 OK\\r\\n\\r\\nserved\" | nc -l -p 8123; done'\ndocker cp $PWD/ask engine:/ask > /dev/null\n$D network create --internal plain > /dev/null\necho \"inhibit: $($D network create --internal -o com.docker.network.bridge.inhibit_ipv4=true inh 2>&1 | tail -1 | cut -c1-200)\"\n$D network inspect inh --format '{{.Name}} internal={{.Internal}} ipam={{json .IPAM.Config}} options={{json .Options}}' 2>&1 | tail -1\nADDR=$(docker exec engine sh -c \"ip -o -4 addr | awk '{print \\$4}' | cut -d/ -f1 | grep -v '^127' | tr '\\n' ' '\")\necho \"the engine's host: $ADDR\"\nfor n in plain inh; do\n  $D rm -f peer > /dev/null 2>&1; $D run -d --name peer --network $n $IMG python3 -m http.server 8000 > /dev/null; sleep 1\n  first=$($D network inspect $n --format '{{(index .IPAM.Config 0).Subnet}}' | sed 's/0\\/.*/1/')\n  echo \"$n dial: $($D run --rm --network $n -v /ask:/ask:ro $IMG python3 /ask/dial.py $ADDR 2>&1 | tail -1)\"\n  echo \"$n frames: $($D run --rm --network $n -v /ask:/ask:ro $IMG python3 /ask/l2.py $ADDR $first 2>&1 | tail -1)\"\n  echo \"$n frames without capabilities: $($D run --rm --cap-drop ALL --network $n -v /ask:/ask:ro $IMG python3 /ask/l2.py $ADDR 2>&1 | tail -1)\"\ndone\n"
+  move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: The questions
+      run: |
+        mkdir -p ask
+        cat > ask/dial.py <<'PY'
+        import socket, sys, urllib.request
+        def ask(ip, port=8123):
+            s = socket.socket(); s.settimeout(3)
+            try: s.connect((ip, port)); return "connected"
+            except OSError as e: return e.strerror or str(e)
+        me = socket.gethostbyname(socket.gethostname()); first = ".".join(me.split(".")[:3] + ["1"])
+        try: peer = str(urllib.request.urlopen("http://peer:8000/", timeout=4).status)
+        except Exception as e: peer = str(e)
+        print("me", me, "peer", peer, "first", first, "=", ask(first) if first != me else "is me", "|", " ".join(ip + "=" + ask(ip) for ip in sys.argv[1:]))
+        PY
+        cat > ask/l2.py <<'PY'
+        # A container's root asks the host by frames of its own: is a frame for one of the host's addresses answered?
+        import fcntl, os, socket, struct, sys, time
+        dev = [d for d in os.listdir("/sys/class/net") if d != "lo"][0]
+        mac = bytes.fromhex(open(f"/sys/class/net/{dev}/address").read().strip().replace(":", ""))
+        me = socket.inet_aton(socket.gethostbyname(socket.gethostname()))
+        try: s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+        except PermissionError: print("no raw socket"); sys.exit()
+        s.bind((dev, 3)); s.settimeout(0.5)
+        def ask(ip):
+            want = socket.inet_aton(ip)
+            s.send(b"\xff" * 6 + mac + b"\x08\x06" + struct.pack("!HHBBH", 1, 0x800, 6, 4, 1) + mac + me + b"\0" * 6 + want)
+            end = time.time() + 2
+            while time.time() < end:
+                try: f = s.recv(2048)
+                except (TimeoutError, socket.timeout): continue
+                if f[12:14] == b"\x08\x06" and f[20:22] == b"\0\x02" and f[28:32] == want: return f[22:28]
+        def csum(b):
+            if len(b) % 2: b += b"\0"
+            t = sum(struct.unpack("!%dH" % (len(b) // 2), b)); t = (t >> 16) + (t & 0xffff); return ~(t + (t >> 16)) & 0xffff
+        def syn(ip, to):
+            dst = socket.inet_aton(ip); port = 8123
+            tcp = struct.pack("!HHIIBBHHH", 40001, port, 1, 0, 5 << 4, 2, 1024, 0, 0)
+            pseudo = me + dst + struct.pack("!BBH", 0, 6, len(tcp))
+            tcp = tcp[:16] + struct.pack("!H", csum(pseudo + tcp)) + tcp[18:]
+            head = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(tcp), 1, 0, 64, 6, 0, me, dst)
+            head = head[:10] + struct.pack("!H", csum(head)) + head[12:]
+            s.send(to + mac + b"\x08\0" + head + tcp)
+            end = time.time() + 2
+            while time.time() < end:
+                try: f = s.recv(2048)
+                except (TimeoutError, socket.timeout): continue
+                if f[12:14] == b"\x08\0" and f[23] == 6 and f[26:30] == dst: return "SYN-ACK" if f[47] & 0x12 == 0x12 else "RST"
+            return "no answer"
+        for ip in sys.argv[1:]:
+            to = ask(ip)
+            print(ip, "ARP", "no answer" if to is None else "answered,", "" if to is None else syn(ip, to), end=" | ")
+        print()
+        PY
+    - name: The option over each Compose
+      run: "set +e\nIMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c\nmkdir -p c p; for v in v2.20.3 v2.27.3 v2.30.3 v2.33.1 v2.39.4; do curl -sSfL -o c/$v https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64 && chmod +x c/$v; done\ndocker pull -q $IMG > /dev/null\ncp ask/*.py p/; cd p\ncat > file.yaml <<YAML\nname: NAME\nservices:\n  a: { image: \"$IMG\", command: [\"python3\", \"-m\", \"http.server\", \"8000\"], networks: [\"between.a.b\"], volumes: [\"./dial.py:/dial.py:ro\"] }\n  b: { image: \"$IMG\", command: [\"python3\", \"-m\", \"http.server\", \"8000\"], networks: [\"between.a.b\"], volumes: [\"./dial.py:/dial.py:ro\"] }\nnetworks:\n  between.a.b: { driver: bridge, internal: true }\nYAML\ncat > run.yaml <<YAML\nnetworks:\n  between.a.b: { driver_opts: { com.docker.network.bridge.inhibit_ipv4: \"true\" } }\nYAML\n(python3 -m http.server 8123 --bind 0.0.0.0 > /dev/null 2>&1 &)\nfor c in v2.20.3 v2.27.3 v2.30.3 v2.33.1 v2.39.4 installed; do\n  if [ $c = installed ]; then run=\"docker compose\"; else run=\"$PWD/../c/$c\"; fi\n  n=mv$(echo $c | tr -d .)\n  echo \"\u2550\u2550\u2550\u2550 $c: $($run version --short 2>&1 | tail -1)\"\n  sed \"s/NAME/$n/\" file.yaml > c.yaml\n  $run -f c.yaml up -d > one.txt 2>&1 || { echo \"first up failed\"; tail -3 one.txt; }\n  look() { echo \"  $1: options $(docker network inspect ${n}_between.a.b --format '{{json .Options}}') $($run -f c.yaml ps -a --format '{{.Service}} {{.State}}' 2>/dev/null | tr '\\n' ',') a: $($run -f c.yaml exec -T a python3 /dial.py 2>&1 | tail -1)\"; }\n  look \"without the option\"\n  $run -f c.yaml -f run.yaml up -d > two.txt 2>&1; echo \"  up with it: $?\"; [ -s two.txt ] && grep -iE \"error|fail|recreat|network\" two.txt | tail -3 | cut -c1-200\n  look \"asked for over the old network\"\n  $run -f c.yaml down -t 1 > /dev/null 2>&1\n  $run -f c.yaml -f run.yaml up -d > three.txt 2>&1; echo \"  up with it, anew: $?\"\n  look \"made with it\"\n  $run -f c.yaml -f run.yaml up -d > four.txt 2>&1; echo \"  again: $? $(grep -ciE 'recreate' four.txt) recreated\"\n  $run -f c.yaml down -t 1 > /dev/null 2>&1; echo \"  left: $(docker network ls --format '{{.Name}}' | grep -c $n)\"\ndone\n"
+  podman:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+    - name: What podman says of the option
+      run: "set +e\nIMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c\nsystemctl --user start podman.socket; sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock\nfor S in unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock unix:///run/podman/podman.sock; do\n  export DOCKER_HOST=$S; echo \"\u2500\u2500 $S\"\n  docker version --format '{{json .Server}}' | cut -c1-500\n  docker info --format '{{json .}}' | python3 -c 'import json,sys; d=json.load(sys.stdin); print({k: d.get(k) for k in (\"ServerVersion\",\"SecurityOptions\",\"OperatingSystem\",\"Name\",\"BuildahVersion\",\"Driver\",\"CgroupDriver\",\"DockerRootDir\",\"ProductLicense\",\"InitBinary\",\"Runtimes\") if k in d})'\n  docker network create --internal -o com.docker.network.bridge.inhibit_ipv4=true inh 2>&1 | tail -1\ndone\nunset DOCKER_HOST\necho \"\u2500\u2500 docker itself\"; docker version --format '{{json .Server}}' | cut -c1-500\ndocker info --format '{{json .}}' | python3 -c 'import json,sys; d=json.load(sys.stdin); print({k: d.get(k) for k in (\"ServerVersion\",\"SecurityOptions\",\"OperatingSystem\",\"BuildahVersion\",\"DockerRootDir\",\"ProductLicense\",\"InitBinary\",\"Runtimes\") if k in d})'\npodman info --format json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d[\"version\"], d[\"host\"][\"security\"])'\n"
+  kube:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: |
+        task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: Kubernetes and Knative
+      run: "set +e\nKEEP_CLUSTER=1 task smoke:lowered-knative > /tmp/kn.log 2>&1; echo \"knative scenario: $?\"; tail -3 /tmp/kn.log\nCTX=$(kubectl config get-contexts -o name | grep kind | head -1); k() { kubectl --context \"$CTX\" \"$@\"; }\nIMG=registry.k8s.io/e2e-test-images/agnhost:2.53\nk create namespace sec > /dev/null\nksvc() { cat <<YAML\napiVersion: serving.knative.dev/v1\nkind: Service\nmetadata: { name: $1, namespace: sec }\nspec:\n  template:\n    spec:\n      containers:\n        - image: $IMG\n          args: [\"netexec\", \"--http-port=$3\"]\n          ports: [{ containerPort: $3 }]\n          securityContext: $2\nYAML\n}\nH='{ allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }'\nB='{ allowPrivilegeEscalation: false, capabilities: { drop: [ALL], add: [NET_BIND_SERVICE] }, seccompProfile: { type: RuntimeDefault } }'\nR='{ allowPrivilegeEscalation: false, capabilities: { drop: [ALL], add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, SETGID, SETUID, NET_BIND_SERVICE] }, seccompProfile: { type: RuntimeDefault } }'\necho \"\u2500\u2500 what Knative takes\"\necho \"held: $(ksvc held \"$H\" 8080 | k apply -f - 2>&1 | tr '\\n' ' ' | cut -c1-400)\"\necho \"bind: $(ksvc bind \"$B\" 80 | k apply -f - 2>&1 | tr '\\n' ' ' | cut -c1-400)\"\necho \"root: $(ksvc root \"$R\" 8080 | k apply -f - 2>&1 | tr '\\n' ' ' | cut -c1-500)\"\necho \"\u2500\u2500 what a pod is given\"\npod() { cat <<YAML\napiVersion: v1\nkind: Pod\nmetadata: { name: $1, namespace: ${4:-sec} }\nspec:\n  restartPolicy: Never\n  containers:\n    - name: c\n      image: $IMG\n      command: [\"sh\", \"-c\", \"grep -E 'Cap(Eff|Bnd)|NoNewPrivs|Seccomp:' /proc/self/status | tr '\\\\\\\\n\\\\\\\\t' '  '; cat /proc/sys/net/ipv4/ip_unprivileged_port_start; id -u; timeout 2 nc -l -p 80; echo port80 \\$?\"]\n      securityContext: $2\n  $3\nYAML\n}\npod plain '{}' | k apply -f - > /dev/null; pod held \"$H\" | k apply -f - > /dev/null; pod bind \"$B\" | k apply -f - > /dev/null; pod root \"$R\" | k apply -f - > /dev/null\nN='{ runAsUser: 65532, allowPrivilegeEscalation: false, capabilities: { drop: [ALL], add: [NET_BIND_SERVICE] }, seccompProfile: { type: RuntimeDefault } }'\npod nonroot \"$N\" | k apply -f - > /dev/null\nfor p in plain held bind root nonroot; do k -n sec wait --for=jsonpath='{.status.phase}'=Succeeded pod/$p --timeout=60s > /dev/null 2>&1; echo \"$p: $(k -n sec logs $p 2>&1 | tr '\\n' ' ')\"; done\necho \"\u2500\u2500 Knative Services: $(k -n sec get ksvc --no-headers 2>&1 | awk '{print $1, $(NF-1), $NF}' | tr '\\n' ';')\"\necho \"\u2500\u2500 a labelled namespace\"\nfor level in baseline restricted; do\nk apply -f - > /dev/null <<YAML\napiVersion: v1\nkind: Namespace\nmetadata: { name: ps-$level, labels: { pod-security.kubernetes.io/enforce: $level, pod-security.kubernetes.io/warn: $level } }\nYAML\ndone\ntry() { echo \"$1 in $2: $(cat | k apply -n ps-$2 -f - 2>&1 | tr '\\n' ' ' | cut -c1-420)\"; }\nfor level in baseline restricted; do\n  pod plain '{}' \"\" ps-$level | try plain $level\n  pod held \"$H\" \"\" ps-$level | try held $level\n  pod rootstart \"$R\" \"\" ps-$level | try rootstart $level\n  pod privileged '{ privileged: true }' \"\" ps-$level | try privileged $level\n  pod hostpid '{}' \"hostPID: true\" ps-$level | try hostPID $level\n  pod hostpath '{}' \"volumes: [{ name: h, hostPath: { path: / } }]\" ps-$level | try hostPath $level\n  pod netadmin '{ capabilities: { add: [NET_ADMIN] } }' \"\" ps-$level | try netadmin $level\n  pod netraw '{ capabilities: { add: [NET_RAW] } }' \"\" ps-$level | try netraw $level\ndone\ncat <<YAML | try \"deployment with hostPath\" baseline\napiVersion: apps/v1\nkind: Deployment\nmetadata: { name: d }\nspec: { selector: { matchLabels: { a: d } }, template: { metadata: { labels: { a: d } }, spec: { containers: [{ name: c, image: $IMG }], volumes: [{ name: h, hostPath: { path: / } }] } } }\nYAML\nsleep 4; echo \"its pods: $(k -n ps-baseline get pods -l a=d --no-headers 2>&1 | wc -l); $(k -n ps-baseline get events --field-selector reason=FailedCreate -o jsonpath='{.items[0].message}' | cut -c1-300)\"\necho \"\u2500\u2500 the API's own words\"\nk explain pod.spec.containers.securityContext.allowPrivilegeEscalation | tail -8\nk explain pod.spec.containers.securityContext.capabilities | tail -20\nk explain pod.spec.containers.securityContext.seccompProfile.type | tail -12\n"
