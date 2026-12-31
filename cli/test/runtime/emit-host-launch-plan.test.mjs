@@ -10,6 +10,7 @@ import { planArguments, planFromToml } from "../fixtures/launch-plan.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 // The kubernetes driver's reader, handed over as the root hands it to `runtime plan`.
 import { nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
+import { editYaml } from "../fixtures/parsed.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 
 const ADMITS = tableAdmits({
@@ -364,6 +365,17 @@ test("a plan with a bridged connection carries connections and the §6 grant for
   assert.deepEqual(grant, { path: "/tmp/ch/db.sql.sock", guestPort: 3306 });
   assert.equal(p.connections[0].endpoint.unix, grant.path, "the broker serves the path the guest is granted");
   assert.deepEqual(Object.keys(p).slice(0, 6), ["schema", "bundle", "mode", "artifact", "confinement", "connections"]);
+});
+
+test("a plan whose bridged connection finds no node port says which Service is to state one, as cluster k8s does", async () => {
+  const inside = editYaml(DB_MANIFEST, ([service]) => { delete service.spec.type; delete service.spec.ports[0].nodePort; });
+  await assert.rejects(
+    planFromToml(BRIDGE_TOML, lock, { ...bridgeOptions, readManifest: () => inside, nodePortReader }),
+    new Error(
+      'bundle "db" manifest db.yaml: a microvm bundle dials port "sql" of bundle "db" at a node port on this host, and no Service states one for it: Service "db" has type "ClusterIP". ' +
+        "Cloister reads the port from the operator's manifest and does not choose it: state a `nodePort` on that port of Service \"db\", with `type: NodePort`",
+    ),
+  );
 });
 
 test("a bridged connection with no node-port reader is refused by name, never a guessed port", async () => {

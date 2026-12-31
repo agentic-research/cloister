@@ -586,7 +586,7 @@ test("the node port a microvm bundle dials is in kind.conf, and the line about i
       lines.at(-1).replaceAll(out, "<out>"),
       "cloister cluster k8s: bridged: guest → published.http through host 127.0.0.1:30080 (node port 30080). Any local " +
         "user or process on this host reaches it there, and any pod in the cluster reaches port \"http\" of \"published\", " +
-        "so every edge into \"published\" is \"none\". The cluster must publish that node port on host loopback. A kind " +
+        "so an edge into that port is \"none\". The cluster must publish that node port on host loopback. A kind " +
         "cluster created from <out>/kind.conf does.",
     );
   });

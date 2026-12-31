@@ -188,47 +188,25 @@ export function bridgedConnections(bundles, connections, env) {
 }
 
 /**
- * The bundles a bridged edge reaches in `env`, each with the bridged edges
- * into it (`bridgedConnections`).
- *
- * @returns {Map<string, Array<{connection: string, from: string, to: string, port: string}>>}
- */
-export function bridgedTargets(bundles, connections, env) {
-  const out = new Map();
-  for (const e of bridgedConnections(bundles, connections, env)) {
-    if (!out.has(e.to)) out.set(e.to, []);
-    out.get(e.to).push(e);
-  }
-  return out;
-}
-
-/**
  * The strength of every edge between two placed bundles in `env`, from the
  * declaration (ADR-0070 §3). The minStrength rail and `cluster graph` both read
  * it, so they say the same of every edge.
  *
- * It is what the kinds of the edge's two ends give, except into a bundle a
- * bridged edge reaches. That bundle is reached from outside its cluster's
- * network, so every edge into it is "none", whatever its ends are (ADR-0070
- * §3, amendment of 2026-12-08):
+ * It is what the kinds of the edge's two ends give, except into a port of a
+ * kubernetes bundle that is reached from outside its cluster's network. An edge
+ * into one is "none", whatever its ends are (ADR-0070 §3):
  *
- * - On a bridged port, the NetworkPolicy `cluster k8s` writes admits every
- *   source. A caller through a node port has no pod to select, and an ingress
- *   rule with no `from` "matches all sources" (`NetworkPolicyIngressRule`,
- *   `networking/v1` in `k8s.io/api`, read at v0.37.3).
- * - On any other port, the Service that publishes the bridged one may publish
- *   that port as well, and the manifest alone says whether it does. Each port
- *   of a NodePort or LoadBalancer Service has a `nodePort`, "the port on each
- *   node on which this service is exposed" (`ServicePort`, `core/v1`).
- *   NetworkPolicy admits whatever comes from the pod's own node
- *   (`NetworkPolicySpec.ingress`), and the API promises a caller through a
- *   node port its own address only under `externalTrafficPolicy: Local`
- *   (`ServiceSpec`). So nothing the declaration states refuses a caller there.
+ * - One that a microvm bundle dials (amendment of 2026-12-08). The NetworkPolicy
+ *   `cluster k8s` writes admits every source there. A caller through a node port
+ *   has no pod to select, and an ingress rule with no `from` "matches all
+ *   sources" (`NetworkPolicyIngressRule`, `networking/v1` in `k8s.io/api`, read
+ *   at v0.37.3).
+ * - One with `expose = "edge"` there (amendment of 2026-12-30). Callers of any
+ *   kind reach it, and the NetworkPolicies in the bundle's manifest say which.
  *
- * And except into a port of a kubernetes bundle with `expose = "edge"` there.
- * Callers of any kind reach it, and the NetworkPolicies in the bundle's manifest
- * say which (ADR-0070 §3, amendment of 2026-12-30). The bundle's other ports are
- * held as if it had no such port.
+ * The bundle's other ports are held as if it had no such port (amendment of
+ * 2026-12-31): `cluster k8s` refuses a manifest that publishes one of them
+ * (`servicesOf`, manifest-services.mjs).
  *
  * @param {Array<object>} bundles every bundle the cluster declares, checkable or validated
  * @param {Array<object>} connections normalized connections
@@ -239,10 +217,10 @@ export function bridgedTargets(bundles, connections, env) {
  *   `cluster graph` give the same reason
  */
 export function strengthsIn(bundles, connections, env) {
-  const bridged = bridgedTargets(bundles, connections, env);
+  const bridged = bridgedConnections(bundles, connections, env);
   const byName = new Map(bundles.map((b) => [b.name, b]));
   return (fromKind, toKind, target, port) => {
-    const bridges = bridged.get(target) ?? [];
+    const bridges = bridged.filter((e) => e.to === target && e.port === port);
     const why = bridges.length > 0
       ? bridgedWhy(target, port, bridges)
       : toKind === "kubernetes" && portsFor(byName.get(target), env).some((p) => p.name === port && p.expose === "edge")
@@ -257,24 +235,11 @@ const edgeWhy = (target, port, env) =>
   `cluster.toml lets callers of any kind reach port "${port}" of "${target}" in env "${env}" (expose = "edge"), and leaves it to ` +
   `the manifest to say which`;
 
-/**
- * Why an edge into port `port` of `target`, which a bridged edge reaches, is
- * "none" (`strengthsIn`).
- *
- * @param {string} target
- * @param {string} port
- * @param {Array<{connection: string, from: string, to: string, port: string}>} bridges
- */
-function bridgedWhy(target, port, bridges) {
-  const by = (list) => list.map((b) => `"${b.from}"'s connection "${b.connection}"`).join(" and ");
-  const here = bridges.filter((b) => b.port === port);
-  if (here.length > 0) {
-    return `port "${port}" of "${target}" is dialled from the host through its node port, for ${by(here)}. A caller ` +
-      `through a node port has no pod to select, so the NetworkPolicy that lets it in admits every source on that port`;
-  }
-  return `"${target}" publishes a node port for ${by(bridges)}, and the Service that does may publish port "${port}" outside the ` +
-    `cluster's network too: a caller through a node port may reach the pod as its node, which NetworkPolicy always admits`;
-}
+/** Why an edge into port `port` of `target`, which the bridged edges `bridges` reach, is "none" (`strengthsIn`). */
+const bridgedWhy = (target, port, bridges) =>
+  `port "${port}" of "${target}" is dialled from the host through its node port, for ` +
+  `${bridges.map((b) => `"${b.from}"'s connection "${b.connection}"`).join(" and ")}. A caller through a node port has no pod to ` +
+  `select, so the NetworkPolicy that lets it in admits every source on that port`;
 
 /** The label Knative puts on every pod of a Service; its value is the Service's name. */
 export const KNATIVE_POD_LABEL = "serving.knative.dev/service";
