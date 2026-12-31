@@ -884,7 +884,8 @@ test("emitCompose: a connection over HTTP gets a network of its two ends, and ev
   assert.deepEqual(networksOf(yaml, "web"), ["inside.a.web", "inside.b.web"]);
   assert.deepEqual(networksOf(yaml, "idle"), ["inside.idle"], "a service on no connection is not left on the shared default network");
   // No service here calls a host outside, so every network is one the engine gives no way out.
-  assert.match(yaml, /^networks:\n  alone\.idle:\n    # idle alone\n    driver: bridge\n    internal: true\n  between\.a\.web:\n    # a → web\n    driver: bridge\n    internal: true\n  between\.b\.web:\n    # b → web\n    driver: bridge\n    internal: true\n/m);
+  const internal = '    driver: bridge\n    internal: true\n    driver_opts:\n      com.docker.network.bridge.inhibit_ipv4: "true"\n';
+  assert.equal(yaml.split("\nnetworks:\n")[1], `  inside.a.web:\n    # a → web\n${internal}  inside.b.web:\n    # b → web\n${internal}  inside.idle:\n    # idle alone\n${internal}`);
   assert.match(serviceBlock(yaml, "a"), /"WEB_URL=http:\/\/web:8080"/);
 });
 
@@ -1163,7 +1164,7 @@ test("emitCompose: only bundles placed compose for the compose env are run, and 
   assert.match(yaml, /^# Not run: vm — it is placed "microvm" for env "compose" \(implicitly, from its executionMode\)\.$/m);
   assert.match(yaml, /^# Not run: k8s — it is placed "kubernetes" for env "compose"\.$/m);
   assert.match(yaml, /^# Not run: elsewhere — it has placements, and none is for env "compose"\.$/m);
-  assert.doesNotMatch(yaml, /alone\.(vm|k8s|elsewhere)/, "a bundle that is not run is on no network");
+  assert.doesNotMatch(yaml, /inside\.(vm|k8s|elsewhere)/, "a bundle that is not run is on no network");
 });
 
 test("emitCompose: a microVM bundle is no compose service in a cluster that declares no placement either (ADR-0070 §2)", () => {

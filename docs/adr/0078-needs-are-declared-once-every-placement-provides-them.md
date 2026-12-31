@@ -63,6 +63,9 @@ every other has none of root's rights in its container.
 Amended again 2026-12-31 (§3, §11, §12): a manifest asks for no more than its
 bundle declares, and its pods are guests of the node they run on.
 
+Amended a third time 2026-12-31 (§10, §13): under Docker, a container that is
+kept in its cluster reaches nothing of its engine's host either.
+
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -704,7 +707,10 @@ holds it (`cloister-1569a0`, and the boundary ADR-0082 names).
   27.5.1 refuse a network that asks for it, and Docker 24.0.9 and 26.1.4 take it
   and say nothing (each tried on 2026-12-30). The compose file is one for every
   engine, so it does not ask. The file `cluster up` writes for a run could, where
-  the engine takes the option, and that is the engineering.
+  the engine takes the option, and that is the engineering. (*Amended
+  2026-12-31:* it asks by an option that every engine takes. Docker's host has no
+  address on an internal network now, and that of podman run as root still has
+  one: §13.)
 
 **What Kubernetes does not hold.**
 
@@ -728,7 +734,10 @@ Asked for one that is there, open, and is now to be internal, Compose 2.20.3,
 2.33.1 leaves its containers stopped. 2.39.4 and 5.1.3 make it again (tried on
 2026-12-30). So a cluster started before this amendment would have been told
 that its networks are internal, and kept its way out. A bundle's name has no dot
-(§7), so no two ends spell the name of two others.
+(§7), so no two ends spell the name of two others. (*Amended 2026-12-31:* they
+are `inside.<A>.<B>` and `inside.<A>` now, since what the file asks of them has
+changed again. A container on a network that 2.39.4 or 5.1.3 makes again is no
+longer found there by its service's name: §13.)
 
 `cluster up` moves a cluster that runs from the old networks to the new. It
 stops and removes the containers on the old ones, removes those, and has compose
@@ -1008,6 +1017,70 @@ pod the level refuses is refused. The pods, and what the API server of kind
 0.33.0 answered of each, are in `cli/test/fixtures/pod-levels.mjs`. CI's
 lowered-kind job asks the API server it runs about each of them again, in a
 namespace that `cluster k8s` wrote (`dev/pod-levels.mjs`).
+
+### 13. Amendment (2026-12-31): an internal network leaves the engine's host out
+
+A container on internal networks alone could still call one machine that is not
+in its cluster: its engine's host, at the host's own address on such a network,
+where the engine runs as root (§10). What the host serves on every address
+answered there, and no connection names it.
+
+The compose file now asks, of each internal network, that the engine's host has
+no address on it:
+
+```yaml
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+```
+
+| Engine | What it does with the option | What a container there reaches of the engine's host |
+|---|---|---|
+| Docker run as root, each major release from 20.10 to 29 | gives its host no address on the network | nothing, at any address the host has |
+| podman run as root, 4.9.3 and 5.7.0 | takes it, and leaves it out of the network's record | what the host serves on every address, at the network's own address, as before |
+| podman run without root, 4.9.3 and 5.7.0 | the same | nothing, as before |
+
+Each was tried on 2026-12-31. A container finds its peers by name as before, and
+a published port is on another network, which asks for nothing new.
+
+**What the file asks of a network goes with the first word of its name.** An
+internal network is `inside.<A>.<B>` between two bundles, and `inside.<A>` for a
+bundle that no connection joins to another. Each had another name, because
+compose finds a network by its name, and no release that was tried carries what
+runs on a network over to new settings (on 2026-12-30 and 2026-12-31, on Docker
+and on podman):
+
+| Compose | A network whose settings have changed, with containers on it |
+|---|---|
+| 2.20.3, 2.27.3, 2.30.3 | stays as it was. Compose says nothing, and ends with 0 |
+| 2.33.1 | is not made again. Compose ends with 1, and leaves the containers stopped |
+| 2.38.2, 2.39.4, 5.1.3 | is made again. The same containers are started on it without their service's name, so no peer finds them, after another `up` too. Compose ends with 0 |
+
+So settings that change get a word of their own, and a test holds each word to
+its settings. Compose then makes a new network, and each container of the old one
+anew. `cluster up` removes the old network as well
+([ADR-0071](0071-who-owns-a-running-workload.md)).
+
+**What is not held yet:** the engine's host, where podman runs as root. Podman
+run without root refuses it.
+
+Rejected:
+
+- **The option `gateway_mode_ipv4=isolated`** (§10). Docker 28 leaves its host no
+  address by it too, but podman 5.7.0 and Docker 27.5.1 refuse a network that
+  asks for it, and Docker 23 to 26 take it and do nothing. One compose file is
+  for every engine.
+- **Have `cluster up` compare each network with the file, and make anew what
+  differs.** Podman's record of a network lacks the option, so every `up` would
+  find a difference. And compose run alone would do as the table says.
+- **A digest of its settings in each network's name.** It says nothing to whoever
+  reads the file, the graph or the engine's list.
+
+Held by `cli/test/cluster/outside.test.mjs`: what the file asks of a network, by
+the first word of its name, in every cluster of this repository's. In CI's
+compose-hold job each container that is kept in its cluster asks for what the
+engine's host serves, at each address that host has, on Docker run as root and
+on podman run without it (`dev/compose-hold.mjs`).
 
 ## Consequences
 

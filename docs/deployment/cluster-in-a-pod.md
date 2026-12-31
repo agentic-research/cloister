@@ -468,7 +468,10 @@ A connection is directional. Two bundles that each call the other
 declare two.
 
 The network of a connection is internal: no container leaves the cluster
-by it. A bundle that calls hosts outside says so, `outside = "any"` under
+by it, and Docker gives its own host no address there. Podman run as root
+does, so a container reaches what that host serves on every address
+([ADR-0078 §13](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
+A bundle that calls hosts outside says so, `outside = "any"` under
 its `[bundles.external]`, and is given a network of its own with a way out,
 `outside.<A>`
 ([ADR-0078 §10](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).

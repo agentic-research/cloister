@@ -156,6 +156,8 @@ function askHost(service, addresses, port) {
   const answers = fetchEach(service, addresses.map((address) => `http://${address}:${port}/`));
   return addresses.map((address, i) => /** @type {const} */ ([address, answers[i]]));
 }
+/** Several of those in one line. */
+const answered = (asked) => asked.map(([address, answer]) => `${address} ${answer}`).join(", ");
 // A host outside the cluster: a connection to one's address, and a look-up of
 // its name.
 const LEAVE = 'import errno,socket,sys\nname,address=sys.argv[1:]\ns=socket.socket()\ns.settimeout(5)\ntry:\n    s.connect((address,443))\n    at="connected"\nexcept OSError as e:\n    at=errno.errorcode.get(e.errno,type(e).__name__)\ntry:\n    socket.getaddrinfo(name,443)\n    by="found"\nexcept socket.gaierror:\n    by="not found"\nprint(at+", "+by)\n';
@@ -341,10 +343,10 @@ try {
           else fail(`"${service}" has no connection to "${target}" and got "${got}" ${how}`);
         }
       }
-      for (const [address, viaHost] of askHost(service, hostsOf.get(service).every, hostPort)) {
-        if (viaHost.startsWith("refused:")) say(`ok    not via the host   ${service} → ${address}:${hostPort}: ${viaHost}`);
-        else fail(`"${service}" reached the published port through the host's address ${address}: ${viaHost}`);
-      }
+      const viaHost = askHost(service, hostsOf.get(service).every, hostPort);
+      const reached = viaHost.filter(([, answer]) => !answer.startsWith("refused:"));
+      if (reached.length === 0) say(`ok    not via the host   ${service} → ${target}, at port ${hostPort} of the host's: ${answered(viaHost)}`);
+      else fail(`"${service}" reached the published port of "${target}" through the host, at ${answered(reached)}`);
     }
   }
   // ── Root's rights ────────────────────────────────────────────────────────
@@ -396,11 +398,11 @@ try {
         continue;
       }
       if (every.length === 0) fail(`this machine and ${ENGINE} name no address of the host's for "${service}" to try`);
-      for (const [address, answer] of askHost(service, every, host.port)) {
-        const answers = PODMAN_AS_ROOT && there.includes(address);
-        if (answers ? answer === "http:200" : answer.startsWith("refused:")) say(`ok    the host, as said  ${service} → ${address}:${host.port}: ${answer}`);
-        else fail(`"${service}" asked the host, at ${address}, for what it serves on every address, and got "${answer}". The graph says it is ${answers ? "" : "not "}reached there`);
-      }
+      const asked = askHost(service, every, host.port);
+      const answers = (address) => PODMAN_AS_ROOT && there.includes(address);
+      const otherwise = asked.filter(([address, answer]) => (answers(address) ? answer !== "http:200" : !answer.startsWith("refused:")));
+      for (const [address, answer] of otherwise) fail(`"${service}" asked the host, at ${address}, for what it serves on every address, and got "${answer}". The graph says it is ${answers(address) ? "" : "not "}reached there`);
+      if (otherwise.length === 0) say(`ok    the host, as said  ${service} → port ${host.port}: ${answered(asked)}`);
     }
   }
   if (AS_ROOT && hostReached === 0) fail("no container with a way out reached what the host serves on every address, so that none kept in does shows nothing");
