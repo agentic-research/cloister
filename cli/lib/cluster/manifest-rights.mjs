@@ -37,7 +37,8 @@ const REMOVE = Object.freeze(["delete", "deletecollection"]);
 const writing = (kinds) => kinds.reduce((all, { group, resource }) => ({ ...all, [group]: { ...all[group], [resource]: WRITE } }), {});
 /**
  * The rights by which a program could undo what holds it, or reach past its bundle:
- * what it could do, and the verbs that do it, on each resource by its API group.
+ * what it could do, and the verbs that do it, on each resource by its API group. A
+ * row with `placed` is about a bundle placed so alone.
  *
  * A Namespace's labels change through its status and its finalizers too, and its
  * policies are deleted with it. Whoever runs the cluster may hold how much it takes by
@@ -47,13 +48,14 @@ const writing = (kinds) => kinds.reduce((all, { group, resource }) => ({ ...all,
  * it says is its own, as one of `externalIPs` or by its status, though another
  * bundle's pod has it. It sends its callers to each that an EndpointSlice lists for
  * it, and, where it selects no pod, as a Knative revision's doesn't, to each of its
- * Endpoints. Knative has a Service of its own, or a Route, answer outside the cluster
- * unless its label says otherwise, and at the name of a DomainMapping whatever it
- * says. The scheduler goes by what an object in any namespace says of a storage
- * driver's room. A claim has the device that its status names, though another's has it
- * (release 1.34.0; 1.37.0 asks for a right that no Role gives). An account may write a
- * Role and a binding that give no more than it has, unless it may `escalate` the one
- * or `bind` in the other.
+ * Endpoints. A kubernetes bundle's policies say who calls its pods, but for one that
+ * Knative runs: that one was answered from outside the cluster in spite of them. No
+ * policy says who calls a Knative bundle, so whatever leads callers there from outside
+ * lets them in (knative-routes.mjs). The scheduler goes by what an object in any
+ * namespace says of a storage driver's room. A claim has the device that its status
+ * names, though another's has it (release 1.34.0; 1.37.0 asks for a right that no Role
+ * gives). An account may write a Role and a binding that give no more than it has,
+ * unless it may `escalate` the one or `bind` in the other.
  *
  * Of what Kubernetes itself has there, the cluster's own role `admin` writes none of
  * these but a NetworkPolicy and a Service.
@@ -79,9 +81,9 @@ const TOO_MUCH = Object.freeze([
 ]);
 
 /**
- * Each such right that a Role's `rules` give, in words, those together that one part
- * of a rule gives. A "*" is every group, resource or verb, and a group that is null
- * the core one.
+ * Each such right that a Role's `rules` give a program of a bundle placed `kind`, in
+ * words, those together that one part of a rule gives. A "*" is every group, resource
+ * or verb, and a group that is null the core one.
  */
 const tooMuchIn = (rules, kind) => list(rules).flatMap((rule, i) => {
   const [groups, resources, verbs] = ["apiGroups", "resources", "verbs"].map((field) => list(ownMember(rule, field)));
@@ -137,9 +139,9 @@ const INSTEAD = Object.freeze({
  * manifest does not hold. What is bound to people alone may say anything.
  *
  * @param {Array<object>} objects
- * @param {{namespace: string, beside: string[], files: Array<{objects: Array<object>}>}} bundle
- *   its namespace, or "" where its Knative Service states none, the names of the
- *   other bundles there, and its whole manifest
+ * @param {{kind: string, namespace: string, beside: string[], files: Array<{objects: Array<object>}>}} bundle
+ *   how it is placed, its namespace, or "" where its Knative Service states none, the
+ *   names of the other bundles there, and its whole manifest
  * @returns {Array<{said: string, instead: string}>}
  */
 export function rightsIn(objects, { kind, namespace, beside, files }) {

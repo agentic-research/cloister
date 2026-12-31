@@ -296,7 +296,7 @@ tasks:
       - bash dev/lowered-kind.sh drafted
 
   smoke:lowered-knative:
-    desc: "As smoke:lowered-kind, with Knative: installs Knative Serving and Kourier (pinned by digest) on a kind cluster, lowers test/e2e/lowered-knative/cluster.toml, and observes that the Knative Service has no route from outside, that a kubernetes pod reaches it over HTTP through Knative's ingress, that its own pod reaches a kubernetes Service, that an undeclared bundle is refused at both, and that no bundle reaches a host outside the cluster (ADR-0070 §2 and §4). Needs kind, kubectl, docker, curl. Its own CI job."
+    desc: "As smoke:lowered-kind, with Knative: installs Knative Serving and Kourier (pinned by digest) on a kind cluster, lowers test/e2e/lowered-knative/cluster.toml, and observes that a Knative Service whose port has expose = \"edge\" answers a host outside the cluster, by its own name and by one mapped to it, that one whose port has not has no name there, that a kubernetes pod reaches that one over HTTP through Knative's ingress, that its own pod reaches a kubernetes Service, that an undeclared bundle is refused at both, and that no bundle reaches a host outside the cluster (ADR-0070 §2 and §4). Needs kind, kubectl, docker, curl. Its own CI job."
     cmds:
       - bash dev/lowered-kind.sh knative
 

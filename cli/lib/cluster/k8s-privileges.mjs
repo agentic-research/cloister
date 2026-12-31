@@ -240,7 +240,7 @@ export function holdManifests(bundles, env) {
     ),
     ...problem(
       'callers from outside the cluster reach a Knative bundle by a route of Knative\'s, where its port has expose = "edge" (ADR-0070 §2). ' +
-        "These would bring them in another way:",
+        "These would bring them in otherwise:",
       (objects, { kind, namespace }) => (kind === "knative" ? otherWaysIn(objects, (o) => bundlesIn(o.metadata?.namespace || namespace).flatMap(({ publishes }) => publishes ?? [])) : []),
       (_, instead) => ["Take each out of its manifest.", ...instead],
     ),

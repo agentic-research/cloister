@@ -6,9 +6,9 @@ name: measure
 permissions:
   contents: read
 jobs:
-  upgrade:
+  knative:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -25,145 +25,79 @@ jobs:
         version: 3.55.0
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: file up/cluster.toml
+      run: |-
+        task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-knative
       run: |
-        mkdir -p $(dirname /tmp/w/up/cluster.toml)
-        cat > /tmp/w/up/cluster.toml <<'END_OF_FILE'
-        [metadata]
-        name = "up"
-        version = "0.1.0"
-
-        # Answers inside the cluster, says its port. Its operator's manifest maps a name outside to it all the same.
-        [[bundles]]
-        name = "shop"
-        description = "Answers with its pod's name."
-        tier = "cluster"
-        kind = "external"
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "knative"
-        manifest = "shop.yaml"
-
-        [[bundles.placements.ports]]
-        name = "http"
-        port = 80
-
-        [[bundles.ports]]
-        name = "http"
-        port = 8080
-        appProtocol = "art.http"
-        expose = "cluster"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        entryPoint = "/agnhost"
-        args = ["netexec", "--http-port=8080"]
-
-        # Declares no port that anybody calls. Its manifest is its operator's own.
-        [[bundles]]
-        name = "worker"
-        description = "Works by itself."
-        tier = "cluster"
-        kind = "external"
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "knative"
-        manifest = "worker.yaml"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        entryPoint = "/agnhost"
-        args = ["netexec", "--http-port=8080"]
-        END_OF_FILE
-    - name: file worker.yaml
+        SECONDS=0
+        task smoke:lowered-knative
+        echo "took $SECONDS s"
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: |-
+        task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-kind
       run: |
-        mkdir -p $(dirname /tmp/w/worker.yaml)
-        cat > /tmp/w/worker.yaml <<'END_OF_FILE'
-        apiVersion: serving.knative.dev/v1
-        kind: Service
-        metadata: { name: worker, namespace: worker }
-        spec:
-          template:
-            spec:
-              automountServiceAccountToken: false
-              containers:
-                - name: worker
-                  image: registry.k8s.io/e2e-test-images/agnhost:2.53
-                  command: [/agnhost]
-                  args: [netexec, --http-port=8080]
-                  ports: [{ containerPort: 8080 }]
-                  securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
-        END_OF_FILE
-    - name: file extra.yaml
+        SECONDS=0
+        task smoke:lowered-kind
+        echo "took $SECONDS s"
+  drafted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: |-
+        task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-drafted
       run: |
-        mkdir -p $(dirname /tmp/w/extra.yaml)
-        cat > /tmp/w/extra.yaml <<'END_OF_FILE'
-        ---
-        apiVersion: serving.knative.dev/v1beta1
-        kind: DomainMapping
-        metadata: { name: shop.example.org, namespace: shop }
-        spec: { ref: { apiVersion: serving.knative.dev/v1, kind: Service, name: shop } }
-        ---
-        apiVersion: networking.internal.knative.dev/v1alpha1
-        kind: ClusterDomainClaim
-        metadata: { name: shop.example.org }
-        spec: { namespace: shop }
-        ---
-        apiVersion: networking.k8s.io/v1
-        kind: Ingress
-        metadata: { name: shop, namespace: shop }
-        spec: { rules: [{ host: shop.example.net, http: { paths: [{ path: /, pathType: Prefix, backend: { service: { name: shop, port: { number: 80 } } } }] } }] }
-        END_OF_FILE
-    - name: file edit.mjs
+        SECONDS=0
+        task smoke:lowered-drafted
+        echo "took $SECONDS s"
+  pods:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - name: file
       run: |
-        mkdir -p $(dirname /tmp/w/edit.mjs)
-        cat > /tmp/w/edit.mjs <<'END_OF_FILE'
-        // Follow what the refusal says, one edit at a time: node edit.mjs <checkout> <cluster directory> <step>
-        import { readFileSync, writeFileSync } from "node:fs";
-        import { createRequire } from "node:module";
-        import { join } from "node:path";
-        const [root, dir, step] = process.argv.slice(2);
-        const { parseAllDocuments, stringify } = createRequire(join(root, "package.json"))("yaml");
-        const at = (file) => join(dir, file);
-        const read = (file) => parseAllDocuments(readFileSync(at(file), "utf8")).map((d) => d.toJSON()).filter(Boolean);
-        const write = (file, objects) => writeFileSync(at(file), objects.map((o) => stringify(o)).join("---\n"));
-        const LABEL = "networking.knative.dev/visibility";
-        const service = (docs) => docs.find((o) => o.kind === "Service");
-        const without = (kinds) => write("shop.yaml", read("shop.yaml").filter((o) => !kinds.includes(o.kind)));
-        if (step === "label") { const docs = read("worker.yaml"); service(docs).metadata.labels = { [LABEL]: "cluster-local" }; write("worker.yaml", docs); }
-        if (step === "out") without(["DomainMapping", "ClusterDomainClaim", "Ingress"]);
-        if (step === "edge") writeFileSync(at("cluster.toml"), readFileSync(at("cluster.toml"), "utf8").replace('expose = "cluster"', 'expose = "edge"'));
-        if (step === "unlabel") { const docs = read("shop.yaml"); delete service(docs).metadata.labels[LABEL]; write("shop.yaml", docs); }
-        if (step === "apart") { write("platform.yaml", read("shop.yaml").filter((o) => o.kind === "ClusterDomainClaim")); without(["ClusterDomainClaim", "Ingress"]); }
-        END_OF_FILE
-    - name: file upgrade.sh
-      run: |
-        mkdir -p $(dirname /tmp/w/upgrade.sh)
-        cat > /tmp/w/upgrade.sh <<'END_OF_FILE'
-        # What the refusals say followed one edit at a time, on a cluster that runs what the code before wrote. $1: the new checkout, $2: the old one, $3: the cluster directory, $4: only-files
+        cat > /tmp/pods.sh <<'END_OF_FILE'
+        # What a Knative bundle's program makes or changes beside its Service, by each right alone, under the policy that `cluster k8s` writes for that bundle.
         set +e
         say() { echo "== $*"; }
-        NEW="node $1/bin/cloister.mjs"; OLD="node $2/bin/cloister.mjs"; D=$3; T=/tmp/up; H=$(dirname "$0")
-        mkdir -p $T
-        k8s() { $NEW cluster k8s --dir "$1" --env local --out "$T/out-$2" --fail-on unknown > $T/said 2>&1; echo "  ended $?"; cut -c1-640 $T/said | grep -v "^cloister cluster k8s: wrote" | head -24; }
-        cp "$H/worker.yaml" "$D/worker.yaml"
-        $OLD cluster lower --dir "$D" --env local > $T/said 2>&1; echo "  the old code's lower ended $?"; grep -v wrote $T/said | cut -c1-300
-        cat "$H/extra.yaml" >> "$D/shop.yaml"
-        $OLD cluster k8s --dir "$D" --env local --out $T/out-before --fail-on unknown > $T/said 2>&1; echo "== the old code: ended $?"; grep -v wrote $T/said | cut -c1-300 | head
-        say "the new code, the same files"; k8s "$D" refused
-        node "$H/edit.mjs" "$1" "$D" label; say "worker's Service labelled"; k8s "$D" labelled
-        rm -rf $T/closed; cp -R "$D" $T/closed
-        node "$H/edit.mjs" "$1" $T/closed out; say "nobody outside is to reach shop: each taken out"; k8s $T/closed closed
-        node "$H/edit.mjs" "$1" "$D" edge; say "callers outside are to reach shop: its port has expose = edge"; k8s "$D" edge
-        node "$H/edit.mjs" "$1" "$D" unlabel; say "and its Service no label"; k8s "$D" unlabelled
-        node "$H/edit.mjs" "$1" "$D" apart; say "and the claim and the Ingress taken out"; k8s "$D" open
-        [ "$4" = only-files ] && exit 0
         V=knative-v1.24.0
-        kind create cluster --name up --wait 150s 2>&1 | tail -1
-        K="kubectl --context kind-up"
+        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
+        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+        K="kubectl --context kind-known"
         for url in https://github.com/knative/serving/releases/download/$V/serving-crds.yaml https://github.com/knative/serving/releases/download/$V/serving-core.yaml https://github.com/knative-extensions/net-kourier/releases/download/$V/kourier.yaml; do
           curl -fsSL --retry 2 -m 60 -o /tmp/part.yaml "$url" || echo "not fetched: $url"
           $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1 || { sleep 5; $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1; echo "applied again: $?"; }
@@ -171,28 +105,75 @@ jobs:
         $K wait --for=condition=Available deployment --all -n knative-serving --timeout=300s | tail -1
         $K wait --for=condition=Available deployment --all -n kourier-system --timeout=300s | tail -1
         $K patch configmap/config-network -n knative-serving --type merge --patch '{"data":{"ingress-class":"kourier.ingress.networking.knative.dev"}}'
-        $K patch configmap/config-domain -n knative-serving --type merge --patch '{"data":{"example.com":""}}'
-        $K -n kourier-system get service kourier -o jsonpath='{.spec.type} {.spec.ports}'; echo
-        $K create namespace free > /dev/null; sleep 5
-        $K -n free run caller --image=registry.k8s.io/e2e-test-images/agnhost:2.53 --restart=Never --command -- /agnhost pause; $K -n free wait --for=condition=Ready pod/caller --timeout=90s
-        OUT=$($K -n kourier-system get service kourier -o jsonpath='{.spec.clusterIP}')
-        door() { local got i; for i in 1 2 3; do got=$($K -n free exec caller -- curl -s -m 20 -w ' %{http_code}' -H "Host: $1" "http://$OUT/hostname" 2> /dev/null); [ "${got##* }" = 200 ] && break; sleep 2; done; echo "    from outside, at $1: ${got##* } ${got%%-*}"; }
-        doors() { for name in shop.shop.example.com shop.example.org worker.worker.example.com; do door $name; done; }
-        apply() { sh "$T/out-$1/apply.sh" --context kind-up > $T/applied 2>&1; echo "  apply ended $?"; cut -c1-300 $T/applied; }
-        ready() { $K -n shop wait ksvc/shop --for=condition=Ready --timeout=200s; $K -n worker wait ksvc/worker --for=condition=Ready --timeout=200s; sleep 6; }
-        say "what the old code wrote, applied"; apply before; ready; $K -n shop get domainmapping; doors
-        say "what the new code writes where nobody outside is to reach shop, applied over it"; apply closed; sleep 10; ready; doors
-        say "what was taken out is still on the cluster"; $K -n shop get domainmapping,ingress -o name; $K get clusterdomainclaim -o name
-        say "and is deleted"; $K -n shop delete domainmapping shop.example.org; sleep 6; doors
-        say "what it writes where callers outside are to reach it, the claim applied apart first"; $K apply -f "$D/platform.yaml"; apply open; sleep 10; ready; $K -n shop wait domainmapping/shop.example.org --for=condition=Ready --timeout=120s; doors
+        for ns in web other free; do $K create namespace $ns > /dev/null; done; sleep 4
+        $K -n web create serviceaccount a > /dev/null
+        say "the server is $($K version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])'), and Knative Serving $V"
+        for i in 1 2 3; do
+          printf '{apiVersion: serving.knative.dev/v1, kind: Service, metadata: {name: mine, namespace: web, labels: {networking.knative.dev/visibility: cluster-local}}, spec: {template: {metadata: {annotations: {autoscaling.knative.dev/min-scale: "1"}}, spec: {containers: [{image: "%s", args: [netexec, --http-port=8080], ports: [{containerPort: 8080}]}]}}}}' "$IMAGE" | $K apply -f - > /tmp/part.log 2>&1 && break; sleep 8; done
+        printf '{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: cloister-calls-mine, namespace: web}, spec: {podSelector: {matchLabels: {serving.knative.dev/service: mine}}, policyTypes: [Egress], egress: [{ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]}]}}' | $K apply -f -
+        for one in "target other" "caller free"; do set -- $one
+          printf '{apiVersion: v1, kind: Pod, metadata: {name: %s, namespace: %s}, spec: {containers: [{name: main, image: "%s", args: [netexec, --http-port=8080]}]}}' "$1" "$2" "$IMAGE" | $K apply -f - > /dev/null; done
+        $K -n other wait --for=condition=Ready pod/target --timeout=60s; $K -n free wait --for=condition=Ready pod/caller --timeout=60s
+        $K -n web wait ksvc/mine --for=condition=Ready --timeout=240s
+        T=$($K -n other get pod target -o jsonpath='{.status.podIP}')
+        calls() { # <ip>: what the pod there is answered by the target, which the policy does not admit
+          $K -n free exec caller -- curl -s -m 12 "http://$1:8080/dial?host=$T&port=8080&request=hostname&protocol=http&tries=1" 2> /dev/null | tr -d '\n' | cut -c1-160; }
+        as_a() { $K --as=system:serviceaccount:web:a "$@" 2>&1 | grep -v "^Warning"; }
+        give() { # <rules, as YAML flow>: what the account may do, and nothing else
+          $K -n web delete role/r rolebinding/r --ignore-not-found > /dev/null 2>&1
+          printf '{apiVersion: rbac.authorization.k8s.io/v1, kind: Role, metadata: {name: r, namespace: web}, rules: [%s]}\n---\n{apiVersion: rbac.authorization.k8s.io/v1, kind: RoleBinding, metadata: {name: r, namespace: web}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: r}, subjects: [{kind: ServiceAccount, name: a, namespace: web}]}\n' "$1" | $K apply -f - > /dev/null; sleep 1; }
+        own() { $K -n web get pods -l serving.knative.dev/service=mine --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}'; }
+        address() { $K -n web get pod "$1" -o jsonpath='{.status.podIP}'; }
+        SPEC=$(printf 'containers: [{name: main, image: "%s", args: [netexec, --http-port=8080], ports: [{containerPort: 8080}]}]' "$IMAGE")
+        TEMPLATE="template: {metadata: {labels: {app: made}}, spec: {$SPEC}}"
+        answered() { # <seconds to wait for a pod>: what the pod that was made is answered
+          local name n; for n in $(seq 1 "$1"); do name=$($K -n web get pods -l "$MADE" --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}' 2> /dev/null); [ -n "$name" ] && break; sleep 1; done
+          [ -z "$name" ] && { echo "no pod"; return; }; sleep 6; echo "$(calls "$(address "$name")") | labels: $($K -n web get pod "$name" -o jsonpath='{.metadata.labels}' | cut -c1-420)"; }
+
+        say "with none of these rights: the Service's own pod, and one of a namespace with no policy"
+        echo "  its own: $(calls "$(address "$(own)")")"; echo "  another: $($K -n free exec caller -- curl -s -m 8 "http://$T:8080/hostname")"
+        echo "  the account makes a pod: $(printf '{apiVersion: v1, kind: Pod, metadata: {name: made, namespace: web}, spec: {%s}}' "$SPEC" | as_a create -f - | cut -c1-200)"
+
+        say "each workload that it may make, by create alone"
+        MADE=app=made
+        CRON=$(printf '{apiVersion: batch/v1, kind: CronJob, metadata: {name: cron, namespace: web}, spec: {schedule: "* * * * *", jobTemplate: {spec: {template: {metadata: {labels: {app: cron}}, spec: {restartPolicy: Never, %s}}}}}}' "$SPEC")
+        give '{apiGroups: [batch], resources: [cronjobs], verbs: [create]}'; echo "$CRON" | as_a create -f - | cut -c1-160
+        one() { # <group> <resource> <manifest>: made by the account, asked, and deleted
+          give "{apiGroups: [\"$1\"], resources: [$2], verbs: [create]}"; echo "$3" | as_a create -f - > /tmp/part.log; echo "  $2: $(head -1 /tmp/part.log | cut -c1-140) | $(answered 40)"
+          echo "$3" | $K delete --wait=true -f - > /dev/null 2>&1; $K -n web wait --for=delete pod -l "$MADE" --timeout=60s > /dev/null 2>&1; }
+        one "" pods "{apiVersion: v1, kind: Pod, metadata: {name: made, namespace: web, labels: {app: made}}, spec: {$SPEC}}"
+        one "" replicationcontrollers "{apiVersion: v1, kind: ReplicationController, metadata: {name: made, namespace: web}, spec: {replicas: 1, selector: {app: made}, $TEMPLATE}}"
+        for kind in Deployment ReplicaSet; do one apps "$(echo "${kind}s" | tr 'A-Z' 'a-z')" "{apiVersion: apps/v1, kind: $kind, metadata: {name: made, namespace: web}, spec: {replicas: 1, selector: {matchLabels: {app: made}}, $TEMPLATE}}"; done
+        one apps statefulsets "{apiVersion: apps/v1, kind: StatefulSet, metadata: {name: made, namespace: web}, spec: {serviceName: made, replicas: 1, selector: {matchLabels: {app: made}}, $TEMPLATE}}"
+        one apps daemonsets "{apiVersion: apps/v1, kind: DaemonSet, metadata: {name: made, namespace: web}, spec: {selector: {matchLabels: {app: made}}, $TEMPLATE}}"
+        one batch jobs "{apiVersion: batch/v1, kind: Job, metadata: {name: made, namespace: web}, spec: {template: {metadata: {labels: {app: made}}, spec: {restartPolicy: Never, $SPEC}}}}"
+        MADE=app=cron; echo "  cronjobs: $(answered 60)"; echo "$CRON" | $K delete -f - > /dev/null
+        MADE=serving.knative.dev/configuration=made
+        one serving.knative.dev configurations "{apiVersion: serving.knative.dev/v1, kind: Configuration, metadata: {name: made, namespace: web}, spec: {template: {metadata: {annotations: {autoscaling.knative.dev/min-scale: \"1\"}}, spec: {containers: [{image: \"$IMAGE\", args: [netexec, --http-port=8080], ports: [{containerPort: 8080}]}]}}}}"
+        MADE=serving.knative.dev/revision=made
+        one serving.knative.dev revisions "{apiVersion: serving.knative.dev/v1, kind: Revision, metadata: {name: made, namespace: web, annotations: {autoscaling.knative.dev/min-scale: \"1\"}}, spec: {containers: [{image: \"$IMAGE\", args: [netexec, --http-port=8080], ports: [{containerPort: 8080}]}]}}"
+
+        say "a pod that asks for what is its node's, by create on pods"
+        devices() { $K -n web exec "$1" -c "$2" -- sh -c 'ls /dev | wc -l' 2>&1 | cut -c1-120; }
+        give '{apiGroups: [""], resources: [pods], verbs: [create]}'
+        printf '{apiVersion: v1, kind: Pod, metadata: {name: node, namespace: web}, spec: {hostPID: true, containers: [{name: main, image: "%s", args: [pause], securityContext: {privileged: true}}]}}' "$IMAGE" | as_a create -f - | cut -c1-200
+        $K -n web wait --for=condition=Ready pod/node --timeout=60s | cut -c1-120; echo "  devices it sees: $(devices node main), the Service's own pod: $(devices "$(own)" user-container)"; $K -n web delete pod node --wait=false > /dev/null
+
+        say "a container added to its own pod, by patch on pods/ephemeralcontainers"
+        give '{apiGroups: [""], resources: [pods], verbs: [get]}, {apiGroups: [""], resources: [pods/ephemeralcontainers], verbs: [patch]}'; P=$(own)
+        as_a -n web patch pod "$P" --subresource=ephemeralcontainers --type=strategic --patch "{\"spec\":{\"ephemeralContainers\":[{\"name\":\"added\",\"image\":\"$IMAGE\",\"args\":[\"pause\"],\"securityContext\":{\"privileged\":true}}]}}" | cut -c1-240
+        sleep 8; echo "  it is $($K -n web get pod "$P" -o jsonpath='{.status.ephemeralContainerStatuses[*].state}' | cut -c1-160) | devices it sees: $(devices "$P" added)"
+
+        say "Knative's own Deployment of the Service, whose template loses the label, by patch on deployments"
+        give '{apiGroups: [apps], resources: [deployments], verbs: [get, patch]}'; D=$($K -n web get deployments -o jsonpath='{.items[0].metadata.name}')
+        as_a -n web patch deployment "$D" --type=json --patch '[{"op":"remove","path":"/spec/template/metadata/labels/serving.knative.dev~1service"},{"op":"add","path":"/spec/template/metadata/labels/app","value":"changed"}]' | cut -c1-240
+        MADE=app=changed; echo "  the new pod: $(answered 60)"; sleep 25; echo "  half a minute on: $($K -n web get pods --show-labels --no-headers | awk '{printf "%s %s %s %s; ", $1, $2, $3, $6}' | cut -c1-900)"
+
+        say "its own pod, whose label is taken off, by patch on pods"
+        give '{apiGroups: [""], resources: [pods], verbs: [get, patch]}'; P=$(own); IP=$(address "$P"); echo "  before: $P $(calls "$IP")"
+        as_a -n web label pod "$P" serving.knative.dev/service- | cut -c1-200; sleep 6; echo "  after: $(calls "$IP")"
         true
         END_OF_FILE
-    - name: old
-      run: |
-        git fetch -q --depth=1 origin 5ad1d3473411a338f41328fd714963b250c80f50
-        mkdir -p /tmp/old
-        git archive 5ad1d3473411a338f41328fd714963b250c80f50 | tar -x -C /tmp/old
-        ln -s $PWD/node_modules /tmp/old/node_modules
     - name: ask
       run: |
-        bash /tmp/w/upgrade.sh $PWD /tmp/old /tmp/w/up
+        bash /tmp/pods.sh
