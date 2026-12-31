@@ -13,7 +13,9 @@
 // image (GATEWAY_ARGS, cli/lib/cluster/gateway-host.mjs). The gateway
 // compares the template the config was rendered from with the one the code
 // was built from when it starts (§6): after an edit to config.capnp, run
-// `task cluster:toml` and `task build:local` both.
+// `task cluster:toml` and `task build:local` both. This run compares
+// gateway/ with what cluster.toml renders now, and starts nothing where they
+// differ (`gatewayDrift`, §4).
 //
 // What the config leaves to a placement, this run gives on workerd's command
 // line.
@@ -112,7 +114,7 @@ import { secretVariableLines, secretVariables } from "../cli/lib/cluster/compose
 import { envSource, hostAddresses, hostTarget, rowValue } from "../cli/lib/cluster/connections.mjs";
 import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, gatewayServiceBindings } from "../cli/lib/cluster/gateway-config.mjs";
 import { gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
-import { GATEWAY_TEMPLATE } from "../cli/lib/cluster/generate.mjs";
+import { GATEWAY_TEMPLATE, gatewayDrift } from "../cli/lib/cluster/generate.mjs";
 import { gatewayValueRows } from "../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { trustedCertificateVariables } from "../cli/lib/cluster/trusted-certificates.mjs";
@@ -346,18 +348,17 @@ export function workerdBinary() {
 }
 
 async function main(argv) {
-  const missing = [
-    [GATEWAY_CONFIG_FILE, "run `task cluster:toml`, which renders it from cluster.toml"],
-    [join(BUILD_IMPORT_PATH, "cloister", "code.capnp"), "run `task build:local`, which builds the gateway's code"],
-  ].filter(([file]) => !existsSync(file));
+  const { stale: problems } = await gatewayDrift(".");
+  const code = join(BUILD_IMPORT_PATH, "cloister", "code.capnp");
+  if (!existsSync(code)) problems.push(`${code} not found: run \`task build:local\`, which builds the gateway's code`);
   let store;
   try {
     store = hostStore();
   } catch (e) {
-    missing.push([null, e.message]);
+    problems.push(e.message);
   }
-  if (missing.length > 0) {
-    for (const [file, fix] of missing) console.error(`serve:local: ${file === null ? fix : `${file} not found: ${fix}`}`);
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`serve:local: ${problem}`);
     process.exit(1);
   }
   const cluster = await parseTomlToCluster(readFileSync("cluster.toml", "utf8"));

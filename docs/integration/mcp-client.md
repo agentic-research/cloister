@@ -47,7 +47,7 @@ For the ART tool runbook (`mache` and `rosary` / `rsry`), see
 | `task dev` (wrangler dev, single worker, local) | `http://localhost:8787/mcp` |
 | `task serve:local` (workerd on this machine, serving the cluster directory's `gateway/`) | `http://localhost:8787/mcp` |
 | `task cluster:up` (every bundle `cluster.toml` places, in containers) | `http://localhost:8787/mcp` (cloister-router is the public face) |
-| `pnpm exec wrangler deploy --config wrangler.toml` (Cloudflare Workers production) | `https://<your-subdomain>.<account>.workers.dev/mcp`, once `ALLOWED_HOSTS` in `wrangler.toml` holds that host ([GETTING-STARTED.md §10](../../GETTING-STARTED.md#10-hardening-for-prod)) |
+| `pnpm exec wrangler deploy --config wrangler.toml` (Cloudflare Workers production, serving the `gateway/gateway.json` that `task cluster:toml` last wrote) | `https://<your-subdomain>.<account>.workers.dev/mcp`, once `ALLOWED_HOSTS` in `wrangler.toml` holds that host ([GETTING-STARTED.md §10](../../GETTING-STARTED.md#10-hardening-for-prod)) |
 | `task image:run` (self-hosted OCI image, serving the cluster directory's `gateway/`) | `http://localhost:8787/mcp`, and from another machine a tunnel's own URL: see [`docs/deployment/off-platform-peers.md`](../deployment/off-platform-peers.md) for the CF Tunnel / WARP shape |
 
 A client that signs its own requests points at one of these. One that does

@@ -19,6 +19,20 @@ checkout. `cli/test/cluster/cluster-directory.test.mjs` runs every such command,
 and refuses a script of the CLI's that joins either file's name to a directory
 itself.
 
+## What starts a gateway asks first whether its files are current
+
+An edit to `cluster.toml` reaches the gateway's files when
+`cloister cluster generate` runs (ADR-0090 §4, amended 2026-12-31). So a
+launcher, here or in `dev/`, asks before it makes or starts anything:
+`gatewayDrift` where workerd serves `gateway/config.capnp`, and
+`declarationDrift` where wrangler bundles `gateway/gateway.json`
+(`cli/lib/cluster/generate.mjs`). It prints what it is told and exits 1. It
+doesn't generate, which would rewrite the operator's `cluster.toml`.
+
+A test that runs a launcher runs it over a copy, `clusterCopy`
+(`cli/test/fixtures/cluster-copy.mjs`), or gives it the declaration: over this
+checkout it would fail whenever `cluster.toml` was edited and not generated.
+
 ## Where the command's code ends
 
 `cli/` never imports from `lint/`, `gen/` or `dev/` (`cli/test/` may), and it

@@ -851,6 +851,18 @@ tool of such a backend with a run's certificate.
 `cli/test/harness/run-variables.test.mjs` holds what a run gives, and
 `cli/test/harness/backend-credentials.test.mjs` what it says.
 
+### A run starts the gateway `cluster.toml` declares now (amended 2026-12-31)
+
+A run reads `cluster.toml` for its harness, its skills and how long its
+certificates last. Its gateway serves `gateway/gateway.json`, which
+`cloister cluster generate` writes from the same file, so after an edit that was
+not generated the two said different things, and a run did not notice.
+
+A run, and its dry run, refuse such a declaration before anything is made, with
+exit 1, and name the command that writes it
+([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md) §4,
+amended the same day). `cli/test/harness/served-declaration.test.mjs` holds it.
+
 ## Consequences
 
 - A developer runs Claude Code / Codex in cloister with **one command**, key

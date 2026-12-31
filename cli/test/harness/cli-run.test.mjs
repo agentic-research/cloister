@@ -239,7 +239,7 @@ test("--help and --dry-run launch nothing", async (t) => {
   assert.equal(await main(["--help"], { launch, log: () => {} }), 0);
   const home = scratchDir(t);
   assert.equal(await main(["--repo", scratchDir(t), "--dry-run"], {
-    launch, log: () => {}, launchDeps: { homedir: () => home },
+    launch, log: () => {}, launchDeps: { homedir: () => home, loadHarnessConfig },
   }), 0);
 });
 

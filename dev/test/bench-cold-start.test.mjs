@@ -9,11 +9,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { freePort } from "../../cli/test/cluster/free-ports.mjs";
+import { clusterCopy, servedEdit, staleDeclaration } from "../../cli/test/fixtures/cluster-copy.mjs";
 import { eventually, stillRuns } from "../../cli/test/fixtures/stand-ins.mjs";
 import { bench, benchWranglerArgs, timeStart } from "../bench-cold-start.mjs";
 
@@ -96,6 +98,33 @@ test("no run starts while something holds the port", { timeout: 20_000 }, async 
     bench({ port, stop: new AbortController().signal, spawn: () => assert.fail("a run started") }),
     { message: `something holds 127.0.0.1:${port}, and its answers would be timed: stop it first` },
   );
+});
+
+test("no run starts where the declaration the gateway would serve is not what cluster.toml renders now (ADR-0090 §4)", async (t) => {
+  const { dir, edit } = await clusterCopy(t);
+  edit(servedEdit);
+  await assert.rejects(
+    bench({ checkout: dir, stop: new AbortController().signal, spawn: () => assert.fail("a run started") }),
+    { message: staleDeclaration(dir) },
+  );
+});
+
+test("a run is the wrangler installed in the checkout, started there", async (t) => {
+  t.mock.method(console, "log", () => {});
+  const { dir } = await clusterCopy(t);
+  const installed = join(dir, "node_modules", "wrangler");
+  mkdirSync(installed, { recursive: true });
+  writeFileSync(join(installed, "package.json"), JSON.stringify({ bin: "wrangler.js" }));
+  const port = await freePort();
+  const stop = new AbortController();
+  const started = [];
+  const spawn = (command, args, { cwd }) => {
+    started.push({ command, args, cwd });
+    stop.abort(new Error("one run shows it"));
+    throw stop.signal.reason;
+  };
+  await assert.rejects(bench({ checkout: dir, port, stop: stop.signal, spawn }), { message: "one run shows it" });
+  assert.deepEqual(started, [{ command: process.execPath, args: [join(installed, "wrangler.js"), ...benchWranglerArgs(dir, port)], cwd: dir }]);
 });
 
 test("the bench runs wrangler dev named the checkout's wrangler.toml and .env.local, on port 8787, and an empty file where the checkout holds no .env.local", (t) => {

@@ -22,6 +22,7 @@ import { readCompose } from "../../lib/cluster/compose-file.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
 import { LOCK_SCHEMA } from "../../lib/cluster/lockfile.mjs";
 import { main } from "../../commands/cluster.mjs";
+import { FROM_TOML, staleConfig, staleDeclaration } from "../fixtures/cluster-copy.mjs";
 import { ADDED, ANOTHERS, DOCKER_COMPOSE, container, ended, engine } from "../fixtures/container-engine.mjs";
 import { sendNoSignals } from "../fixtures/stand-ins.mjs";
 
@@ -605,6 +606,37 @@ test("`cloister cluster up` without --env goes through the resolution", async ()
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ADR-0090 §4: the bundle that runs the gateway is given gateway/, so each file
+// of it must be what `cloister cluster generate` would write now.
+
+test("up refuses each file of gateway/ that cluster.toml does not render now, before the engine is asked anything, and starts one generated again", async (t) => {
+  const root = await clusterDir("cloister:0.1.0", { extra: READS_A_SECRET });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const up = async (deps) => {
+    const errors = [];
+    const code = await main(["up", "--dir", root, "-d"], { composeCmd: ["docker", "compose"], log: () => {}, errLog: (line) => errors.push(line), env: { SHOP_RECEIPT_KEY: "not-a-secret" }, ...deps });
+    return { code, errors };
+  };
+  const untouched = { exec: () => assert.fail("the engine is asked"), spawn: () => assert.fail("compose starts") };
+  const refused = (...problems) => ({ code: 1, errors: [...problems.map((problem) => `cloister cluster up: ${problem}`), "cloister cluster up: nothing was started"] });
+  const file = (name) => join(root, "gateway", name);
+  const config = readFileSync(file("config.capnp"), "utf8");
+
+  writeFileSync(file("gateway.json"), "{}");
+  assert.deepEqual(await up(untouched), refused(staleDeclaration(root, FROM_TOML)));
+  writeFileSync(file("config.capnp"), `${config}# by hand\n`);
+  assert.deepEqual(await up(untouched), refused(staleDeclaration(root, FROM_TOML), staleConfig(root, FROM_TOML)));
+  await generateClusterArtifacts({ root, env: {}, warn: () => {} });
+  rmSync(file("config.capnp"));
+  assert.deepEqual(await up(untouched), refused(staleConfig(root, FROM_TOML)));
+
+  await generateClusterArtifacts({ root, env: {}, warn: () => {} });
+  const { exec } = engine({ images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] } } });
+  const { spawn, seen } = fakeCompose(0);
+  assert.equal((await up({ exec, spawn })).code, 0);
+  assert.deepEqual(seen.args.slice(-2), ["up", "-d"]);
 });
 
 // ADR-0087: `up` starts the cluster cluster.toml declares, so the compose file

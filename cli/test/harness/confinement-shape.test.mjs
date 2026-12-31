@@ -309,6 +309,7 @@ test("the roots are validated BEFORE the toolchain — the error names the real 
       // config sources are not what the test reads.
       env: {},
       exists: () => false,
+      loadHarnessConfig,
       assertConfigSourcesSafe: () => {},
       resolveNativeHelper: () => { throw new Error("toolchain reached before the shape was checked"); },
     }),

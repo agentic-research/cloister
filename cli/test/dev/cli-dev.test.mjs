@@ -14,6 +14,7 @@ import { STOP_SIGNALS } from "../../lib/stop-signals.mjs";
 import { main as cli } from "../../index.mjs";
 import { checkoutProblem } from "../../lib/dev/checkout.mjs";
 import { COMMANDS } from "../../surface.mjs";
+import { clusterCopy, servedEdit, staleDeclaration } from "../fixtures/cluster-copy.mjs";
 
 /** This repository: a Cloister checkout. */
 const CHECKOUT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -75,12 +76,13 @@ test("a stop while dev bootstrap runs ends it with the stop's status", async () 
   assert.deepEqual(errors, [`cloister dev bootstrap: ${new StopRequested("SIGTERM").message}; stopping`]);
 });
 
-test("dev serve starts the first-party router and waits for its exit", async () => {
+test("dev serve starts the first-party router and waits for its exit", async (t) => {
+  const { dir } = await clusterCopy(t);
   const child = { pid: 42 };
   const { signals, listenForStop: listen } = heard();
   let started;
   let ensured;
-  const code = await main(["serve", "--dir", CHECKOUT], {
+  const code = await main(["serve", "--dir", dir], {
     listenForStop: listen,
     ensureWorkerArtifacts: async (options) => { ensured = options; },
     startLocalRouter: (options) => { started = options; return child; },
@@ -95,11 +97,34 @@ test("dev serve starts the first-party router and waits for its exit", async () 
     errLog: () => {},
     env: {},
   });
-  assert.equal(started.root, CHECKOUT);
+  assert.equal(started.root, dir);
   // The Worker's wasm must be provided BEFORE the router starts (cloister-1b92fa).
-  assert.equal(ensured.root, CHECKOUT);
+  assert.equal(ensured.root, dir);
   assert.equal(code, 7);
   assert.deepEqual(STOP_SIGNALS.map((signal) => signals.listenerCount(signal)), STOP_SIGNALS.map(() => 0));
+});
+
+test("dev serve builds and starts nothing where the declaration its Worker serves is not what cluster.toml renders now (ADR-0090 §4)", async (t) => {
+  const { dir, edit } = await clusterCopy(t);
+  edit(servedEdit);
+  const errors = [];
+  const code = await main(["serve", "--dir", dir], {
+    ensureWorkerArtifacts: () => assert.fail("the wasm is built"),
+    startLocalRouter: () => assert.fail("the router starts"),
+    log: () => {},
+    errLog: (line) => errors.push(line),
+    env: {},
+  });
+  assert.deepEqual([code, errors], [1, [`cloister dev serve: ${staleDeclaration(dir)}`]]);
+  // `dev wasm` starts no gateway, so it asks nothing of the declaration.
+  const built = [];
+  assert.equal(await main(["wasm", "--dir", dir], {
+    ensureWorkerArtifacts: async ({ root }) => { built.push(root); },
+    log: () => {},
+    errLog: (line) => assert.fail(line),
+    env: {},
+  }), 0);
+  assert.deepEqual(built, [dir]);
 });
 
 /** A router stand-in, with no id: a stop asks it itself (cli/lib/child-processes.mjs). */
@@ -156,11 +181,12 @@ test("a router that ends by itself gives dev serve its status, and 1 when a sign
   }
 });
 
-test("a stop before the router starts: dev serve and dev wasm start nothing and end with the stop's status", async () => {
+test("a stop before the router starts: dev serve and dev wasm start nothing and end with the stop's status", async (t) => {
+  const { dir } = await clusterCopy(t);
   for (const [subcommand, expected] of [["serve", 128 + 15], ["wasm", 128 + 15]]) {
     const { signals, listenForStop: listen } = heard();
     const errors = [];
-    const code = await main([subcommand, "--dir", CHECKOUT], {
+    const code = await main([subcommand, "--dir", dir], {
       listenForStop: listen,
       ensureWorkerArtifacts: ({ stop }) => new Promise((_resolve, reject) => {
         stop.addEventListener("abort", () => reject(stop.reason));

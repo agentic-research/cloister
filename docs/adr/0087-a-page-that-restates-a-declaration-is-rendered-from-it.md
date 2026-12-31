@@ -197,7 +197,8 @@ and nothing held either.
 
 - **`src/generated/cluster.ts`.** `cloister cluster generate` wrote it into
   every directory it generated, a scaffold included. Nothing a cluster runs
-  reads it: its readers are this repository's rails, tests and dev launcher.
+  reads it: its readers are this repository's rails, tests and dev launcher
+  (which since 2026-12-31 reads `cluster.toml` itself, ADR-0090 §4).
   `gen/cluster-ts.mjs` writes it now (`task cluster:ts`), and
   `task cluster:ts:check-drift` is part of `task lint`. The command writes
   canonical `cluster.toml`, `cloister.capnp` and `cluster.compose.yaml`, and
@@ -248,7 +249,9 @@ image.
 - `up` does not regenerate the file. `generate` also rewrites `cluster.toml`
   in canonical form, which drops its comments, and starting a cluster is no
   reason to rewrite the operator's file. Only the compose file is compared:
-  it is what compose starts.
+  it is what compose starts. *Amended 2026-12-31:* `gateway/` is compared too,
+  by `up` and by whatever else starts a gateway from it
+  ([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md) §4).
 - `CLOISTER_DO_BIND` is part of what `generate` renders: a bundle's declared
   state is kept in a directory under it, or in a named volume when it is
   unset. A file generated under one setting is refused on a machine with

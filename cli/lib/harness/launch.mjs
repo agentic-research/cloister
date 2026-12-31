@@ -474,6 +474,23 @@ export async function resolvePlan(request, deps = {}) {
 }
 
 /**
+ * What the cluster.toml at `clusterTomlPath` declares of a run
+ * (`loadHarnessConfig`), where the gateway the run starts serves that
+ * declaration. It serves the one `cloister cluster generate` wrote beside it,
+ * gateway/gateway.json, so a run would give one gateway what another declares
+ * (ADR-0090 §4, amended 2026-12-31).
+ *
+ * @param {string} clusterTomlPath
+ */
+async function loadServedConfig(clusterTomlPath) {
+  const config = await loadHarnessConfig(clusterTomlPath);
+  const { declarationDrift } = await import("../cluster/generate.mjs");
+  const problem = await declarationDrift(dirname(clusterTomlPath));
+  if (problem !== null) throw new PreconditionError(problem, 1);
+  return config;
+}
+
+/**
  * What the declaration says of a run: the target it names, the vault service
  * that target authenticates through, the ones that make a backend's requests,
  * the declared skills, and how long each of the run's certificates is valid. A
@@ -484,7 +501,7 @@ export async function resolvePlan(request, deps = {}) {
  * @param {LaunchDeps} deps
  */
 async function readDeclared(request, deps) {
-  const readHarnessConfig = deps.loadHarnessConfig ?? loadHarnessConfig;
+  const readHarnessConfig = deps.loadHarnessConfig ?? loadServedConfig;
   try {
     const cfg = await readHarnessConfig(clusterFiles(request.root).toml);
     const target = targetNamed(cfg.targets, request.targetName, deps.env ?? process.env);

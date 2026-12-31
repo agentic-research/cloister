@@ -108,6 +108,12 @@ Full walkthrough, including what is still rough: [docs/RUNNING.md](docs/RUNNING.
 
 Three equivalent paths — same code, different launcher.
 
+Each serves what [`cluster.toml`](cluster.toml) declares, from the files
+`task cluster:toml` writes into `gateway/`. After an edit that changes what is
+served, `task dev` and `task serve:local` start nothing until that task has run,
+and say so. `task cluster:dev` and `task image:run` run it first
+([ADR-0090 §4](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+
 ### Path A — `wrangler dev` (hot reload, easiest, single process)
 
 ```sh
@@ -811,12 +817,15 @@ docker run --rm -p 127.0.0.1:8787:8787 -v cloister-do:/data \
   -v "$PWD/gateway:/etc/cloister:ro" -e 'CLOISTER_AUTHORITIES={}' cloister:0.1.0
 ```
 
-`task image:run` runs the same. The image carries the gateway's code and no
+`task image:run` runs the same, once `task cluster:toml` has rendered
+`gateway/`. The image carries the gateway's code and no
 config: its command serves `/etc/cloister/config.capnp`, which is the
 `gateway/config.capnp` that `task cluster:toml` renders from `cluster.toml`,
 so every run gives it the cluster directory's `gateway/` there, read-only
 ([ADR-0090 §4](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
-Without it, workerd stops at start. Its Durable Objects live at `/data`, here
+Without it, workerd stops at start. A `docker run` of your own serves the files
+that are there, so run `task cluster:toml` after an edit to `cluster.toml`. Its
+Durable Objects live at `/data`, here
 the named volume `cloister-do`, which takes the image's ownership of `/data`.
 Run alone like this, the gateway gives none of its connections an address, so
 each fails at its first dial; `task cluster:up` runs it with its bundles. A

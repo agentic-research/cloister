@@ -7,10 +7,9 @@ version: "3.55"
 tasks:
   cluster:dev:
     desc: "Mac dev launcher — spawns cluster bundles as native processes with UDS in /tmp (cloister-be0607c). CLUSTER_DEV_DRY_RUN=1 to preview without spawning."
-    # The launcher reads src/generated/cluster.ts, which `cluster:ts` renders
-    # from cluster.toml (ADR-0087); the legacy capnp→ts cluster:manifest was
-    # retired (cloister-ab8f21).
-    deps: [cluster:ts]
+    # The gateway it starts serves what `cluster:toml` renders, so that runs
+    # first, as it does for `cluster:up` (ADR-0090 §4).
+    deps: [cluster:toml]
     cmds:
       - node dev/cluster-dev.mjs
 
@@ -383,7 +382,9 @@ tasks:
 
   image:run:
     desc: "Build, load, and run the cloister OCI image locally (cloister-a3681d). One-stop for `I want to validate it works in the container` — chains image → image:load → docker run with what every placement gives the gateway's host: this checkout's gateway/, read-only, at /etc/cloister, where the image's command finds the config `task cluster:toml` renders (ADR-0090 §4), and its state, the named volume cloister-do, at /data; 8787 published on this host's loopback alone (ADR-0078 §5). Foreground; Ctrl+C stops it. Extra args via `task image:run -- -d` pass through to `docker run` (-d to detach, --name foo, `-p <address>:<port>:8787` to publish it elsewhere too, etc.). The gateway runs alone, its connections unwired: the image gives no address, so each fails at its first dial (ADR-0075 §14), and the run gives the gateway the authority of each address it gives, none, as CLOISTER_AUTHORITIES={}, without which the gateway stops at start (§18). `task cluster:up` runs it with its bundles, each connection's address given."
-    deps: [image:load]
+    # The gateway serves what `cluster:toml` renders, so that runs first, as
+    # it does for `cluster:up` (ADR-0090 §4).
+    deps: [cluster:toml, image:load]
     vars:
       TAG: '{{.TAG | default "0.1.0"}}'
     cmds:
