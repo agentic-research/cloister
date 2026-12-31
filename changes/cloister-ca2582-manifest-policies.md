@@ -12,8 +12,8 @@
   k8s` prints each caller the manifest admits there. Every connection into the port
   has strength `none`.
 - A Service whose every port has `expose = "edge"` may have type `NodePort` or
-  `LoadBalancer`, or `externalIPs`, and `kind.conf` publishes the node port it states
-  on the host's loopback.
+  `LoadBalancer`, and `kind.conf` publishes the node port it states on the host's
+  loopback.
 - A policy that `cluster k8s` wrote is refused in a manifest.
 
 **Upgrade.** Run `cluster k8s` again. Where it refuses a policy of your manifest,

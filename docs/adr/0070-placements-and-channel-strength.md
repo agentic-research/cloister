@@ -777,7 +777,9 @@ It may hold as many as its operator runs, and each is held to this:
 6. **What may be published is asked of each Service** (§3). One of type
    `NodePort` or `LoadBalancer`, or with `externalIPs`, is taken where each of
    its ports goes, in every pod it selects, to one with `expose = "edge"`, or to
-   one a microvm bundle dials (§3, amendment of the same date). So a bundle that
+   one a microvm bundle dials (§3, amendment of the same date). *(Since
+   [ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
+   §15, of the same date, one with `externalIPs` is refused.)* So a bundle that
    has other ports too publishes that one by a second Service, as the header
    `cluster lower` writes says. Such a port and another that go to one port of a
    pod are refused, whichever Services send there.
@@ -927,7 +929,8 @@ it: type `NodePort`, "exposed on one port of every node" (`ServiceType`,
 (`ServiceSpec.type`); and any `externalIPs`, addresses "for which nodes in the
 cluster will also accept traffic for this service" (`ServiceSpec`). *(Since
 2026-12-31 on any bundle, unless each of its ports has `expose = "edge"` or is
-one a microvm bundle dials: below.)* On every kubernetes bundle it refuses type
+one a microvm bundle dials: below. One with `externalIPs` is refused on any:
+ADR-0078 §15.)* On every kubernetes bundle it refuses type
 `ExternalName`, which "consists of only a reference to an external name", with
 "no exposing or proxying of any pods involved" (`ServiceType`), so a caller that
 dials it never reaches the bundle's pods, and a type the API does not define.
@@ -1028,7 +1031,8 @@ manifest that opens it:
   `externalIPs`, is taken where each port of the Service has `expose = "edge"`,
   and a container's `hostPort` where its port is one of those. *(Since
   2026-12-31 that is asked of each Service a manifest holds, and in each pod
-  (§2), and of a bundle that a microvm bundle dials too: below.)* `kind.conf`
+  (§2), and of a bundle that a microvm bundle dials too: below. One with
+  `externalIPs` is refused: ADR-0078 §15.)* `kind.conf`
   publishes the node port that the Service states for such a port on the host's
   loopback, as it does the one a microvm bundle dials.
 - **One port of the pods has one `expose`.** A Service that sends an `edge` port
@@ -1069,9 +1073,10 @@ the hold from every other caller's. A manifest may hold several Services now
   there were no such port. `strengthsIn` reads that of the port, for the
   parser's floor and for `cluster graph` alike.
 - **`cluster k8s` holds every bundle's manifest to it.** A Service of type
-  `NodePort` or `LoadBalancer`, or with `externalIPs`, is taken where each of
-  its ports goes to a port that is reached from there, and a container's
-  `hostPort` where its port is one. A manifest that publishes another port with
+  `NodePort` or `LoadBalancer`, or with `externalIPs` *(refused since ADR-0078
+  §15, of the same date)*, is taken where each of its ports goes to a port that
+  is reached from there, and a container's `hostPort` where its port is one. A
+  manifest that publishes another port with
   the dialled one was taken before, and is refused now. So is one in which the
   dialled port and another go to one port of the pods, as for an `edge` one. The
   first refusal asks for a second Service *after* the one that has both.
@@ -1542,10 +1547,9 @@ answered (tried on 2026-12-30).
     2026-12-30), or lets the bundle's pods call what it does not declare (§4
     amendment of 2026-12-30);
   - refuses a Service that publishes its ports outside the cluster (type
-    `NodePort` or `LoadBalancer`, or `externalIPs`), unless each has
-    `expose = "edge"` or is one a microvm bundle dials, and type `ExternalName`
-    or a type the API does not define (§3 amendments of 2026-12-08, 2026-12-30
-    and 2026-12-31);
+    `NodePort` or `LoadBalancer`), unless each has `expose = "edge"` or is one a
+    microvm bundle dials, and type `ExternalName` or a type the API does not
+    define (§3 amendments of 2026-12-08, 2026-12-30 and 2026-12-31);
   - refuses a pod with `hostNetwork` in any bundle, and a container
     `hostPort` where it refuses a node port (the same amendments);
   - refuses a pod in any bundle that asks for anything else of its node's, and a
@@ -1554,6 +1558,11 @@ answered (tried on 2026-12-30).
   - refuses a pod that holds a token for the cluster's API server, or does not say
     that it holds none, unless its bundle declares a connection to that server
     (ADR-0078 §14);
+  - refuses what is the whole cluster's: an object that is in no namespace, but
+    for the bundle's own Namespace, and an address that it lists for a Service
+    (`externalIPs`, an EndpointSlice). It also refuses a Role that lets a program
+    undo what holds it, and a binding that gives another bundle's program any
+    right (ADR-0078 §15);
   - holds each container's addresses to the declared connections, and
     refuses a cluster DNS name no connection declares (§2 amendment of
     2026-12-08).
