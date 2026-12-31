@@ -94,6 +94,12 @@ MCP server, and hands it to the vault's Durable Object, which adds the
 credential, sends it and returns the answer. The vault alone reads the
 credential: the backend, its caller and the gateway's log never have it.
 
+The gateway is given the secret as it is given every service's: by its placement
+or by `wrangler secret put` in a deployment (ADR-0058), and by the checkout's
+`.env.local` under `task dev` and in a `cloister run`, which itself decides the
+one its harness uses ([ADR-0042](0042-turnkey-harness-dev-run.md), amended
+2026-12-31).
+
 A message is POSTed to the service's `upstreamBaseUrl` as declared, with nothing
 appended. A caller chooses a tool and its arguments. The method, the URL and the
 headers are the gateway's.
@@ -175,6 +181,9 @@ so it writes the metric alone.
 - `cli/test/cluster/gateway-config.test.mjs` holds that the render takes such a
   backend, and `cli/test/cluster/vault-credentials.test.mjs` that a command says
   so where its service has no credential.
+- `test/routes/vault-proxy-dev-mode.test.ts` calls a tool of such a backend with
+  a run's certificate, and `cli/test/harness/backend-credentials.test.mjs` holds
+  what a run says of a service it has no credential for.
 - `lint:binding-parity` reads the two ways as two types
   (`src/manifest/types.ts`), so a backend that names no vault service is still
   held to a name on each path that serves it.
@@ -184,11 +193,6 @@ so it writes the metric alone.
 - **An input that names a vault service.** `cloister cluster resolve` writes the
   backends of an `[inputs.<name>]`, which names a service binding or a URL.
   Until it can name a vault service, such a server is declared by hand.
-- **A run.** `cloister run` admits its peer to every service of the vault, so it
-  writes the binding of each but its harness's own empty
-  ([ADR-0042](0042-turnkey-harness-dev-run.md)). Until it admits its peer by the
-  service, a run's gateway has no credential for a backend's service, and the
-  vault refuses its requests.
 - **A server that asks for no credential**, outside the cluster, under workerd.
 - **A server inside the cluster that asks for one**, as ley-line-open's daemon
   does unless it is told not to. The vault sends a credential over TLS alone

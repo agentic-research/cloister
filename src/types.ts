@@ -191,17 +191,15 @@ export interface Env extends CoreEnv {
   // (`bindingNamed`), so neither is declared here.
 
   /// ── Dev-mode overlays (ADR-0042; `CLOISTER_MODE` is in CoreEnv) ──────
-  /// Dev authz overlay (JSON array of peerFp strings, or comma-separated).
-  /// When `CLOISTER_MODE === "dev"`, the vault-proxy route overlays these onto
-  /// every matched service's `defaultAllowedSubs` so the dev identity passes
-  /// the manifest-side gate (which is `[]` = deny-all by default). Dev-only;
-  /// production opts peers in via the committed manifest. Per ADR-0042.
-  DEV_ALLOWED_SUBS?: string;
-  /// Dev passthrough (audit-mode) overlay (comma-separated service names).
-  /// When `CLOISTER_MODE === "dev"`, the vault-proxy route forces these
-  /// services to `injection = passthrough` — forward the caller's own auth,
-  /// inject no key, receipt the call. For OAuth-subscription harnesses (Claude
-  /// Code Max) run locally: audit, not custody. Dev-only, and no cluster.toml
-  /// can declare a passthrough yet. Per ADR-0040 amendment + ADR-0042.
-  DEV_PASSTHROUGH_SERVICES?: string;
+  /// What a run changes of the declaration (`applyDevRun`,
+  /// src/routes/vault-proxy-route.ts): the vault service its harness uses, by
+  /// name, admits this peer too, the one the run's certificates name. A
+  /// deployment admits a peer in its declaration (`defaultAllowedSubs`).
+  DEV_RUN_SERVICE?: string;
+  DEV_RUN_PEER?: string;
+  /// Which credential a call of that service carries: "custody", the vault's,
+  /// or "audit", the harness's own, sent on as it came, and the call recorded.
+  /// Audit is for a harness signed in to a subscription, which has no key to
+  /// vault. No cluster.toml declares it yet (ADR-0040's amendment).
+  DEV_RUN_MODE?: string;
 }

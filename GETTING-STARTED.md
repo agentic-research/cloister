@@ -1018,7 +1018,9 @@ Kubernetes from a `Secret`, whose name there a
 `[[bundles.placements.secrets]]` row gives
 ([ADR-0074 §4](docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md)).
 A row that writes the key as a literal is refused. On Cloudflare, give the
-Worker the secret: `wrangler secret put ANTHROPIC_API_KEY`.
+Worker the secret: `wrangler secret put ANTHROPIC_API_KEY`. Under `task dev`,
+and in a `cloister run`, give it in `.env.local`. A run itself gives the service
+its harness uses the key it was started with, or none in audit.
 
 The vault reads the binding at each call and stores nothing of it, so a key is
 changed where the deployment keeps it. A service that admits callers and whose
@@ -1504,9 +1506,6 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
      - `rateLimitPerMinute` holds each peer's calls and, apart from them, the
        gateway's own listing of the tools, which takes a few requests once a
        minute. Keep it at 10 or more.
-
-     A `cloister run` gives no service but its harness's own a key, so there
-     such a backend's tools are not listed yet.
 
    A binding the code reads by a fixed name (`env.X`) is typed in `CoreEnv`
    or `Env` (`src/core-env.ts`, `src/types.ts`), and is declared on both

@@ -6,11 +6,14 @@
 
 import { after, test } from "node:test";
 import { strict as assert } from "node:assert";
+import { resolve } from "node:path";
 
 import { SECRET_BINDINGS } from "../../src/core-env.ts";
+import { envReads } from "../lib/env-reads.mjs";
 import { OWNED, problems } from "../trust-env-locality.mjs";
 import { gatewayCheckout, lines } from "./fixtures/gateway-checkout.mjs";
 
+const SHIPPED = resolve(import.meta.dirname, "../..");
 const ROOT_KEY = "INTERLACE_ROOT_PUBKEY";
 
 const root = gatewayCheckout(after, {
@@ -62,9 +65,11 @@ test("a file listed as a setting's resolver that reads it nowhere is refused", (
   ]);
 });
 
-test("each secret the gateway's code reads by name is in the table, and so is the lease gate's authority", () => {
+test("each secret the gateway's code reads by name is in the table, and so are the lease gate's authority and what a run gives in dev mode", () => {
   const listed = OWNED.map((entry) => entry.name);
-  assert.deepEqual([ROOT_KEY, ...SECRET_BINDINGS].filter((name) => !listed.includes(name)), []);
+  const aRunGives = [...envReads(SHIPPED).reads.keys()].filter((name) => name.startsWith("DEV_"));
+  assert.ok(aRunGives.length > 0);
+  assert.deepEqual([ROOT_KEY, ...SECRET_BINDINGS, ...aRunGives].filter((name) => !listed.includes(name)), []);
 });
 
 test("the shipped tree reads each setting in its resolver alone", () => {

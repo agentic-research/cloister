@@ -3,8 +3,8 @@
 // What a run gives the gateway (ADR-0042, amended 2026-12-22). `wrangler dev`
 // is named the checkout's `.env.local` and then the run's own file, a later
 // file's value over an earlier one's (cli/lib/dev/wrangler-env-files.mjs), so
-// the run writes every dev-mode name the gateway reads and each binding a
-// service of the vault's names for its credential, an unused one empty, and
+// the run writes every dev-mode name the gateway reads and the binding the
+// service its harness uses names for its credential, empty in audit, and
 // `.env.local` sets none of them for a run. Each value is written as the
 // gateway reads it, in a file of the run's own, readable by the operator
 // alone, in a directory outside the checkout that no grant of a confined run
@@ -89,7 +89,7 @@ function machine(t) {
   return { root, deps, runs, receipts, runsLeft, request, served };
 }
 
-test("a run writes every dev-mode name the gateway reads and each binding a service names for its credential, and no other", async (t) => {
+test("a run writes every dev-mode name the gateway reads and the binding its harness's service names for its credential, and no other service's", async (t) => {
   assert.ok(AUDIT && CUSTODY, "the shipped declaration has a target in each mode");
   assert.ok(CREDENTIALS.length > 1, "the shipped declaration has a service beside the run's that names a binding");
   const { deps, request } = machine(t);
@@ -99,42 +99,47 @@ test("a run writes every dev-mode name the gateway reads and each binding a serv
   for (const [target, mode] of [[AUDIT, "audit"], [CUSTODY, "custody"]]) {
     const plan = await resolvePlan(request(target, mode), deps);
     assert.equal(plan.auth.mode, mode);
-    assert.deepEqual(Object.keys(runVariables(plan, AUTHORITY, SIGNER)).sort(), [...read, ...CREDENTIALS].sort(), mode);
+    const { credentialBinding } = plan.service;
+    assert.ok(CREDENTIALS.includes(credentialBinding), credentialBinding);
+    assert.deepEqual(Object.keys(runVariables(plan, AUTHORITY, SIGNER)).sort(), [...read, credentialBinding].sort(), mode);
   }
 });
 
-test("each value is written as the gateway reads it, and one a mode does not use is empty, which the gateway reads as unset", async (t) => {
+test("each value is written as the gateway reads it, and in audit the binding of the credential is empty, which the vault reads as none", async (t) => {
   const { deps, request } = machine(t);
-  const unset = Object.fromEntries(CREDENTIALS.map((name) => [name, ""]));
   const audit = await resolvePlan(request(AUDIT, "audit"), deps);
   assert.deepEqual(runVariables(audit, AUTHORITY, SIGNER), {
     CLOISTER_MODE: "dev",
     DEV_CA_MASTER: AUTHORITY.masterPubB64Std,
     DEV_CA_EPOCH: "7",
     DEV_CA_ISSUED_AT_MS: "1700000000123",
-    DEV_ALLOWED_SUBS: AUTHORITY.peerFp,
+    DEV_RUN_SERVICE: AUDIT.service,
+    DEV_RUN_PEER: AUTHORITY.peerFp,
+    DEV_RUN_MODE: "audit",
     DEV_RECEIPT_SIGNER: SIGNER.origin,
     DEV_RECEIPT_SIGNER_TOKEN: SIGNER.token,
-    DEV_PASSTHROUGH_SERVICES: AUDIT.service,
-    ...unset,
+    [audit.service.credentialBinding]: "",
   });
-  // In custody the vault reads the key from the binding the run's service
-  // names. The run's peer is admitted to every service, so each other
-  // service's binding is empty, whatever `.env.local` gives it.
+  // In custody the vault reads the key from the binding the run's service names.
   const custody = await resolvePlan(request(CUSTODY, "custody"), deps);
-  assert.ok(CREDENTIALS.includes(custody.service.credentialBinding), custody.service.credentialBinding);
   assert.deepEqual(runVariables(custody, AUTHORITY, SIGNER), {
     CLOISTER_MODE: "dev",
     DEV_CA_MASTER: AUTHORITY.masterPubB64Std,
     DEV_CA_EPOCH: "7",
     DEV_CA_ISSUED_AT_MS: "1700000000123",
-    DEV_ALLOWED_SUBS: AUTHORITY.peerFp,
+    DEV_RUN_SERVICE: CUSTODY.service,
+    DEV_RUN_PEER: AUTHORITY.peerFp,
+    DEV_RUN_MODE: "custody",
     DEV_RECEIPT_SIGNER: SIGNER.origin,
     DEV_RECEIPT_SIGNER_TOKEN: SIGNER.token,
-    DEV_PASSTHROUGH_SERVICES: "",
-    ...unset,
     [custody.service.credentialBinding]: KEY,
   });
+  // A service that names no binding, as one for audit alone may, has none to write.
+  const unnamed = { service: { ...audit.service, credentialBinding: "" }, auth: audit.auth };
+  assert.deepEqual(
+    Object.keys(runVariables(unnamed, AUTHORITY, SIGNER)),
+    Object.keys(runVariables(audit, AUTHORITY, SIGNER)).filter((name) => name !== audit.service.credentialBinding),
+  );
 });
 
 test("setup writes them in a file of the run's own, 0600 in a 0700 directory beneath the runs directory, beside the directories its wranglers are given, and nothing in the checkout", async (t) => {
@@ -253,7 +258,7 @@ test("a value the authority gives that the file cannot carry ends the setup, and
   const plan = await resolvePlan(request(AUDIT, "audit"), deps);
   await assert.rejects(
     performSetup(plan, { ...deps, devAuthority: async () => ({ ...AUTHORITY, peerFp: "fp\0" }) }),
-    (error) => error instanceof EnvFileError && error.message.startsWith("DEV_ALLOWED_SUBS holds a NUL"),
+    (error) => error instanceof EnvFileError && error.message.startsWith("DEV_RUN_PEER holds a NUL"),
   );
   assert.deepEqual(runsLeft(), []);
   assert.deepEqual(served.map(({ signer }) => signer.closed), [1], "the signer setup started is stopped");

@@ -3,7 +3,7 @@
 // ADR-0042 dev-mode proof. Drives the REAL `defaultLeaseVerifier` (no injected
 // verifier) through `VaultProxyRoute` with `CLOISTER_MODE=dev`: the static dev
 // CA bundle (built from DEV_CA_MASTER) replaces the notme fetch, and the
-// DEV_ALLOWED_SUBS overlay opens the manifest-side gate — but the full
+// service the run's harness uses admits the run's peer — but the full
 // cert-chain + Ed25519 + scope + replay pipeline still runs. A dev-signed
 // request is accepted, and the vault's Durable Object injects the credential
 // it reads from the binding the service names, where a run in custody gives
@@ -16,15 +16,17 @@
 // run gives its gateway for it (`runVariables`, cli/lib/harness/launch.mjs), so
 // the gateway's real pipeline is shown to admit the certificate a run issues.
 
-import { env, runInDurableObject } from "cloudflare:test";
+import { createExecutionContext, env, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { RUN_EPOCH, devAuthority, type DevAuthority } from "../../cli/lib/harness/dev-authority.mjs";
 import {
   DEFAULT_BUNDLE_ID_NAME,
   VaultProxyRoute,
-  applyDevAllowedSubs,
-  applyDevPassthrough, gatedLeaseVerifier,
+  applyDevRun,
+  gatedLeaseVerifier,
 } from "../../src/routes/vault-proxy-route.ts";
+import { instantiate } from "../../src/manifest/runtime.ts";
+import { Router } from "../../src/router.ts";
 import { devCaBundle } from "../../src/storage/ca-bundle-source.ts";
 import type { CredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
 import {
@@ -36,6 +38,7 @@ import {
 } from "../../src/routes/vault-proxy.ts";
 import { hexEncode } from "../../src/wire/hex.ts";
 import type { Env } from "../../src/types.ts";
+import { declared } from "../helpers/declared.ts";
 import { answer, refusal } from "../helpers/vault-outcome.ts";
 import { signLease, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
 import { GOLDEN_POLICY } from "../helpers/signed-request.ts";
@@ -67,17 +70,16 @@ function devEnv(overrides: Partial<Env> = {}): Env {
     CLOISTER_MODE:    "dev",
     DEV_CA_MASTER:    run.authority.masterPubB64Std,
     DEV_CA_EPOCH:     String(RUN_EPOCH),
-    DEV_ALLOWED_SUBS: JSON.stringify([run.authority.peerFp]),
-    // A real local `cloister run --audit` gives the gateway this. Tests must
-    // choose custody/passthrough explicitly instead of inheriting operator state.
-    DEV_PASSTHROUGH_SERVICES: "",
+    DEV_RUN_SERVICE:  "anthropic",
+    DEV_RUN_PEER:     run.authority.peerFp,
+    DEV_RUN_MODE:     "custody",
     INTERLACE_ROOT_PUBKEY: "",
     ...overrides,
   };
 }
 
-// anthropic service with defaultAllowedSubs = [] (deny-all) — the dev overlay
-// must open it for the request to pass.
+// anthropic service with defaultAllowedSubs = [] (deny-all) — the run must
+// admit its peer for the request to pass.
 function anthropicService(): VaultProxyService {
   return {
     name:               "anthropic",
@@ -177,7 +179,7 @@ describe("vault proxy — the body's bytes", () => {
       await giveKey(DEFAULT_BUNDLE_ID_NAME);
       return new VaultProxyRoute({ leaseVerifier: gatedLeaseVerifier(GOLDEN_POLICY), services, receipts });
     }],
-    ["an audit passthrough", { DEV_PASSTHROUGH_SERVICES: "anthropic" }, async (receipts) =>
+    ["an audit passthrough", { DEV_RUN_MODE: "audit" }, async (receipts) =>
       new VaultProxyRoute({ leaseVerifier: gatedLeaseVerifier(GOLDEN_POLICY), services, receipts })],
   ];
 
@@ -232,19 +234,58 @@ describe("dev-mode seams are pure + gated (ADR-0042)", () => {
     expect(b?.epoch).toBe(RUN_EPOCH);
   });
 
-  it("applyDevAllowedSubs: overlays in dev, untouched otherwise", () => {
-    const cfg = anthropicService();
-    expect(applyDevAllowedSubs(cfg, devEnv({ CLOISTER_MODE: "prod" }))?.defaultAllowedSubs).toEqual([]);
-    expect(applyDevAllowedSubs(cfg, devEnv())?.defaultAllowedSubs).toEqual([run.authority.peerFp]);
-    // comma-separated form also accepted
-    expect(applyDevAllowedSubs(cfg, devEnv({ DEV_ALLOWED_SUBS: "a,b" }))?.defaultAllowedSubs).toEqual(["a", "b"]);
+  it("applyDevRun: the service the run's harness uses admits the run's peer, and in audit sends the harness's own credential on", () => {
+    const cfg = anthropicService(); // headerNamed x-api-key, which admits nobody
+    const peer = run.authority.peerFp;
+    const admitting = { ...cfg, defaultAllowedSubs: [peer] };
+    for (const over of [{}, { DEV_RUN_MODE: "" }]) expect(applyDevRun(cfg, devEnv(over))).toEqual(admitting);
+    expect(applyDevRun(cfg, devEnv({ DEV_RUN_MODE: "audit" }))).toEqual({ ...admitting, injection: { kind: "passthrough" } });
+    expect(applyDevRun({ ...cfg, defaultAllowedSubs: ["another"] }, devEnv())?.defaultAllowedSubs).toEqual(["another", peer]);
   });
 
-  it("applyDevPassthrough: forces passthrough in dev for named services only", () => {
-    const cfg = anthropicService(); // headerNamed x-api-key (custody)
-    expect(applyDevPassthrough(cfg, devEnv({ CLOISTER_MODE: "prod", DEV_PASSTHROUGH_SERVICES: "anthropic" }))?.injection.kind).toBe("headerNamed");
-    expect(applyDevPassthrough(cfg, devEnv({ DEV_PASSTHROUGH_SERVICES: "anthropic" }))?.injection.kind).toBe("passthrough");
-    expect(applyDevPassthrough(cfg, devEnv({ DEV_PASSTHROUGH_SERVICES: "openai" }))?.injection.kind).toBe("headerNamed");
+  it("applyDevRun: every other service, and every one where no run gives a peer or dev mode is off, is as it is declared", () => {
+    const cfg = anthropicService();
+    const declaredAs: Array<[cfg: VaultProxyService | null, over: Partial<Env>]> = [
+      [{ ...cfg, name: "openai" }, {}], [cfg, { CLOISTER_MODE: "prod" }], [cfg, { DEV_RUN_PEER: "" }], [cfg, { DEV_RUN_SERVICE: "" }], [null, {}],
+    ];
+    for (const [service, over] of declaredAs) expect(applyDevRun(service, devEnv({ DEV_RUN_MODE: "audit", ...over }))).toBe(service);
+  });
+});
+
+describe("a run's gateway whose backend names a vault service (ADR-0092)", () => {
+  it("asks the backend's server with the credential the service names, and does not admit the run's peer to that service", async () => {
+    // The server asks for its token (`MCP_HOST`, vitest.config.ts), which the
+    // service names, as `.env.local` gives it to a run's gateway.
+    const router = new Router(instantiate(declared({
+      vaultProxyServices: [{
+        name: "tickets", upstreamBaseUrl: "https://mcp.test/a-run/mcp", injection: { authorizationBearer: null }, credentialBinding: "MCP_SERVER_TOKEN",
+      }],
+      routes: [
+        { path: "/mcp", kind: { mcp: { backends: [{ name: "tickets", handlesPrefix: "tickets_", kind: { mcpProxy: {
+          vaultService: "tickets", protocolMode: "next", dynamicTools: true, stripPrefix: "tickets_",
+        } } }] } } },
+        { path: "/vault/proxy", kind: { vaultProxy: { bundleIdName: "" } } },
+      ],
+    })));
+    const body = new TextEncoder().encode(JSON.stringify({
+      jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "tickets_echo", arguments: { of: "a run" }, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} } },
+    }));
+    const answered = async (path: string) => {
+      const url = `https://localhost${path}`;
+      const { headers } = await signLease({ method: "POST", url, body, identity: run.identity });
+      const ctx = createExecutionContext();
+      const request = new Request(url, { method: "POST", headers: new Headers([...Object.entries(headers), ["content-type", "application/json"], ["mcp-protocol-version", "2026-07-28"]]), body });
+      const response = await router.handle(request, devEnv(), ctx);
+      const text = await response.text();
+      await waitOnExecutionContext(ctx);
+      return { status: response.status, text };
+    };
+    const called = await answered("/mcp");
+    expect(called.status).toBe(200);
+    const { result } = JSON.parse(called.text) as { result: { content: Array<{ text: string }> } };
+    expect(JSON.parse(result.content[0]!.text)).toEqual({ of: "a run" });
+    expect((await answered("/vault/proxy/tickets")).status).toBe(404);
   });
 });
 
@@ -279,7 +320,7 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
     h.set("anthropic-beta", "oauth-2024-01");
     const req = new Request(CLOISTER_URL, { method: "POST", headers: h, body });
 
-    const res = await route.handle(req, devEnv({ DEV_PASSTHROUGH_SERVICES: "anthropic", VAULT_STORE: undefined }) as unknown as Env);
+    const res = await route.handle(req, devEnv({ DEV_RUN_MODE: "audit", VAULT_STORE: undefined }) as unknown as Env);
 
     expect(res.status).toBe(200);
     expect(seen.auth).toBe(HARNESS_OAUTH);     // harness's own auth restored upstream
@@ -317,7 +358,7 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
 
       const res = await route.handle(
         new Request(url, { method: "POST", headers: new Headers(Object.entries(headers)), body }),
-        devEnv({ DEV_PASSTHROUGH_SERVICES: "anthropic", VAULT_STORE: undefined }) as unknown as Env,
+        devEnv({ DEV_RUN_MODE: "audit", VAULT_STORE: undefined }) as unknown as Env,
       );
 
       expect(res.status, sent).toBe(200);
@@ -362,7 +403,7 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
 
       const res = await route.handle(
         new Request(url, { method: "GET", headers: new Headers(Object.entries(headers)) }),
-        devEnv({ DEV_PASSTHROUGH_SERVICES: "anthropic", VAULT_STORE: undefined }) as unknown as Env,
+        devEnv({ DEV_RUN_MODE: "audit", VAULT_STORE: undefined }) as unknown as Env,
       );
 
       if (expected === null) {

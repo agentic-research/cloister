@@ -111,14 +111,14 @@ test('a workerd config that binds CLOISTER_MODE is refused unless the binding is
 test("a workerd config that binds a DEV_ key is refused, whatever its value", () => {
   const evaluated = evalSource(config([
     ["placeholder", `( name = "DEV_CA_MASTER", text = "" )`],
-    ["passthrough", `( name = "DEV_PASSTHROUGH_SERVICES", text = "svc" )`],
+    ["passthrough", `( name = "DEV_RUN_SERVICE", text = "svc" )`],
     ["environment", `( name = "DEV_RECEIPT_SIGNER_TOKEN", fromEnvironment = "DEV_RECEIPT_SIGNER_TOKEN" )`],
     ["clean", `( name = "INTERLACE_ROOT_PUBKEY", text = "" )`],
   ]));
   const problems = workerdProblems(evaluated, "c.capnp");
   assert.deepEqual(workersNamed(problems), ["environment", "passthrough", "placeholder"]);
   assert.ok(
-    problems.includes(`c.capnp: Worker "passthrough" binds DEV_PASSTHROUGH_SERVICES, a dev seam's input, which only a dev run supplies`),
+    problems.includes(`c.capnp: Worker "passthrough" binds DEV_RUN_SERVICE, a dev seam's input, which only a dev run supplies`),
     problems.join("\n"),
   );
 });
@@ -185,23 +185,23 @@ test('cluster.toml: an env row sets CLOISTER_MODE only to the literal "prod", an
     ["dev", `name = "CLOISTER_MODE"\nvalue = "dev"`],
     ["prod", `name = "CLOISTER_MODE"\nvalue = "prod"`],
     ["secret", `name = "CLOISTER_MODE"\nsecret = "mode"`],
-    ["seed", `name = "DEV_PASSTHROUGH_SERVICES"\nvalue = "svc"`],
+    ["seed", `name = "DEV_RUN_SERVICE"\nvalue = "svc"`],
   ));
   assert.deepEqual(clusterProblems(cluster, "c.toml"), [
     'c.toml: bundle "dev" sets CLOISTER_MODE to something other than "prod"; a deployment leaves it unset or sets the literal "prod"',
     'c.toml: bundle "secret" sets CLOISTER_MODE from a secret; a deployment leaves it unset or sets the literal "prod"',
-    "c.toml: bundle \"seed\" sets DEV_PASSTHROUGH_SERVICES, a dev seam's input, which only a dev run supplies",
+    "c.toml: bundle \"seed\" sets DEV_RUN_SERVICE, a dev seam's input, which only a dev run supplies",
   ]);
   // A row bound to a connection, and a Worker's rows, which the parser keeps
   // under the bundle's other kind.
   const rows = {
     bundles: [
       { name: "bound", kind: { external: { env: [{ name: "CLOISTER_MODE", value: "", connection: "peer", secret: "" }] } } },
-      { name: "worker", kind: { workerd: { env: [{ name: "DEV_ALLOWED_SUBS", value: "", connection: "peer", secret: "" }] } } },
+      { name: "worker", kind: { workerd: { env: [{ name: "DEV_RUN_PEER", value: "", connection: "peer", secret: "" }] } } },
     ],
   };
   assert.deepEqual(clusterProblems(rows, "c.toml"), [
     `c.toml: bundle "bound" sets CLOISTER_MODE to a connection's address; a deployment leaves it unset or sets the literal "prod"`,
-    "c.toml: bundle \"worker\" sets DEV_ALLOWED_SUBS, a dev seam's input, which only a dev run supplies",
+    "c.toml: bundle \"worker\" sets DEV_RUN_PEER, a dev seam's input, which only a dev run supplies",
   ]);
 });

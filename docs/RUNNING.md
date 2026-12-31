@@ -245,14 +245,21 @@ Both are useful for checking your setup before a demo.
 `wrangler dev` is named two files, and binds those alone, a later file's value
 over an earlier one's: the checkout's `.env.local`, then a file of the run's
 own, `gateway.env`. That file holds dev mode and its inputs: `CLOISTER_MODE`,
-the dev CA's master and epoch, the peer the run's cert names, and in audit
-mode the service passed through, or in custody mode the key, as the binding
-its service names (`credentialBinding` in `cluster.toml`). The run writes every
-one of them, and each other service's binding, empty when its mode does not
-use it, so a value in `.env.local` reaches neither a run's dev mode nor its
-vault's services. It writes
-each value as wrangler reads it, and refuses, before anything is minted, one
-wrangler would read as something else, naming the variable and not the value.
+the dev CA's master and epoch, the vault service your harness uses, the peer the
+run's cert names, which that service admits, and the run's mode. It holds the
+key too, as the binding that service names (`credentialBinding` in
+`cluster.toml`), which is empty in audit mode. The run writes every one of them,
+so a value of one in `.env.local` never reaches it. It writes each value as
+wrangler reads it, and refuses, before anything is minted, one wrangler would
+read as something else, naming the variable and not the value.
+
+Any other vault service's key is `.env.local`'s to give. The vault sends it for a
+`/mcp` backend that names the service
+([GETTING-STARTED §12](../GETTING-STARTED.md#12-reference--adding-a-new-mcp-fronted-service),
+step 3). Your harness uses such a service through the backend's tools, and by
+the vault's own route only where `cluster.toml` admits any peer to it. Where
+`.env.local` gives a backend's service no key, the run names both before it
+makes anything, and goes on without that backend's tools.
 
 The file is readable by you alone, in a directory of the run's own beneath
 `~/.local/state/cloister/harness-runs/` (`$CLOISTER_STATE_DIR/harness-runs/`
