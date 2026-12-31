@@ -102,8 +102,13 @@ bundles `kubernetes` for env `local` and declares the `orders-db` connection
 with `minStrength = "policy"`. [`k8s/dolt.yaml`](k8s/dolt.yaml) and
 [`k8s/orders.yaml`](k8s/orders.yaml) are the operator's rendered manifests.
 `cloister cluster k8s` checks each manifest's Service against the declared
-ports and copies it unchanged. It then adds a namespace for each bundle, with
-three NetworkPolicies in it. One refuses every caller but the bundle's own pods.
+ports, and what each container says that it keeps of root's rights, which is
+none: neither bundle declares that it needs root, and Dolt runs without, though
+its image starts it as root
+([ADR-0078](../../docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)
+§12). It copies the manifest unchanged, and adds a namespace for each bundle,
+which has the cluster refuse a pod that asks for what is its node's. In it are
+three NetworkPolicies. One refuses every caller but the bundle's own pods.
 One admits the declared ones: `orders` pods to `dolt` pods on 3306, and nobody to
 `orders`. One says what the bundle's pods may call: `orders` calls `dolt`, and
 `dolt` calls no other bundle.
@@ -127,7 +132,7 @@ From the repository root:
 rm -rf /tmp/cloister-k8s-out    # --out refuses files this run would not write
 cloister cluster k8s --dir tools/dolt-grpc-demo/k8s --env local --out /tmp/cloister-k8s-out
 
-kind create cluster --name cloister --config /tmp/cloister-k8s-out/kind.conf   # kind >= v0.24
+kind create cluster --name cloister --config /tmp/cloister-k8s-out/kind.conf   # kind >= v0.32
 docker build -t dolt-grpc-demo:dev tools/dolt-grpc-demo
 kind load docker-image dolt-grpc-demo:dev --name cloister
 
@@ -187,3 +192,7 @@ emitted by `cloister cluster k8s`:
   pod in the `intruder` namespace failed.
 - Control: the same probe from the `orders` namespace succeeded. So the negative
   failure is the policy, not DNS or reachability.
+
+Checked again on 2026-12-31 on GitHub's Linux runner, with kind v0.33.0, when
+each container's manifest had come to say what it keeps of root's rights: the
+three answers were the same, and the kernel said that Dolt's program had none.
