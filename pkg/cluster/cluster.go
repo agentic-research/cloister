@@ -434,7 +434,7 @@ type PlacementSpec struct {
 	SharesNetworkOf string `json:"sharesNetworkOf"`
 	// Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only.
 	Container string `json:"container"`
-	// Secrets the bundle reads under another name, or at another key or version, in this environment. Under compose a name is the variable that holds the secret, with no key or version. Not for a microVM.
+	// Variables the bundle reads from a secret in this environment, where its env row reads the secret under another name, key or version, or, on a forwarded kind, reads none. Under compose a name is the variable that holds the secret, with no key or version. Not for a microVM.
 	Secrets []PlacementSecret `json:"secrets"`
 	// More rendered manifest files that are part of this placement, each a path relative to the cluster directory: objects kept in files of their own, such as a ConfigMap or a Secret the workload reads. They are read, checked and copied with 'manifest', which the row must also name.
 	ExtraManifests []string `json:"extraManifests"`
@@ -480,11 +480,11 @@ type PlacementPort struct {
 	HostPort uint16 `json:"hostPort"`
 }
 
-// What one secret the bundle reads is called in one placement, and the key or version read there.
+// The secret one of the bundle's variables is read from in one placement, and the key or version read there.
 type PlacementSecret struct {
-	// The name of one of the bundle's env rows that reads a secret. Once per placement.
+	// The name of one of the bundle's env rows. Once per placement. Under compose, one that reads a secret.
 	Variable string `json:"variable"`
-	// What that secret is called in this environment; under compose, the variable that holds it. Empty means the name its env row gives.
+	// What the secret is called in this environment; under compose, the variable that holds it. Empty means the name its env row gives, so a variable whose env row reads no secret needs it.
 	Secret string `json:"secret"`
 	// The key or version read in this environment. Empty means the one its env row reads. Not under compose, where a variable holds one value.
 	SecretKey string `json:"secretKey"`

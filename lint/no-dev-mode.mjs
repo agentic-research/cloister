@@ -60,6 +60,7 @@ import { parse as parseToml } from "smol-toml";
 
 import { isTable } from "../cli/lib/cluster/toml-shape.mjs";
 import { GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
+import { envSource } from "../cli/lib/cluster/connections.mjs";
 import { envRowsOf } from "../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { clusterDirectories } from "./lib/clusters.mjs";
@@ -146,7 +147,8 @@ export function wranglerProblems(doc, file) {
  * Problems in a parsed cluster: an env row of a bundle that sets CLOISTER_MODE
  * to anything but the literal "prod", or sets a dev input at all. The parser
  * admits exactly one of a row's value, connection and secret, so a row whose
- * value is "prod" takes it from nothing else.
+ * value is "prod" takes it from nothing else, but where a placement reads the
+ * variable from a secret, which is asked of each.
  *
  * @param {{bundles?: Array<object>}} cluster as parseTomlToCluster gives it
  * @param {string} file what a problem calls it
@@ -155,10 +157,12 @@ export function wranglerProblems(doc, file) {
 export function clusterProblems(cluster, file) {
   const problems = [];
   for (const bundle of cluster.bundles ?? []) {
+    const environments = [undefined, ...(bundle.placements ?? []).map((p) => p.env)];
     for (const row of envRowsOf(bundle)) {
       const where = `${file}: bundle "${bundle.name}"`;
-      if (row.name === MODE && row.value !== PROD) {
-        const how = row.secret ? "from a secret" : row.connection ? "to a connection's address" : `to something other than "${PROD}"`;
+      const inSecret = environments.some((env) => envSource(row, bundle, env) === "secret");
+      if (row.name === MODE && (inSecret || row.value !== PROD)) {
+        const how = inSecret ? "from a secret" : row.connection ? "to a connection's address" : `to something other than "${PROD}"`;
         problems.push(`${where} sets ${MODE} ${how}; a deployment leaves it unset or sets the literal "${PROD}"`);
       }
       if (isDevInput(row.name)) problems.push(`${where} sets ${row.name}, ${DEV_INPUT}`);

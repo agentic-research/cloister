@@ -168,7 +168,10 @@ pins, and refuses the rest by name before anything starts or is written:
 - **Kubernetes** (`cluster k8s --locked`): a container whose image has no
   digest, or runs a digest other than the lock's pin for its bundle. Lowering
   never overwrites a manifest, so one lowered before its image was pinned is
-  caught here.
+  caught here. *Amended 2026-12-31:* an image that a pod has as a volume is held
+  in the same way
+  ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
+  §12).
 - **microVM**: it already runs only the rootfs the lock records, by digest.
 - **a plan** (`inspect --env <name> --locked`, added 2026-12-09): a workload
   whose image is not the digest the declaration writes or the lock pins for

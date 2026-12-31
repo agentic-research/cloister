@@ -46,7 +46,7 @@
 // network it is on, so the emitter publishes on 127.0.0.1 only.
 
 import {
-  COMPOSE_ENV, URL_SCHEMES, checkableBundle, connectionTenant, isServiceTarget, normalizeConnections, portsFor, relayedPorts,
+  COMPOSE_ENV, checkableBundle, connectionTenant, isServiceTarget, normalizeConnections, portsFor, relayedPorts, urlOf,
 } from "./connections.mjs";
 import { dnsLabelProblem } from "./names.mjs";
 import { bundleServices, connectionDial } from "./socket-dirs.mjs";
@@ -124,7 +124,6 @@ function connectionEdge(c, cluster, bundles, services) {
     return dial.unaddressed ? { ...edge, kind: "unaddressed", reason: dial.unaddressed } : { ...edge, kind: "socket" };
   }
   const port = portsFor(checkableBundle(bundles.get(target.bundle)), COMPOSE_ENV).find((p) => p.name === target.port)?.port;
-  const scheme = URL_SCHEMES[c.appProtocol] ?? "";
   const addressed = connectionTenant(c, cluster, bundles);
   if (addressed !== null && "unaddressed" in addressed) return { ...base, port, address: "", kind: "unaddressed", reason: addressed.unaddressed };
   const service = addressed === null ? target.bundle : `${target.bundle}-${addressed.tenant}`;
@@ -137,7 +136,7 @@ function connectionEdge(c, cluster, bundles, services) {
       reason: `tenant "${addressed.tenant}"'s instance is reached by its name, and "${service}" ${problem}, so it names no host`,
     };
   }
-  return { ...base, service, port, hostPort: `${service}:${port}`, address: scheme ? `${scheme}://${service}:${port}` : "", kind: "network" };
+  return { ...base, service, port, hostPort: `${service}:${port}`, address: urlOf(c.appProtocol, `${service}:${port}`), kind: "network" };
 }
 
 /**

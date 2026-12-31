@@ -48,7 +48,7 @@
 
 import { yamlStreamText } from "../yaml-text.mjs";
 import { kubeletLiteral } from "./kubelet-values.mjs";
-import { URL_SCHEMES as SCHEMES, bridgedConnections, envSource, isExposed, isServiceTarget, joinable, listenAddresses, placementFor, portsFor, rowValue, secretIn, serviceHost, startOf } from "./connections.mjs";
+import { URL_SCHEMES, bridgedConnections, connectionsNamedIn, envSource, isExposed, isServiceTarget, joinable, listenAddresses, placementFor, portsFor, rowValue, secretIn, serviceHost, startOf, urlOf } from "./connections.mjs";
 import { serviceNameProblem } from "./names.mjs";
 import { KNATIVE_WIRES } from "./emit-k8s.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL } from "./knative-routes.mjs";
@@ -119,23 +119,27 @@ function clusterEndpoint(c, env, byName, fromKind, where) {
   return { host: serviceHost({ name: target.bundle, namespace: target.bundle }), port: port.port };
 }
 
-/** The URL of connection `c` in `env` (`clusterEndpoint`), for a variable. */
-function clusterAddress(c, env, byName, fromKind, where) {
-  const { host, port } = clusterEndpoint(c, env, byName, fromKind, where);
-  return urlOf(c, where, host, port);
+/**
+ * Where a pod of `bundle`, placed `kind` in `env`, finds the addresses its args
+ * and env rows name (ADR-0078 §5): where each of its own ports listens
+ * (`listenAddresses`), and where it dials each of its connections
+ * (`clusterEndpoint`), whose URL leaves out the port its scheme implies.
+ *
+ * @returns {import("./connections.mjs").Addresses}
+ */
+function podAddresses(bundle, { byName, connections, env, kind }) {
+  return {
+    ...listenAddresses(bundle, env),
+    dialled: (name, what) => {
+      const c = connections.find((x) => x.from === bundle.name && x.name === name);
+      const { host, port } = clusterEndpoint(c, env, byName, kind, `bundle "${bundle.name}" ${what}`);
+      return { host, number: port, url: urlOf(c.appProtocol, IMPLIED[URL_SCHEMES[c.appProtocol]] === port ? host : `${host}:${port}`) };
+    },
+  };
 }
 
-/** `<scheme>://<host>[:<port>]` for connection `c`, with the port left out where the scheme implies it. */
-function urlOf(c, where, host, port) {
-  const scheme = SCHEMES[c.appProtocol];
-  if (!scheme) {
-    throw new Error(
-      `${where}: connection "${c.name}" speaks "${c.appProtocol}", which has no URL form here. ` +
-        `Set the variable with a literal value for this placement`,
-    );
-  }
-  return IMPLIED[scheme] === port ? `${scheme}://${host}` : `${scheme}://${host}:${port}`;
-}
+/** The addresses a text names (`connectionsNamedIn`), in words. */
+const addressesOf = (names) => (names.length === 1 ? `the address of connection "${names[0]}"` : `the addresses of connections ${names.map((name) => `"${name}"`).join(" and ")}`);
 
 /**
  * A bundle's env rows as Kubernetes `env` entries, with what each one is, and
@@ -150,10 +154,13 @@ function urlOf(c, where, host, port) {
 function podEnv(bundle, { byName, connections, env, kind, declared }) {
   const name = bundle.name;
   const where = `bundle "${name}"`;
-  const addresses = listenAddresses(bundle, env);
+  const addresses = podAddresses(bundle, { byName, connections, env, kind });
   const rows = [];
   const literal = [];
-  const bound = [];
+  const bound = (bundle.kind.external.args ?? []).flatMap((arg, i) => {
+    const named = connectionsNamedIn(arg);
+    return named.length > 0 ? [`args[${i}]: ${addressesOf(named)}, in the text cluster.toml gives`] : [];
+  });
   const secrets = [];
   const worker = typeof bundle.workerdServiceName === "string" && bundle.workerdServiceName !== "";
   if (worker && !declared) {
@@ -179,12 +186,9 @@ function podEnv(bundle, { byName, connections, env, kind, declared }) {
     bound.push(`env ${variable}: what the gateway's host is told of the addresses it dials and of its own name (ADR-0075 §18)`);
   }
   for (const row of placedEnvRows(bundle)) {
-    const source = envSource(row);
-    if (source === "connection") {
-      const c = connections.find((x) => x.from === name && x.name === row.connection);
-      rows.push({ name: row.name, value: kubeletLiteral(`${clusterAddress(c, env, byName, kind, `${where} env "${row.name}"`)}${row.path ?? ""}`) });
-      bound.push(`env ${row.name}: the address of connection "${row.connection}"${row.path ? `, with "${row.path}" appended` : ""}`);
-    } else if (source === "secret") {
+    const source = envSource(row, bundle, env);
+    const named = connectionsNamedIn(row.value ?? "");
+    if (source === "secret") {
       // The secret as this environment calls it (ADR-0074 §4).
       const { secret, key, placed } = secretIn(row, bundle, env);
       if (!isSecretName(secret) || !isSecretKey(key)) {
@@ -200,18 +204,21 @@ function podEnv(bundle, { byName, connections, env, kind, declared }) {
       // told to create it. A secret that holds anything else has no such line.
       secrets.push(
         `env ${row.name}: create Secret "${secret}" with key "${key}" in namespace "${name}". Its value is not in cluster.toml` +
-          (row.connection
-            ? `. cluster.toml says it holds the address of connection "${row.connection}": write the address for this placement into it. ` +
+          (row.connection || named.length > 0
+            ? `. cluster.toml says ${row.connection ? `it holds the address of connection "${row.connection}"${row.path ? `, with "${row.path}" appended` : ""}` : `its text names ${addressesOf(named)}`}: ` +
+              "write the address for this placement into it. " +
               "If you keep that Secret in a file, list the file in this placement row's extraManifests: " +
               "`cloister cluster k8s` then reads the address and holds it to the connection"
             : ""),
       );
     } else {
       rows.push({ name: row.name, value: kubeletLiteral(rowValue(row, addresses)) });
-      literal.push(`env ${row.name}`);
+      if (source === "connection") bound.push(`env ${row.name}: the address of connection "${row.connection}"${row.path ? `, with "${row.path}" appended` : ""}`);
+      else if (named.length > 0) bound.push(`env ${row.name}: ${addressesOf(named)}, in the text cluster.toml gives`);
+      else literal.push(`env ${row.name}`);
     }
   }
-  return { rows, literal, bound, secrets, inside, flags };
+  return { rows, literal, bound, secrets, inside, flags, addresses };
 }
 
 /** The header every lowered manifest starts with, a comment line each: where each part came from. */
@@ -336,9 +343,9 @@ const tokenLines = (calls, kind) => calls.length === 0
 /**
  * A container's `command` and `args`, from the bundle's start (`startOf`),
  * each only when it has one, and each item as kubelet passes it on
- * (`kubeletLiteral`). An address token in args is where the pod listens
- * (`listenAddresses`, ADR-0078 §5): every address for a port a peer reaches
- * over the cluster's network, the loopback for one nothing may reach. `flags`
+ * (`kubeletLiteral`). An address token in args becomes what the pod is given
+ * (`podAddresses`): of a port of its own, every address where a peer reaches
+ * it over the cluster's network, and the loopback where nothing may. `flags`
  * follow the bundle's args: the addresses of a Worker host's bindings
  * (`hostStart`), which refuses a host that has flags and no args.
  */
@@ -439,13 +446,13 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
   const ports = portsFor(byName.get(name), env).filter(isExposed);
   if (ports.length) assertServiceName(name, "exposes a port, so it is lowered with a Service named after it, which a peer dials");
   const job = external.runs === "job";
-  const { rows, literal, bound, secrets, inside, flags } = podEnv(bundle, { byName, connections, env, kind: "kubernetes", declared });
+  const { rows, literal, bound, secrets, inside, flags, addresses } = podEnv(bundle, { byName, connections, env, kind: "kubernetes", declared });
   const resources = resourcesOf(bundle);
 
   const container = {
     name,
     image,
-    ...started(external, listenAddresses(bundle, env), flags),
+    ...started(external, addresses, flags),
     ...(ports.length ? { ports: ports.map((p) => ({ name: p.name, containerPort: p.listen })) } : {}),
     ...(rows.length ? { env: rows } : {}),
     ...(resources.limits ? { resources } : {}),
@@ -540,12 +547,12 @@ export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, 
   if (wires.length === 0) {
     throw new Error(`${where} port "${port.name}" speaks "${port.appProtocol}", which Knative has no wire for; a Knative Service serves HTTP only`);
   }
-  const { rows, literal, bound, secrets, inside, flags } = podEnv(bundle, { byName, connections, env, kind: "knative", declared });
+  const { rows, literal, bound, secrets, inside, flags, addresses } = podEnv(bundle, { byName, connections, env, kind: "knative", declared });
   const resources = resourcesOf(bundle);
   const container = {
     name,
     image,
-    ...started(external, listenAddresses(bundle, env), flags),
+    ...started(external, addresses, flags),
     // Knative reads the wire from the port's name, and routes to this number.
     ports: [{ name: wires[0], containerPort: port.listen }],
     ...(rows.length ? { env: rows } : {}),

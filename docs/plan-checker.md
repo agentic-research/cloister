@@ -190,11 +190,17 @@ The env row `DB_PASSWORD` still says what is read everywhere else: as
 drafted, the name and version the prod plan gives. `cluster lower --env dev`
 then refers to the Secret `orders-db` at key `password`, and
 `inspect --env dev` holds a workload there to the same. Each row names one
-variable that reads a secret, once per placement, and what it leaves empty is
-the env row's. A row for any other variable, or one that changes nothing, is
-refused. A placement cloister does not build takes these rows, and so does
-compose, for the gateway's host alone: its row names the variable that holds
-the secret, with no key. A microVM and a Worker each refuse a secret row.
+variable, once per placement, and what it leaves empty is the env row's. A row
+that changes nothing is refused.
+
+A variable may also be a secret in one environment alone: a password that is
+text under compose, and a secret in the cloud. Its env row gives the text, with
+`value`, and the row above, on the placement that reads the secret, names it.
+
+A placement cloister does not build takes these rows. So does compose, for the
+gateway's host alone, whose env row says that it reads a secret: its row names
+the variable that holds the secret, with no key. A microVM and a Worker each
+refuse a secret row.
 
 ## What each workload runs
 

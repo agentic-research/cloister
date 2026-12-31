@@ -136,7 +136,7 @@ import { join, resolve } from "node:path";
 
 import { readCluster } from "../cli/lib/cluster/cluster-directory.mjs";
 import { secretVariables } from "../cli/lib/cluster/compose-placement.mjs";
-import { MAX_UNIX_SOCKET_PATH, URL_SCHEMES, channelSocketPath, envSource, hostAddresses, hostTarget, isSocketPort, rowValue, startOf } from "../cli/lib/cluster/connections.mjs";
+import { MAX_UNIX_SOCKET_PATH, channelSocketPath, envSource, hostAddresses, hostTarget, isSocketPort, rowValue, startOf, urlOf } from "../cli/lib/cluster/connections.mjs";
 import { declarationDrift } from "../cli/lib/cluster/generate.mjs";
 import { placedEnvRows, runsGateway } from "../cli/lib/cluster/hosts.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
@@ -174,24 +174,27 @@ if (stale !== null) {
 const cluster = await readCluster(REPO);
 
 /**
- * The address an env row bound to a connection holds when the bundles run on
- * this host (ADR-0075 §9): its connection's target in the compose env, the
- * env `task cluster:up` starts (`hostTarget`). A port served on a unix socket
- * is the socket its bundle serves here (`socketHere`). A port on a number is
- * where this launcher starts the bundle that listens on it (`hostAddresses`,
- * ADR-0078 §5). A protocol with no URL form is refused, as emit-compose
- * refuses it, and so is a Service cloister does not place: only a pod of its
- * cluster resolves its name (ADR-0069 §1, amendment of 2026-12-08).
+ * Where a bundle run on this host finds the addresses its args and env rows
+ * name (ADR-0078 §5): each port of its own on this host's loopback
+ * (`hostAddresses`), and each connection at its target in the compose env, the
+ * env `task cluster:up` starts (`hostTarget`, ADR-0075 §9). A port served on a
+ * unix socket is the socket its bundle serves here (`socketHere`), and one on
+ * a number is where this launcher starts the bundle that listens on it. A
+ * Service cloister does not place is refused: only a pod of its cluster
+ * resolves its name (ADR-0069 §1, amendment of 2026-12-08).
+ *
+ * @returns {import("../cli/lib/cluster/connections.mjs").Addresses}
  */
-function devAddress(bundle, row) {
-  const where = `cluster-dev: bundle "${bundle.name}" env "${row.name}"`;
-  const { connection: c, bundle: target, port, address, problem } = hostTarget(cluster, bundle.name, row.connection);
-  if (problem) throw new Error(`${where} is bound to connection "${row.connection}", ${problem}`);
-  if (isSocketPort(port)) return socketHere(target, port.name);
-  const listens = `${address.host}:${address.number}`;
-  const scheme = URL_SCHEMES[c.appProtocol] ?? "";
-  if (!scheme) throw new Error(`${where}: connection "${row.connection}" speaks "${c.appProtocol}", which has no URL form. Give the row a literal value to run it here (it listens on ${listens})`);
-  return `${scheme}://${listens}${row.path ?? ""}`;
+function addressesHere(bundle) {
+  return {
+    ...hostAddresses(bundle),
+    dialled: (name, what) => {
+      const { connection, bundle: target, port, address, problem } = hostTarget(cluster, bundle.name, name);
+      if (problem) throw new Error(`bundle "${bundle.name}" ${what} names connection "${name}", ${problem}`);
+      if (isSocketPort(port)) return { socket: socketHere(target, port.name) };
+      return { ...address, url: urlOf(connection.appProtocol, `${address.host}:${address.number}`) };
+    },
+  };
 }
 
 // ── Resolve per-bundle launch plans ───────────────────────────────────────
@@ -331,17 +334,17 @@ for (const b of cluster.bundles) {
 
   // Translate bundle-declared args by substituting each socket the bundle
   // serves with where it is here (`socketHere`, which its callers' env rows
-  // hold too: `devAddress`), and the workspace's path (/work, ADR-0078) with
+  // hold too: `addressesHere`), and the workspace's path (/work, ADR-0078) with
   // the workspace on this host: a native process is given the directory
   // itself, as compose mounts it. CLOISTER_WORKSPACE chooses it, as it does
-  // for compose. An address token is this host's loopback, where the other
-  // processes dial the port (`hostAddresses`, ADR-0078 §5).
+  // for compose. An address token is on this host's loopback, where the
+  // processes dial one another (`addressesHere`, ADR-0078 §5).
   const sockets = new Map((b.ports ?? []).filter(isSocketPort).map((p) => [p.socket, p.name]));
   const workspaceDir = resolve(ENV.CLOISTER_WORKSPACE ?? REPO);
   const declaresWorkspace = typeof ext.workspace === "string" && ext.workspace !== "";
   let started;
   try {
-    started = startOf(ext, hostAddresses(b)).args;
+    started = startOf(ext, addressesHere(b)).args;
   } catch (error) {
     console.error(`cluster-dev: ${error.message}`);
     process.exit(1);
@@ -365,12 +368,11 @@ for (const b of cluster.bundles) {
   // gateway's host has one, and `wrangler dev` reads it from `.env.local`.
   const env = {};
   for (const e of placedEnvRows(b)) {
-    const source = envSource(e);
-    if (source === "secret") continue;
+    if (envSource(e) === "secret") continue;
     try {
-      env[e.name] = source === "connection" ? devAddress(b, e) : rowValue(e, hostAddresses(b));
+      env[e.name] = rowValue(e, addressesHere(b));
     } catch (error) {
-      console.error(error.message);
+      console.error(`cluster-dev: ${error.message}`);
       process.exit(1);
     }
   }

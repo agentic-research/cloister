@@ -13,10 +13,10 @@ import { fileURLToPath } from "node:url";
 
 import { emitK8sDir, FindingsRefusal, lowerDir, main as clusterMain } from "../../commands/cluster.mjs";
 import { FAIL_ON_KINDS } from "../../commands/inspect.mjs";
-import { lowerEnvironment } from "../../commands/runtime-plan.mjs";
+import { guestAddresses, lowerEnvironment } from "../../commands/runtime-plan.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { connectionKey, secretIn, toLabel } from "../../lib/cluster/connections.mjs";
+import { connectionKey, envSource, secretBorne, secretIn, secretReads, toLabel } from "../../lib/cluster/connections.mjs";
 import { ADDRESS_FAIL_ON } from "../../lib/cluster/emit-k8s.mjs";
 import { podsIn } from "../../lib/cluster/manifest-pods.mjs";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
@@ -348,6 +348,9 @@ test("a bundle lowered with a Service has a name Kubernetes creates a Service un
   });
 });
 
+/** Where the guest of a bundle `name` with no port finds what `dials` presents it (`guestAddresses`). */
+const presented = (name, dials = new Map()) => guestAddresses({ name, kind: { external: {} }, ports: [], placements: [] }, "local", dials);
+
 test("a microVM env row: a secret is refused, an unknown connection is refused, a literal is unchanged", () => {
   assert.throws(
     () => lowerEnvironment("orders", [{ name: "LOG_LEVEL", value: "debug" }, { name: "DB_PASSWORD", value: "", secret: "orders-db" }]),
@@ -356,16 +359,16 @@ test("a microVM env row: a secret is refused, an unknown connection is refused, 
   // No grant presents a connection the bundle does not declare here, so there
   // is no address to write, and the workload is not started without it.
   assert.throws(
-    () => lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", connection: "payments" }]),
-    /is bound to connection "payments", which this bundle does not declare for this environment, so no grant presents it/,
+    () => lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", connection: "payments" }], presented("orders")),
+    new Error('bundle "orders" env "PAYMENTS_URL" names connection "payments", which this bundle does not declare for this environment, so no grant presents it'),
   );
   const dials = new Map([[connectionKey("orders", "payments"), { guestPort: 8443, appProtocol: "art.http", to: "payments" }]]);
-  assert.deepEqual(lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", connection: "payments", path: "/v1" }], dials), [{ name: "PAYMENTS_URL", value: "http://127.0.0.1:8443/v1" }]);
+  assert.deepEqual(lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", connection: "payments", path: "/v1" }], presented("orders", dials)), [{ name: "PAYMENTS_URL", value: "http://127.0.0.1:8443/v1" }]);
   // A connection is found by the bundle that declares it and its name: another
   // bundle's connection of that name presents nothing to this one.
   assert.throws(
-    () => lowerEnvironment("billing", [{ name: "PAYMENTS_URL", value: "", connection: "payments" }], dials),
-    /bundle "billing" environment variable "PAYMENTS_URL" is bound to connection "payments", which this bundle does not declare/,
+    () => lowerEnvironment("billing", [{ name: "PAYMENTS_URL", value: "", connection: "payments" }], presented("billing", dials)),
+    new Error('bundle "billing" env "PAYMENTS_URL" names connection "payments", which this bundle does not declare for this environment, so no grant presents it'),
   );
   // A literal row, with the new fields empty as the parser leaves them, is unchanged.
   assert.deepEqual(lowerEnvironment("orders", [{ name: "A", value: "1", connection: "", path: "", secret: "", secretKey: "" }]), [{ name: "A", value: "1" }]);
@@ -1222,7 +1225,10 @@ test("the Knative smoke's cluster.toml lowers and passes cluster k8s, with the g
     const [web] = objectsIn(readFileSync(join(dir, "web.yaml"), "utf8"));
     assert.deepEqual([web.apiVersion, web.metadata.namespace, web.metadata.labels["networking.knative.dev/visibility"]], ["serving.knative.dev/v1", "web", "cluster-local"]);
     // The two addresses the smoke reads back: kubernetes → knative on 80, and knative → kubernetes on 80 too, where api listens.
-    assert.equal(containerOf(readFileSync(join(dir, "client.yaml"), "utf8")).env[0].value, "http://web.web.svc.cluster.local");
+    // The first is given as one URL, and as a host and a port apart.
+    assert.deepEqual(containerOf(readFileSync(join(dir, "client.yaml"), "utf8")).env.map(({ name, value }) => [name, value]), [
+      ["WEB_URL", "http://web.web.svc.cluster.local"], ["WEB_HOST", "web.web.svc.cluster.local"], ["WEB_PORT", "80"],
+    ]);
     assert.equal(web.spec.template.spec.containers[0].env[0].value, "http://api.api.svc.cluster.local");
     // What each program keeps of root's rights, which the smoke asks the kernel.
     const [rooted, atAPort, ...others] = written.map((file) => objectsIn(readFileSync(join(dir, file), "utf8")).find((o) => o.spec?.template).spec.template.spec.containers[0].securityContext);
@@ -1233,13 +1239,16 @@ test("the Knative smoke's cluster.toml lowers and passes cluster k8s, with the g
     // manifest does not ask for it, since Knative takes none that does.
     assert.deepEqual(written.flatMap((file) => podsIn(objectsIn(readFileSync(join(dir, file), "utf8"))).map(({ spec }) => spec.automountServiceAccountToken)), [false, false, false, false, undefined, false]);
     smokeRuns(
+      `for at in '$WEB_URL' 'http://$WEB_HOST:$WEB_PORT'; do\n`,
       'must_keep web "pod/$pod" "$ROOTS_RIGHTS" allowed web', 'must_keep api deployment/api "$LOW_PORT_RIGHT" refused',
       'for bundle in client outsider; do must_keep "$bundle" "deployment/$bundle" "$NO_RIGHTS" refused; done',
       'must_hold web "pod/$pod" "no token" web', 'for bundle in api client outsider; do must_hold "$bundle" "deployment/$bundle" "no token"; done',
       'must_keep watcher "pod/$watcher" "$NO_RIGHTS" refused watcher', 'must_hold watcher "pod/$watcher" "a token" watcher', 'must_be_known watcher "pod/$watcher" watcher',
     );
     const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
-    assert.deepEqual(checked.references.map((r) => [r.bundle, r.to, r.connections]).sort(), [["client", "web", ["web"]], ["watcher", undefined, ["cluster-api"]], ["web", "api", ["api"]]]);
+    assert.deepEqual(checked.references.map((r) => [r.bundle, r.where, r.to, r.connections]).sort(), [
+      ["client", "env WEB_HOST", "web", ["web"]], ["client", "env WEB_URL", "web", ["web"]], ["watcher", undefined, undefined, ["cluster-api"]], ["web", "env API_URL", "api", ["api"]],
+    ]);
     // The three calls into Knative's ingress or a host outside that the smoke
     // sees refused, as policy: only client may call a pod wherever it is.
     const calls = (bundle) => objectsIn(readFileSync(join(dir, `k8s/${bundle}/20-networkpolicy.yaml`), "utf8")).find((p) => p.metadata.name === `cloister-calls-${bundle}`).spec.egress;
@@ -1430,7 +1439,7 @@ for (const [what, edit, message] of [
 
 test("a microVM is given no secret, whatever the secret holds", () => {
   assert.throws(
-    () => lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", secret: "payments-url", connection: "payments" }], new Map([[connectionKey("orders", "payments"), { guestPort: 8080, appProtocol: "art.http", to: "payments" }]])),
+    () => lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", secret: "payments-url", connection: "payments" }], presented("orders", new Map([[connectionKey("orders", "payments"), { guestPort: 8080, appProtocol: "art.http", to: "payments" }]]))),
     /is bound to secret "payments-url"; a launch plan carries no secret/,
   );
 });
@@ -1540,9 +1549,17 @@ const secretRefusals = [
     /bundle "orders" placement env "local": kind "microvm" gives a guest no secret: a launch plan carries none, and the only credential path into a microVM is the vault \(confinement\/v1 §5\)\. It takes no `secrets`/],
   ["a secrets row that names no variable", (t) => renamed(t, 'secret = "orders-db"'), /bundle "orders" placement env "local": a secrets row names no variable/],
   ["a secrets row for a variable the bundle does not declare", (t) => renamed(t, 'variable = "DB_PASS"\nsecret = "orders-db"'),
-    /bundle "orders" placement env "local": secrets row for variable "DB_PASS": bundle "orders" declares no env row of that name \(the rows that read a secret: DB_PASSWORD\)/],
-  ["a secrets row for a variable set as text", (t) => renamed(t, 'variable = "LOG_LEVEL"\nsecret = "orders-db"'), /secrets row for variable "LOG_LEVEL": env LOG_LEVEL does not read a secret \(it is text\), so there is no secret to name here/],
-  ["a secrets row for a variable bound to a connection", (t) => renamed(t, 'variable = "PAYMENTS_URL"\nsecret = "orders-db"'), /env PAYMENTS_URL does not read a secret \(it is bound to connection "payments"\)/],
+    /bundle "orders" placement env "local": secrets row for variable "DB_PASS": bundle "orders" declares no env row of that name \(it declares: PAYMENTS_URL, LOG_LEVEL, DB_PASSWORD\)/],
+  ["a secrets row that gives a variable set as text a key alone", (t) => renamed(t, 'variable = "LOG_LEVEL"\nsecretKey = "level"'),
+    /^Error: bundle "orders" placement env "local": secrets row for variable "LOG_LEVEL": env LOG_LEVEL does not read a secret \(it is text\), so write in `secret` the name of the one it is read from here$/],
+  ["a secrets row that gives a variable bound to a connection a key alone", (t) => renamed(t, 'variable = "PAYMENTS_URL"\nsecretKey = "url"'),
+    /^Error: .*: env PAYMENTS_URL does not read a secret \(it is bound to connection "payments"\), so write in `secret` the name of the one it is read from here$/],
+  // Compose gives a secret to the gateway's host alone, whose env row says that it is one.
+  ...[["LOG_LEVEL", "it is text"], ["PAYMENTS_URL", 'it is bound to connection "payments"']].map(([variable, is]) => [
+    `a secrets row on a compose placement for a variable that reads no secret: ${variable}`,
+    (t) => t.replace('manifest = "orders.yaml"', () => `manifest = "orders.yaml"\n\n[[bundles.placements]]\nenv = "compose"\nkind = "compose"${SECRET_ROW(`variable = "${variable}"\nsecret = "VALUE"`)}`),
+    new RegExp(`^Error: bundle "orders" placement env "compose": secrets row for variable "${variable}": env ${variable} does not read a secret \\(${is}\\), so there is no secret to name here$`),
+  ]),
   ["a secrets row that changes nothing", (t) => renamed(t, 'variable = "DB_PASSWORD"'), /secrets row for variable "DB_PASSWORD" changes nothing: set secret, secretKey, or both/],
   ["two secrets rows for one variable", (t) => renamed(t, `variable = "DB_PASSWORD"\nsecret = "orders-db"${SECRET_ROW('variable = "DB_PASSWORD"\nsecretKey = "password"')}`),
     /secrets row for variable "DB_PASSWORD" is declared more than once: a variable reads one secret in a placement/],
@@ -1573,6 +1590,79 @@ test("a placement's name for a secret holds in its own environment and no other"
     await lowerDir({ root: dir, env: "local" });
     assert.deepEqual(containerOf(readFileSync(join(dir, "orders.yaml"), "utf8")).env.find((e) => e.name === "DB_PASSWORD").valueFrom, { secretKeyRef: { name: "orders-db", key: "latest" } });
   });
+});
+
+// A password that is text on a developer's machine is a secret in the cloud.
+// So a placement's row may name a variable whose env row reads no secret, and
+// the variable is read from one there (ADR-0074 §4, amendment of 2026-12-31).
+const HERE = 'secret = "orders-here"\nsecretKey = "value"';
+const readHere = (toml, variable) => toml.replace('manifest = "orders.yaml"', () => `manifest = "orders.yaml"${SECRET_ROW(`variable = "${variable}"\n${HERE}`)}`);
+
+test("a variable that is text, or a connection's address, elsewhere is read from the secret its placement names, on Kubernetes and on Knative", async () => {
+  const create = (variable) => `env ${variable}: create Secret "orders-here" with key "value" in namespace "orders". Its value is not in cluster.toml`;
+  for (const [label, toml] of [["kubernetes", HAND], ["knative", KNATIVE]]) {
+    for (const [variable, elsewhere, asked] of [
+      ["LOG_LEVEL", "debug", `  - ${create("LOG_LEVEL")}\n`],
+      ["PAYMENTS_URL", "http://", `  - ${create("PAYMENTS_URL")}. cluster.toml says it holds the address of connection "payments", with "/v1" appended: write the address for this placement into it. `],
+    ]) {
+      const lowered = async (declared) => {
+        let text;
+        await inDir(declared, async (dir) => {
+          await lowerDir({ root: dir, env: "local" });
+          text = readFileSync(join(dir, "orders.yaml"), "utf8");
+        });
+        return { row: containerOf(text).env.filter((e) => e.name === variable), holds: wordsOf(writtenYaml(text)).some((s) => s.includes(elsewhere)), header: `${header(text)}\n` };
+      };
+      const as = `${variable} on ${label}`;
+      const plain = await lowered(toml);
+      assert.ok(plain.row[0].value.includes(elsewhere) && plain.holds, as);
+      const here = await lowered(readHere(toml, variable));
+      assert.deepEqual(here.row, [{ name: variable, valueFrom: { secretKeyRef: { name: "orders-here", key: "value" } } }], as);
+      // What it is elsewhere is in no value and no comment of the file.
+      assert.equal(here.holds, false, as);
+      assert.ok(here.header.includes(asked), here.header);
+      assert.equal(here.header.match(new RegExp(`env ${variable}\\b`, "g")).length, 1, here.header);
+    }
+  }
+});
+
+test("a variable read from a secret in one environment is what its env row says in every other", async () => {
+  const LOCAL = '[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "orders.yaml"';
+  const PROD = `[[bundles.placements]]\nenv = "prod"\nkind = "cloudRun"${["LOG_LEVEL", "PAYMENTS_URL"].map((v) => SECRET_ROW(`variable = "${v}"\n${HERE}`)).join("")}`;
+  const toml = HAND.replace(LOCAL, () => `${PROD}\n\n${LOCAL}`);
+  assert.notEqual(toml, HAND);
+  const { bundles } = await parseTomlToCluster(toml);
+  const orders = bundles.find((b) => b.name === "orders");
+  const sources = (env) => Object.fromEntries(orders.kind.external.env.map((row) => [row.name, envSource(row, orders, env)]));
+  assert.deepEqual(sources("prod"), { PAYMENTS_URL: "secret", LOG_LEVEL: "secret", DB_PASSWORD: "secret" });
+  assert.deepEqual([...secretReads(bundles, "prod")], ["PAYMENTS_URL", "LOG_LEVEL"].map((v) => [`orders\u0000${v}`, { secret: "orders-here", key: "value" }])
+    .concat([["orders\u0000DB_PASSWORD", { secret: "orders-db", key: "latest" }]]));
+  // The secret holds the address of the connection its env row names.
+  assert.deepEqual([...secretBorne(bundles, "prod")], [["orders\u0000payments", { secret: "orders-here", env: "PAYMENTS_URL" }]]);
+  for (const env of ["local", "staging", undefined]) {
+    assert.deepEqual(sources(env), { PAYMENTS_URL: "connection", LOG_LEVEL: "value", DB_PASSWORD: "secret" }, String(env));
+    assert.deepEqual([...secretReads(bundles, env).keys()], ["orders\u0000DB_PASSWORD"], String(env));
+    assert.deepEqual([...secretBorne(bundles, env)], [], String(env));
+  }
+  assert.deepEqual(await parseTomlToCluster(clusterToToml(await parseTomlToCluster(toml))), await parseTomlToCluster(toml));
+});
+
+test("`cluster k8s` takes such a variable from the Secret its placement names, and says that the address is there", async () => {
+  for (const [label, toml] of [["kubernetes", HAND], ["knative", KNATIVE]]) {
+    for (const variable of ["LOG_LEVEL", "PAYMENTS_URL"]) {
+      await inDir(readHere(toml, variable), async (dir) => {
+        await lowerDir({ root: dir, env: "local" });
+        const { notes } = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
+        const said = notes.filter((n) => n.text.includes(variable)).map((n) => [n.kind, n.text]);
+        assert.deepEqual(said, [
+          ["declared", `"orders" container "orders" env ${variable} comes from key "value" of Secret "orders-here", as cluster.toml declares. No manifest read here defines it, so its value is not read`],
+          ...(variable === "PAYMENTS_URL"
+            ? [["unknown", 'connection "payments" from "orders" to "payments": cluster.toml says its address is in secret "orders-here" (env PAYMENTS_URL), and no value read here names it, so this edge is declared, not observed']]
+            : []),
+        ], label);
+      });
+    }
+  }
 });
 
 test("`cluster k8s` names the secret that holds an address as this environment calls it", async () => {

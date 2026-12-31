@@ -15,10 +15,10 @@ import { test } from "node:test";
 import { composeServices, composeUp, lockedProblems } from "../../lib/cluster/compose-up.mjs";
 import { lockedManifestProblems } from "../../lib/cluster/emit-k8s.mjs";
 import { imageRefProblem } from "../../lib/oci-artifact.mjs";
-import { containerImages } from "../../lib/cluster/manifest-pods.mjs";
+import { podImages } from "../../lib/cluster/manifest-pods.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
 import { lowerDir, main } from "../../commands/cluster.mjs";
-import { headerOf, objectsIn } from "../fixtures/parsed.mjs";
+import { editYaml, headerOf, objectIn, objectsIn } from "../fixtures/parsed.mjs";
 
 const hex = (c) => c.repeat(64);
 const A = `sha256:${hex("a")}`;
@@ -110,32 +110,37 @@ test("compose: a refused locked run asks the engine nothing and starts nothing",
   });
 });
 
-test("kubernetes and knative: every init and app container's image is read, from every workload kind", () => {
+test("kubernetes and knative: every init and app container's image is read, and each that is a volume, from every workload kind", () => {
   const objects = [
     { apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "web" }, spec: { template: { spec: {
       initContainers: [{ name: "migrate", image: "ghcr.io/acme/migrate:1" }],
       containers: [{ name: "web", image: `ghcr.io/acme/web:1@${A}` }],
     } } } },
     { apiVersion: "batch/v1", kind: "CronJob", metadata: { name: "nightly" }, spec: { jobTemplate: { spec: { template: { spec: { containers: [{ name: "job", image: "busybox" }] } } } } } },
-    { apiVersion: "v1", kind: "ReplicationController", metadata: { name: "old" }, spec: { template: { spec: { containers: [{ name: "app", image: "ghcr.io/acme/old:1" }] } } } },
+    { apiVersion: "v1", kind: "ReplicationController", metadata: { name: "old" }, spec: { template: { spec: {
+      containers: [{ name: "app", image: "ghcr.io/acme/old:1" }],
+      volumes: [{ name: "own", emptyDir: {}, image: null }, { name: "tools", image: { reference: "ghcr.io/acme/tools:1" } }, { name: "unsaid", image: {} }],
+    } } } },
     // A core Service runs nothing; a Knative Service of the same kind name does.
     { apiVersion: "v1", kind: "Service", metadata: { name: "web" }, spec: {} },
     { apiVersion: "serving.knative.dev/v1", kind: "Service", metadata: { name: "fn" }, spec: { template: { spec: { containers: [{ name: "fn", image: "ghcr.io/acme/fn:1" }] } } } },
   ];
-  assert.deepEqual(containerImages(objects), [
-    { workload: 'Deployment "web"', container: "migrate", image: "ghcr.io/acme/migrate:1" },
-    { workload: 'Deployment "web"', container: "web", image: `ghcr.io/acme/web:1@${A}` },
-    { workload: 'CronJob "nightly"', container: "job", image: "busybox" },
-    { workload: 'ReplicationController "old"', container: "app", image: "ghcr.io/acme/old:1" },
-    { workload: 'Service "fn"', container: "fn", image: "ghcr.io/acme/fn:1" },
+  assert.deepEqual(podImages(objects), [
+    { where: 'Deployment "web" container "migrate" runs', image: "ghcr.io/acme/migrate:1" },
+    { where: 'Deployment "web" container "web" runs', image: `ghcr.io/acme/web:1@${A}` },
+    { where: 'CronJob "nightly" container "job" runs', image: "busybox" },
+    { where: 'ReplicationController "old" container "app" runs', image: "ghcr.io/acme/old:1" },
+    { where: 'ReplicationController "old" volume "tools" holds', image: "ghcr.io/acme/tools:1" },
+    { where: 'ReplicationController "old" volume "unsaid" holds', image: "" },
+    { where: 'Service "fn" container "fn" runs', image: "ghcr.io/acme/fn:1" },
   ]);
 });
 
 test("kubernetes: an image with no digest, or its bundle's image by another digest, is refused", () => {
   const manifests = [{ bundle: "web", path: "web.yaml", images: [
-    { workload: 'Deployment "web"', container: "web", image: `ghcr.io/acme/web:1@${A}` },
-    { workload: 'Deployment "web"', container: "proxy", image: `ghcr.io/acme/proxy@${B}` },
-    { workload: 'Deployment "web"', container: "debug", image: "busybox:1" },
+    { where: 'Deployment "web" container "web" runs', image: `ghcr.io/acme/web:1@${A}` },
+    { where: 'Deployment "web" container "proxy" runs', image: `ghcr.io/acme/proxy@${B}` },
+    { where: 'Deployment "web" container "debug" runs', image: "busybox:1" },
   ] }];
   assert.deepEqual(lockedManifestProblems({ manifests, decided: new Map([["web", `ghcr.io/acme/web:1@${A}`]]) }), [
     'web.yaml: Deployment "web" container "debug" runs busybox:1, which is not pinned by digest. --locked applies only a digest cluster.toml writes or cluster.lock.toml pins (ADR-0083 §5)',
@@ -143,6 +148,13 @@ test("kubernetes: an image with no digest, or its bundle's image by another dige
   const moved = lockedManifestProblems({ manifests: [{ ...manifests[0], images: manifests[0].images.slice(0, 2) }], decided: new Map([["web", `ghcr.io/acme/web:1@${B}`]]) });
   assert.deepEqual(moved, [
     `web.yaml: Deployment "web" container "web" runs ghcr.io/acme/web:1@${A}, but bundle "web" runs ghcr.io/acme/web:1@${B} (ADR-0083 §1). Update the manifest, or remove it and lower it again (ADR-0083 §5)`,
+  ]);
+  // An image that a pod has as a volume is held as one that a container runs.
+  const volumes = ["ghcr.io/acme/tools:1", `ghcr.io/acme/tools:1@${B}`, `ghcr.io/acme/web@${A}`, ""].map((image, i) => ({ where: `Deployment "web" volume "v${i}" holds`, image }));
+  assert.deepEqual(lockedManifestProblems({ manifests: [{ ...manifests[0], images: volumes }], decided: new Map([["web", `ghcr.io/acme/web:1@${B}`]]) }), [
+    'web.yaml: Deployment "web" volume "v0" holds ghcr.io/acme/tools:1, which is not pinned by digest. --locked applies only a digest cluster.toml writes or cluster.lock.toml pins (ADR-0083 §5)',
+    `web.yaml: Deployment "web" volume "v2" holds ghcr.io/acme/web@${A}, but bundle "web" runs ghcr.io/acme/web:1@${B} (ADR-0083 §1). Update the manifest, or remove it and lower it again (ADR-0083 §5)`,
+    'web.yaml: Deployment "web" volume "v3" holds no image, which is not pinned by digest. --locked applies only a digest cluster.toml writes or cluster.lock.toml pins (ADR-0083 §5)',
   ]);
   // A bundle whose image nothing pins holds a container to no digest.
   assert.deepEqual(lockedManifestProblems({ manifests: [{ ...manifests[0], images: manifests[0].images.slice(0, 1) }], decided: new Map([["web", "ghcr.io/acme/web:1"]]) }), []);
@@ -157,7 +169,7 @@ test("kubernetes: an image Docker refuses, or whose digest is not sha256, is ref
     `ghcr.io/acme/web@sha512:${"a".repeat(128)}`,
     ` ghcr.io/acme/web:1@${A}`,
   ];
-  const manifests = [{ bundle: "web", path: "web.yaml", images: unread.map((image, i) => ({ workload: 'Deployment "web"', container: `c${i}`, image })) }];
+  const manifests = [{ bundle: "web", path: "web.yaml", images: unread.map((image, i) => ({ where: `Deployment "web" container "c${i}" runs`, image })) }];
   assert.deepEqual(lockedManifestProblems({ manifests, decided: new Map([["web", `ghcr.io/acme/web:1@${A}`]]) }), unread.map((image, i) =>
     `web.yaml: Deployment "web" container "c${i}" runs ${JSON.stringify(image)}, which ${imageRefProblem(image)}. --locked applies only a digest cluster.toml writes or cluster.lock.toml pins (ADR-0083 §5)`));
 });
@@ -197,6 +209,24 @@ test("`cluster k8s --locked` refuses a manifest lowered before its image was pin
     mkdirSync(out, { recursive: true });
     assert.equal(await main(["k8s", "--out", out, "--dir", dir, "--locked"], quiet), 0);
     assert.ok(readdirSync(out).length > 0);
+  });
+});
+
+test("`cluster k8s --locked` refuses an image that a pod has as a volume by a tag, and takes it by its digest", async () => {
+  await inDir({ "cluster.toml": LOWER, "cluster.lock.toml": lock([["example.com/orders:1", A]]) }, async (dir) => {
+    await lowerDir({ root: dir, env: "local" });
+    const lowered = readFileSync(join(dir, "orders.yaml"), "utf8");
+    const applied = async (reference, ...more) => {
+      const errors = [];
+      writeFileSync(join(dir, "orders.yaml"), editYaml(lowered, (docs) => { objectIn(docs, "Deployment", "orders").spec.template.spec.volumes = [{ name: "tools", image: { reference } }]; }));
+      return { status: await main(["k8s", "--out", join(dir, "out"), "--dir", dir, ...more], { log: () => {}, errLog: (l) => errors.push(l) }), errors };
+    };
+    assert.deepEqual(await applied("example.com/tools:1", "--locked"), { status: 1, errors: [
+      'cloister cluster k8s: orders.yaml: Deployment "orders" volume "tools" holds example.com/tools:1, which is not pinned by digest. --locked applies only a digest cluster.toml writes or cluster.lock.toml pins (ADR-0083 §5)',
+      "cloister cluster k8s: nothing was written",
+    ] });
+    assert.equal((await applied("example.com/tools:1")).status, 0);
+    assert.equal((await applied(`example.com/tools:1@${B}`, "--locked")).status, 0);
   });
 });
 

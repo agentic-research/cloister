@@ -7,10 +7,26 @@
 // The raw `.tfstate` file is a different, undocumented format and is refused.
 
 import { isRecord } from "../../../src/wire/json-object.ts";
+import { printedLine } from "../printed-text.mjs";
 import { atRow, mergeMarkers } from "./facts.mjs";
 
 /** The only document major version this reader understands. */
 export const SUPPORTED_FORMAT_MAJOR = 1;
+
+/**
+ * The rendered document whose text is `text`. A text that is no JSON is refused
+ * with nothing of it repeated: it may hold a secret (ADR-0073 §4), and the
+ * parser's own message quotes what it stopped at.
+ *
+ * @param {string} text
+ */
+export function parseShowJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("the Terraform document is not JSON; expected `terraform show -json` output");
+  }
+}
 
 /**
  * Validate the document and return its managed resources, flattened across
@@ -254,23 +270,24 @@ function applyChanges(changes, resources) {
   for (const entry of changes ?? []) {
     if (entry?.mode !== "managed" || typeof entry.address !== "string" || Object.hasOwn(entry, "deposed")) continue;
     if (byAddress.has(entry.address)) {
-      throw new Error(`the plan describes two changes for ${entry.address} (resource_changes), and a resource's current object has one`);
+      throw new Error(`the plan describes two changes for ${printedLine(entry.address)} (resource_changes), and a resource's current object has one`);
     }
     byAddress.set(entry.address, entry.change);
   }
   for (const resource of resources) {
+    const address = printedLine(resource.address);
     if (!byAddress.has(resource.address)) {
       throw new Error(
-        `the plan describes no change for ${resource.address} (resource_changes). A plan leaves out a value it knows only ` +
+        `the plan describes no change for ${address} (resource_changes). A plan leaves out a value it knows only ` +
           `after apply, or renders it null, and its changes say which values those are; without them, nothing absent from ` +
-          `${resource.address} can be told from unknown. Render the plan whole with \`terraform show -json\`, or keep ` +
+          `${address} can be told from unknown. Render the plan whole with \`terraform show -json\`, or keep ` +
           "resource_changes when trimming one",
       );
     }
     const unknown = byAddress.get(resource.address)?.after_unknown;
     // `true` marks the whole value unknown; an object marks its parts.
     if (unknown !== true && !isRecord(unknown)) {
-      throw new Error(`the plan's change for ${resource.address} has no after_unknown object, which says what the plan knows only after apply`);
+      throw new Error(`the plan's change for ${address} has no after_unknown object, which says what the plan knows only after apply`);
     }
     resource.markers = mergeMarkers(resource.markers, unknown);
   }

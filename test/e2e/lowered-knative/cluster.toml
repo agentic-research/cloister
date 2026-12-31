@@ -10,7 +10,9 @@
 #                           maps to it (ADR-0070 §2)
 #   a host outside the cluster  ✗  web     its port has not, so it has no name there
 #   client   ──▶ web        kubernetes → knative: an HTTP request, through
-#                           Knative's ingress. Strength "none".
+#                           Knative's ingress, at the URL client is given, and at
+#                           the host and the port it is given apart (ADR-0078 §5).
+#                           Strength "none".
 #   web      ──▶ api        knative → kubernetes: pod to pod, admitted by the
 #                           target's NetworkPolicy. Strength "policy".
 #   outsider  ✗  api        NOT declared: must be refused by the cluster
@@ -95,13 +97,21 @@ tier = "cluster"
 [bundles.external]
 image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
 entryPoint = "/agnhost"
-# It does nothing on its own. The smoke runs curl inside it, against the URL in
-# the env var below, which is how a real client would use that variable.
+# It does nothing on its own. The smoke runs curl inside it, against what the env
+# vars below hold, which is how a real client would use them.
 args = ["pause"]
 
 [[bundles.external.env]]
 name = "WEB_URL"
 connection = "web"
+
+[[bundles.external.env]]
+name = "WEB_HOST"
+value = "${CLOISTER_CONNECTION_HOST_web}"
+
+[[bundles.external.env]]
+name = "WEB_PORT"
+value = "${CLOISTER_CONNECTION_PORT_web}"
 
 [[bundles.placements]]
 env = "local"

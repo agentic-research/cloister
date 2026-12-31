@@ -245,7 +245,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
   const { clusterFiles, readCluster } = await import("../lib/cluster/cluster-directory.mjs");
   const { lowerK8s, bridgedEdges, addressNotes } = await import("../lib/cluster/emit-k8s.mjs");
   const { edgeNotes } = await import("../lib/cluster/manifest-policies.mjs");
-  const { levelNotes } = await import("../lib/cluster/k8s-privileges.mjs");
+  const { driverNotes, levelNotes } = await import("../lib/cluster/k8s-privileges.mjs");
   const cluster = await readCluster(root);
   const lowering = {
     cluster: cluster.metadata.name,
@@ -254,7 +254,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
     env,
     readManifest: (path) => readFileSync(resolve(root, path), "utf8"),
   };
-  const { files, applies, checked, references, unreferenced, unread, edgePorts, levels, published, images: manifests } = lowerK8s(lowering);
+  const { files, applies, checked, references, unreferenced, unread, edgePorts, levels, drivers, published, images: manifests } = lowerK8s(lowering);
   // A microvm bundle's connection into a kubernetes bundle, dialled at the
   // target Service's node port through LLO's broker (cloister-55424e).
   const bridged = bridgedEdges(lowering);
@@ -294,7 +294,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
       return u.definedIn ? u : { ...u, declared: true };
     }),
   };
-  const notes = [...addressNotes(found), ...edgeNotes(edgePorts), ...levelNotes(levels)];
+  const notes = [...addressNotes(found), ...edgeNotes(edgePorts), ...levelNotes(levels), ...driverNotes(drivers)];
   // Before anything is written, as for --locked: a refused run leaves no
   // directory behind that looks ready to apply.
   const failing = notes.filter((n) => failOn.includes(n.kind));
@@ -428,8 +428,8 @@ export async function main(argv, deps = {}) {
     try {
       const graph = await graphDir({ root: selectedRoot, env });
       if (args.json) {
-        const { declaredOutput } = await import("../lib/output-format.mjs");
-        log(JSON.stringify(await declaredOutput("Graph", graph), null, 2));
+        const { printedOutput } = await import("../lib/output-format.mjs");
+        log(await printedOutput("Graph", graph));
       }
       else {
         const { renderGraph } = await import("../lib/cluster/graph.mjs");

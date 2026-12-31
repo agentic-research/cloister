@@ -631,11 +631,11 @@ test("the bundle that only serves is given no address for a connection it does n
   await assert.rejects(plan(toml.slice(0, at) + envRow({ name: "X", connection: "dolt-admin" }) + toml.slice(at), "dolt"), /"dolt".*"X".*connection "dolt-admin"/s);
 });
 
-test("a protocol with no URL form is refused, and says where the channel is presented", async () => {
-  await assert.rejects(
-    plan(boundToml({ env: envRow({ name: "DB", connection: "orders-db" }) }), "orders"),
-    /bundle "orders" environment variable "DB": connection "orders-db" speaks "art\.mysql", which has no URL form here\. It is presented in the guest at 127\.0\.0\.1:3306; set the variable with a literal value/,
-  );
+test("where a protocol has no URL form, a value names the host and port its grant presents in the guest", async () => {
+  const env = envRow({ name: "DB", value: "orders@tcp(${CLOISTER_CONNECTION_ADDR_orders-db})/shop" });
+  const p = await plan(boundToml({ env }), "orders");
+  assert.deepEqual(p.environment, [{ name: "DB", value: "orders@tcp(127.0.0.1:3306)/shop" }]);
+  assert.equal(p.confinement.unixSocket.allow.find((g) => g.path === `${CH}/dolt.mysql.sock`).guestPort, 3306);
 });
 
 test("a secret-bound env row is refused for a microVM, naming the path that exists", async () => {

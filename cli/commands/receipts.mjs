@@ -65,9 +65,8 @@ async function verify(flags, { log, errLog }) {
   const { verified, refused } = await fromFile(flags.log, () => auditReceipts(createReadStream(flags.log), actor));
   const lines = verified.length + refused.length;
   if (flags.json) {
-    const { declaredOutput } = await import("../lib/output-format.mjs");
-    const audit = { actor: fingerprintOf(actor.fingerprint), verified, refused };
-    log(JSON.stringify(await declaredOutput("ReceiptAudit", audit), null, 2));
+    const { printedOutput } = await import("../lib/output-format.mjs");
+    log(await printedOutput("ReceiptAudit", { actor: fingerprintOf(actor.fingerprint), verified, refused }));
   } else if (lines > 0) {
     // A reason may quote the receipt it refuses, which anyone may have written.
     for (const { line, reason } of refused) log(`line ${line}: ${asciiText(reason)}`);

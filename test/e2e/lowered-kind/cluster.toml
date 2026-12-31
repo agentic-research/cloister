@@ -13,7 +13,9 @@
 #
 #   caller   ──▶ server     declared: must work, from a second pod of caller's
 #                           too, which its Service does not select
-#   probe    ──▶ server     declared: a Job that must run to completion
+#   probe    ──▶ server     declared: a Job that must run to completion. Its
+#                           argument names where the connection is dialled, and
+#                           the placement writes the address there (ADR-0078 §5)
 #   server   ──▶ server     from a second pod of the bundle's, which the smoke
 #                           starts: no connection can declare it (ADR-0070 §4)
 #   reader   ──▶ server     declared: its address is in a Secret, in a file of its own
@@ -145,9 +147,7 @@ tier = "cluster"
 [bundles.external]
 image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
 entryPoint = "/agnhost"
-# A literal address in an argument. `cluster k8s` holds it to the connection
-# declared below, the same as one in an env value.
-args = ["connect", "--timeout=20s", "server.server.svc.cluster.local:8080"]
+args = ["connect", "--timeout=20s", "${CLOISTER_CONNECTION_ADDR_server}"]
 runs = "job"
 
 [[bundles.placements]]

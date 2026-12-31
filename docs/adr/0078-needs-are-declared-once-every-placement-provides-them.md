@@ -80,6 +80,9 @@ namespace.
 Amended a seventh time 2026-12-31 (§15): a Knative bundle's program is given no
 right to run a pod in its namespace, where nothing would hold it.
 
+Amended an eighth time 2026-12-31 (§12): a pod's volume is its namespace's, a
+claim or an image, and none that its node gets from elsewhere for it.
+
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -929,6 +932,7 @@ refused whose pods ask for:
 |---|---|
 | their node's network, processes or shared memory | `hostNetwork`, `hostPID`, `hostIPC`, and a Windows pod's `hostProcess` |
 | a directory of their node's | a `hostPath` volume, or a PersistentVolume in the manifest that names one (`hostPath`, `local`) *(since the same date none is in a manifest: §15)* |
+| a share or a disk that their node mounts for them *(added the same day)* | a volume of a kind that the level `restricted` admits for no pod, such as `nfs` |
 | every right of root's over their node | `privileged` |
 | less to hold them there | a seccomp or AppArmor profile that is `Unconfined`, an unmasked `/proc` (`procMount`), an SELinux user or role of their own, and an SELinux type or a kernel setting (`sysctls`) that the level below admits for no pod |
 | a call that their node makes | a `host` in a probe or a lifecycle hook, which no policy on the bundle's calls holds (§10) |
@@ -939,15 +943,45 @@ A port opened on the node (`hostPort`) is refused as before, unless
 
 Each has another way:
 
-- A pod claims its node's directory (`persistentVolumeClaim`), from a
-  PersistentVolume that whoever runs the node applies, and that names the claim
-  (§15).
+- A pod claims its node's directory, a share or a disk
+  (`persistentVolumeClaim`), from a PersistentVolume that whoever runs the
+  cluster applies, and that names the claim (§15). Knative takes a claim where
+  whoever runs the cluster enables it
+  (`kubernetes.podspec-persistent-volume-claim`, in its ConfigMap
+  `config-features`).
 - A probe that names no `host` asks the pod itself, and its `httpHeaders` may
   name a `Host`.
 - What runs a node, such as a network plugin or a storage driver, is no bundle.
   It is applied apart from these manifests, and a bundle that calls it names its
   Service ([ADR-0069](0069-declared-connections.md) §1).
 - A program that asks something else of a kernel belongs in a microVM (§11).
+
+*Added the same day:* **a pod's volume is its namespace's, a claim or an
+image.** A pod's node gets each of its volumes, and by most kinds of them the
+manifest names what it gets, such as a share on another machine. No policy on
+what the bundle calls holds a node. On kind 0.33.0 a pod whose policy admits
+port 53 alone got no answer from a machine outside the cluster, and read a file
+from a share there by its volume. The mount of another pod got through to a
+bundle whose policy admits nobody. A PersistentVolume names the same things, and
+it is the whole cluster's (§15). So of the thirty kinds of volume that
+Kubernetes 1.37.0 has, `cluster k8s` takes the nine that its level `restricted`
+admits by that release, and no other:
+
+- what the pod's namespace holds (`configMap`, `secret`, `downwardAPI`,
+  `projected`);
+- a directory of the pod's own (`emptyDir`);
+- a claim (`persistentVolumeClaim`, `ephemeral`);
+- an image (`image`). Its files may be programs, and each new pod gets what its
+  tag names then, so `--locked` holds it to a digest, as a container's
+  ([ADR-0083](0083-every-placement-runs-images-by-digest-resolved-for-you.md)
+  §5);
+- what a driver of the cluster's serves (`csi`). A driver serves a pod's own
+  volume only where whoever runs the cluster has it say so
+  (`volumeLifecycleModes`, in its CSIDriver). What the manifest says to it
+  (`volumeAttributes`) is in words of the driver's own, and they may name a
+  server: told to serve such volumes, csi-driver-nfs 4.9.0 mounted the share
+  above by them. `cluster k8s` does not read those words. It prints an `unknown`
+  note where there are any, which `--fail-on unknown` refuses.
 
 **The cluster holds the pods that no manifest shows.** A bundle's pods may come
 from something else than its manifest: a controller makes them, from an object
@@ -968,8 +1002,8 @@ does not know the release goes by the newest it has (tried with `v1.99` on
 What that level refuses, `cluster k8s` refuses first, by name, of each pod it
 reads. It has to: the API server takes a Deployment whose pods the level
 refuses, with a warning, and then makes none of them, which only events say. The
-level says nothing of what a container keeps where its manifest says nothing, so
-there `cluster k8s` alone asks.
+level says nothing of what a container keeps where its manifest says nothing. It
+takes each kind of volume but a `hostPath`. So there `cluster k8s` alone asks.
 
 Three Namespaces do not ask for the level, and `cluster k8s` says so of the
 first two:
@@ -989,13 +1023,14 @@ Namespace in its manifest, at `privileged`.
 
 **What is not held yet:**
 
-- a pod that no manifest shows: which of its runtime's rights it keeps, and in a
-  Knative bundle's namespace, what it asks for of its node. An admission policy
-  that `cluster k8s` writes for each bundle's pods would hold both. *Amended
-  2026-12-31:* such a bundle's own program is given no right to make one there
-  (§15);
-- a volume that a pod's node mounts over a network (`nfs`, for one), which is a
-  call of the node's to a host that `outside` (§10) says nothing of;
+- a pod that no manifest shows: which of its runtime's rights it keeps, what its
+  node mounts for it, and in a Knative bundle's namespace, what else it asks for
+  of its node. An admission policy that `cluster k8s` writes for each bundle's
+  pods would hold each. *Amended 2026-12-31:* a Knative bundle's own program is
+  given no right to make one there (§15);
+- what a driver of the cluster's gets for a pod's own volume (`csi`), which is
+  said and not held. *Amended the same day:* a volume that a node mounts over a
+  network (`nfs`, for one) was not held either, and a manifest's is refused now;
 - a device that a manifest asks for by a resource's name, which whoever runs the
   cluster has put there;
 - what a pod may do through the cluster's API, by its service account. *Amended
@@ -1010,7 +1045,8 @@ Prior art: the levels are
 as GKE documents them: `baseline` is "minimally restrictive", and `restricted`
 "follows Pod hardening best practices". GKE Autopilot blocks a node's
 namespaces, its ports and a privileged container by default, and lets a pod read
-a node's directory only beneath `/var/log`
+a node's directory only beneath `/var/log`. It takes the kinds of volume that
+`restricted` admits, and `gcePersistentDisk` and `nfs`
 ([its security page](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/autopilot-security);
 each read on 2026-12-31).
 
@@ -1030,11 +1066,21 @@ Rejected:
 - **A field that gives a bundle its node.** Every bundle is a guest (ADR-0080).
 - **The newest release's rules** (`latest`). Once a cluster is upgraded, it
   could stop taking what `cluster k8s` takes.
+- **Take `nfs`, as Autopilot does** *(added the same day)*. Autopilot keeps a
+  pod from its node. A bundle is also kept to what it declares that it reaches.
+- **Take a share where the bundle declares `outside`** *(added the same day)*.
+  Its node's call gets past the policies of the other bundles too, and the same
+  share in a PersistentVolume is for whoever runs the cluster to apply.
+- **Refuse `csi` too** *(added the same day)*. Whoever runs the cluster has the
+  driver serve every pod there, and what it gets is not known to be outside what
+  the bundle declares. So it is said.
 
 Held by `cli/test/cluster/k8s-privileges.test.mjs`: what each container has to
 say, by what its bundle declares, that `cluster lower` says it, and that each
-pod the level refuses is refused. The pods, and what the API server of kind
-0.33.0 answered of each, are in `cli/test/fixtures/pod-levels.mjs`. CI's
+pod the level refuses is refused, and each kind of volume but those nine. The
+pods, and what the API server of kind 0.33.0 answered of each, are in
+`cli/test/fixtures/pod-levels.mjs`. `cli/test/cluster/locked.test.mjs` holds an
+image that is a volume. CI's
 lowered-kind job asks the API server it runs about each of them again, in a
 namespace that `cluster k8s` wrote (`dev/pod-levels.mjs`).
 

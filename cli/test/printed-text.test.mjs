@@ -7,8 +7,9 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
+import { parse as parseToml } from "smol-toml";
 
-import { asciiText, shellWord } from "../lib/printed-text.mjs";
+import { asciiText, printedLine, shellWord } from "../lib/printed-text.mjs";
 
 test("shellWord leaves a plain word alone and quotes anything else, as shlex.quote does", () => {
   for (const plain of ["kind-cloister", "/tmp/out/k8s/apply.sh", "a_b.c", "@%+=:,./-", "x=1"]) assert.equal(shellWord(plain), plain);
@@ -54,5 +55,22 @@ test("asciiText writes what is not printable ASCII as its escape, and leaves the
     const text = asciiText(String.fromCharCode(unit));
     if (unit >= 0x20 && unit <= 0x7e) assert.equal(text, String.fromCharCode(unit));
     else assert.equal(text, `\\u${unit.toString(16).padStart(4, "0")}`);
+  }
+});
+
+test("printedLine writes a control character and a line's end as its escape, and leaves the rest as it is", () => {
+  assert.equal(printedLine("a → é😀\r\nb\t\u001b[2J\u007f\u009b\u2028\u2029"), "a → é😀\\u000d\\u000ab\\u0009\\u001b[2J\\u007f\\u009b\\u2028\\u2029");
+  for (let unit = 0; unit <= 0xffff; unit += 1) {
+    const text = String.fromCharCode(unit);
+    const acted = unit < 0x20 || (unit >= 0x7f && unit <= 0x9f) || unit === 0x2028 || unit === 0x2029;
+    assert.equal(printedLine(text), acted ? `\\u${unit.toString(16).padStart(4, "0")}` : text);
+  }
+});
+
+test("a string in a line of JSON or of TOML reads back the same through printedLine", () => {
+  for (const text of ["\u009b2J", "a\\\u0085\"b", "\n\u2028\\u2028", "\u007f"]) {
+    const line = printedLine(JSON.stringify(text));
+    assert.equal(JSON.parse(line), text);
+    assert.equal(parseToml(`text = ${line}`).text, text);
   }
 });

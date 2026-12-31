@@ -1,115 +1,110 @@
 name: measure
-'on':
+on:
   push:
     branches:
-    - claude/measure-default-cluster
+      - claude/measure-default-cluster
 permissions:
   contents: read
 jobs:
-  priority:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - name: files
-      run: |
-        cat > /tmp/priority.sh <<'END_OF_FILE'
-        # What a pod's priority is to the API server, to its node and to a bundle's namespace.
-        set +e
-        K="kubectl --context kind-known"
-        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
-        say() { echo; echo "== $*"; }
-        indent() { sed 's/^/  /' | cut -c1-420; }
-        $K version 2>/dev/null | indent
-        docker pull -q $IMAGE > /dev/null || docker pull -q $IMAGE > /dev/null
-        kind load docker-image --name known $IMAGE > /dev/null 2>&1 || true
-        # pod <namespace> <name> <the spec's other fields, flow text> <the container's other fields, flow text>
-        pod() {
-          printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: "%s", namespace: "%s"}\nspec: {%srestartPolicy: Never, terminationGracePeriodSeconds: 1, containers: [{name: app, image: "%s", args: ["pause"]%s}]}\n' "$2" "$1" "$3" "$IMAGE" "$4"
-        }
-        say "the API's own words"
-        for f in pod.spec.priorityClassName pod.spec.priority pod.spec.preemptionPolicy priorityclass.value priorityclass.globalDefault priorityclass.preemptionPolicy resourcequota.spec.scopeSelector resourcequota.spec.scopes; do
-          echo "-- $f"; $K explain "$f" 2>&1 | sed -n '/DESCRIPTION/,$p' | tail -n +2 | tr -s ' \n' ' ' | fold -w 400 | indent; echo
-        done
-        say "the classes a new cluster has"
-        $K get priorityclass -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.value}{" default="}{.globalDefault}{" preemption="}{.preemptionPolicy}{" "}{.description}{"\n"}{end}' | indent
-        say "a class of one's own"
-        class() { printf 'apiVersion: scheduling.k8s.io/v1\nkind: PriorityClass\nmetadata: {name: "%s"}\nvalue: %s\n' "$1" "$2"; }
-        echo "-- named system-mine"; class system-mine 10 | $K create -f - 2>&1 | indent
-        echo "-- named mine, of 2000000000"; class mine 2000000000 | $K create -f - 2>&1 | indent
-        echo "-- named mine, of 1000000001"; class mine 1000000001 | $K create -f - 2>&1 | indent
-        echo "-- named mine, of 1000000000"; class mine 1000000000 | $K create -f - 2>&1 | indent
-        echo "-- named low, of -10"; class low -10 | $K create -f - 2>&1 | indent
-        say "a priority stated by its number"
-        $K create namespace bundle > /dev/null; $K label namespace bundle pod-security.kubernetes.io/enforce=baseline > /dev/null; sleep 3
-        echo "-- 2000000000, no class"; pod bundle number "priority: 2000000000, " | $K create --dry-run=server -f - 2>&1 | indent
-        echo "-- 0, no class"; pod bundle number "priority: 0, " | $K create --dry-run=server -f - 2>&1 | indent
-        echo "-- 2000000000 with its class"; pod bundle number "priority: 2000000000, priorityClassName: system-cluster-critical, " | $K create --dry-run=server -f - 2>&1 | indent
-        echo "-- a class nobody made"; pod bundle number "priorityClassName: nobody, " | $K create --dry-run=server -f - 2>&1 | indent
-        echo "-- an empty class"; pod bundle number 'priorityClassName: "", ' | $K create --dry-run=server -f - 2>&1 | indent
-        echo "-- SYSTEM-NODE-CRITICAL in capitals"; pod bundle number "priorityClassName: SYSTEM-NODE-CRITICAL, " | $K create --dry-run=server -f - 2>&1 | indent
-        say "what each pod's first process is to its node (oom_score_adj)"
-        pod bundle plain "" "" | $K create -f - 2>&1 | indent
-        pod bundle burstable "" ', resources: {requests: {memory: 32Mi, cpu: 10m}}' | $K create -f - 2>&1 | indent
-        pod bundle guaranteed "" ', resources: {limits: {memory: 32Mi, cpu: 50m}}' | $K create -f - 2>&1 | indent
-        pod bundle cluster "priorityClassName: system-cluster-critical, " "" | $K create -f - 2>&1 | indent
-        pod bundle node "priorityClassName: system-node-critical, " "" | $K create -f - 2>&1 | indent
-        pod bundle own "priorityClassName: mine, " "" | $K create -f - 2>&1 | indent
-        $K -n bundle wait --for=condition=Ready pod --all --timeout=90s 2>&1 | indent
-        for p in plain burstable guaranteed cluster node own; do
-          echo "  $p: oom_score_adj $($K -n bundle exec "$p" -- cat /proc/1/oom_score_adj 2>&1 | head -1) priority $($K -n bundle get pod "$p" -o jsonpath='{.spec.priority} {.spec.preemptionPolicy} {.status.qosClass}')"
-        done
-        say "a quota that admits no pod of the two classes, in a bundle's namespace"
-        quota() {
-          printf 'apiVersion: v1\nkind: ResourceQuota\nmetadata: {name: priority, namespace: "%s"}\nspec:\n  hard: {pods: "0"}\n  scopeSelector:\n    matchExpressions:\n      - {scopeName: PriorityClass, operator: In, values: [system-cluster-critical, system-node-critical]}\n' "$1"
-        }
-        for n in held quick; do $K create namespace $n > /dev/null; $K label namespace $n pod-security.kubernetes.io/enforce=baseline > /dev/null; done
-        quota held | $K create -f - 2>&1 | indent; sleep 6
-        $K -n held get resourcequota priority -o jsonpath='{.status}' | indent; echo
-        for c in system-cluster-critical system-node-critical mine low; do echo "-- a pod of $c"; pod held "of-$c" "priorityClassName: $c, " | $K create -f - 2>&1 | indent; done
-        echo "-- a pod that states none"; pod held none "" | $K create -f - 2>&1 | indent
-        echo "-- a Deployment of system-node-critical"
-        printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: d, namespace: held}\nspec: {selector: {matchLabels: {app: d}}, template: {metadata: {labels: {app: d}}, spec: {priorityClassName: system-node-critical, containers: [{name: app, image: "%s", args: ["pause"]}]}}}\n' "$IMAGE" | $K create -f - 2>&1 | indent
-        sleep 5; $K -n held get deployment d -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}{"\n"}{end}' | indent
-        echo "-- a pod that runs, given the class"; $K -n held patch pod none --type=merge -p '{"spec":{"priorityClassName":"system-node-critical"}}' 2>&1 | indent
-        echo "-- the quota and the pod applied together, in one file"
-        { quota quick; echo ---; pod quick at-once "priorityClassName: system-node-critical, "; } | $K apply -f - 2>&1 | indent
-        sleep 5; echo "   and a second one a little later"; pod quick later "priorityClassName: system-node-critical, " | $K create -f - 2>&1 | indent
-        $K -n quick get resourcequota priority -o jsonpath='{.status}' | indent; echo
-        say "whoever may write the namespace's quotas"
-        $K auth can-i --list --as=system:serviceaccount:held:default -n held 2>&1 | grep -i quota | indent
-        for r in admin edit; do echo "  $r writes resourcequotas: $($K get clusterrole $r -o json | python3 -c '
-        import json, sys
-        print(sorted({v for r in json.load(sys.stdin)["rules"] if "resourcequotas" in r.get("resources", []) for v in r["verbs"]}))')"; done
-        true
-        END_OF_FILE
-    - name: ask
-      run: |
-        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-        bash /tmp/priority.sh
   knative:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - name: files
-      run: |
-        cat > /tmp/knpriority.sh <<'END_OF_FILE'
-        # What Knative, as it is released, says of a pod's priority, asked of its webhooks: nothing is made.
-        set +e
-        V=knative-v1.24.0
-        K="kubectl --context kind-known"
-        for url in https://github.com/knative/serving/releases/download/$V/serving-crds.yaml https://github.com/knative/serving/releases/download/$V/serving-core.yaml; do
-          curl -fsSL --retry 2 -m 60 -o /tmp/part.yaml "$url" || echo "not fetched: $url"
-          $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1 || { sleep 5; $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1; echo "applied again: $?"; }
-        done
-        $K wait --for=condition=Available deployment --all -n knative-serving --timeout=300s | tail -1
-        fn() { printf 'apiVersion: serving.knative.dev/v1\nkind: Service\nmetadata: {name: fn}\nspec: {template: {spec: {%scontainers: [{image: registry.k8s.io/e2e-test-images/agnhost:2.53, args: ["netexec"]}]}}}\n' "$1"; }
-        echo "== with nothing more"; fn "" | $K create --dry-run=server -f - 2>&1 | cut -c1-420
-        for c in system-node-critical system-cluster-critical mine; do echo "== priorityClassName: $c"; fn "priorityClassName: $c, " | $K create --dry-run=server -f - 2>&1 | cut -c1-420; done
-        echo "== what its config-features says of it"
-        $K -n knative-serving get configmap config-features -o jsonpath='{.data._example}' | grep -i -B8 "priorityclass" | cut -c1-200 | head -30
-        true
-        END_OF_FILE
-    - name: ask
-      run: |
-        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-        bash /tmp/knpriority.sh
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
+      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+        with:
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Dependencies
+        run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+      - name: smoke:lowered-knative
+        run: |
+          SECONDS=0
+          task smoke:lowered-knative
+          echo "took $SECONDS s"
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
+      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+        with:
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Dependencies
+        run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+      - name: smoke:lowered-kind
+        run: |
+          SECONDS=0
+          task smoke:lowered-kind
+          echo "took $SECONDS s"
+  drafted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
+      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+        with:
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Dependencies
+        run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+      - name: smoke:lowered-drafted
+        run: |
+          SECONDS=0
+          task smoke:lowered-drafted
+          echo "took $SECONDS s"
+  hold:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
+      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+        with:
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Dependencies
+        run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+      - name: smoke:compose-hold
+        run: |
+          SECONDS=0
+          task smoke:compose-hold
+          echo "took $SECONDS s"
+          task smoke:compose-hold -- podman
+          echo "took $SECONDS s"

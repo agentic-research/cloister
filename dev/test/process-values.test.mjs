@@ -81,10 +81,18 @@ secretKey = "token"
 name = "EMPTY"
 value = ""
 
+[[bundles.external.env]]
+name = "PASSWORD"
+value = "not-a-secret"
+
 [[bundles.placements]]
 env = "local"
 kind = "kubernetes"
 manifest = "app.yaml"
+
+[[bundles.placements.secrets]]
+variable = "PASSWORD"
+secret = "app-password"
 
 [[bundles]]
 name = "image-start"
@@ -115,8 +123,10 @@ const GIVEN = ["PATH=/usr/bin", "HOSTNAME=app-1", "KUBERNETES_SERVICE_HOST=10.96
 
 test("a bundle's process is its entry point, its args, and each env row whose value cluster.toml states", async () => {
   const cluster = await parseTomlToCluster(CLUSTER);
-  // A row bound to a connection or a secret is given its value by the placement.
+  // A row bound to a connection or a secret is given its value by the
+  // placement, and so is one that this placement reads from a secret.
   assert.deepEqual(declaredProcess(cluster, "app", "local"), DECLARED);
+  assert.deepEqual(declaredProcess(cluster, "app", "elsewhere"), { ...DECLARED, env: [...DECLARED.env, ["PASSWORD", "not-a-secret"]] });
   assert.throws(() => declaredProcess(cluster, "image-start", "local"), /^Error: bundle "image-start" declares no entryPoint: its command line starts with the image's own, which cluster\.toml does not state$/);
   assert.throws(() => declaredProcess(cluster, "nope", "local"), /^Error: cluster\.toml declares no bundle "nope"$/);
   // An address token is the address its placement gives the port there

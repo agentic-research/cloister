@@ -9,7 +9,7 @@
 // port's own number. Every placement's start takes them (`startOf`), and
 // cluster.toml is refused when an argument names what no placement can give.
 // What each placement writes is held in start.test.mjs, beside the rest of
-// the start.
+// the start, and where a bundle dials another in dialled-addresses.test.mjs.
 //
 // Run with:
 //   node --test cli/test/cluster/listen-addresses.test.mjs
@@ -194,7 +194,7 @@ ${body}
 
 // ── Reading a token, and writing what it names ──────────────────────────────
 
-test("a token is ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} or ${CLOISTER_PORT_<port>}, anywhere in an argument, and ${CLOISTER_ begins nothing else", () => {
+test("a token that names a port is ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} or ${CLOISTER_PORT_<port>}, anywhere in an argument, and ${CLOISTER_ begins nothing else but one that names a connection", () => {
   const forms = (arg) => addressTokens(arg).tokens.map((t) => [t.form, t.port, arg.slice(t.at, t.end)]);
   assert.deepEqual(forms(`--bind=${token("HOST", "admin")}:${token("PORT", "admin")}`), [
     ["HOST", "admin", "${CLOISTER_HOST_admin}"],
@@ -252,7 +252,7 @@ test("a program told where to listen by a variable is told, in every placement, 
   }
   const guest = listenAddresses(web, "local");
   assert.deepEqual(startOf(web.kind.external, guest).args[1], "127.0.0.1:8080");
-  assert.deepEqual(lowerEnvironment("web", web.kind.external.env, new Map(), guest), [
+  assert.deepEqual(lowerEnvironment("web", web.kind.external.env, guest), [
     { name: "LISTEN", value: "127.0.0.1:8080" }, { name: "ADMIN", value: "http://127.0.0.1:9090/metrics" }, { name: "NOTE", value: "$HOME ${PATH} $(LISTEN)" },
   ]);
   // A reader that gives no placement's addresses is refused by the row's name.
@@ -270,7 +270,9 @@ test("compose writes the address it gives", async () => {
 test("an argument, or an env row's value, that names what no placement can give is refused when cluster.toml is parsed, for every placement", async () => {
   const cases = [
     ["--listen=${CLOISTER_ADDRESS_http}", "",
-      'holds "${CLOISTER_" at character 9 where no address token begins. It begins ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} or ${CLOISTER_PORT_<port>}, <port> being the name of one of the bundle\'s TCP ports, and nothing else (ADR-0078 §5)'],
+      'holds "${CLOISTER_" at character 9 where no address token begins. It begins ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} or ${CLOISTER_PORT_<port>}, <port> being the name of one of the bundle\'s TCP ports, ' +
+        'or ${CLOISTER_CONNECTION_URL_<connection>}, ${CLOISTER_CONNECTION_ADDR_<connection>}, ${CLOISTER_CONNECTION_HOST_<connection>} or ' +
+        '${CLOISTER_CONNECTION_PORT_<connection>}, <connection> being the name of one of its connections, and nothing else (ADR-0078 §5)'],
     [token("ADDR", "grpc"), "",
       'names ${CLOISTER_ADDR_grpc}, but bundle "web" declares no port "grpc" (its TCP ports: http, admin). Declare it in [[bundles.ports]] (ADR-0078 §5)'],
     [token("HOST", "ctl"), SOCKET,
@@ -328,7 +330,8 @@ test("loopbackOnly is refused on a port that nothing would present to the bundle
 });
 
 test("${CLOISTER_ is read in args and an env row's value only, so it is refused in an entryPoint and in a row's name and path, where no placement would give it", async () => {
-  const read = "which is read only in args and in an env row's value, where it names the address a placement gives one of the bundle's ports (ADR-0078 §5)";
+  const read = "which is read only in args and in an env row's value, where it names an address the bundle's placement gives: " +
+    "where one of its ports listens, or where one of its connections is dialled (ADR-0078 §5)";
   for (const [external, what] of [
     ['entryPoint = "/usr/bin/${CLOISTER_ADDR_http}"', "entryPoint"],
     [variable("${CLOISTER_ADDR_http}", "x"), 'env "${CLOISTER_ADDR_http}" name'],

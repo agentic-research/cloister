@@ -358,9 +358,14 @@ test("a reason that quotes the receipt is printed as text a terminal only shows"
   const key = await receiptKey();
   const kept = await keptBy(key);
   const receipt = base64UrlEncode(canonicalCbor({ "\u009b2J\u202e\n": 1 }));
-  const { code, out } = await receipts("verify", file("receipts.jsonl", logOf({ ...kept, receipt })), "--key", key.publicKey);
+  const log = file("receipts.jsonl", logOf({ ...kept, receipt }));
+  const { code, out } = await receipts("verify", log, "--key", key.publicKey);
   assert.equal(code, 3);
   assert.equal(out, 'line 1: decode: receipt envelope has unexpected keys: ["\\u009b2J\\u202e\\n"]\nverified 0 of 1 lines');
+  // In JSON the reason reads back as it is, and the text a terminal shows holds none of it.
+  const json = (await receipts("verify", log, "--key", key.publicKey, "--json")).out;
+  assert.ok(!json.includes("\u009b"), json);
+  assert.equal(JSON.parse(json).refused[0].reason, 'decode: receipt envelope has unexpected keys: ["\u009b2J\u202e\\n"]');
 });
 
 test("a time no clock gives is said as the number the gateway signed, or refused where no number holds it", async (t) => {

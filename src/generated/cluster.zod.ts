@@ -429,7 +429,7 @@ export const PlacementSpecSchema: z.ZodType<PlacementSpec> = z.lazy(() =>
     sharesNetworkOf: z.string().default(""),
     /** Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only. */
     container: z.string().default(""),
-    /** Secrets the bundle reads under another name, or at another key or version, in this environment. Under compose a name is the variable that holds the secret, with no key or version. Not for a microVM. */
+    /** Variables the bundle reads from a secret in this environment, where its env row reads the secret under another name, key or version, or, on a forwarded kind, reads none. Under compose a name is the variable that holds the secret, with no key or version. Not for a microVM. */
     secrets: z.array(PlacementSecretSchema).readonly().default([]),
     /** More rendered manifest files that are part of this placement, each a path relative to the cluster directory: objects kept in files of their own, such as a ConfigMap or a Secret the workload reads. They are read, checked and copied with 'manifest', which the row must also name. */
     extraManifests: z.array(z.string()).readonly().default([]),
@@ -517,12 +517,12 @@ export interface PlacementPort {
   hostPort: number;
 }
 
-/** What one secret the bundle reads is called in one placement, and the key or version read there. */
+/** The secret one of the bundle's variables is read from in one placement, and the key or version read there. */
 export const PlacementSecretSchema: z.ZodType<PlacementSecret> = z.lazy(() =>
   z.object({
-    /** The name of one of the bundle's env rows that reads a secret. Once per placement. */
+    /** The name of one of the bundle's env rows. Once per placement. Under compose, one that reads a secret. */
     variable: z.string().default(""),
-    /** What that secret is called in this environment; under compose, the variable that holds it. Empty means the name its env row gives. */
+    /** What the secret is called in this environment; under compose, the variable that holds it. Empty means the name its env row gives, so a variable whose env row reads no secret needs it. */
     secret: z.string().default(""),
     /** The key or version read in this environment. Empty means the one its env row reads. Not under compose, where a variable holds one value. */
     secretKey: z.string().default(""),
