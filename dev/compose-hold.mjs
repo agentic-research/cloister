@@ -35,9 +35,11 @@
 //     reaches one: a bundle that declares that it calls them, and one whose
 //     port is published (ADR-0078 §10). The host outside is the registry the
 //     images came from
-//   - where the engine runs as root, a container that is kept in still
-//     reaches what its host serves on every address, and where it does not,
-//     none does, as the graph says
+//   - a container that is kept in reaches nothing the engine's host serves on
+//     every address, at any IPv4 address of the host's, and has no IPv6 address
+//     but the link-local one podman gives each container (ADR-0078 §13). The
+//     host of podman run as root answers it at its address on their network, as
+//     the graph says. That of an engine run as root answers one with a way out
 //   - each program has the rights of root's that its bundle declares, and no
 //     others, though its image starts it as root (ADR-0078 §11): by what the
 //     kernel says of it, and by what a program there is refused. One that
@@ -60,7 +62,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { release, tmpdir } from "node:os";
+import { networkInterfaces, release, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -96,6 +98,8 @@ const engine = (...args) => execFileSync(ENGINE, args, { stdio: ["ignore", "pipe
 const compose = (...args) => engine(...COMPOSE, "-f", file, ...args);
 /** Whether the engine runs as this machine's root, by what it says of itself. */
 const AS_ROOT = ["same", "remapped"].includes(containerUsers(JSON.parse(engine("info", "--format", "{{json .}}")), release()));
+/** The engine whose host has an address on an internal network, and answers there (ADR-0078 §13). */
+const PODMAN_AS_ROOT = AS_ROOT && ENGINE === "podman";
 // A service's one container, by the name compose gave it within the file's
 // project: the file names none (ADR-0078 §7).
 function containerOf(service) {
@@ -128,24 +132,36 @@ for (const path of committed) {
   else fail(`${ENGINE}'s compose cannot read ${path}: ${parsed.stderr.trim()}`);
 }
 
-// The same over HTTP: fetch a URL from inside a container.
-const GET = 'import sys,urllib.request\ntry:\n    print("http:%d" % urllib.request.urlopen(sys.argv[1], timeout=3).status)\nexcept Exception as e:\n    r = getattr(e, "reason", e)\n    print("refused:" + type(r).__name__)\n';
-const fetchFrom = (service, url) => inside(service, GET, url);
+// The same over HTTP: fetch each of some URLs from inside a container.
+const GET = 'import json,sys,urllib.request\ndef got(url):\n    try:\n        return "http:%d" % urllib.request.urlopen(url, timeout=3).status\n    except Exception as e:\n        return "refused:" + type(getattr(e, "reason", e)).__name__\nprint(json.dumps([got(url) for url in sys.argv[1:]]))\n';
+const fetchEach = (service, urls) => JSON.parse(inside(service, GET, ...urls));
+const fetchFrom = (service, url) => fetchEach(service, [url])[0];
 /** The engine's record of `service`'s container. */
 const containerRecord = (service) => JSON.parse(engine("container", "inspect", containerOf(service)))[0];
 /**
- * The host, as `service`'s container sees it: the engine's own address on
- * each network the container is on. An internal network gives a container no
- * default route to read it from. Podman writes a network's record its own way.
+ * The addresses of the engine's host that `service`'s container may dial: the
+ * one on each network the container is on (`there`), which an internal network
+ * of Docker's has none of (ADR-0078 §13), and then each other IPv4 one that
+ * this machine has. Podman writes a network's record its own way.
  */
 function hostAddresses(service) {
-  return Object.keys(containerRecord(service).NetworkSettings.Networks).map((name) => {
+  const there = Object.keys(containerRecord(service).NetworkSettings.Networks).flatMap((name) => {
     const [network] = JSON.parse(engine("network", "inspect", name));
-    const address = network.subnets?.[0]?.gateway ?? network.IPAM?.Config?.[0]?.Gateway;
-    if (!address) throw new Error(`${ENGINE} gives no address of its own on network "${name}"`);
-    return address;
+    return network.subnets?.[0]?.gateway ?? network.IPAM?.Config?.[0]?.Gateway ?? [];
   });
+  const own = Object.values(networkInterfaces()).flatMap((rows) => rows ?? []).filter(({ family, internal }) => family === "IPv4" && !internal).map(({ address }) => address);
+  return { there, every: [...new Set([...there, ...own])] };
 }
+/** What `service` is answered at `port` of each address of the host's: `[address, answer]`. */
+function askHost(service, addresses, port) {
+  const answers = fetchEach(service, addresses.map((address) => `http://${address}:${port}/`));
+  return addresses.map((address, i) => /** @type {const} */ ([address, answers[i]]));
+}
+/** Several of those in one line. */
+const answered = (asked) => asked.map(([address, answer]) => `${address} ${answer}`).join(", ");
+// The networks a container has an IPv6 address on, its loopback aside. One that
+// is for its own link alone is marked: podman gives each container that one.
+const IPV6 = 'import os\nlisted="/proc/net/if_inet6"\nrows=[line.split() for line in open(listed)] if os.path.exists(listed) else []\nprint(" ".join(name+("(link)" if scope=="20" else "") for _,_,_,scope,_,name in rows if name!="lo"))\n';
 // A host outside the cluster: a connection to one's address, and a look-up of
 // its name.
 const LEAVE = 'import errno,socket,sys\nname,address=sys.argv[1:]\ns=socket.socket()\ns.settimeout(5)\ntry:\n    s.connect((address,443))\n    at="connected"\nexcept OSError as e:\n    at=errno.errorcode.get(e.errno,type(e).__name__)\ntry:\n    socket.getaddrinfo(name,443)\n    by="found"\nexcept socket.gaierror:\n    by="not found"\nprint(at+", "+by)\n';
@@ -181,6 +197,7 @@ let published = 0;
 let unpublished = 0;
 let bothWays = 0;
 let keptIn = 0;
+let hostReached = 0;
 let calledOut = 0;
 let notKept = 0;
 let ofRoot = 0;
@@ -330,11 +347,10 @@ try {
           else fail(`"${service}" has no connection to "${target}" and got "${got}" ${how}`);
         }
       }
-      for (const address of hostsOf.get(service)) {
-        const viaHost = fetchFrom(service, `http://${address}:${hostPort}/`);
-        if (viaHost.startsWith("refused:")) say(`ok    not via the host   ${service} → ${address}:${hostPort}: ${viaHost}`);
-        else fail(`"${service}" reached the published port through the host's address ${address}: ${viaHost}`);
-      }
+      const viaHost = askHost(service, hostsOf.get(service).every, hostPort);
+      const reached = viaHost.filter(([, answer]) => !answer.startsWith("refused:"));
+      if (reached.length === 0) say(`ok    not via the host   ${service} → ${target}, at port ${hostPort} of the host's: ${answered(viaHost)}`);
+      else fail(`"${service}" reached the published port of "${target}" through the host, at ${answered(reached)}`);
     }
   }
   // ── Root's rights ────────────────────────────────────────────────────────
@@ -379,17 +395,23 @@ try {
       const line = `${service} → ${registry} at ${outsideAddress}: ${got}`;
       if (got !== want) { fail(`${line}, and "${want}" is what the graph says of "${row.bundle}": ${row.why}`); continue; }
       say(`ok    ${(kept ? "kept in" : row.declared ? "calls out" : "not kept, as said").padEnd(18)} ${line}`);
-      if (!kept) continue;
-      // The host is on each of its networks. An engine that runs as root lets
-      // a container there reach what the host serves on every address, and one
-      // that does not refuses it.
-      for (const address of hostsOf.get(service)) {
-        const answer = fetchFrom(service, `http://${address}:${host.port}/`);
-        if (AS_ROOT ? answer === "http:200" : answer.startsWith("refused:")) say(`ok    the host, as said  ${service} → ${address}:${host.port}: ${answer}`);
-        else fail(`"${service}" asked for what the host serves on every address, at ${address}, and got "${answer}", from an engine that ${AS_ROOT ? "runs" : "does not run"} as root`);
+      const { there, every } = hostsOf.get(service);
+      if (!kept) {
+        // The control: what the host serves is there to be reached.
+        hostReached += askHost(service, there, host.port).filter(([, answer]) => answer === "http:200").length;
+        continue;
       }
+      if (every.length === 0) fail(`this machine and ${ENGINE} name no address of the host's for "${service}" to try`);
+      const asked = askHost(service, every, host.port);
+      const answers = (address) => PODMAN_AS_ROOT && there.includes(address);
+      const otherwise = asked.filter(([address, answer]) => (answers(address) ? answer !== "http:200" : !answer.startsWith("refused:")));
+      for (const [address, answer] of otherwise) fail(`"${service}" asked the host, at ${address}, for what it serves on every address, and got "${answer}". The graph says it is ${answers(address) ? "" : "not "}reached there`);
+      const six = inside(service, IPV6).split(" ").filter((on) => on !== "" && !(ENGINE === "podman" && on.endsWith("(link)")));
+      if (six.length > 0) fail(`"${service}" has an IPv6 address on ${six.join(" and ")}, and the file asks for none on an internal network`);
+      if (otherwise.length + six.length === 0) say(`ok    the host, as said  ${service} → port ${host.port}: ${answered(asked)}`);
     }
   }
+  if (AS_ROOT && hostReached === 0) fail("no container with a way out reached what the host serves on every address, so that none kept in does shows nothing");
   if (keptIn === 0) fail("the graph says of no bundle of the fixture that it is kept from hosts outside the cluster, so none was tried");
   if (calledOut === 0) fail("no bundle of the fixture declares that it calls hosts outside the cluster, so none was tried");
   if (notKept === 0) fail("the graph says of no bundle that declares no way out that it is not kept from one, so none was tried");

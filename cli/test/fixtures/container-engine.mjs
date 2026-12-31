@@ -103,7 +103,7 @@ export function engine({ images = {}, pulls = {}, containers = [], networks = []
  * namespace it joined, else it is on `networks`, and `state` what is otherwise
  * so of its State. `said` is what it wrote, to its stdout and to its stderr.
  */
-export const container = (service, { labels = {}, joins, networks = ["shop_between.router.tool"], state = {}, ...more } = {}) => ({
+export const container = (service, { labels = {}, joins, networks = ["shop_inside.router.tool"], state = {}, ...more } = {}) => ({
   Id: `c-${service}`,
   Config: { Labels: { "com.docker.compose.project": "shop", "com.docker.compose.service": service, [CONFIG_HASH]: `made-${service}`, "cloister.bundle": service.split(".")[0], ...labels } },
   State: { Status: "running", Running: true, OOMKilled: false, ExitCode: 0, Error: "", StartedAt: "2026-12-27T12:00:00Z", ...state },

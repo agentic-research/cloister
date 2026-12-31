@@ -14,11 +14,9 @@
 - `cloister cluster graph` says of each bundle whether it calls out, and what
   holds it if it does not, or that nothing does. A compose bundle whose port is
   published on the host is not held, since Docker publishes no port from an
-  internal network. Nor is a workload on Kubernetes, Knative or Cloud Run. An
-  engine run as root still lets a container it holds reach what the engine's
-  host serves on every address.
-- Compose's networks have other names: `between.<A>.<B>` for the two ends of a
-  connection, and `alone.<A>`, `outside.<A>` or `published.<A>` for one bundle.
+  internal network. Nor is a workload on Kubernetes, Knative or Cloud Run.
+- Compose's networks have other names: `inside.<A>.<B>` for the two ends of a
+  connection, and `inside.<A>`, `outside.<A>` or `published.<A>` for one bundle.
 
 **Upgrade.** Write `outside = "any"` under `[bundles.external]` for each bundle
 that calls a host outside the cluster: notme, which asks an issuer for its keys,

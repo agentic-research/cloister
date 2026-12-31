@@ -42,10 +42,10 @@ services:
       - "--external-addr=cloister.ROSARY_BUNDLE=rosary:8383"
       - "--external-addr=cloister.NOTME=notme-identity:8788"
     networks:
-      - between.cloister-router.llo
-      - between.cloister-router.mache
-      - between.cloister-router.notme-identity
-      - between.cloister-router.rosary
+      - inside.cloister-router.llo
+      - inside.cloister-router.mache
+      - inside.cloister-router.notme-identity
+      - inside.cloister-router.rosary
       - outside.cloister-router
     ports:
       - "127.0.0.1:8787:8787"
@@ -68,7 +68,7 @@ services:
     security_opt:
       - no-new-privileges:true
     networks:
-      - between.cloister-router.notme-identity
+      - inside.cloister-router.notme-identity
       - outside.notme-identity
     # not published: port "http" (8788) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
 
@@ -117,7 +117,7 @@ services:
       - "--socket-addr=port=0.0.0.0:7532"
       - "--external-addr=program=127.0.0.1:7533"
     networks:
-      between.cloister-router.mache:
+      inside.cloister-router.mache:
         aliases:
           - mache
 
@@ -140,7 +140,7 @@ services:
       - "--port"
       - "8383"
     networks:
-      - between.cloister-router.rosary
+      - inside.cloister-router.rosary
     # not published: port "mcp" (8383) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
     user: "${CLOISTER_WORKSPACE_USER:-}"
     volumes:
@@ -174,7 +174,7 @@ services:
       - "--mcp-allow-public"
       - "--mcp-no-auth"
     networks:
-      - between.cloister-router.llo
+      - inside.cloister-router.llo
     # not published: port "mcp" (8384) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
     user: "${CLOISTER_WORKSPACE_USER:-}"
     volumes:
@@ -188,22 +188,34 @@ volumes:
     driver: local
 
 networks:
-  between.cloister-router.llo:
+  inside.cloister-router.llo:
     # cloister-router → llo
     driver: bridge
     internal: true
-  between.cloister-router.mache:
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+  inside.cloister-router.mache:
     # cloister-router → mache
     driver: bridge
     internal: true
-  between.cloister-router.notme-identity:
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+  inside.cloister-router.notme-identity:
     # cloister-router → notme-identity
     driver: bridge
     internal: true
-  between.cloister-router.rosary:
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+  inside.cloister-router.rosary:
     # cloister-router → rosary
     driver: bridge
     internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
   outside.cloister-router:
     # cloister-router → hosts outside the cluster
     driver: bridge
