@@ -323,13 +323,13 @@ the port has strength `none`, since who else calls is your manifest's to say. A
 policy you apply apart from the manifest is not read
 ([ADR-0070](../adr/0070-placements-and-channel-strength.md) §3).
 
-What brings requests in from outside the cluster is an object of yours in the
-manifest: an Ingress, an HTTPRoute, or a Service of type `NodePort` or
-`LoadBalancer`. A Service publishes every port it has, so that type is refused
-unless each of them has `expose = "edge"`. Where the bundle has other ports too,
-leave the Service that `cluster lower` wrote as it is, and publish the open port
-by a second one, here in a file that the placement row lists in
-`extraManifests`:
+What brings requests in to a `kubernetes` bundle from outside the cluster is an
+object of yours in the manifest: an Ingress, an HTTPRoute, or a Service of type
+`NodePort` or `LoadBalancer`. A Service publishes every port it has, so that
+type is refused unless each of them has `expose = "edge"`. Where the bundle has
+other ports too, leave the Service that `cluster lower` wrote as it is, and
+publish the open port by a second one, here in a file that the placement row
+lists in `extraManifests`:
 
 ```yaml
 apiVersion: v1
@@ -352,6 +352,37 @@ EndpointSlice, by which it would send its callers to one.
 
 A caller through a node port may arrive with a node's address. To narrow the
 policy by the caller's own, set `externalTrafficPolicy: Local` on the Service.
+
+Callers outside the cluster reach a `knative` bundle by the route Knative gives
+its Service, where the bundle's port has `expose = "edge"`. `cluster lower` then
+leaves out the label that keeps the Service inside. Its name there ends in the
+cluster's domain, which whoever runs the cluster sets (`config-domain`, in
+namespace `knative-serving`). While that names none, no Knative Service answers
+outside. To give the bundle a name of your own, map it to the Service, in a file
+that the placement row lists in `extraManifests`:
+
+```yaml
+apiVersion: serving.knative.dev/v1beta1
+kind: DomainMapping
+metadata:
+  name: shop.example.com
+  namespace: shop
+spec:
+  ref:
+    apiVersion: serving.knative.dev/v1
+    kind: Service
+    name: shop
+```
+
+Whoever runs the cluster gives the bundle's namespace that name by a
+ClusterDomainClaim, applied before these manifests, or lets each namespace claim
+one (`autocreate-cluster-domain-claims`, in `config-network`).
+
+No policy says who calls a Knative bundle, so `cluster k8s` refuses whatever
+else in its manifest would lead callers in from outside. That is an Ingress, an
+HTTPRoute, a Service of type `NodePort` or `LoadBalancer`, and a Route or a
+DomainMapping of a Knative Service whose port has not `expose = "edge"`
+([ADR-0070](../adr/0070-placements-and-channel-strength.md) §2).
 
 After a change to `cluster.toml`, run `cluster k8s` again and apply what it
 writes. Each policy replaces the one before, so a connection you took out is
