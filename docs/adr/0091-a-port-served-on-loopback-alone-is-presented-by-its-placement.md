@@ -134,6 +134,10 @@ each container it makes, and `compose config --hash` gives the hash of each
 service as the files are now. Where compose does not say, the bundle's container
 is stopped, which costs it a restart.
 
+*Amended 2026-12-31:* so is the gateway. A relay that is made anew may have
+another address, and the gateway's workerd looks up each peer's once, as it
+starts ([ADR-0075](0075-one-graph.md) §23).
+
 ### 4. No bundle joins another's network namespace
 
 `sharesNetworkOf` is retired: a value is refused, and the refusal says what to
@@ -204,9 +208,9 @@ that runs it. The gateway's edges to mache, to rosary and to notme-identity are
   `loopbackOnly` on the port instead.
 - An operator who starts the compose file with compose alone, after its relay has
   ended, restarts the relay (`docker compose restart mache.mcp`), which compose
-  follows with what joined it. On podman one who does so after a build of the
-  gateway's image removes the bundle's container first (§3). `cloister cluster
-  up` does both unasked.
+  follows with what joined it, and then the gateway (ADR-0075 §23). On podman
+  one who does so after a build of the gateway's image removes the bundle's
+  container first (§3). `cloister cluster up` does all of it unasked.
 
 ## What holds it
 
@@ -226,6 +230,7 @@ that runs it. The gateway's edges to mache, to rosary and to notme-identity are
 - All of it on running containers: the `compose-serves` CI job starts this
   repository's cluster from the images it pins, dials each edge's target from
   every other network namespace of the cluster, and kills each container in turn
-  and starts it again with `cloister cluster up`. A tool of what was killed is
-  called after each, and the gateway comes last, since it keeps what an upstream
-  lists for a while and a listing may be from before the kill.
+  and starts it again with `cloister cluster up`. What is made anew is what was
+  killed and what had something of it (§3), and a tool of it is called after
+  each. The gateway comes last, since it keeps what an upstream lists for a
+  while and a listing may be from before the kill.

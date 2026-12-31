@@ -355,11 +355,14 @@ holds what runs to what `cluster.toml` declares:
   work on the workspace.
 - The target of each edge `cloister cluster graph` calls held answers its caller,
   and no other bundle.
-- Each container, killed, is made anew by `cloister cluster up`, and serves as it
-  did.
+- `cloister cluster up`, run again, leaves each container as it is. Once
+  `cluster.toml` has changed what the gateway dials, or a container has been
+  killed, it makes that anew, with what kept its network namespace or its
+  address, and each serves as it did
+  ([ADR-0075 §23](../adr/0075-one-graph.md)).
 
-It needs Docker with the compose plugin, and the gateway's image, which no
-registry holds:
+It needs Docker with the compose plugin, or podman with Docker Compose, and the
+gateway's image, which no registry holds:
 
 ```sh
 task image:tools                             # one-time: melange and apko, installed with Go
@@ -368,11 +371,14 @@ task smoke:compose-serves                    # this repository's cluster
 task smoke:compose-serves -- agent-cluster   # a scaffold of a recipe
 ```
 
-CI runs it on every pull request, for this repository's cluster and for a
-scaffold of each recipe that declares an input. The gate (`task lint`) starts no
-container. It runs the code the image's build makes, beside a stand-in for each
-server the gateway's host dials, and asks that gateway what it answers with a
-lease and with none (`gen/test/emit-workerd-code.test.mjs`).
+For podman, `task image:load ENGINE=podman` loads the image, which is built in
+Docker all the same, and `task smoke:compose-serves -- podman` runs the check.
+
+CI runs it on every pull request, for this repository's cluster on both engines
+and for a scaffold of each recipe that declares an input. The gate (`task lint`)
+starts no container. It runs the code the image's build makes, beside a stand-in
+for each server the gateway's host dials, and asks that gateway what it answers
+with a lease and with none (`gen/test/emit-workerd-code.test.mjs`).
 
 ## Schema anatomy
 
