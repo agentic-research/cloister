@@ -272,6 +272,12 @@ graph TB
   (`src/manifest/check.ts`). `cloister cluster generate` runs the same
   function before it writes the file, so a declaration the gateway would
   refuse is refused where it is made.
+- **What starts a gateway asks first whether its files are current.** An edit to
+  `cluster.toml` reaches `gateway/` when `cloister cluster generate` runs. So
+  `cloister cluster up`, `cloister run`, `cloister dev serve` and this
+  repository's own launchers render the files a gateway would serve, compare
+  them with the ones that are there (`cli/lib/cluster/generate.mjs`), and start
+  nothing when they differ (ADR-0090 §4).
 - **The image is code; the cluster directory is configuration.** The image
   carries the Worker's code and no config. `gateway/config.capnp` imports the
   code from the image (`code.capnp`), and records the digest of the template

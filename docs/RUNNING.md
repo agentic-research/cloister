@@ -138,6 +138,11 @@ bootstrap fails with a named error and leaves nothing behind. That ordering is
 deliberate: minting is the security-relevant step, and a half-bootstrapped tree
 with a stray credential is worse than a clean refusal.
 
+It checks the gateway's declaration there too. The gateway a run starts serves
+`gateway/gateway.json`, which `cloister cluster generate` writes from
+`cluster.toml`. After an edit that changes what the gateway serves, a run
+refuses until you have run that command, and names it.
+
 This is a prerequisite for **`cloister run` only**. `task lint`, `task test` and
 `task verify` do not need it and must never need it — a gate that required a
 local credential to run would be a gate contributors could not run.
@@ -219,8 +224,9 @@ It refuses what a run refuses of the command and of `cluster.toml`, with exit
 2: a harness no `[[gateway.harnessTargets]]` row declares, `--audit` for a
 harness that declares no audit mode, a file the parser refuses, a `--repo`
 given twice, inside another, or reaching the checkout, and a `--shim-port` that
-is another of the run's own ports. What it finds on the machine it reports, and
-exits 0. When a declared skill is ABSENT, CHANGED or
+is another of the run's own ports. It refuses a `gateway/gateway.json` that is
+not what `cluster.toml` renders now with exit 1, as a run does. What it finds on
+the machine it reports, and exits 0. When a declared skill is ABSENT, CHANGED or
 UNREADABLE, or when a directory every confined run is granted reaches the
 checkout (a checkout under the system's temporary directory on macOS, say), it
 says a run refuses to start; `cloister skills list` is the command that exits

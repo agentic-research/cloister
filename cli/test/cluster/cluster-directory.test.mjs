@@ -136,8 +136,10 @@ test("the commands asked here are every one that takes a cluster directory", () 
 test("a command that says it reads or writes a cluster's files takes the cluster's directory", () => {
   /** Each one that names it another way. */
   const otherwise = {
+    "dev serve": "--dir is the checkout it serves, whose cluster.toml it reads",
     init: "--out is the directory it makes a cluster in",
     install: "it installs the checkout it runs from",
+    run: "it reads the cluster.toml of the checkout it runs from, which serves the run",
   };
   const naming = COMMANDS.filter(({ detail, summary, flags = [], arguments: given = [] }) =>
     [summary, detail, ...flags.map((flag) => flag.summary), ...given.map((argument) => argument.summary)]

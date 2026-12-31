@@ -68,6 +68,8 @@ function checkout(t, { asked = [], brought = [], local = null }) {
     companionWorkers: () => [],
     exists: () => true,
     listenForStop: (/** @type {object} */ options) => listenForStop({ ...options, signals, streams: [] }),
+    // What the checkout's gateway/ holds is served-declaration.test.mjs's.
+    loadHarnessConfig,
     devAuthority: async () => standInAuthority(),
     serveReceiptSigner: async () => standInReceiptSigner(),
     spawn: (/** @type {string} */ command, /** @type {string[]} */ args, /** @type {object} */ options) => {

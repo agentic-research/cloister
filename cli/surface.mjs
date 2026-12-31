@@ -117,6 +117,10 @@ export const COMMANDS = [
       "manifest its sandbox applies, which names each repo, every other path the " +
       "run grants and the shim's port, so its digest differs from run to run " +
       "(ADR-0042).\n\n" +
+      "The gateway a run starts serves the gateway/gateway.json of the checkout that " +
+      "serves the run. A run, and a dry run, refuse one that is not what `cloister " +
+      "cluster generate` would write from that checkout's cluster.toml now, before " +
+      "anything is made (ADR-0090).\n\n" +
       "A run ends when the harness does, with the harness's status, and with 1 when " +
       "cloister's router or the harness shim ends first or a process the run starts " +
       "cannot start. SIGTERM and SIGHUP stop a run, as SIGINT (Ctrl-C) and SIGQUIT do " +
@@ -197,7 +201,9 @@ export const COMMANDS = [
     summary: "Run Cloister locally on port 8787",
     detail:
       "Loads .env.local without a shell, checks for conflicting configuration " +
-      "sources, and runs the local Worker directly, in a process group of its own. " +
+      "sources, refuses a gateway/gateway.json that is not what `cloister cluster " +
+      "generate` would write from the checkout's cluster.toml now (ADR-0090), and runs " +
+      "the local Worker directly, in a process group of its own. " +
       "SIGINT (Ctrl-C), SIGTERM, SIGHUP and SIGQUIT stop that group (SIGTERM, then " +
       "SIGKILL after five seconds), and once the group has ended it ends by the signal, " +
       `${SIGNAL_END}, or with 1 when the group had to be killed. A Worker that ends by itself ends it with the ` +
@@ -409,7 +415,8 @@ export const COMMANDS = [
       "Another compose is refused, by what it says it is (ADR-0009). The cluster's project " +
       "is its name in cluster.toml, whatever COMPOSE_PROJECT_NAME says. The file must be " +
       "what `cloister cluster generate` would write now, from cluster.toml, " +
-      "cluster.lock.toml and this machine's CLOISTER_DO_BIND; one written before " +
+      "cluster.lock.toml and this machine's CLOISTER_DO_BIND, and so must each file " +
+      "of gateway/, which the gateway serves (ADR-0090); one written before " +
       "an edit to them, or edited by hand, is refused before anything starts, and " +
       "`up` does not rewrite it (ADR-0087). `up` says first when the gateway asks " +
       "for a lease and is given nothing to check one with (ADR-0053), and which " +

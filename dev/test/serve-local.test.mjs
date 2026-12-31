@@ -25,9 +25,9 @@
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -66,12 +66,13 @@ import {
   renderGatewayConfig,
 } from "../../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_IMPORT_PATH, GATEWAY_WORKER, gatewayHost } from "../../cli/lib/cluster/gateway-host.mjs";
-import { GATEWAY_TEMPLATE } from "../../cli/lib/cluster/generate.mjs";
+import { GATEWAY_TEMPLATE, generateClusterArtifacts } from "../../cli/lib/cluster/generate.mjs";
 import { gatewayValueRows } from "../../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { TRUSTED_CERTIFICATES } from "../../cli/lib/cluster/trusted-certificates.mjs";
 import { UNWIRED_ADDRESS } from "../../cli/lib/cluster/workerd-bindings.mjs";
 import { anotherAddress, freePort } from "../../cli/test/cluster/free-ports.mjs";
+import { clusterCopy, servedEdit, staleDeclaration } from "../../cli/test/fixtures/cluster-copy.mjs";
 import { bundleIn, editToml, named } from "../../cli/test/fixtures/parsed.mjs";
 import { wholeAnswer } from "../../lint/lib/whole-answer.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
@@ -614,8 +615,10 @@ test("task serve:local serves this checkout's gateway on this host's loopback al
     });
     const { worker: gateway } = evalGatewayConfig(join(ROOT, GATEWAY_CONFIG_FILE), ROOT).services.find((s) => s.name === GATEWAY_WORKER);
     const worker = [WORKER, ...gateway.durableObjectNamespaces.map((n) => `export class ${n.className} extends Store {}`)].join("\n");
-    const run = await hostRun(dir, [], { template: readFileSync(GATEWAY_TEMPLATE, "utf8"), worker, cluster: await parseTomlToCluster(toml) });
+    const run = await hostRun(dir, [], { template: readFileSync(GATEWAY_TEMPLATE, "utf8"), worker });
     writeFileSync(join(dir, "cluster.toml"), toml);
+    copyFileSync(join(ROOT, "cluster.lock.toml"), join(dir, "cluster.lock.toml"));
+    await generateClusterArtifacts({ root: dir, env: {}, warn: () => {} });
 
     const at = `127.0.0.1:${helper.address().port}`;
     const reached = { ...hostRunAddresses(await parseTomlToCluster(toml)), KEK_HELPER: at };
@@ -649,6 +652,18 @@ test("task serve:local serves this checkout's gateway on this host's loopback al
     helper.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("task serve:local starts nothing where gateway/ is not what cluster.toml renders now, or the gateway's code is not built, and says each (ADR-0090 §4)", async (t) => {
+  const { dir, edit } = await clusterCopy(t);
+  const refused = () => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [join(ROOT, "dev", "serve-local.mjs")], { cwd: dir, env: { ...process.env, CLOISTER_DO_PATH: dir }, encoding: "utf8", timeout: 60_000 });
+    return { status, stdout, stderr };
+  };
+  const unbuilt = "serve:local: dist/cloister/code.capnp not found: run `task build:local`, which builds the gateway's code\n";
+  assert.deepEqual(refused(), { status: 1, stdout: "", stderr: unbuilt });
+  edit(servedEdit);
+  assert.deepEqual(refused(), { status: 1, stdout: "", stderr: `serve:local: ${staleDeclaration(realpathSync(dir))}\n${unbuilt}` });
 });
 
 test("a flag naming a service the rendered config does not define stops workerd before it serves, naming it", { timeout: 60_000 }, async () => {

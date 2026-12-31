@@ -72,7 +72,7 @@ import { SERVICE_LABEL, clearLastRun, jsonOf, labelsOf, projectContainers, remov
 import { ComposeMap, composeText, literalText, quoted, readCompose, withoutSecrets } from "./compose-file.mjs";
 import { generatedCompose } from "./emit-compose.mjs";
 import { clusterNameProblem } from "./names.mjs";
-import { readResolvedCluster } from "./cluster-lock.mjs";
+import { readResolvedCluster, rendersNow } from "./cluster-lock.mjs";
 import { ociPins } from "../oci-artifact.mjs";
 import { stateName } from "./state.mjs";
 import { WORKSPACE_USER_VARIABLE } from "./workspace.mjs";
@@ -395,12 +395,11 @@ export async function composeDrift({ root, file, env = process.env }) {
     return error.message;
   }
   if (readFileSync(file, "utf8") === rendered) return null;
-  const sources = lock === null ? "cluster.toml renders" : "cluster.toml and cluster.lock.toml render";
   const stateful = (cluster.bundles ?? []).some((bundle) => stateName(bundle) !== "");
   const machine = !stateful ? "" : env.CLOISTER_DO_BIND
     ? ", with this machine's CLOISTER_DO_BIND"
     : ", with CLOISTER_DO_BIND unset on this machine";
-  return `cluster.compose.yaml is not what ${sources} now${machine}. ` +
+  return `cluster.compose.yaml is not what ${rendersNow(lock)}${machine}. ` +
     `\`cloister cluster generate --dir ${root}\` writes it (ADR-0087)`;
 }
 

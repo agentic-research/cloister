@@ -227,7 +227,7 @@
 // Reads `src/generated/cluster.ts` (the typed derived artifact) via
 // dynamic import. cluster.toml is the authoritative operator source
 // (ADR-0025); cluster.ts is this repository's typed module of it, which its
-// rails, tests and cluster:dev launcher read (ADR-0087). The drift gate
+// rails and tests read (ADR-0087). The drift gate
 // `task cluster:ts:check-drift` ensures cluster.toml ↔ cluster.ts agreement.
 //
 // Per cloister-cf519b (skeptic N3 follow-up from cloister-ae06f3).

@@ -188,7 +188,7 @@ test("a run authenticates only in a mode its target declares", async () => {
       const planned = resolvePlan({
         root: dirname(path), targetName: target.name, setupOnly: true, wantsAudit,
         credentialEnv: holdsKey ? { [target.apiKeyEnv]: key } : {}, shimPort: "8799", sandbox: null,
-      }, { env: {} });
+      }, { env: {}, loadHarnessConfig });
       if (typeof takes === "string") {
         assert.deepEqual((await planned).auth, takes === "custody" ? { mode: "custody", apiKey: key } : { mode: "audit" }, what);
       } else {

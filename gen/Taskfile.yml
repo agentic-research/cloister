@@ -24,7 +24,7 @@ tasks:
   # have regenerated cluster.ts WITHOUT the declared inputs, silently
   # regressing them.
   cluster:ts:
-    desc: "Write src/generated/cluster.ts, this repository's cluster.toml as a typed module (gen/cluster-ts.mjs). Its readers are this repository's rails, tests and dev launcher; `cloister cluster generate` writes only what a cluster directory runs from (ADR-0087), so after editing cluster.toml run `task cluster:toml cluster:ts`."
+    desc: "Write src/generated/cluster.ts, this repository's cluster.toml as a typed module (gen/cluster-ts.mjs). Its readers are this repository's rails and tests; `cloister cluster generate` writes only what a cluster directory runs from (ADR-0087), so after editing cluster.toml run `task cluster:toml cluster:ts`."
     cmds:
       - node gen/cluster-ts.mjs
 

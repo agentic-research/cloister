@@ -124,6 +124,16 @@ export async function main(argv, deps = {}) {
         env: deps.env ?? process.env,
       });
     }
+    if (args.subcommand === "serve") {
+      // The Worker serves the checkout's rendered declaration, so that is held
+      // to its cluster.toml before the Worker's wasm is built (ADR-0090 §4).
+      const { declarationDrift } = await import("../lib/cluster/generate.mjs");
+      const problem = await declarationDrift(args.root);
+      if (problem !== null) {
+        errLog(`cloister dev serve: ${problem}`);
+        return 1;
+      }
+    }
     // `bootstrap`, `wasm` and `serve` start processes: each hears a request to
     // stop from before it starts one until every one has ended
     // (cli/lib/child-processes.mjs).

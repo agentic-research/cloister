@@ -2,8 +2,8 @@
 //
 // `task cluster:dev` runs the bundles cluster.toml declares as processes of
 // this host. The launcher is a script, so each test starts it, in a checkout
-// that holds what it reads: src/generated/cluster.ts, rendered as
-// `task cluster:ts` renders it, and the validator it is read with.
+// that holds what it reads: a cluster.toml, and the declaration its gateway
+// serves, as `cloister cluster generate` writes it.
 //
 // What a process is given: its bundle's declared rows over this shell's
 // environment, and no secret. A row that reads one is held to the compose
@@ -28,23 +28,23 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { emitCompose } from "../../cli/lib/cluster/emit-compose.mjs";
-import { GATEWAY_ARGS, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
+import { GATEWAY_DECLARATION, renderGatewayDeclaration } from "../../cli/lib/cluster/emit-gateway.mjs";
+import { GATEWAY_ARGS, GATEWAY_DIRECTORY, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
 import { runsGateway } from "../../cli/lib/cluster/hosts.mjs";
-import { parseTomlToCluster, renderClusterTs } from "../../cli/lib/cluster/toml-to-cluster.mjs";
+import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { wranglerBin } from "../../cli/lib/dev/wrangler-bin.mjs";
 import { STOP_SIGNALS } from "../../cli/lib/stop-signals.mjs";
+import { FROM_TOML, staleDeclaration } from "../../cli/test/fixtures/cluster-copy.mjs";
 import { eventually, stillRuns } from "../../cli/test/fixtures/stand-ins.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const LAUNCHER = join(ROOT, "dev/cluster-dev.mjs");
-// The launcher imports TypeScript by a path it computes. An absolute loader
-// keeps the run independent of the directory it starts in.
 
 /** The variable that overrides a bundle's binary, as the launcher names it. */
 const binVariable = (bundle) => `CLUSTER_DEV_BIN_${bundle.toUpperCase().replace(/-/g, "_")}`;
@@ -134,9 +134,10 @@ const IN_ENV_LOCAL = "value-in-env-local";
 async function checkout(t, toml, names = []) {
   const dir = mkdtempSync(join(tmpdir(), "cluster-dev-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  mkdirSync(join(dir, "src/generated"), { recursive: true });
+  mkdirSync(join(dir, GATEWAY_DIRECTORY));
   mkdirSync(join(dir, "no-binaries"));
-  writeFileSync(join(dir, "src/generated/cluster.ts"), renderClusterTs(await parseTomlToCluster(toml)));
+  writeFileSync(join(dir, "cluster.toml"), toml);
+  writeFileSync(join(dir, GATEWAY_DECLARATION), await renderGatewayDeclaration(await parseTomlToCluster(toml)));
   writeFileSync(join(dir, ".env.local"), `KEY=${IN_ENV_LOCAL}\n`);
   const standIn = join(dir, "stand-in");
   writeFileSync(standIn, `#!/bin/sh\nprintf 'argv %s\\n' "$*"\n${names.map((name) => `printf '${name}=%s\\n' "\${${name}-<unset>}"\n`).join("")}`);
@@ -432,6 +433,16 @@ test("the run stops where the checkout's .env.local has a vault beside it, and s
   // Nothing was planned or started.
   assert.equal(r.stdout, "");
   assert.equal(existsSync(join(dir, "run")), false);
+});
+
+test("the run stops where the declaration its gateway would serve is not what cluster.toml renders now, and so does a dry run (ADR-0090 §4)", async (t) => {
+  const { dir, standIn } = await checkout(t, clusterToml());
+  appendFileSync(join(dir, "cluster.toml"), '\n[gateway.metadata]\nname = "renamed"\nversion = "0.1.0"\n');
+  for (const dry of ["", "1"]) {
+    const r = launch(dir, { CLUSTER_DEV_DRY_RUN: dry, [binVariable("front")]: standIn, [binVariable("tool")]: standIn });
+    assert.deepEqual([r.status, r.stdout, r.stderr], [1, "", `cluster-dev: ${staleDeclaration(realpathSync(dir), FROM_TOML)}\n`]);
+    assert.equal(existsSync(join(dir, "run")), false);
+  }
 });
 
 test("the run stops at a secret row compose refuses, with the refusal `cloister cluster generate` gives (ADR-0074 §4)", async (t) => {
