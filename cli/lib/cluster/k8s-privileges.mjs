@@ -25,6 +25,7 @@
 
 import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
 import { documentText, yamlNode } from "../yaml-text.mjs";
+import { otherWaysIn } from "./knative-routes.mjs";
 import { podsIn } from "./manifest-pods.mjs";
 import { rightsIn } from "./manifest-rights.mjs";
 import { clusterWide } from "./manifest-scope.mjs";
@@ -196,15 +197,17 @@ const askedOfNode = (objects) => podsIn(objects).flatMap((pod) => [
 
 /**
  * Refuse the manifests that hold what is the whole cluster's, or let a program undo
- * what holds it (ADR-0078 §15), and those whose pods ask for what is their node's,
- * keep a right of root's that their bundle does not declare (§12), or hold a token
- * for the API server that it does not say it calls (§14). Each object, pod and
- * container is named at once, with what to write.
+ * what holds it (ADR-0078 §15), those by which callers from outside reach a Knative
+ * bundle otherwise than its port says (ADR-0070 §2), and those whose pods ask for
+ * what is their node's, keep a right of root's that their bundle does not declare
+ * (§12), or hold a token for the API server that it does not say it calls (§14).
+ * Each object, pod and container is named at once, with what to write.
  *
- * @param {Array<{name: string, kind: "kubernetes" | "knative", namespace: string, root: boolean, rights: string[], callsApi: boolean,
+ * @param {Array<{name: string, kind: "kubernetes" | "knative", namespace: string, publishes?: string, root: boolean, rights: string[], callsApi: boolean,
  *   files: Array<{label: string, objects: Array<object>}>}>} bundles `namespace`:
- *   the bundle's, or "" where its Knative Service states none. `callsApi`:
- *   whether a connection of the bundle's names the cluster's API server
+ *   the bundle's, or "" where its Knative Service states none. `publishes`: the name
+ *   of that Service, where its port has expose = "edge". `callsApi`: whether a
+ *   connection of the bundle's names the cluster's API server
  * @param {string} env the env whose placements these are
  */
 export function holdManifests(bundles, env) {
@@ -221,6 +224,7 @@ export function holdManifests(bundles, env) {
     return [rule, ...found.map(({ said }) => said), ...next(those, instead)];
   };
   const names = (those) => all(those.map(({ name }) => quoted(name)));
+  const bundlesIn = (namespace) => bundles.filter((one) => one.namespace === namespace);
   const contextOf = ({ root, rights, kind }) => documentText([], yamlNode({ securityContext: securityContext({ root, rights }, kind) }));
   const problems = [
     ...problem(
@@ -231,8 +235,14 @@ export function holdManifests(bundles, env) {
     ...problem(
       "a manifest gives rights at the cluster's API server to its bundle's own programs, over their own bundle, and none by which one could undo " +
         "what holds it (ADR-0078 §15). These go further:",
-      (objects, bundle) => rightsIn(objects, { ...bundle, beside: bundles.filter((other) => other !== bundle && other.namespace === bundle.namespace).map(({ name }) => name) }),
+      (objects, bundle) => rightsIn(objects, { ...bundle, beside: bundlesIn(bundle.namespace).filter((other) => other !== bundle).map(({ name }) => name) }),
       (_, instead) => instead,
+    ),
+    ...problem(
+      'callers from outside the cluster reach a Knative bundle by a route of Knative\'s, where its port has expose = "edge" (ADR-0070 §2). ' +
+        "These would bring them in another way:",
+      (objects, { kind, namespace }) => (kind === "knative" ? otherWaysIn(objects, (o) => bundlesIn(o.metadata?.namespace || namespace).flatMap(({ publishes }) => publishes ?? [])) : []),
+      (_, instead) => ["Take each out of its manifest.", ...instead],
     ),
     ...problem(
       "a bundle is a guest of the node its pods run on (ADR-0078 §12), and these ask for what is the node's, or for less to hold them there:",

@@ -17,6 +17,7 @@
 // an older one.
 
 import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
+import { KNATIVE_SERVICE, WAYS_IN } from "./knative-routes.mjs";
 import { isObject } from "./manifest-objects.mjs";
 
 const RBAC = "rbac.authorization.k8s.io";
@@ -32,6 +33,8 @@ const named = (obj) => `${obj.kind} ${quoted(obj.metadata?.name ?? "<unnamed>")}
 const EDIT = Object.freeze(["update", "patch"]);
 const WRITE = Object.freeze(["create", ...EDIT]);
 const REMOVE = Object.freeze(["delete", "deletecollection"]);
+/** The right to write each of these kinds, as the table below has one: its `resource`, by its API group. */
+const writing = (kinds) => kinds.reduce((all, { group, resource }) => ({ ...all, [group]: { ...all[group], [resource]: WRITE } }), {});
 /**
  * The rights by which a program could undo what holds it, or reach past its bundle:
  * what it could do, and the verbs that do it, on each resource by its API group.
@@ -68,7 +71,8 @@ const TOO_MUCH = Object.freeze([
   { what: "change the address that its pods are known by", on: { "": { "pods/status": EDIT, "*/status": EDIT } } },
   { what: "take an address that is not its bundle's", on: { "": { services: WRITE, "services/status": EDIT, "*/status": EDIT } } },
   { what: "send its callers to an address that is not its bundle's", on: { "": { endpoints: WRITE }, "discovery.k8s.io": { endpointslices: WRITE } } },
-  { what: "publish its bundle outside the cluster", on: { "serving.knative.dev": { services: WRITE, routes: WRITE, domainmappings: WRITE } } },
+  { what: "have Knative run pods there", placed: "kubernetes", on: { "serving.knative.dev": { services: WRITE, configurations: WRITE, revisions: WRITE } } },
+  { what: "publish its bundle outside the cluster", placed: "knative", on: writing([{ ...KNATIVE_SERVICE, resource: "services" }, ...WAYS_IN]) },
   { what: "say what room the cluster's storage has", on: { "storage.k8s.io": { csistoragecapacities: WRITE } } },
   { what: "take a device that another bundle holds", on: { "resource.k8s.io": { "resourceclaims/status": EDIT, "*/status": EDIT } } },
   { what: "take rights that it was not given", on: { [RBAC]: { roles: ["escalate", "bind"], clusterroles: ["bind"] } } },
@@ -79,9 +83,9 @@ const TOO_MUCH = Object.freeze([
  * of a rule gives. A "*" is every group, resource or verb, and a group that is null
  * the core one.
  */
-const tooMuchIn = (rules) => list(rules).flatMap((rule, i) => {
+const tooMuchIn = (rules, kind) => list(rules).flatMap((rule, i) => {
   const [groups, resources, verbs] = ["apiGroups", "resources", "verbs"].map((field) => list(ownMember(rule, field)));
-  const found = TOO_MUCH.flatMap(({ what, on }) => {
+  const found = TOO_MUCH.filter(({ placed = kind }) => placed === kind).flatMap(({ what, on }) => {
     const there = Object.entries(on).filter(([group]) => groups.some((given) => given === "*" || (given ?? "") === group)).flatMap(([, of]) => Object.entries(of));
     const by = resources.flatMap((resource) => {
       const those = there.filter(([name]) => resource === "*" || resource === name).flatMap(([, doing]) => doing);
@@ -138,14 +142,14 @@ const INSTEAD = Object.freeze({
  *   other bundles there, and its whole manifest
  * @returns {Array<{said: string, instead: string}>}
  */
-export function rightsIn(objects, { namespace, beside, files }) {
+export function rightsIn(objects, { kind, namespace, beside, files }) {
   const whole = files.flatMap((f) => f.objects);
   const where = (obj) => obj.metadata?.namespace || namespace;
   const programs = (binding) => list(binding.subjects).filter(isRecord).map((subject) => ({ subject, of: programsOf(subject, where(binding)) })).filter(({ of }) => of !== undefined);
   const bindings = whole.filter((o) => isObject(o, ROLE_BINDING) && programs(o).length > 0);
   const binds = (binding, o) => isObject(o, ROLE) && ownMember(binding.roleRef, "kind") === "Role" && binding.roleRef.name === o.metadata?.name && where(binding) === where(o);
   return objects.flatMap((o) => {
-    if (bindings.some((binding) => binds(binding, o))) return tooMuchIn(o.rules).map((what) => ({ said: `${named(o)} lets a program ${what}`, instead: INSTEAD.rule }));
+    if (bindings.some((binding) => binds(binding, o))) return tooMuchIn(o.rules, kind).map((what) => ({ said: `${named(o)} lets a program ${what}`, instead: INSTEAD.rule }));
     if (!bindings.includes(o)) return [];
     return [
       ...programs(o).filter(({ of }) => of !== namespace).map(({ subject }) => ({

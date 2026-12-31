@@ -6,94 +6,78 @@ name: measure
 permissions:
   contents: read
 jobs:
-  doors5:
+  knative:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - name: file
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-knative
       run: |
-        cat > /tmp/doors5.sh <<'END_OF_FILE'
-        # What else of a Knative Service's own could lead callers from outside to it, and what a program does to the pods that Knative runs for it.
-        set +e
-        say() { echo "== $*"; }
-        V=knative-v1.24.0
-        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
-        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-        K="kubectl --context kind-known"
-        for url in https://github.com/knative/serving/releases/download/$V/serving-crds.yaml https://github.com/knative/serving/releases/download/$V/serving-core.yaml https://github.com/knative-extensions/net-kourier/releases/download/$V/kourier.yaml; do
-          curl -fsSL --retry 2 -m 60 -o /tmp/part.yaml "$url" || echo "not fetched: $url"
-          $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1 || { sleep 5; $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1; echo "applied again: $?"; }
-        done
-        $K wait --for=condition=Available deployment --all -n knative-serving --timeout=300s | tail -1
-        $K wait --for=condition=Available deployment --all -n kourier-system --timeout=300s | tail -1
-        $K patch configmap/config-network -n knative-serving --type merge --patch '{"data":{"ingress-class":"kourier.ingress.networking.knative.dev"}}'
-        for ns in web other free; do $K create namespace $ns > /dev/null; done; sleep 4
-        $K -n web create serviceaccount a > /dev/null
-        VISIBLE=networking.knative.dev/visibility
-        ksvc() { # <namespace> <name>
-          printf '{apiVersion: serving.knative.dev/v1, kind: Service, metadata: {name: %s, namespace: %s, labels: {%s: cluster-local}}, spec: {template: {metadata: {annotations: {autoscaling.knative.dev/min-scale: "1"}}, spec: {containers: [{image: "%s", args: [netexec, "--http-port=8080"], ports: [{containerPort: 8080}]}]}}}}\n' "$2" "$1" "$VISIBLE" "$IMAGE" | $K apply -f - > /dev/null
-        }
-        OUT=$($K -n kourier-system get service kourier -o jsonpath='{.spec.clusterIP}')
-        door() { # <host>: who answers for it at the ingress's outer door
-          local got; got=$($K -n free exec caller -- curl -s -m 5 -w ' %{http_code}' -H "Host: $1" "http://$OUT/hostname" 2> /dev/null); echo "${got##* } ${got%%-*}" | cut -c1-60; }
-        inside() { # <name>: who answers eight calls to it from inside the cluster
-          local n; for n in 1 2 3 4 5 6 7 8; do $K -n free exec caller -- curl -s -m 5 "http://$1/hostname" 2> /dev/null || echo none; echo; done | grep . | sed 's/-.*//' | sort | uniq -c | awk '{printf "%s%s x%s", (NR > 1 ? ", " : ""), $2, $1}'; }
-        url() { $K -n web get "$1" "$2" -o jsonpath='{.status.url}'; }
-
-
-        say "the server is $($K version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])'), and Knative Serving $V"
-        $K patch configmap/config-domain -n knative-serving --type merge --patch '{"data":{"example.com":""}}' > /dev/null
-        $K patch configmap/config-network -n knative-serving --type merge --patch '{"data":{"autocreate-cluster-domain-claims":"true"}}' > /dev/null
-        printf '{apiVersion: v1, kind: Pod, metadata: {name: caller, namespace: free}, spec: {containers: [{name: main, image: "%s", args: [pause]}]}}' "$IMAGE" | $K apply -f - > /dev/null
-        sleep 15
-        $K -n free wait --for=condition=Ready pod/caller --timeout=60s
-
-        VISIBLE=networking.knative.dev/visibility
-        get() { $K -n free exec caller -- curl -s -m 8 -w ' %{http_code}' "$@" 2> /dev/null | tr '\n' ' ' | cut -c1-90; }
-        from_outside() { get -H "Host: $1" "http://$OUT/hostname"; }
-        say "a Service that is cluster-local, whose traffic has a tag"
-        tagged() { # <name> <labels as YAML flow>
-          printf '{apiVersion: serving.knative.dev/v1, kind: Service, metadata: {name: %s, namespace: web, labels: {%s}}, spec: {template: {metadata: {annotations: {autoscaling.knative.dev/min-scale: "1"}}, spec: {containers: [{image: "%s", args: [netexec, --http-port=8080], ports: [{containerPort: 8080}]}]}}, traffic: [{latestRevision: true, percent: 100}, {latestRevision: true, percent: 0, tag: next}]}}' "$1" "$2" "$IMAGE" | $K apply -f - 2>&1 | cut -c1-300; }
-        for i in 1 2 3; do tagged mine "$VISIBLE: cluster-local" && $K -n web get ksvc mine > /dev/null 2>&1 && break; sleep 8; done; tagged public ""
-        $K -n web wait ksvc/mine ksvc/public --for=condition=Ready --timeout=240s; sleep 5
-        for one in mine public; do echo "  $one: $($K -n web get ksvc $one -o jsonpath='{range .status.traffic[*]}{.tag}={.url} {end}') | $one.web.example.com: $(from_outside $one.web.example.com) | next-$one.web.example.com: $(from_outside next-$one.web.example.com) | next-$one.web.svc.cluster.local: $(from_outside next-$one.web.svc.cluster.local)"; done
-        $K -n web get services --show-labels --no-headers | awk '{print "   ", $1, $2, $4, $7}' | cut -c1-260
-        say "the same, where whoever may write Services takes the label off the one that Knative made for the tag"
-        $K -n web label service next-mine "$VISIBLE-" 2>&1 | cut -c1-200; sleep 12
-        echo "  next-mine: $($K -n web get ksvc mine -o jsonpath='{range .status.traffic[*]}{.tag}={.url} {end}') | $(from_outside next-mine.web.example.com)"
-        say "a Knative Service whose container asks for a port of its node, and one whose pod asks for its node's network"
-        asks() { printf '{apiVersion: serving.knative.dev/v1, kind: Service, metadata: {name: asks, namespace: web}, spec: {template: {spec: {%s containers: [{image: "%s", ports: [{containerPort: 8080%s}]}]}}}}' "$1" "$IMAGE" "$2" | $K apply --dry-run=server -f - 2>&1 | tail -1 | cut -c1-400; }
-        echo "  $(asks '' ', hostPort: 8080')"; echo "  $(asks 'hostNetwork: true,' '')"
-        say "a Route with neither a Configuration nor a revision, with both, and with no traffic"
-        route() { printf '{apiVersion: serving.knative.dev/v1, kind: Route, metadata: {name: asks, namespace: web}, spec: {%s}}' "$1" | $K apply --dry-run=server -f - 2>&1 | tail -1 | cut -c1-400; }
-        echo "  $(route 'traffic: [{percent: 100}]')"; echo "  $(route 'traffic: [{percent: 100, configurationName: mine, revisionName: mine-00001}]')"; echo "  $(route '')"; echo "  $(route 'traffic: [{percent: 100, configurationName: mine, latestRevision: false}]')"
-        say "a DomainMapping whose ref names a group and no apiVersion, and one with another's kind"
-        maps() { printf '{apiVersion: serving.knative.dev/v1beta1, kind: DomainMapping, metadata: {name: asks.example.org, namespace: web}, spec: {ref: {%s}}}' "$1" | $K apply --dry-run=server -f - 2>&1 | tail -1 | cut -c1-400; }
-        echo "  $(maps 'group: serving.knative.dev, kind: Service, name: mine')"; echo "  $(maps 'apiVersion: serving.knative.dev/v1, kind: Revision, name: mine-00001')"; echo "  $(maps 'apiVersion: serving.knative.dev/v2, kind: Service, name: mine')"
-        say "a Configuration written by hand with the name of a Knative Service"
-        printf '{apiVersion: serving.knative.dev/v1, kind: Configuration, metadata: {name: later, namespace: web}, spec: {template: {metadata: {annotations: {autoscaling.knative.dev/min-scale: "1"}}, spec: {containers: [{image: "%s", args: [netexec, --http-port=8080], ports: [{containerPort: 8080}]}]}}}}' "$IMAGE" | $K apply -f - 2>&1 | cut -c1-200; sleep 3
-        ksvc web later | cut -c1-200; sleep 15; echo "  $($K -n web get ksvc later -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason} {.message}; {end}' | cut -c1-500)"
-        say "a Revision written by hand, with no Configuration"
-        printf '{apiVersion: serving.knative.dev/v1, kind: Revision, metadata: {name: byhand, namespace: web, annotations: {autoscaling.knative.dev/min-scale: "1"}}, spec: {containers: [{image: "%s", args: [netexec, --http-port=8080], ports: [{containerPort: 8080}]}]}}' "$IMAGE" | $K apply -f - 2>&1 | cut -c1-300; sleep 20
-        echo "  $($K -n web get pods --no-headers | awk '/byhand/ {printf "%s %s %s; ", $1, $2, $3}') $($K -n web get revision byhand -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}; {end}' 2>&1 | cut -c1-300) | from inside: $(get http://byhand.web/hostname)"
-        say "one name asked for in two namespaces, where the cluster lets each claim one"
-        claim() { printf '{apiVersion: serving.knative.dev/v1beta1, kind: DomainMapping, metadata: {name: one.example.org, namespace: %s}, spec: {ref: {apiVersion: serving.knative.dev/v1, kind: Service, name: %s}}}' "$1" "$2" | $K apply -f - 2>&1 | cut -c1-300; }
-        ksvc other theirs | cut -c1-100; $K -n other wait ksvc/theirs --for=condition=Ready --timeout=120s | tail -1; claim web public; sleep 10; claim other theirs; sleep 12
-        for ns in web other; do echo "  $ns: $($K -n $ns get domainmapping one.example.org -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason} {.message}; {end}' 2>&1 | cut -c1-400)"; done; echo "  from outside: $(from_outside one.example.org)"; $K get clusterdomainclaims -o json | python3 -c 'import json,sys
-        for o in json.load(sys.stdin)["items"]: print("  ", o["metadata"]["name"], o["spec"], [r["kind"] for r in o["metadata"].get("ownerReferences", [])])'
-        say "the Gateway API's kinds, in their own words"
-        curl -fsSL --retry 2 -m 60 -o /tmp/part.yaml https://github.com/envoyproxy/gateway/releases/latest/download/install.yaml && $K apply --server-side --force-conflicts -f /tmp/part.yaml > /tmp/part.log 2>&1; tail -1 /tmp/part.log | cut -c1-160
-        for one in httproutes grpcroutes tlsroutes tcproutes udproutes referencegrants gateways listenersets backendtlspolicies; do $K get crd $one.gateway.networking.k8s.io -o json 2> /dev/null | python3 -c 'import json,sys
-        d=json.load(sys.stdin)["spec"]; v=[x for x in d["versions"] if x["served"]][0]; print("  ", d["names"]["kind"], d["scope"], [x["name"] for x in d["versions"] if x["served"]], "|", (v["schema"]["openAPIV3Schema"].get("description") or "")[:420].replace("\n", " "))'; done
-        say "a pod of a Knative Service whose program may change its labels, under a policy that selects it by Knative's"
-        printf '{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: cloister-calls-mine, namespace: web}, spec: {podSelector: {matchLabels: {serving.knative.dev/service: mine}}, policyTypes: [Egress], egress: [{ports: [{port: 53, protocol: UDP}, {port: 53}]}]}}' | $K apply -f - > /dev/null
-        printf '{apiVersion: v1, kind: Pod, metadata: {name: target, namespace: other}, spec: {containers: [{name: main, image: "%s", args: [netexec, --http-port=8080]}]}}' "$IMAGE" | $K apply -f - > /dev/null; $K -n other wait --for=condition=Ready pod/target --timeout=60s | tail -1; sleep 6
-        T=$($K -n other get pod target -o jsonpath='{.status.podIP}'); P=$($K -n web get pods -l serving.knative.dev/service=mine -o jsonpath='{.items[0].metadata.name}'); IP=$($K -n web get pod "$P" -o jsonpath='{.status.podIP}')
-        calls() { $K -n free exec caller -- curl -s -m 20 "http://$IP:8080/dial?host=$T&port=8080&request=hostname&protocol=http&tries=1" 2> /dev/null | cut -c1-200; }
-        echo "  before: $(calls)"; $K -n web label pod "$P" serving.knative.dev/service- 2>&1 | cut -c1-200; sleep 6; echo "  after: $(calls)"; $K -n web get pod "$P" -o jsonpath='{.metadata.labels}' | cut -c1-500; echo
-        sleep 20; echo "  twenty seconds later: $($K -n web get pods --no-headers | awk '{printf "%s %s %s; ", $1, $2, $3}') | $(calls)"
-        true
-        END_OF_FILE
-    - name: ask
+        SECONDS=0
+        task smoke:lowered-knative
+        echo "took $SECONDS s"
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-kind
       run: |
-        bash /tmp/doors5.sh
+        SECONDS=0
+        task smoke:lowered-kind
+        echo "took $SECONDS s"
+  drafted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-drafted
+      run: |
+        SECONDS=0
+        task smoke:lowered-drafted
+        echo "took $SECONDS s"

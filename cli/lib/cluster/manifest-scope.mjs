@@ -20,10 +20,11 @@ import { isObject } from "./manifest-objects.mjs";
 import { SERVICE } from "./manifest-services.mjs";
 
 /**
- * Kubernetes' own kinds whose objects are in no namespace, by their API group and
- * whatever the version: each that the API server of kind 0.33.0, which is release
- * 1.37.0, has with all of its APIs turned on. An object of one that states a
- * namespace is taken all the same, and is in none. CI asks the server it runs again
+ * The kinds of Kubernetes' own, and of Knative's, whose objects are in no namespace,
+ * by their API group and whatever the version: each that the API server of kind
+ * 0.33.0, which is release 1.37.0, has with all of its APIs turned on, and the one
+ * that Knative Serving 1.24.0 adds. An object of one that states a namespace is taken
+ * all the same, and is in none. CI asks the servers it runs again
  * (dev/cluster-kinds.mjs).
  */
 export const OF_THE_CLUSTER = Object.freeze(Object.entries({
@@ -39,6 +40,7 @@ export const OF_THE_CLUSTER = Object.freeze(Object.entries({
   "certificates.k8s.io": ["CertificateSigningRequest", "ClusterTrustBundle"],
   "flowcontrol.apiserver.k8s.io": ["FlowSchema", "PriorityLevelConfiguration"],
   "internal.apiserver.k8s.io": ["StorageVersion"],
+  "networking.internal.knative.dev": ["ClusterDomainClaim"],
   "networking.k8s.io": ["IPAddress", "IngressClass", "ServiceCIDR"],
   "node.k8s.io": ["RuntimeClass"],
   "rbac.authorization.k8s.io": ["ClusterRole", "ClusterRoleBinding"],
@@ -60,6 +62,8 @@ const INSTEAD = Object.freeze({
   Namespace: "A Knative bundle's manifest may declare the Namespace that its Service states (metadata.namespace), and no other.",
   PersistentVolume: "A pod takes a PersistentVolume by a claim (persistentVolumeClaim), which its manifest may hold. " +
     "The volume is to name that claim (claimRef), since the first that fits takes one that names none, another bundle's too.",
+  ClusterDomainClaim: "A bundle's manifest asks for a name outside the cluster by a DomainMapping. Whoever runs the cluster gives the bundle's namespace that " +
+    "name, or lets each namespace take one (autocreate-cluster-domain-claims, in Knative's config-network).",
   ClusterRole: RIGHTS,
   ClusterRoleBinding: RIGHTS,
   APIService: CONTROLLER,
