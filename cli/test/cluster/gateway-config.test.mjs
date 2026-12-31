@@ -1201,9 +1201,9 @@ test("the graph's edges of a host are what generate writes: a binding inside it,
     assert.deepEqual(emitted.services[at("cloister.PEER")], { name: "cloister.PEER", external: { address: "127.0.0.1:0", http: { style: "host" } } });
     assert.deepEqual(bindings.find((b) => b.name === "PEER"), { name: "PEER", service: { name: "cloister.PEER", props: { empty: null } } });
     assert.deepEqual(compose.services.edge.command, [...GATEWAY_ARGS, `--external-addr=cloister.PEER=${new URL("http://peer:9000").host}`]);
-    assert.match(outside.why, /^only "edge" and "peer" are on network inside\.edge\.peer, /);
-    assert.deepEqual(compose.services.edge.networks, ["inside.edge.peer", "published.edge"]);
-    assert.deepEqual(compose.services.peer.networks, ["inside.edge.peer"]);
+    assert.match(outside.why, /^only "edge" and "peer" are on network between\.edge\.peer, /);
+    assert.deepEqual(compose.services.edge.networks, ["between.edge.peer", "published.edge"]);
+    assert.deepEqual(compose.services.peer.networks, ["between.edge.peer"]);
     // compose gives the host the directory generate wrote, where its command reads it.
     assert.ok(compose.services.edge.volumes.includes(`./gateway:${GATEWAY_MOUNT}:ro`), JSON.stringify(compose.services.edge.volumes));
 

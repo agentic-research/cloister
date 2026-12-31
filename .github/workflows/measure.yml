@@ -6,11 +6,9 @@ name: measure
 permissions:
   contents: read
 jobs:
-  hold-docker:
+  count:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      KIND: docker
+    timeout-minutes: 12
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -28,896 +26,122 @@ jobs:
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
       run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: connections
+    - name: files
       run: |
-        case "$KIND" in
-          podman) systemctl --user start podman.socket ;;
-          podman-root)
-            sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;
-        esac
-        set +e
-        SECONDS=0
-        case "$KIND" in
-          podman-root) sudo env "PATH=$PATH" node dev/compose-hold.mjs podman > /tmp/h.txt 2>&1 ;;
-          *) node dev/compose-hold.mjs "$KIND" > /tmp/h.txt 2>&1 ;;
-        esac
-        status=$?
-        echo "== compose-hold on $KIND: ended $status after $SECONDS s"
-        cut -c1-330 /tmp/h.txt
-        exit $status
-  images-docker:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      KIND: docker
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: images
-      run: |
-        case "$KIND" in
-          podman) systemctl --user start podman.socket ;;
-          podman-root)
-            sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;
-        esac
-        set +e
-        SECONDS=0
-        case "$KIND" in
-          podman-root) sudo env "PATH=$PATH" node dev/compose-up-images.mjs podman > /tmp/i.txt 2>&1 ;;
-          *) node dev/compose-up-images.mjs "$KIND" > /tmp/i.txt 2>&1 ;;
-        esac
-        status=$?
-        echo "== compose-up-images on $KIND: ended $status after $SECONDS s"
-        cut -c1-330 /tmp/i.txt
-        exit $status
-  hold-podman:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      KIND: podman
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: connections
-      run: |
-        case "$KIND" in
-          podman) systemctl --user start podman.socket ;;
-          podman-root)
-            sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;
-        esac
-        set +e
-        SECONDS=0
-        case "$KIND" in
-          podman-root) sudo env "PATH=$PATH" node dev/compose-hold.mjs podman > /tmp/h.txt 2>&1 ;;
-          *) node dev/compose-hold.mjs "$KIND" > /tmp/h.txt 2>&1 ;;
-        esac
-        status=$?
-        echo "== compose-hold on $KIND: ended $status after $SECONDS s"
-        cut -c1-330 /tmp/h.txt
-        exit $status
-  images-podman:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      KIND: podman
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: images
-      run: |
-        case "$KIND" in
-          podman) systemctl --user start podman.socket ;;
-          podman-root)
-            sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;
-        esac
-        set +e
-        SECONDS=0
-        case "$KIND" in
-          podman-root) sudo env "PATH=$PATH" node dev/compose-up-images.mjs podman > /tmp/i.txt 2>&1 ;;
-          *) node dev/compose-up-images.mjs "$KIND" > /tmp/i.txt 2>&1 ;;
-        esac
-        status=$?
-        echo "== compose-up-images on $KIND: ended $status after $SECONDS s"
-        cut -c1-330 /tmp/i.txt
-        exit $status
-  hold-podman-root:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      KIND: podman-root
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: connections
-      run: |
-        case "$KIND" in
-          podman) systemctl --user start podman.socket ;;
-          podman-root)
-            sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;
-        esac
-        set +e
-        SECONDS=0
-        case "$KIND" in
-          podman-root) sudo env "PATH=$PATH" node dev/compose-hold.mjs podman > /tmp/h.txt 2>&1 ;;
-          *) node dev/compose-hold.mjs "$KIND" > /tmp/h.txt 2>&1 ;;
-        esac
-        status=$?
-        echo "== compose-hold on $KIND: ended $status after $SECONDS s"
-        cut -c1-330 /tmp/h.txt
-        exit $status
-  images-podman-root:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      KIND: podman-root
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: images
-      run: |
-        case "$KIND" in
-          podman) systemctl --user start podman.socket ;;
-          podman-root)
-            sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;
-        esac
-        set +e
-        SECONDS=0
-        case "$KIND" in
-          podman-root) sudo env "PATH=$PATH" node dev/compose-up-images.mjs podman > /tmp/i.txt 2>&1 ;;
-          *) node dev/compose-up-images.mjs "$KIND" > /tmp/i.txt 2>&1 ;;
-        esac
-        status=$?
-        echo "== compose-up-images on $KIND: ended $status after $SECONDS s"
-        cut -c1-330 /tmp/i.txt
-        exit $status
-  old-docker:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      KIND: docker
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: over main's code
-      run: |
-        case "$KIND" in
-          podman) systemctl --user start podman.socket ;;
-          podman-root)
-            sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;
-        esac
-        set +e
-        git fetch -q --depth 1 origin main && git checkout -q FETCH_HEAD -- cli/lib cli/commands
-        git log -1 --format='main is %h %s' FETCH_HEAD
-        git diff --stat HEAD -- cli | tail -6
-        SECONDS=0
-        node dev/compose-hold.mjs "$KIND" > /tmp/h.txt 2>&1
-        status=$?
-        echo "== the new check over main's code on $KIND: ended $status after $SECONDS s"
-        grep -E "FAIL|passed|not via the host|the host, as said" /tmp/h.txt | cut -c1-330
-        [ $status -ne 0 ]
-  upgrade-docker:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      KIND: docker
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: an upgrade
-      run: |
-        case "$KIND" in
-          podman) systemctl --user start podman.socket ;;
-          podman-root)
-            sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;
-        esac
-        set +e
-        E=$KIND
-        mkdir -p ~/.docker/cli-plugins
-        git fetch -q --depth 1 origin main
-        git worktree add -q /tmp/old FETCH_HEAD && ln -s "$PWD/node_modules" /tmp/old/node_modules
-        export COMPOSE_CMD="$E compose"
-        P=compose-hold
-        cat > /tmp/ask.py <<'EOF'
-        import os, sys, urllib.request
-        for name in sys.argv[1:]:
-            url = os.environ.get(name)
-            if url is None: print(name, "is not set"); continue
-            try: print(name, urllib.request.urlopen(url, timeout=5).status)
-            except Exception as e: print(name, "FAILED", type(getattr(e, "reason", e)).__name__, getattr(e, "reason", e))
-        EOF
-        of() { $E ps -q --filter "label=com.docker.compose.project=$P" --filter "label=com.docker.compose.service=$1"; }
-        ask() { # each caller's own env row, asked inside it, for up to 20 s
-          local service=$1 name=$2 got i
-          for i in $(seq 10); do got=$($E exec -i "$(of "$service")" python3 - "$name" < /tmp/ask.py 2>&1 | tail -1); case "$got" in *" 200") break ;; esac; sleep 2; done
-          echo -n "$service $got; "
+        cat > /tmp/services.mjs <<'END_OF_FILE'
+        // What published manifests' Services are, by namespace: node services.mjs <dir of manifests> <checkout>
+        import { readFileSync, readdirSync } from "node:fs";
+        import { join } from "node:path";
+        const [dir, root] = process.argv.slice(2);
+        const { manifestObjects } = await import(join(root, "cli/lib/cluster/manifest-objects.mjs"));
+        const list = (v) => (Array.isArray(v) ? v : []);
+        const TEMPLATE = { Pod: [], CronJob: ["spec", "jobTemplate", "spec", "template"] };
+        const KINDS = new Set(["Deployment", "DaemonSet", "StatefulSet", "ReplicaSet", "Job", "ReplicationController", "Pod", "CronJob"]);
+        const at = (o, path) => path.reduce((v, k) => v?.[k], o);
+        const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+        const within = (a, b) => Object.entries(a).every(([k, v]) => b[k] === v); // a's labels are among b's
+        /** How two selectors stand to one another. */
+        function relation(a, b) {
+          if (same(a, b)) return "same";
+          if (within(a, b) || within(b, a)) return "wider";
+          const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+          const differ = [...keys].filter((k) => a[k] !== b[k]);
+          return differ.length === 1 && a[differ[0]] !== undefined && b[differ[0]] !== undefined ? "one value" : "other";
         }
-        peers() { ask caller WEB_URL; ask cell-carol INNER_URL; ask api STORE_URL; ask reader WEB_URL; echo; }
-        nets() { $E network ls --filter "label=com.docker.compose.project=$P" --format '{{.Name}}' | sed "s/^${P}_//" | cut -d. -f1 | sort | uniq -c | tr -s ' \n' ' '; echo; }
-        ids() { $E ps --all --no-trunc --filter "label=com.docker.compose.project=$P" --format '{{.Names}} {{.ID}}' | sort; }
-        left() { diff <(echo "$1") <(echo "$2") | grep -c '^>'; }
-        node bin/cloister.mjs artifacts pull --dir test/e2e/compose-hold --yes > /tmp/p.txt 2>&1 || tail -5 /tmp/p.txt
-        grep -hoE '"[^"]+@sha256:[0-9a-f]+"' test/e2e/compose-hold/cluster.toml | tr -d '"' | sort -u | while read -r image; do $E pull -q "$image" > /dev/null 2>&1 || $E pull -q "$image" > /dev/null; done
-        for v in 2.20.3 2.27.3 2.33.1 2.38.2 2.39.4 5.1.3; do
-          for t in 1 2 3; do curl -fsSL -o ~/.docker/cli-plugins/docker-compose "https://github.com/docker/compose/releases/download/v$v/docker-compose-linux-x86_64" && break; done
-          chmod +x ~/.docker/cli-plugins/docker-compose
-          echo "== $($E compose version 2>/dev/null | tail -1)"
-          work=$(mktemp -d); cp test/e2e/compose-hold/cluster.toml "$work"
-          node /tmp/old/bin/cloister.mjs cluster generate --dir "$work" > /tmp/g.txt 2>&1 || tail -5 /tmp/g.txt
-          cp "$work/cluster.compose.yaml" "$work/old.yaml"
-          node /tmp/old/bin/cloister.mjs cluster up --dir "$work" -d > /tmp/u.txt 2>&1 || tail -20 /tmp/u.txt
-          a=$(ids); echo "main's: $(echo "$a" | wc -l) containers, networks:$(nets)"; peers
-          node bin/cloister.mjs cluster generate --dir "$work" > /tmp/g.txt 2>&1 || tail -5 /tmp/g.txt
-          SECONDS=0; node bin/cloister.mjs cluster up --dir "$work" -d > /tmp/u.txt 2>&1; echo "the upgrade by cluster up: exit $? after $SECONDS s"
-          grep -vE "stopping|removed network|Container|Network|Volume" /tmp/u.txt | cut -c1-220 | tail -12
-          b=$(ids); echo "  made anew: $(left "$a" "$b") of $(echo "$b" | wc -l), networks:$(nets)"; peers
-          node bin/cloister.mjs cluster up --dir "$work" -d > /tmp/u.txt 2>&1; echo "again: exit $?"; c=$(ids); echo "  made anew: $(left "$b" "$c")"; peers
-          node bin/cloister.mjs cluster down --dir "$work" --destroy > /tmp/u.txt 2>&1 || tail -5 /tmp/u.txt
-          echo "left after down: $(nets)"
-          # By compose alone, with no `cluster up`: main's file, then this tree's over it.
-          $E compose -f "$work/old.yaml" up -d > /tmp/u.txt 2>&1 || tail -5 /tmp/u.txt
-          a=$(ids); echo "by compose alone, main's: networks:$(nets)"; peers
-          $E compose -f "$work/cluster.compose.yaml" up -d > /tmp/u.txt 2>&1; echo "then this tree's: exit $?"; b=$(ids); echo "  made anew: $(left "$a" "$b") of $(echo "$b" | wc -l), networks:$(nets)"; peers
-          $E compose -f "$work/cluster.compose.yaml" down -v > /tmp/u.txt 2>&1; echo "left after compose's down: $(nets)"
-          $E network ls --filter "label=com.docker.compose.project=$P" --format '{{.Name}}' | xargs -r $E network rm > /dev/null
-        done
-        exit 0
-  upgrade-podman:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      KIND: podman
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: an upgrade
-      run: |
-        case "$KIND" in
-          podman) systemctl --user start podman.socket ;;
-          podman-root)
-            sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;
-        esac
-        set +e
-        E=$KIND
-        mkdir -p ~/.docker/cli-plugins
-        git fetch -q --depth 1 origin main
-        git worktree add -q /tmp/old FETCH_HEAD && ln -s "$PWD/node_modules" /tmp/old/node_modules
-        export COMPOSE_CMD="$E compose"
-        P=compose-hold
-        cat > /tmp/ask.py <<'EOF'
-        import os, sys, urllib.request
-        for name in sys.argv[1:]:
-            url = os.environ.get(name)
-            if url is None: print(name, "is not set"); continue
-            try: print(name, urllib.request.urlopen(url, timeout=5).status)
-            except Exception as e: print(name, "FAILED", type(getattr(e, "reason", e)).__name__, getattr(e, "reason", e))
-        EOF
-        of() { $E ps -q --filter "label=com.docker.compose.project=$P" --filter "label=com.docker.compose.service=$1"; }
-        ask() { # each caller's own env row, asked inside it, for up to 20 s
-          local service=$1 name=$2 got i
-          for i in $(seq 10); do got=$($E exec -i "$(of "$service")" python3 - "$name" < /tmp/ask.py 2>&1 | tail -1); case "$got" in *" 200") break ;; esac; sleep 2; done
-          echo -n "$service $got; "
+        const total = { files: 0, withServices: 0, several: 0, services: 0, noSelector: 0, externalName: 0, headless: 0, published: 0, appProtocol: 0, unnamedPorts: 0, relations: {}, sameName: {}, wide: 0 };
+        for (const f of readdirSync(dir).sort()) {
+          let objects;
+          try { objects = manifestObjects(readFileSync(join(dir, f), "utf8"), f); } catch (e) { console.log(`${f}: not read: ${String(e.message).slice(0, 160)}`); continue; }
+          total.files++;
+          const services = objects.filter((o) => o.kind === "Service" && o.apiVersion === "v1");
+          if (services.length === 0) continue;
+          total.withServices++;
+          const templates = objects.filter((o) => KINDS.has(o.kind)).map((o) => ({ ns: o.metadata?.namespace ?? "", name: `${o.kind}/${o.metadata?.name}`, labels: (o.kind === "Pod" ? o : at(o, TEMPLATE[o.kind] ?? ["spec", "template"]))?.metadata?.labels ?? {} }));
+          const by = Map.groupBy(services, (s) => s.metadata?.namespace ?? "");
+          let printed = false;
+          for (const [ns, rows] of by) {
+            total.services += rows.length;
+            for (const s of rows) {
+              const spec = s.spec ?? {};
+              if (spec.type === "ExternalName") total.externalName++;
+              else if (!spec.selector || Object.keys(spec.selector).length === 0) total.noSelector++;
+              if (spec.clusterIP === "None") total.headless++;
+              if (["NodePort", "LoadBalancer"].includes(spec.type) || list(spec.externalIPs).length) total.published++;
+              for (const p of list(spec.ports)) { if (p.appProtocol !== undefined) total.appProtocol++; if (p.name === undefined) total.unnamedPorts++; }
+            }
+            if (rows.length < 2) continue;
+            if (!printed) { total.several++; printed = true; }
+            console.log(`== ${f.replace(".yaml", "")} namespace ${JSON.stringify(ns)}: ${rows.length} Services, ${templates.filter((t) => t.ns === ns).length} workloads`);
+            for (const s of rows) {
+              const spec = s.spec ?? {};
+              const picks = templates.filter((t) => t.ns === ns && spec.selector && within(spec.selector, t.labels)).map((t) => t.name);
+              if (picks.length > 1) total.wide++;
+              console.log(`   ${s.metadata.name}: ${spec.type ?? "ClusterIP"}${spec.clusterIP === "None" ? " headless" : ""} ${list(spec.ports).map((p) => `${p.name ?? "-"}:${p.port}→${p.targetPort ?? p.port}${p.protocol && p.protocol !== "TCP" ? `/${p.protocol}` : ""}${p.appProtocol ? ` (${p.appProtocol})` : ""}`).join(", ")} | ${JSON.stringify(spec.selector ?? null)} | ${picks.join(" ") || "no workload here"}`);
+            }
+            // Each pair: how the selectors stand, and whether the two have a port of one name.
+            for (let i = 0; i < rows.length; i++) for (let j = i + 1; j < rows.length; j++) {
+              const [a, b] = [rows[i].spec ?? {}, rows[j].spec ?? {}];
+              if (!a.selector || !b.selector) continue;
+              const how = relation(a.selector, b.selector);
+              total.relations[how] = (total.relations[how] ?? 0) + 1;
+              const names = list(a.ports).filter((p) => p.name !== undefined && list(b.ports).some((q) => q.name === p.name));
+              if (names.length === 0) continue;
+              const number = names.every((p) => list(b.ports).find((q) => q.name === p.name).port === p.port) ? "same number" : "another number";
+              const key = `${how}, ${number}`;
+              total.sameName[key] = (total.sameName[key] ?? 0) + 1;
+            }
+          }
         }
-        peers() { ask caller WEB_URL; ask cell-carol INNER_URL; ask api STORE_URL; ask reader WEB_URL; echo; }
-        nets() { $E network ls --filter "label=com.docker.compose.project=$P" --format '{{.Name}}' | sed "s/^${P}_//" | cut -d. -f1 | sort | uniq -c | tr -s ' \n' ' '; echo; }
-        ids() { $E ps --all --no-trunc --filter "label=com.docker.compose.project=$P" --format '{{.Names}} {{.ID}}' | sort; }
-        left() { diff <(echo "$1") <(echo "$2") | grep -c '^>'; }
-        node bin/cloister.mjs artifacts pull --dir test/e2e/compose-hold --yes > /tmp/p.txt 2>&1 || tail -5 /tmp/p.txt
-        grep -hoE '"[^"]+@sha256:[0-9a-f]+"' test/e2e/compose-hold/cluster.toml | tr -d '"' | sort -u | while read -r image; do $E pull -q "$image" > /dev/null 2>&1 || $E pull -q "$image" > /dev/null; done
-        for v in 2.20.3 2.27.3 2.33.1 2.38.2 2.39.4 5.1.3; do
-          for t in 1 2 3; do curl -fsSL -o ~/.docker/cli-plugins/docker-compose "https://github.com/docker/compose/releases/download/v$v/docker-compose-linux-x86_64" && break; done
-          chmod +x ~/.docker/cli-plugins/docker-compose
-          echo "== $($E compose version 2>/dev/null | tail -1)"
-          work=$(mktemp -d); cp test/e2e/compose-hold/cluster.toml "$work"
-          node /tmp/old/bin/cloister.mjs cluster generate --dir "$work" > /tmp/g.txt 2>&1 || tail -5 /tmp/g.txt
-          cp "$work/cluster.compose.yaml" "$work/old.yaml"
-          node /tmp/old/bin/cloister.mjs cluster up --dir "$work" -d > /tmp/u.txt 2>&1 || tail -20 /tmp/u.txt
-          a=$(ids); echo "main's: $(echo "$a" | wc -l) containers, networks:$(nets)"; peers
-          node bin/cloister.mjs cluster generate --dir "$work" > /tmp/g.txt 2>&1 || tail -5 /tmp/g.txt
-          SECONDS=0; node bin/cloister.mjs cluster up --dir "$work" -d > /tmp/u.txt 2>&1; echo "the upgrade by cluster up: exit $? after $SECONDS s"
-          grep -vE "stopping|removed network|Container|Network|Volume" /tmp/u.txt | cut -c1-220 | tail -12
-          b=$(ids); echo "  made anew: $(left "$a" "$b") of $(echo "$b" | wc -l), networks:$(nets)"; peers
-          node bin/cloister.mjs cluster up --dir "$work" -d > /tmp/u.txt 2>&1; echo "again: exit $?"; c=$(ids); echo "  made anew: $(left "$b" "$c")"; peers
-          node bin/cloister.mjs cluster down --dir "$work" --destroy > /tmp/u.txt 2>&1 || tail -5 /tmp/u.txt
-          echo "left after down: $(nets)"
-          # By compose alone, with no `cluster up`: main's file, then this tree's over it.
-          $E compose -f "$work/old.yaml" up -d > /tmp/u.txt 2>&1 || tail -5 /tmp/u.txt
-          a=$(ids); echo "by compose alone, main's: networks:$(nets)"; peers
-          $E compose -f "$work/cluster.compose.yaml" up -d > /tmp/u.txt 2>&1; echo "then this tree's: exit $?"; b=$(ids); echo "  made anew: $(left "$a" "$b") of $(echo "$b" | wc -l), networks:$(nets)"; peers
-          $E compose -f "$work/cluster.compose.yaml" down -v > /tmp/u.txt 2>&1; echo "left after compose's down: $(nets)"
-          $E network ls --filter "label=com.docker.compose.project=$P" --format '{{.Name}}' | xargs -r $E network rm > /dev/null
-        done
-        exit 0
-  serves:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - name: Setup Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - name: Install pnpm (the version package.json pins)
-      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - name: Install Task
-      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
-      uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
-      with:
-        toolchain: 1.95.0
-        targets: wasm32-unknown-unknown
-    - name: Cache the cargo registry and the Rust build
-      uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
-      with:
-        workspaces: rs
-    - name: Setup Go, for the image's two build tools
-      uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
-      with:
-        go-version: stable
-        cache: false
-    - name: Install melange and apko
-      run: |
-        task image:tools
-    - name: Parse the image's two recipes
-      run: |
-        task image:check
-    - name: Install Node dependencies
-      run: |
-        task deps:node
-    - name: Show the container tooling
-      run: |
-        docker version
-        docker compose version
-        podman version
-    - name: Build the gateway's image from this checkout
-      run: |
-        task image:load
-    - name: Start the default cluster, have its gateway serve every tool it declares, and start each container again once it is killed
-      run: |
-        task smoke:compose-serves
-    - name: Scaffold each recipe that declares an input, and do the same with it
-      run: |
-        task smoke:compose-serves -- agent-cluster
-        task smoke:compose-serves -- oss-launch-minimal
-        task smoke:compose-serves -- rosary-dev
-    - name: The default cluster again through podman
-      run: |
-        systemctl --user start podman.socket
-        task image:load ENGINE=podman
-        task smoke:compose-serves -- podman
-  hold-ipv6:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      KIND: docker
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: connections
-      run: |
-        set +e
-        sudo python3 - <<'EOF'
-        import json, os
-        p = "/etc/docker/daemon.json"
-        d = json.load(open(p)) if os.path.exists(p) else {}
-        d["default-network-opts"] = {"bridge": {"com.docker.network.enable_ipv6": "true"}}
-        json.dump(d, open(p, "w"))
-        print("the daemon's settings:", sorted(d))
-        EOF
-        sudo systemctl restart docker; for i in $(seq 30); do docker info > /dev/null 2>&1 && break; sleep 1; done
-        docker network create --internal probe > /dev/null; echo "== a network that says nothing of IPv6 has it: $(docker network inspect probe --format '{{.EnableIPv6}}'), Docker $(docker version --format '{{.Server.Version}}')"; docker network rm probe > /dev/null
-        SECONDS=0
-        node dev/compose-hold.mjs docker > /tmp/h.txt 2>&1; status=$?
-        echo "== compose-hold there: ended $status after $SECONDS s"
-        grep -E "FAIL|passed|the host, as said" /tmp/h.txt | cut -c1-300
-        sed -i 's/\.set("enable_ipv6", false)//' cli/lib/cluster/emit-compose.mjs; git diff --stat -- cli
-        SECONDS=0
-        node dev/compose-hold.mjs docker > /tmp/h2.txt 2>&1; without=$?
-        echo "== compose-hold there, with the IPv6 line taken out: ended $without after $SECONDS s"
-        grep -E "FAIL|passed" /tmp/h2.txt | cut -c1-300
-        [ $status -eq 0 ] && [ $without -ne 0 ]
-  v6-20-10:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      KIND: '20.10'
-      DAEMON: ''
-    steps:
-    - name: file v6.sh
-      run: |
-        cat > /tmp/v6.sh <<'END_OF_FILE'
-        # What an internal network of a compose file leaves of its host by IPv6, where the engine gives each network
-        # IPv6 by its own default, and whether `enable_ipv6: false` in the file undoes that.
-        # KIND: a Docker release run as root in a container of its own, with that default; "podman" or "podman-root".
-        set +e
-        IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
-        say() { echo "== $*"; }
-        mkdir -p ~/.docker/cli-plugins
-        case "$KIND" in
-          podman) systemctl --user start podman.socket; E=podman; H="podman unshare --rootless-netns"; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
-          podman-root) sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; E="sudo podman"; H="sudo"; export DOCKER_HOST=unix:///run/podman/podman.sock ;;
-          *)
-            docker pull -q docker:$KIND-dind > /dev/null || docker pull -q docker:$KIND-dind > /dev/null
-            docker pull -q $IMG > /dev/null || docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 -o /tmp/probe.tar
-            mkdir -p /tmp/engine
-            docker run -d --privileged --name engine -v /tmp/engine:/var/run --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 \
-              docker:$KIND-dind $DAEMON > /dev/null
-            for i in $(seq 40); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done
-            docker logs engine 2>&1 | grep -iE "unknown flag|invalid|unsupported" | head -3 | cut -c1-200
-            sudo chmod 755 /tmp/engine; sudo chmod 666 /tmp/engine/docker.sock
-            export DOCKER_HOST=unix:///tmp/engine/docker.sock
-            docker load -q -i /tmp/probe.tar > /dev/null; IMG=probe:1; E=docker; H="env -u DOCKER_HOST docker exec -i engine" ;;
-        esac
-        say "$KIND: $($E version --format '{{.Server.Version}}' 2>/dev/null || $E --version)"
-        cat > /tmp/six.yaml <<Y
-        name: six
-        networks:
-          plain: { internal: true }
-          asked: { internal: true, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
-          none: { internal: true, enable_ipv6: false, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
-        services:
-          server:
-            image: $IMG
-            network_mode: host
-            init: true
-            command:
-              - python3
-              - -c
-              - |
-                import socket, threading
-                def serve(family, address):
-                    s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                    if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-                    s.bind((address, 8123)); s.listen(16)
-                    while True:
-                        c, _ = s.accept(); c.sendall(b"served"); c.close()
-                for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-                    threading.Thread(target=serve, args=(f, a)).start()
-        Y
-        for net in plain asked none; do for who in me peer; do cat >> /tmp/six.yaml <<Y
-          $who-$net: { image: "$IMG", init: true, networks: [$net], command: [python3, -c, "import time; time.sleep(600)"] }
-        Y
-        done; done
-        cat > /tmp/ask.py <<'P'
-        import socket, sys
-        print("  its addresses:", [l.split()[-1] + " " + l.split()[0] for l in open("/proc/net/if_inet6") if not l.split()[-1] == "lo"])
-        for a in sys.argv[1:]:
-            family = socket.AF_INET6 if ":" in a else socket.AF_INET
-            s = socket.socket(family); s.settimeout(4)
-            try:
-                s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
-            except OSError as e: print("  " + a, "=", e)
-        P
-        for v in 2.20.3 2.33.1 2.39.4 5.1.3; do
-          for t in 1 2 3; do curl -fsSL -o ~/.docker/cli-plugins/docker-compose "https://github.com/docker/compose/releases/download/v$v/docker-compose-linux-x86_64" && break; done
-          chmod +x ~/.docker/cli-plugins/docker-compose
-          say "Compose $(docker compose version --short)"
-          docker compose -f /tmp/six.yaml up -d > /tmp/u.txt 2>&1; code=$?; [ $code = 0 ] || { echo "up ended $code"; tail -3 /tmp/u.txt | cut -c1-300; }
-          sleep 4
-          for net in plain asked none; do
-            id=$($E network inspect six_$net --format '{{.Id}}' 2>/dev/null || $E network inspect six_$net --format '{{.ID}}'); bridge=br-${id:0:12}
-            case "$KIND" in podman*) bridge=$($E network inspect six_$net --format '{{.NetworkInterface}}') ;; esac
-            here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-            echo "$net: the host has there: $here"
-            $E exec -i six-me-$net-1 python3 - $here < /tmp/ask.py
-            $E exec -i six-me-$net-1 python3 -c "import socket; print('  its peer:', sorted({a[4][0] for a in socket.getaddrinfo('peer-$net', 1)}))"
-          done
-          docker compose -f /tmp/six.yaml down -v -t 1 > /tmp/u.txt 2>&1
-        done
-        true
+        console.log("TOTAL", JSON.stringify(total));
         END_OF_FILE
-    - name: ask
-      run: |
-        bash /tmp/v6.sh
-  v6-23:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      KIND: '23'
-      DAEMON: ''
-    steps:
-    - name: file v6.sh
-      run: |
-        cat > /tmp/v6.sh <<'END_OF_FILE'
-        # What an internal network of a compose file leaves of its host by IPv6, where the engine gives each network
-        # IPv6 by its own default, and whether `enable_ipv6: false` in the file undoes that.
-        # KIND: a Docker release run as root in a container of its own, with that default; "podman" or "podman-root".
-        set +e
-        IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
-        say() { echo "== $*"; }
-        mkdir -p ~/.docker/cli-plugins
-        case "$KIND" in
-          podman) systemctl --user start podman.socket; E=podman; H="podman unshare --rootless-netns"; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
-          podman-root) sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; E="sudo podman"; H="sudo"; export DOCKER_HOST=unix:///run/podman/podman.sock ;;
-          *)
-            docker pull -q docker:$KIND-dind > /dev/null || docker pull -q docker:$KIND-dind > /dev/null
-            docker pull -q $IMG > /dev/null || docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 -o /tmp/probe.tar
-            mkdir -p /tmp/engine
-            docker run -d --privileged --name engine -v /tmp/engine:/var/run --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 \
-              docker:$KIND-dind $DAEMON > /dev/null
-            for i in $(seq 40); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done
-            docker logs engine 2>&1 | grep -iE "unknown flag|invalid|unsupported" | head -3 | cut -c1-200
-            sudo chmod 755 /tmp/engine; sudo chmod 666 /tmp/engine/docker.sock
-            export DOCKER_HOST=unix:///tmp/engine/docker.sock
-            docker load -q -i /tmp/probe.tar > /dev/null; IMG=probe:1; E=docker; H="env -u DOCKER_HOST docker exec -i engine" ;;
-        esac
-        say "$KIND: $($E version --format '{{.Server.Version}}' 2>/dev/null || $E --version)"
-        cat > /tmp/six.yaml <<Y
-        name: six
-        networks:
-          plain: { internal: true }
-          asked: { internal: true, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
-          none: { internal: true, enable_ipv6: false, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
-        services:
-          server:
-            image: $IMG
-            network_mode: host
-            init: true
-            command:
-              - python3
-              - -c
-              - |
-                import socket, threading
-                def serve(family, address):
-                    s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                    if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-                    s.bind((address, 8123)); s.listen(16)
-                    while True:
-                        c, _ = s.accept(); c.sendall(b"served"); c.close()
-                for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-                    threading.Thread(target=serve, args=(f, a)).start()
-        Y
-        for net in plain asked none; do for who in me peer; do cat >> /tmp/six.yaml <<Y
-          $who-$net: { image: "$IMG", init: true, networks: [$net], command: [python3, -c, "import time; time.sleep(600)"] }
-        Y
-        done; done
-        cat > /tmp/ask.py <<'P'
-        import socket, sys
-        print("  its addresses:", [l.split()[-1] + " " + l.split()[0] for l in open("/proc/net/if_inet6") if not l.split()[-1] == "lo"])
-        for a in sys.argv[1:]:
-            family = socket.AF_INET6 if ":" in a else socket.AF_INET
-            s = socket.socket(family); s.settimeout(4)
-            try:
-                s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
-            except OSError as e: print("  " + a, "=", e)
-        P
-        for v in 2.20.3 2.33.1 2.39.4 5.1.3; do
-          for t in 1 2 3; do curl -fsSL -o ~/.docker/cli-plugins/docker-compose "https://github.com/docker/compose/releases/download/v$v/docker-compose-linux-x86_64" && break; done
-          chmod +x ~/.docker/cli-plugins/docker-compose
-          say "Compose $(docker compose version --short)"
-          docker compose -f /tmp/six.yaml up -d > /tmp/u.txt 2>&1; code=$?; [ $code = 0 ] || { echo "up ended $code"; tail -3 /tmp/u.txt | cut -c1-300; }
-          sleep 4
-          for net in plain asked none; do
-            id=$($E network inspect six_$net --format '{{.Id}}' 2>/dev/null || $E network inspect six_$net --format '{{.ID}}'); bridge=br-${id:0:12}
-            case "$KIND" in podman*) bridge=$($E network inspect six_$net --format '{{.NetworkInterface}}') ;; esac
-            here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-            echo "$net: the host has there: $here"
-            $E exec -i six-me-$net-1 python3 - $here < /tmp/ask.py
-            $E exec -i six-me-$net-1 python3 -c "import socket; print('  its peer:', sorted({a[4][0] for a in socket.getaddrinfo('peer-$net', 1)}))"
-          done
-          docker compose -f /tmp/six.yaml down -v -t 1 > /tmp/u.txt 2>&1
-        done
-        true
+        cat > /tmp/real.txt <<'END_OF_FILE'
+        knative-crds https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-crds.yaml
+        knative-core https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-core.yaml
+        kourier https://github.com/knative-extensions/net-kourier/releases/download/knative-v1.24.0/kourier.yaml
+        cert-manager https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml
+        ingress-nginx https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.12.0/deploy/static/provider/kind/deploy.yaml
+        metallb https://raw.githubusercontent.com/metallb/metallb/v0.14.9/config/manifests/metallb-native.yaml
+        calico https://raw.githubusercontent.com/projectcalico/calico/v3.29.1/manifests/calico.yaml
+        argo-cd https://raw.githubusercontent.com/argoproj/argo-cd/v2.13.2/manifests/install.yaml
+        flux https://github.com/fluxcd/flux2/releases/download/v2.4.0/install.yaml
+        prometheus-operator https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.79.2/bundle.yaml
+        metrics-server https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
+        strimzi https://github.com/strimzi/strimzi-kafka-operator/releases/download/0.45.0/strimzi-cluster-operator-0.45.0.yaml
+        bookinfo https://raw.githubusercontent.com/istio/istio/1.24.2/samples/bookinfo/platform/kube/bookinfo.yaml
+        guestbook https://raw.githubusercontent.com/kubernetes/examples/master/guestbook/all-in-one/guestbook-all-in-one.yaml
+        online-boutique https://raw.githubusercontent.com/GoogleCloudPlatform/microservices-demo/v0.10.2/release/kubernetes-manifests.yaml
+        longhorn https://raw.githubusercontent.com/longhorn/longhorn/v1.7.2/deploy/longhorn.yaml
+        gateway-api https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.2.1/experimental-install.yaml
+        contour https://raw.githubusercontent.com/projectcontour/contour/v1.30.1/examples/render/contour.yaml
+        keda https://github.com/kedacore/keda/releases/download/v2.16.1/keda-2.16.1.yaml
+        rook-crds https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/crds.yaml
+        rook-operator https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/operator.yaml
+        cnpg https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.25/releases/cnpg-1.25.0.yaml
+        tekton https://storage.googleapis.com/tekton-releases/pipeline/previous/v0.66.0/release.yaml
+        emojivoto https://run.linkerd.io/emojivoto.yml
+        cassandra https://raw.githubusercontent.com/kubernetes/examples/master/cassandra/cassandra-statefulset.yaml
+        flannel https://github.com/flannel-io/flannel/releases/download/v0.26.2/kube-flannel.yml
+        kured https://github.com/kubereboot/kured/releases/download/1.17.0/kured-1.17.0-dockerhub.yaml
+        sealed-secrets https://github.com/bitnami-labs/sealed-secrets/releases/download/v0.27.3/controller.yaml
+        external-secrets-crds https://raw.githubusercontent.com/external-secrets/external-secrets/v0.12.1/deploy/crds/bundle.yaml
+        dashboard https://raw.githubusercontent.com/kubernetes/dashboard/v2.7.0/aio/deploy/recommended.yaml
+        argo-workflows https://github.com/argoproj/argo-workflows/releases/download/v3.6.2/install.yaml
+        node-problem https://raw.githubusercontent.com/kubernetes/node-problem-detector/v0.8.20/deployment/node-problem-detector.yaml
+        nvidia-plugin https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.0/deployments/static/nvidia-device-plugin.yml
+        local-path https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.30/deploy/local-path-storage.yaml
+        kyverno https://github.com/kyverno/kyverno/releases/download/v1.13.2/install.yaml
+        gatekeeper https://raw.githubusercontent.com/open-policy-agent/gatekeeper/v3.18.1/deploy/gatekeeper.yaml
+        vitess https://raw.githubusercontent.com/vitessio/vitess/v21.0.1/examples/operator/operator.yaml
+        elastic https://download.elastic.co/downloads/eck/2.16.0/crds.yaml
         END_OF_FILE
-    - name: ask
+    - name: fetch
       run: |
-        bash /tmp/v6.sh
-  v6-podman-4:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    env:
-      KIND: podman
-      DAEMON: ''
-    steps:
-    - name: file v6.sh
+        mkdir -p /tmp/real
+        while read -r name url; do
+          [ -n "$name" ] || continue
+          curl -fsSL --retry 2 -m 60 -o "/tmp/real/$name.yaml" "$url" || { echo "not fetched: $name"; rm -f "/tmp/real/$name.yaml"; }
+        done < /tmp/real.txt
+        ls /tmp/real | wc -l
+    - name: count
       run: |
-        cat > /tmp/v6.sh <<'END_OF_FILE'
-        # What an internal network of a compose file leaves of its host by IPv6, where the engine gives each network
-        # IPv6 by its own default, and whether `enable_ipv6: false` in the file undoes that.
-        # KIND: a Docker release run as root in a container of its own, with that default; "podman" or "podman-root".
-        set +e
-        IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
-        say() { echo "== $*"; }
-        mkdir -p ~/.docker/cli-plugins
-        case "$KIND" in
-          podman) systemctl --user start podman.socket; E=podman; H="podman unshare --rootless-netns"; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
-          podman-root) sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; E="sudo podman"; H="sudo"; export DOCKER_HOST=unix:///run/podman/podman.sock ;;
-          *)
-            docker pull -q docker:$KIND-dind > /dev/null || docker pull -q docker:$KIND-dind > /dev/null
-            docker pull -q $IMG > /dev/null || docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 -o /tmp/probe.tar
-            mkdir -p /tmp/engine
-            docker run -d --privileged --name engine -v /tmp/engine:/var/run --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 \
-              docker:$KIND-dind $DAEMON > /dev/null
-            for i in $(seq 40); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done
-            docker logs engine 2>&1 | grep -iE "unknown flag|invalid|unsupported" | head -3 | cut -c1-200
-            sudo chmod 755 /tmp/engine; sudo chmod 666 /tmp/engine/docker.sock
-            export DOCKER_HOST=unix:///tmp/engine/docker.sock
-            docker load -q -i /tmp/probe.tar > /dev/null; IMG=probe:1; E=docker; H="env -u DOCKER_HOST docker exec -i engine" ;;
-        esac
-        say "$KIND: $($E version --format '{{.Server.Version}}' 2>/dev/null || $E --version)"
-        cat > /tmp/six.yaml <<Y
-        name: six
-        networks:
-          plain: { internal: true }
-          asked: { internal: true, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
-          none: { internal: true, enable_ipv6: false, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
-        services:
-          server:
-            image: $IMG
-            network_mode: host
-            init: true
-            command:
-              - python3
-              - -c
-              - |
-                import socket, threading
-                def serve(family, address):
-                    s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                    if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-                    s.bind((address, 8123)); s.listen(16)
-                    while True:
-                        c, _ = s.accept(); c.sendall(b"served"); c.close()
-                for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-                    threading.Thread(target=serve, args=(f, a)).start()
-        Y
-        for net in plain asked none; do for who in me peer; do cat >> /tmp/six.yaml <<Y
-          $who-$net: { image: "$IMG", init: true, networks: [$net], command: [python3, -c, "import time; time.sleep(600)"] }
-        Y
-        done; done
-        cat > /tmp/ask.py <<'P'
-        import socket, sys
-        print("  its addresses:", [l.split()[-1] + " " + l.split()[0] for l in open("/proc/net/if_inet6") if not l.split()[-1] == "lo"])
-        for a in sys.argv[1:]:
-            family = socket.AF_INET6 if ":" in a else socket.AF_INET
-            s = socket.socket(family); s.settimeout(4)
-            try:
-                s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
-            except OSError as e: print("  " + a, "=", e)
-        P
-        for v in 2.20.3 2.33.1 2.39.4 5.1.3; do
-          for t in 1 2 3; do curl -fsSL -o ~/.docker/cli-plugins/docker-compose "https://github.com/docker/compose/releases/download/v$v/docker-compose-linux-x86_64" && break; done
-          chmod +x ~/.docker/cli-plugins/docker-compose
-          say "Compose $(docker compose version --short)"
-          docker compose -f /tmp/six.yaml up -d > /tmp/u.txt 2>&1; code=$?; [ $code = 0 ] || { echo "up ended $code"; tail -3 /tmp/u.txt | cut -c1-300; }
-          sleep 4
-          for net in plain asked none; do
-            id=$($E network inspect six_$net --format '{{.Id}}' 2>/dev/null || $E network inspect six_$net --format '{{.ID}}'); bridge=br-${id:0:12}
-            case "$KIND" in podman*) bridge=$($E network inspect six_$net --format '{{.NetworkInterface}}') ;; esac
-            here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-            echo "$net: the host has there: $here"
-            $E exec -i six-me-$net-1 python3 - $here < /tmp/ask.py
-            $E exec -i six-me-$net-1 python3 -c "import socket; print('  its peer:', sorted({a[4][0] for a in socket.getaddrinfo('peer-$net', 1)}))"
-          done
-          docker compose -f /tmp/six.yaml down -v -t 1 > /tmp/u.txt 2>&1
-        done
-        true
-        END_OF_FILE
-    - name: ask
-      run: |
-        bash /tmp/v6.sh
-  v6-podman-4-root:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    env:
-      KIND: podman-root
-      DAEMON: ''
-    steps:
-    - name: file v6.sh
-      run: |
-        cat > /tmp/v6.sh <<'END_OF_FILE'
-        # What an internal network of a compose file leaves of its host by IPv6, where the engine gives each network
-        # IPv6 by its own default, and whether `enable_ipv6: false` in the file undoes that.
-        # KIND: a Docker release run as root in a container of its own, with that default; "podman" or "podman-root".
-        set +e
-        IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
-        say() { echo "== $*"; }
-        mkdir -p ~/.docker/cli-plugins
-        case "$KIND" in
-          podman) systemctl --user start podman.socket; E=podman; H="podman unshare --rootless-netns"; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
-          podman-root) sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; E="sudo podman"; H="sudo"; export DOCKER_HOST=unix:///run/podman/podman.sock ;;
-          *)
-            docker pull -q docker:$KIND-dind > /dev/null || docker pull -q docker:$KIND-dind > /dev/null
-            docker pull -q $IMG > /dev/null || docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 -o /tmp/probe.tar
-            mkdir -p /tmp/engine
-            docker run -d --privileged --name engine -v /tmp/engine:/var/run --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 \
-              docker:$KIND-dind $DAEMON > /dev/null
-            for i in $(seq 40); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done
-            docker logs engine 2>&1 | grep -iE "unknown flag|invalid|unsupported" | head -3 | cut -c1-200
-            sudo chmod 755 /tmp/engine; sudo chmod 666 /tmp/engine/docker.sock
-            export DOCKER_HOST=unix:///tmp/engine/docker.sock
-            docker load -q -i /tmp/probe.tar > /dev/null; IMG=probe:1; E=docker; H="env -u DOCKER_HOST docker exec -i engine" ;;
-        esac
-        say "$KIND: $($E version --format '{{.Server.Version}}' 2>/dev/null || $E --version)"
-        cat > /tmp/six.yaml <<Y
-        name: six
-        networks:
-          plain: { internal: true }
-          asked: { internal: true, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
-          none: { internal: true, enable_ipv6: false, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
-        services:
-          server:
-            image: $IMG
-            network_mode: host
-            init: true
-            command:
-              - python3
-              - -c
-              - |
-                import socket, threading
-                def serve(family, address):
-                    s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                    if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-                    s.bind((address, 8123)); s.listen(16)
-                    while True:
-                        c, _ = s.accept(); c.sendall(b"served"); c.close()
-                for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-                    threading.Thread(target=serve, args=(f, a)).start()
-        Y
-        for net in plain asked none; do for who in me peer; do cat >> /tmp/six.yaml <<Y
-          $who-$net: { image: "$IMG", init: true, networks: [$net], command: [python3, -c, "import time; time.sleep(600)"] }
-        Y
-        done; done
-        cat > /tmp/ask.py <<'P'
-        import socket, sys
-        print("  its addresses:", [l.split()[-1] + " " + l.split()[0] for l in open("/proc/net/if_inet6") if not l.split()[-1] == "lo"])
-        for a in sys.argv[1:]:
-            family = socket.AF_INET6 if ":" in a else socket.AF_INET
-            s = socket.socket(family); s.settimeout(4)
-            try:
-                s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
-            except OSError as e: print("  " + a, "=", e)
-        P
-        for v in 2.20.3 2.33.1 2.39.4 5.1.3; do
-          for t in 1 2 3; do curl -fsSL -o ~/.docker/cli-plugins/docker-compose "https://github.com/docker/compose/releases/download/v$v/docker-compose-linux-x86_64" && break; done
-          chmod +x ~/.docker/cli-plugins/docker-compose
-          say "Compose $(docker compose version --short)"
-          docker compose -f /tmp/six.yaml up -d > /tmp/u.txt 2>&1; code=$?; [ $code = 0 ] || { echo "up ended $code"; tail -3 /tmp/u.txt | cut -c1-300; }
-          sleep 4
-          for net in plain asked none; do
-            id=$($E network inspect six_$net --format '{{.Id}}' 2>/dev/null || $E network inspect six_$net --format '{{.ID}}'); bridge=br-${id:0:12}
-            case "$KIND" in podman*) bridge=$($E network inspect six_$net --format '{{.NetworkInterface}}') ;; esac
-            here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-            echo "$net: the host has there: $here"
-            $E exec -i six-me-$net-1 python3 - $here < /tmp/ask.py
-            $E exec -i six-me-$net-1 python3 -c "import socket; print('  its peer:', sorted({a[4][0] for a in socket.getaddrinfo('peer-$net', 1)}))"
-          done
-          docker compose -f /tmp/six.yaml down -v -t 1 > /tmp/u.txt 2>&1
-        done
-        true
-        END_OF_FILE
-    - name: ask
-      run: |
-        bash /tmp/v6.sh
+        node /tmp/services.mjs /tmp/real "$PWD"

@@ -128,8 +128,8 @@ test("a connection to a socket port mounts its directory into the two ends and n
   assert.deepEqual(listOf(yaml, "other", "volumes"), []);
   assert.deepEqual(listOf(yaml, "api", "environment"), [`"STORE_SOCK=${SOCK}"`]);
   // A socket is reached through the filesystem: no network joins the two.
-  assert.deepEqual(listOf(yaml, "api", "networks"), ["inside.api"]);
-  assert.deepEqual(listOf(yaml, "store", "networks"), ["inside.store"]);
+  assert.deepEqual(listOf(yaml, "api", "networks"), ["alone.api"]);
+  assert.deepEqual(listOf(yaml, "store", "networks"), ["alone.store"]);
 });
 
 /** A port of a bundle's own, on a socket in the directory store's is in, that no connection reaches. */

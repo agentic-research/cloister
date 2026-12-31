@@ -37,8 +37,8 @@ services:
       - "--external-addr=cloister.T_ALICE=alice-tenant:8080"
       - "--external-addr=cloister.T_BOB=bob-tenant:8080"
     networks:
-      - inside.cloister-router.alice-tenant
-      - inside.cloister-router.bob-tenant
+      - between.cloister-router.alice-tenant
+      - between.cloister-router.bob-tenant
       - published.cloister-router
     ports:
       - "127.0.0.1:8787:8787"
@@ -61,7 +61,7 @@ services:
     security_opt:
       - no-new-privileges:true
     networks:
-      - inside.cloister-router.alice-tenant
+      - between.cloister-router.alice-tenant
     # not published: port "http" (8080) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
 
   bob-tenant:
@@ -76,7 +76,7 @@ services:
     security_opt:
       - no-new-privileges:true
     networks:
-      - inside.cloister-router.bob-tenant
+      - between.cloister-router.bob-tenant
     # not published: port "http" (8080) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
 
 volumes:
@@ -85,20 +85,14 @@ volumes:
     driver: local
 
 networks:
-  inside.cloister-router.alice-tenant:
+  between.cloister-router.alice-tenant:
     # cloister-router → alice-tenant
     driver: bridge
     internal: true
-    enable_ipv6: false
-    driver_opts:
-      com.docker.network.bridge.inhibit_ipv4: "true"
-  inside.cloister-router.bob-tenant:
+  between.cloister-router.bob-tenant:
     # cloister-router → bob-tenant
     driver: bridge
     internal: true
-    enable_ipv6: false
-    driver_opts:
-      com.docker.network.bridge.inhibit_ipv4: "true"
   published.cloister-router:
     # cloister-router's port, published on the host
     driver: bridge

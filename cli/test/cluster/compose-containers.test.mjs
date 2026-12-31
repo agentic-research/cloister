@@ -270,8 +270,8 @@ test("a gateway is stopped and removed before compose makes one it dials anew, o
 });
 
 test("what is started after one on a network that goes is stopped with it, though it is on none that does (ADR-0071, ADR-0075 §23)", async () => {
-  const [gone, stays] = ["shop_inside.web.rosary", "shop_inside.router.rosary"];
-  const rows = [container("router", { networks: [stays], ...at(1) }), container("rosary", { networks: [stays, gone], ...at(0) }), container("idle", { networks: ["shop_inside.idle"] })];
+  const [gone, stays] = ["shop_between.web.rosary", "shop_between.router.rosary"];
+  const rows = [container("router", { networks: [stays], ...at(1) }), container("rosary", { networks: [stays, gone], ...at(0) }), container("idle", { networks: ["shop_alone.idle"] })];
   const { kept, asked, said, left } = await cleared(rows, { after: { router: ["rosary"] }, networks: [gone] });
   assert.deepEqual([kept, asked[1], left], [[], "docker stop c-rosary c-router", ["c-idle"]]);
   assert.deepEqual(said.slice(0, 2), [
@@ -281,7 +281,7 @@ test("what is started after one on a network that goes is stopped with it, thoug
 });
 
 test("what runs on a network that goes is stopped and removed, for compose to make it anew on the networks the file names; what an operator added is not (ADR-0071)", async () => {
-  const [gone, stays] = ["shop_inside.router.tool", "shop_inside.router.web"];
+  const [gone, stays] = ["shop_between.router.tool", "shop_between.router.web"];
   // docker gives no network for one that joined another's network namespace,
   // and podman the other's.
   for (const NetworkSettings of [{ Networks: {} }, { Networks: { [gone]: {} } }]) {
@@ -429,41 +429,41 @@ async function networksOf({ networks, others = [], named = [], containers = [], 
 const NETWORKS = ["com.docker.compose.project=shop", "com.docker.compose.network"].map((label) => `docker network ls --filter label=${label} --format {{.Name}}`);
 
 test("each network compose made for the project that the file no longer names goes, but one an operator's container is on; one the engine keeps is said (ADR-0071)", async () => {
-  const networks = ["shop_inside.idle", "shop_inside.router.tool", "shop_inside.router.idle", "shop_debug"];
+  const networks = ["shop_alone.idle", "shop_between.router.tool", "shop_between.router.idle", "shop_debug"];
   // One that has ended is on its networks still: docker would remove them, and not start it again.
-  const theirs = [container("debug", { labels: ADDED, networks: ["shop_debug"], state: ended(0) }), container("tool", { Id: "c-tool-run-1", labels: ONE_OFF, networks: ["shop_inside.idle"] })];
-  assert.deepEqual(await networksOf({ networks, named: ["shop_inside.router.tool"], containers: theirs }), {
-    going: ["shop_inside.router.idle"],
-    asked: [...NETWORKS, "docker network rm shop_inside.router.idle"],
-    said: ["cloister cluster up: removed network shop_inside.router.idle, which cluster.compose.yaml no longer names"],
+  const theirs = [container("debug", { labels: ADDED, networks: ["shop_debug"], state: ended(0) }), container("tool", { Id: "c-tool-run-1", labels: ONE_OFF, networks: ["shop_alone.idle"] })];
+  assert.deepEqual(await networksOf({ networks, named: ["shop_between.router.tool"], containers: theirs }), {
+    going: ["shop_between.router.idle"],
+    asked: [...NETWORKS, "docker network rm shop_between.router.idle"],
+    said: ["cloister cluster up: removed network shop_between.router.idle, which cluster.compose.yaml no longer names"],
   });
-  assert.deepEqual(await networksOf({ networks: networks.slice(0, 3), named: ["shop_inside.router.tool"], containers: [container("idle", { networks: ["shop_inside.router.idle"] })], command: "down" }), {
-    going: ["shop_inside.idle", "shop_inside.router.idle"],
-    asked: [...NETWORKS, "docker network rm shop_inside.idle", "docker network rm shop_inside.router.idle"],
+  assert.deepEqual(await networksOf({ networks: networks.slice(0, 3), named: ["shop_between.router.tool"], containers: [container("idle", { networks: ["shop_between.router.idle"] })], command: "down" }), {
+    going: ["shop_alone.idle", "shop_between.router.idle"],
+    asked: [...NETWORKS, "docker network rm shop_alone.idle", "docker network rm shop_between.router.idle"],
     said: [
-      "cloister cluster down: removed network shop_inside.idle, which cluster.compose.yaml no longer names",
-      "cloister cluster down: kept network shop_inside.router.idle, which cluster.compose.yaml no longer names (Error response from daemon: network shop_inside.router.idle has active endpoints)",
+      "cloister cluster down: removed network shop_alone.idle, which cluster.compose.yaml no longer names",
+      "cloister cluster down: kept network shop_between.router.idle, which cluster.compose.yaml no longer names (Error response from daemon: network shop_between.router.idle has active endpoints)",
     ],
   });
-  assert.deepEqual(await networksOf({ networks: ["shop_inside.router.tool"], named: ["shop_inside.router.tool"] }), { going: [], asked: NETWORKS, said: [] });
+  assert.deepEqual(await networksOf({ networks: ["shop_between.router.tool"], named: ["shop_between.router.tool"] }), { going: [], asked: NETWORKS, said: [] });
 });
 
 test("each network another compose made goes, though the file names it, since Docker Compose starts nothing on it; but one an operator's container is on (ADR-0009)", async () => {
-  const others = ["shop_inside.web", "shop_inside.idle", "shop_debug"];
-  assert.deepEqual(await networksOf({ networks: ["shop_inside.router.tool", ...others], others, named: ["shop_inside.router.tool", "shop_inside.web", "shop_debug"], containers: [container("debug", { labels: ADDED, networks: ["shop_debug"] })] }), {
-    going: ["shop_inside.idle", "shop_inside.web"],
-    asked: [...NETWORKS, "docker network rm shop_inside.idle", "docker network rm shop_inside.web"],
+  const others = ["shop_alone.web", "shop_alone.idle", "shop_debug"];
+  assert.deepEqual(await networksOf({ networks: ["shop_between.router.tool", ...others], others, named: ["shop_between.router.tool", "shop_alone.web", "shop_debug"], containers: [container("debug", { labels: ADDED, networks: ["shop_debug"] })] }), {
+    going: ["shop_alone.idle", "shop_alone.web"],
+    asked: [...NETWORKS, "docker network rm shop_alone.idle", "docker network rm shop_alone.web"],
     said: [
-      "cloister cluster up: removed network shop_inside.idle, which cluster.compose.yaml no longer names",
-      "cloister cluster up: removed network shop_inside.web, which another compose than Docker Compose made",
+      "cloister cluster up: removed network shop_alone.idle, which cluster.compose.yaml no longer names",
+      "cloister cluster up: removed network shop_alone.web, which another compose than Docker Compose made",
     ],
   });
 });
 
 test("an engine that does not say which networks a project has, or which Docker Compose made, is said, in its own words, and none goes", async () => {
-  const no = { status: 125, stdout: "shop_inside.idle\n", stderr: "Error: unknown flag: --filter\n" };
+  const no = { status: 125, stdout: "shop_alone.idle\n", stderr: "Error: unknown flag: --filter\n" };
   for (const [refused, asked] of [["label=com.docker.compose.project=shop", []], ["label=com.docker.compose.network", NETWORKS.slice(0, 1)]]) {
-    assert.deepEqual(await networksOf({ networks: ["shop_inside.idle"], exec: (e) => (bin, args) => (args.includes(refused) ? no : e.exec(bin, args)) }), {
+    assert.deepEqual(await networksOf({ networks: ["shop_alone.idle"], exec: (e) => (bin, args) => (args.includes(refused) ? no : e.exec(bin, args)) }), {
       going: [],
       asked,
       said: ["cloister cluster up: the engine does not say which networks shop has (Error: unknown flag: --filter)"],
@@ -482,7 +482,7 @@ test("what cannot be stopped, described again or removed is why nothing may star
 
   // Each that still runs is named, and one that does not has been stopped,
   // whatever became of the others.
-  const network = "shop_inside.router.tool";
+  const network = "shop_between.router.tool";
   const running = await cleared([container("api", { networks: [network], unstoppable: true }), container("tool", { networks: [network] }), container("web", { networks: [network], unstoppable: true })], { networks: [network] });
   assert.deepEqual([running.kept, running.left], [
     ["api, web could not be stopped (Error response from daemon: cannot stop container: c-api Error response from daemon: cannot stop container: c-web)"],

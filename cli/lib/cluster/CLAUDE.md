@@ -168,8 +168,8 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   ADR-0078 §10, `cli/lib/cluster/outside.mjs`). One that does not is on internal
   networks alone under compose, its pods may call what its connections reach on
   Kubernetes (`cli/lib/cluster/k8s-policies.mjs`), and the config rendered for
-  the gateway names no network service. Give a network whose settings change
-  another first word: no compose moves what runs on it to new settings (§13).
+  the gateway names no network service. Don't give an internal network a name an
+  open one had: compose keeps the open one, and says nothing.
 - **A container keeps none of root's rights unless its bundle says that its
   program needs root** (`needsRoot = true`, ADR-0078 §11,
   `cli/lib/cluster/privileges.mjs`). So hold each container cloister writes to

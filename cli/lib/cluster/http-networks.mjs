@@ -20,20 +20,15 @@
 // ends BOTH ways, so the target can reach its caller's ports as well.
 //
 // Such a network is internal: the engine gives a container on it no route out
-// of the cluster, and looks up no name outside for it (ADR-0078 §10). Nor does
-// Docker give its own host an address there for one to dial (§13): the file asks
-// for no IPv4 one, and for no IPv6 on the network, which an operator may have an
-// engine give each. A bundle that declares it calls hosts outside is on one more
-// network, its own, which has a way out. So is one whose port is published on
-// the host, since Docker publishes no port from an internal network, and that
-// one leaves by it undeclared: the graph says so.
+// of the cluster, and looks up no name outside for it (ADR-0078 §10). A bundle
+// that declares it calls hosts outside is on one more network, its own, which
+// has a way out. So is one whose port is published on the host, since Docker
+// publishes no port from an internal network, and that one leaves by it
+// undeclared: the graph says so.
 //
-// A network's settings go with the first word of its name: `inside`, `outside`
-// or `published`. Compose finds a network by its name. Where its settings have
-// changed, an older compose keeps the network as it was, and a newer one makes
-// it again and leaves each container on it without its service's name there,
-// so that no other finds it. Neither says so. So settings that change get a
-// word of their own, and compose makes a new network (ADR-0078 §13).
+// An internal network has a name no open one was given. Compose finds a
+// network by its name, and more than one version of it keeps an open one whose
+// file now says it is internal, and says nothing (ADR-0078 §10).
 //
 // A bundle's container has a network namespace of its own, which no other
 // bundle's is in. Where its program serves a port on loopback alone, the
@@ -55,13 +50,6 @@ import { callsOutside } from "./outside.mjs";
 
 /** The host address every published port is bound to. */
 export const PUBLISH_ADDRESS = "127.0.0.1";
-
-/**
- * What an internal network asks of the engine's bridge: that the engine's host
- * has no IPv4 address on it (ADR-0078 §13). Docker holds it. Podman takes it,
- * and gives its host one all the same.
- */
-export const NO_HOST_ADDRESS = "com.docker.network.bridge.inhibit_ipv4";
 
 /**
  * One entry of a compose `ports:` list: a container port published on the
@@ -188,7 +176,7 @@ export function networkPlan(cluster) {
   // has a dot in its name (`connectionEdge`), so no two pairs have one name.
   const networks = [];
   for (const pair of pairs.values()) {
-    pair.name = `inside.${pair.from}.${pair.to}`;
+    pair.name = `between.${pair.from}.${pair.to}`;
     networks.push({ name: pair.name, internal: true, members: [pair.from, pair.to].map(attached), for: `${pair.from} → ${pair.to}` });
   }
   for (const edge of edges) {
@@ -216,7 +204,7 @@ export function networkPlan(cluster) {
   const members = new Set(networks.flatMap((n) => n.members));
   for (const service of [...services.values()].flat()) {
     if (members.has(attached(service))) continue;
-    networks.push({ name: `inside.${service}`, internal: true, members: [attached(service)], for: `${service} alone` });
+    networks.push({ name: `alone.${service}`, internal: true, members: [attached(service)], for: `${service} alone` });
   }
   networks.sort((a, b) => (a.name < b.name ? -1 : 1));
   return { networks, edges, relays };
