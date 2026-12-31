@@ -1086,7 +1086,7 @@ test("only a placement something else builds names a container, as one printable
   const batchProd = () => draft.bundles.find((b) => b.name === "batch").placements.find((p) => p.env === "prod");
   // cloister builds a compose placement, and the bundle is its only container.
   const server = draft.bundles.find((b) => b.name === "server");
-  server.placements = [{ env: "prod", kind: "compose", container: "app" }];
+  server.placements = [{ env: "compose", kind: "compose", container: "app" }];
   await assert.rejects(parseTomlToCluster(stringifyToml(draft)), /kind "compose" is constructed by cloister and runs the bundle as its only container; it takes no `container`/);
   server.placements = [{ env: "prod", kind: "cloudRun", name: "server-prod" }];
   batchProd().container = "ma\u0007in";

@@ -421,7 +421,9 @@ export const COMMANDS = [
       "`up` does not rewrite it (ADR-0087). `up` says first when the gateway asks " +
       "for a lease and is given nothing to check one with (ADR-0053), and which " +
       "inputs it does not start (ADR-0075 §17), as `cloister cluster generate` " +
-      "does. Each image is resolved when it starts " +
+      "does. Compose runs the bundles placed \"compose\" for env \"compose\" " +
+      "(ADR-0070 §2): `up` names each other one and why it is not run, and refuses a " +
+      "cluster that has none for compose. Each image is resolved when it starts " +
       "(ADR-0083 §4), through the engine compose drives (or CONTAINER_CMD). An " +
       "image written by digest runs as written, pulled by that digest if missing. " +
       "Any other image the engine holds runs by its image ID, under a tag made from " +

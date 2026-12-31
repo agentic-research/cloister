@@ -11,6 +11,10 @@
 // committed file changes, and the first file keeps the cluster root as the
 // project directory, so relative paths and `.env` mean what they meant.
 //
+// Compose runs the bundles placed `compose` for env "compose" (ADR-0070 §2).
+// `up` names each other one, and why compose does not run it, as `up --env`
+// does, and refuses a cluster that has none for compose to run.
+//
 // The compose is Docker Compose, which podman and docker each run, and which CI
 // starts a cluster with. Another may read the same file and leave out what it
 // asks for, so `up` first asks the one it is given what it is
@@ -70,6 +74,8 @@ import { signalStatus } from "../stop-signals.mjs";
 import { readYaml } from "../yaml-text.mjs";
 import { SERVICE_LABEL, clearLastRun, jsonOf, labelsOf, projectContainers, removeNetworks, removeStrays, said, strayNetworks } from "./compose-containers.mjs";
 import { ComposeMap, composeText, literalText, quoted, readCompose, withoutSecrets } from "./compose-file.mjs";
+import { composeView } from "./compose-placement.mjs";
+import { COMPOSE_ENV } from "./connections.mjs";
 import { generatedCompose } from "./emit-compose.mjs";
 import { clusterNameProblem } from "./names.mjs";
 import { readResolvedCluster, rendersNow } from "./cluster-lock.mjs";
@@ -367,8 +373,10 @@ export function staleTags(resolved, previous) {
 }
 
 /**
- * Why `up` would start a compose file that is not the cluster its directory
- * declares, or null. `up` starts what cluster.toml declares, and the committed
+ * What cluster.toml says of the compose file `up` is about to start.
+ *
+ * `stale` is why the file is not the cluster its directory declares, or null.
+ * `up` starts what cluster.toml declares, and the committed
  * cluster.compose.yaml is that only while it is what `cloister cluster
  * generate` would write now: from cluster.toml, the pins of the
  * cluster.lock.toml beside it, and this machine's CLOISTER_DO_BIND, through
@@ -381,8 +389,11 @@ export function staleTags(resolved, previous) {
  * says whether this machine sets CLOISTER_DO_BIND, since the render keeps the
  * state under it when it does and in a named volume when it does not.
  *
+ * `skipped` is each bundle that has a container and that compose does not run,
+ * with the reason the file's header gives (`composeView`).
+ *
  * @param {{root: string, file: string, env?: Record<string, string | undefined>}} run
- * @returns {Promise<string | null>}
+ * @returns {Promise<{stale: string | null, skipped: Array<{name: string, reason: string}>}>}
  */
 export async function composeDrift({ root, file, env = process.env }) {
   let cluster;
@@ -392,15 +403,17 @@ export async function composeDrift({ root, file, env = process.env }) {
     ({ cluster, lock } = await readResolvedCluster(root));
     rendered = generatedCompose(cluster, ociPins(lock ?? {}), { env, warn: () => {} });
   } catch (error) {
-    return error.message;
+    return { stale: error.message, skipped: [] };
   }
-  if (readFileSync(file, "utf8") === rendered) return null;
+  const { skipped } = composeView(cluster);
+  if (readFileSync(file, "utf8") === rendered) return { stale: null, skipped };
   const stateful = (cluster.bundles ?? []).some((bundle) => stateName(bundle) !== "");
   const machine = !stateful ? "" : env.CLOISTER_DO_BIND
     ? ", with this machine's CLOISTER_DO_BIND"
     : ", with CLOISTER_DO_BIND unset on this machine";
-  return `cluster.compose.yaml is not what ${rendersNow(lock)}${machine}. ` +
+  const stale = `cluster.compose.yaml is not what ${rendersNow(lock)}${machine}. ` +
     `\`cloister cluster generate --dir ${root}\` writes it (ADR-0087)`;
+  return { stale, skipped };
 }
 
 /**
@@ -497,11 +510,11 @@ async function workspaceRun(text, { root, config, info }) {
  *          stdout?: {on: Function, off: Function, write: (text: string) => unknown},
  *          stderr?: {on: Function, off: Function, write: (text: string) => unknown}}} [deps]
  * @returns {Promise<number>} 1 when the compose file is not what cluster.toml
- *   renders, a locked image has no digest, the compose is not Docker Compose, an
- *   image cannot be resolved, no user can be chosen for a bundle given the
- *   workspace, compose does not read the run's files, what the last run left
- *   cannot be cleared, or the cluster could not be stopped, was killed, or was
- *   no longer waited for;
+ *   renders, no bundle is placed for compose to run, a locked image has no
+ *   digest, the compose is not Docker Compose, an image cannot be resolved, no
+ *   user can be chosen for a bundle given the workspace, compose does not read
+ *   the run's files, what the last run left cannot be cleared, or the cluster
+ *   could not be stopped, was killed, or was no longer waited for;
  *   after a stop, the stop's status (128 plus the signal's number, 141 for
  *   output nobody reads, 1 for an error stream that cannot be written);
  *   otherwise compose's status, or 128 plus the number of the signal that
@@ -675,14 +688,23 @@ export async function composeUp({ root, file, compose, detach, locked = false },
   });
 
   try {
-    const drift = await composeDrift({ root, file, env });
-    if (drift) {
-      errLog(`cloister cluster up: ${drift}`);
+    const declared = await composeDrift({ root, file, env });
+    if (declared.stale !== null) {
+      errLog(`cloister cluster up: ${declared.stale}`);
       errLog("cloister cluster up: nothing was started");
       return 1;
     }
+    for (const { name, reason } of declared.skipped) log(`cloister cluster up: skipping "${name}": ${reason}`);
     const text = readFileSync(file, "utf8");
     const { project, services } = composeServices(text);
+    if (services.length === 0) {
+      errLog(
+        `cloister cluster up: no bundle is placed "compose" for env "${COMPOSE_ENV}", so compose has nothing to run. ` +
+          "`cloister cluster up --env <name>` starts the bundles placed \"microvm\" for that environment (ADR-0070 §2)",
+      );
+      errLog("cloister cluster up: nothing was started");
+      return 1;
+    }
     const named = composeNames(text);
     ofCluster = composeArgs(project, file);
     if (locked) {

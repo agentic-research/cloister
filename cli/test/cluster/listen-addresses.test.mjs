@@ -281,7 +281,7 @@ test("an argument, or an env row's value, that names what no placement can give 
       // A socket is compose's alone (ADR-0075 §11), so it is refused there first.
       if (ports && kind !== "compose") continue;
       const external = kind === "microvm" ? MICROVM : "";
-      const refusal = (fields) => parsed(bundle("web", { ports, rows: placed("env", kind), ...fields }));
+      const refusal = (fields) => parsed(bundle("web", { ports, rows: placed("compose", kind), ...fields }));
       await assert.rejects(refusal({ args: ["serve", written], external }), new Error(`bundle "web" args[1] ${message}`), `${written}, ${kind}`);
       await assert.rejects(refusal({ external: external + variable("LISTEN", written) }), new Error(`bundle "web" env "LISTEN" value ${message}`), `${written}, ${kind}`);
     }
@@ -318,6 +318,8 @@ test("loopbackOnly is refused on a port that nothing would present to the bundle
       "and neither args nor an env row's value takes the number it is told. Name ${CLOISTER_ADDR_http} or ${CLOISTER_PORT_http} where the program is told where to listen (ADR-0091)",
   );
   for (const args of [[], ["--listen", "127.0.0.1:8080"], ["--host", token("HOST", "http")], ["--admin", token("ADDR", "admin")]]) await assert.rejects(refusal({ args }), untold, args.join(" "));
+  // So it is where a row places the bundle, whatever another env's row says.
+  await assert.rejects(refusal({ args: [], external: MICROVM, rows: placed("local", "microvm") + placed("compose", "compose") }), untold);
   for (const told of [{ args: ["--port", token("PORT", "http")] }, { args: [], external: variable("LISTEN", token("ADDR", "http")) }]) {
     assert.equal(addressesIn(await refusal(told), "web", "compose").http, "127.0.0.1:8081");
   }

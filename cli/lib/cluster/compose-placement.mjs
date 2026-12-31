@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Which bundles the compose file runs (ADR-0070 §2 amendment 2026-11-19).
+// Which bundles the compose file runs (ADR-0070 §2, amendments of 2026-11-19
+// and 2026-12-31).
 //
 // `compose` is a placement kind. `emit-compose` writes a service for each
 // external bundle placed `compose` in the compose env, and for no other. A
-// bundle that says it is a microVM is no longer run as a plain container
-// because compose happened to be the thing started.
-//
-// One compatibility rule, stated and not inferred per bundle: a cluster in
-// which NO bundle declares a placement row was written before this existed,
-// and compose ran every external bundle in it. It still does, and the file
-// says so. The first placement row anywhere ends that: from then on the rows
-// are what is run.
+// bundle that says it is a microVM, in a row or, with no row, by its
+// executionMode, is not run as a plain container because compose happened to
+// be the thing started.
 //
 // `emit-compose` and `graph.mjs` both read this, so the graph cannot describe
 // a service the file does not contain.
@@ -32,7 +28,6 @@ const isExternal = (bundle) => Boolean(bundle?.kind && typeof bundle.kind === "o
  * @param {string} [env] the env compose is emitted for
  * @returns {{
  *   env: string,
- *   legacy: boolean,
  *   cluster: object,
  *   skipped: Array<{name: string, kind: string|null, reason: string}>,
  * }}
@@ -42,14 +37,12 @@ const isExternal = (bundle) => Boolean(bundle?.kind && typeof bundle.kind === "o
  *   removed: those are bindings in the host's workerd config, and compose
  *   carries nothing for them (ADR-0089 §4). Which those are is read from the
  *   cluster as declared, where every host is. `skipped` names each removed
- *   bundle and why. `legacy` is true when no bundle declares a placement row.
+ *   bundle and why.
  */
 export function composeView(cluster, env = COMPOSE_ENV) {
-  const bundles = cluster.bundles ?? [];
-  const legacy = !bundles.some((b) => (b.placements ?? []).length > 0);
   const skipped = [];
-  const kept = bundles.filter((b) => {
-    if (!isExternal(b) || legacy) return true;
+  const kept = (cluster.bundles ?? []).filter((b) => {
+    if (!isExternal(b)) return true;
     const kind = placementFor(checkableBundle(b), env);
     if (kind === "compose") return true;
     skipped.push({
@@ -61,7 +54,7 @@ export function composeView(cluster, env = COMPOSE_ENV) {
     });
     return false;
   });
-  return { env, legacy, cluster: { ...cluster, bundles: kept, connections: placedConnections(cluster) }, skipped };
+  return { env, cluster: { ...cluster, bundles: kept, connections: placedConnections(cluster) }, skipped };
 }
 
 /**

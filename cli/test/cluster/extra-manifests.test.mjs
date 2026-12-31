@@ -37,8 +37,8 @@ version = "0.0.1"
 
 const list = (paths) => `[${paths.map((p) => JSON.stringify(p)).join(", ")}]`;
 
-/** One external bundle and its placement row for env "local". */
-function bundle(name, { kind = "kubernetes", manifest = `${name}.yaml`, extra = null, port = null, row = "" } = {}) {
+/** One external bundle and its placement row, for env "local" unless given another. */
+function bundle(name, { env = "local", kind = "kubernetes", manifest = `${name}.yaml`, extra = null, port = null, row = "" } = {}) {
   return `
 [[bundles]]
 name = "${name}"
@@ -55,7 +55,7 @@ appProtocol = "art.http"
 expose = "cluster"
 `}
 [[bundles.placements]]
-env = "local"
+env = "${env}"
 kind = "${kind}"
 ${manifest === null ? "" : `manifest = "${manifest}"\n`}${extra === null ? "" : `extraManifests = ${list(extra)}\n`}${row}`;
 }
@@ -432,8 +432,8 @@ const refusals = [
     HEAD + bundle("web", { kind: "microvm", manifest: null, extra: ["web-config.yaml"] }).replace('image = "example.com/web:1"\n', () => `image = "example.com/web:1"\n${MICROVM}`),
     /^bundle "web" placement env "local": kind "microvm" is constructed by cloister and takes no extraManifests \(extraManifests is for forwarded kinds: kubernetes, knative, cloudRun\)$/],
   ["on a compose placement",
-    HEAD + bundle("web", { kind: "compose", manifest: null, extra: ["web-config.yaml"] }),
-    /^bundle "web" placement env "local": kind "compose" is constructed by cloister and takes no extraManifests /],
+    HEAD + bundle("web", { env: "compose", kind: "compose", manifest: null, extra: ["web-config.yaml"] }),
+    /^bundle "web" placement env "compose": kind "compose" is constructed by cloister and takes no extraManifests /],
   ["with no manifest",
     toml({ web: { manifest: null, extra: ["web-config.yaml"] } }),
     /^bundle "web" placement env "local": extraManifests lists files that are part of the placement's manifest, and the row names no `manifest`\. Name one of them as `manifest`: it is the file `cluster lower` writes when it does not exist$/],

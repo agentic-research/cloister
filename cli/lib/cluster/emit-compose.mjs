@@ -197,12 +197,8 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   if ((cluster.inputs ?? []).length > 0) {
     header.push(`${cluster.inputs.length} input(s); each runs in its tenancy host, in the bundle of its name, or outside the cluster (ADR-0089 §5)`);
   }
-  if (view.legacy) {
-    header.push("", "No bundle declares a placement, so every external bundle is run here.", `Once one does, only bundles placed "compose" for env "${view.env}" are.`);
-  } else {
-    header.push("", `Runs the bundles placed "compose" for env "${view.env}".`);
-    for (const s of view.skipped) header.push(`Not run: ${s.name} — ${s.reason}.`);
-  }
+  header.push("", `Runs the bundles placed "compose" for env "${view.env}".`);
+  for (const s of view.skipped) header.push(`Not run: ${s.name} — ${s.reason}.`);
   header.push(...secretsHeader(secrets));
 
   const root = new ComposeMap().set("name", cluster.metadata.name);

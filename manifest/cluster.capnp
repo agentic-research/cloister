@@ -268,10 +268,9 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
 
   # ── placements (ADR-0070 §2; cloister-991e65) ───────────────────────────
   #
-  # Where this bundle runs, one row per environment. A bundle with no rows and
-  # executionMode "microvm" is implicitly placed "microvm" in every env (the
-  # pre-placement behaviour); any other bundle a connection names in an env
-  # must declare a row for it. Append-only ordinal per ADR-0004.
+  # Where this bundle runs, one row per environment. A bundle with no rows is
+  # placed alike in every env: "microvm" where that is its executionMode, and
+  # "compose" where it is not. Append-only ordinal per ADR-0004.
   placements @11 :List(PlacementSpec) $Traits.doc("Where the bundle runs, one row per environment.");
 }
 
@@ -289,11 +288,12 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # rendered plan by `cloister inspect` and never lowered: strength "none".
   # Any forwarded kind may be a connection end (ADR-0074 §6). compose is a
   # service in the compose file `cloister cluster generate` writes for env
-  # "compose"; its ports are lowered, and so is a connection between two
-  # compose bundles there. "workerd" is not a placement, and is refused by
+  # "compose", so a row of that kind names no other env; its ports are
+  # lowered, and so is a connection between two compose bundles there.
+  # "workerd" is not a placement, and is refused by
   # name: workerd is a program a placed process runs, so the bundle whose
   # image runs it is what is placed (ADR-0089 §1).
-  kind @1 :Text $Traits.doc("Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own.");
+  kind @1 :Text $Traits.doc("Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it, 'compose' for env 'compose' alone. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own.");
   # Path, relative to the cluster directory, to the operator's RENDERED
   # manifest. Forwarded kinds only, refused on constructed kinds. Cloister
   # parses it to check edges; a kubernetes manifest is also copied unchanged.

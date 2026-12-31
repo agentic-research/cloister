@@ -24,11 +24,14 @@ import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 
 const IMAGE = `example.test/web@sha256:${"0".repeat(64)}`;
 
+/** The env a bundle of each kind is placed in here, unless a test gives another: compose's rows name one. */
+const ENV = { compose: "compose", microvm: "local", kubernetes: "local" };
+
 /**
  * A bundle `name` with port `http` 8080, exposed `expose`, placed `kind` in
- * env "local", with a ports row for `http` when `row` sets anything.
+ * `env`, with a ports row for `http` when `row` sets anything.
  */
-function bundle(name, { kind = "compose", expose = "edge", row = "", number = 8080, extraPorts = "" } = {}) {
+function bundle(name, { kind = "compose", env = ENV[kind], expose = "edge", row = "", number = 8080, extraPorts = "" } = {}) {
   return `
 [[bundles]]
 name = "${name}"
@@ -46,28 +49,28 @@ appProtocol = "art.http"
 expose = "${expose}"
 ${extraPorts}
 [[bundles.placements]]
-env = "local"
+env = "${env}"
 kind = "${kind}"
 ${kind === "kubernetes" ? `manifest = "${name}.yaml"` : ""}
 ${row === "" ? "" : `\n[[bundles.placements.ports]]\nname = "http"\n${row}\n`}`;
 }
 
 const cluster = (...bundles) => `[metadata]\nname = "shop"\nversion = "0.1.0"\n${bundles.join("")}`;
-const published = (c, env = "local") => publishedPorts(c.bundles.map(checkableBundle), env);
+const published = (c, env = "compose") => publishedPorts(c.bundles.map(checkableBundle), env);
 
 // ── What a placement row may say ─────────────────────────────────────────
 
 for (const kind of ["compose", "microvm"]) {
   test(`a ${kind} placement publishes an edge port at the hostPort its row names, and the bundle listens on its own`, async () => {
     const c = await parseTomlToCluster(cluster(bundle("web", { kind, row: "hostPort = 18080" })));
-    const [http] = portsFor(checkableBundle(c.bundles[0]), "local");
+    const [http] = portsFor(checkableBundle(c.bundles[0]), ENV[kind]);
     // Peers dial the number it listens on: nothing sits in front of it.
     assert.deepEqual([http.port, http.listen, http.hostPort], [8080, 8080, 18080]);
-    assert.deepEqual(published(c), [{ bundle: "web", name: "http", listen: 8080, hostPort: 18080, appProtocol: "art.http" }]);
+    assert.deepEqual(published(c, ENV[kind]), [{ bundle: "web", name: "http", listen: 8080, hostPort: 18080, appProtocol: "art.http" }]);
     // Where the bundle has no placement, nothing is published.
     assert.deepEqual(published(c, "prod"), []);
     // The row survives cluster-to-toml and back.
-    assert.deepEqual(published(await parseTomlToCluster(clusterToToml(c))), published(c));
+    assert.deepEqual(published(await parseTomlToCluster(clusterToToml(c)), ENV[kind]), published(c, ENV[kind]));
   });
 }
 
@@ -78,11 +81,12 @@ test("with no hostPort, an edge port is published on its own number", async () =
 test("a cluster or none port, and a port of a forwarded placement, is published on no host port", async () => {
   for (const expose of ["cluster", "none"]) {
     const c = await parseTomlToCluster(cluster(bundle("web", { expose })));
-    assert.equal(portsFor(checkableBundle(c.bundles[0]), "local")[0].hostPort, 0, expose);
+    assert.equal(portsFor(checkableBundle(c.bundles[0]), "compose")[0].hostPort, 0, expose);
     assert.deepEqual(published(c), [], expose);
   }
   const k8s = await parseTomlToCluster(cluster(bundle("web", { kind: "kubernetes" })));
   assert.equal(portsFor(checkableBundle(k8s.bundles[0]), "local")[0].hostPort, 0);
+  assert.deepEqual(published(k8s, "local"), []);
 });
 
 const SOCKET = '\n[[bundles.ports]]\nname = "rpc"\nsocket = "/run/t/web/s.sock"\nappProtocol = "art.http"\nexpose = "cluster"\n';
@@ -94,7 +98,7 @@ const refusals = [
   ["an expose on a constructed placement", bundle("web", { kind: "microvm", row: 'expose = "cluster"' }),
     /kind "microvm" is constructed by cloister, and nothing sits in front of the workload[\s\S]*Its ports row sets only hostPort/],
   ["a hostPort for a port that is not edge", bundle("web", { expose: "cluster", row: "hostPort = 18080" }),
-    /bundle "web" placement env "local": port "http" has expose = "cluster", so nothing publishes it on the host and a hostPort says nothing\. Only an edge port is published \(ADR-0069 §2\)/],
+    /bundle "web" placement env "compose": port "http" has expose = "cluster", so nothing publishes it on the host and a hostPort says nothing\. Only an edge port is published \(ADR-0069 §2\)/],
   ["a hostPort for a unix socket", `${bundle("web", { extraPorts: SOCKET })}\n[[bundles.placements.ports]]\nname = "rpc"\nhostPort = 18080\n`,
     /port "rpc" has expose = "cluster", so nothing publishes it on the host and a hostPort says nothing/],
   ["a hostPort that is not a port number", bundle("web", { row: "hostPort = 70000" }),
@@ -112,11 +116,11 @@ test("two bundle ports on one host port are refused by name, wherever the number
   // Two edge ports on one number.
   await assert.rejects(
     parseTomlToCluster(cluster(bundle("web"), bundle("api"))),
-    /env "local": host port 127\.0\.0\.1:8080 is wanted by both web\.http and api\.http \(expose = "edge"\); one host port publishes one bundle port\. Give one of them a hostPort in its placement's ports row \(ADR-0069 §2\)/,
+    /env "compose": host port 127\.0\.0\.1:8080 is wanted by both web\.http and api\.http \(expose = "edge"\); one host port publishes one bundle port\. Give one of them a hostPort in its placement's ports row \(ADR-0069 §2\)/,
   );
   // A hostPort moved onto another's number, across placements on one host.
   await assert.rejects(
-    parseTomlToCluster(cluster(bundle("web"), bundle("api", { kind: "microvm", number: 9000, row: "hostPort = 8080" }))),
+    parseTomlToCluster(cluster(bundle("web"), bundle("api", { kind: "microvm", env: "compose", number: 9000, row: "hostPort = 8080" }))),
     /host port 127\.0\.0\.1:8080 is wanted by both web\.http and api\.http/,
   );
   // A hostPort moves one off the other's number.
@@ -133,7 +137,7 @@ test("bundles with no placement rows share the compose environment's host ports"
 
 test("the compose file publishes the port on its hostPort, and the container keeps its own", async () => {
   const c = await parseTomlToCluster(cluster(bundle("web", { row: "hostPort = 18080" })));
-  const compose = parseYaml(emitCompose(c, new Map(), { env: "local", warn: () => {} }));
+  const compose = parseYaml(emitCompose(c, new Map(), { warn: () => {} }));
   assert.deepEqual(compose.services.web.ports, ["127.0.0.1:18080:8080"]);
 });
 
