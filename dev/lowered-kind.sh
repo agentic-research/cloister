@@ -24,7 +24,9 @@
 #      reach one that pod does reach (ADR-0078 §10). And each program has the
 #      rights of root's that its bundle asks for, by what the kernel says of its
 #      process, and no others, though its image starts it as root (ADR-0078
-#      §11): one that needs root may change a file's owner, and no other may
+#      §11): one that needs root may change a file's owner, and no other may.
+#      And no program holds a token for the cluster's API server, but one whose
+#      bundle declares that it calls that server (ADR-0078 §14)
 #
 # Three scenarios, chosen by the first argument:
 #
@@ -68,11 +70,13 @@
 #       - an undeclared bundle reaches neither: its own policy admits no call it
 #         declares no connection for (ADR-0078 §10)
 #       - a bundle that declares it calls hosts outside the cluster reaches one,
-#         and the cluster's API server. One that declares none reaches neither,
+#         and the cluster's API server, which it declares a connection to and
+#         which knows it by its token. One that declares none reaches neither,
 #         but for a host's port 53, as `cluster graph` says
 #       - what cluster.toml declares no more is refused once its directories are
 #         applied again, at the end that admitted it, with nothing deleted from
-#         the cluster (ADR-0070 §4)
+#         the cluster (ADR-0070 §4). The bundle that calls the API server no more
+#         has a new pod by then, which holds no token
 #       - a bundle taken out of cluster.toml is still there then, and is the one
 #         leftovers.sh lists, until its namespace is deleted (ADR-0071)
 #       - a process holds every argument and variable its bundle declares,
@@ -284,6 +288,17 @@ must_keep() { # <bundle> <pod or deployment/name> <its rights> <what the attempt
   [ "$said" = "$expected" ] || fail "$1's program may do otherwise as root than cluster.toml says: \"$said\", not \"$expected\""
   echo "ok: $1 — $said"
 }
+# Whether a bundle's program holds a token for the cluster's API server. Kubernetes
+# puts its account's at this path in each container of a pod whose manifest does
+# not say otherwise (ADR-0078 §14).
+must_hold() { # <bundle> <pod or deployment/name> <a token | no token> [container]
+  local said
+  said="$(k exec -n "$1" "$2" ${4:+-c "$4"} -- sh -c \
+    'if [ -e /var/run/secrets/kubernetes.io/serviceaccount/token ]; then printf "a token"; else printf "no token"; fi' 2>&1)" \
+    || fail "$1 could not be asked whether its program holds a token: $said"
+  [ "$said" = "$3" ] || fail "$1's program holds other than cluster.toml says for the cluster's API server: \"$said\", not \"$3\""
+  echo "ok: $1 — $said for the cluster's API server"
+}
 # The bundles the leftovers.sh beside the directories lists on the cluster: those
 # given, one on a line, and no other.
 must_be_left() { # <directory> <lines, or nothing>
@@ -478,6 +493,14 @@ if [ "$SCENARIO" != "knative" ]; then
     node "$ROOT/dev/pod-levels.mjs" "$CONTEXT" server
   fi
 
+  say "no program holds a token for the cluster's API server, where its bundle does not declare that it calls that server"
+  for bundle in server caller stranger; do must_hold "$bundle" "deployment/$bundle" "no token"; done
+  if [ "$SCENARIO" = "kubernetes" ]; then
+    for bundle in published front; do must_hold "$bundle" "deployment/$bundle" "no token"; done
+    must_hold store deployment/store-primary "no token" http
+    must_hold store deployment/store-replica "no token"
+  fi
+
   if [ "$SCENARIO" = "drafted" ]; then
     say "the server runs with the CPU and memory the plan gives it in GCP"
     # The plan gives server-prod one CPU and 512Mi. The draft copied both to
@@ -603,6 +626,21 @@ if [ "$SCENARIO" != "knative" ]; then
     # no pod's either, and a bundle that calls it declares the same.
     must_connect "reader → a host outside the cluster, as it declares" reader deployment/reader "$outside:8080"
     must_connect "reader → the cluster's API server" reader deployment/reader "$API_SERVER"
+    # reader declares a connection to that server as well, so its pod holds its
+    # account's token, by which the server knows it (ADR-0078 §14): it says what
+    # APIs it has to whom it knows, and to nobody else. Both are asked from inside
+    # the pod, which the token does not leave.
+    must_hold reader deployment/reader "a token"
+    # shellcheck disable=SC2016 # what the quotes hold is for the container's own shell
+    answers="$(k exec -n reader deployment/reader -- sh -c '
+      cd /var/run/secrets/kubernetes.io/serviceaccount || exit 1
+      ask() { curl -sS -o /dev/null -w "%{http_code}" --max-time 20 --cacert ca.crt "$@"; }
+      known="$(printf "Authorization: Bearer %s" "$(cat token)" | ask -H @- "https://$1/api")" || exit 1
+      unknown="$(ask "https://$1/api")" || exit 1
+      printf "%s with it, %s with none" "$known" "$unknown"' sh "$API_SERVER" 2>&1)" \
+      || fail "reader could not ask the cluster's API server: $answers"
+    [ "$answers" = "200 with it, 403 with none" ] || fail "the API server does not know reader by its token: it answers $answers"
+    echo "ok: reader is known to the API server by its token: $answers"
 
     say "a process holds every value its bundle declares, as declared"
     # values declares arguments and variables that a reader would take for
@@ -675,18 +713,25 @@ if [ "$SCENARIO" != "knative" ]; then
   if [ "$SCENARIO" = "kubernetes" ]; then
     say "what cluster.toml declares no more is refused, once its directories are applied again"
     # vm dials published no more, so that port admits nobody, and reader no
-    # longer calls hosts outside. passer-by and reader reached both above.
-    # Nothing is deleted from the cluster: `cluster k8s` writes each policy
-    # again under the name it had, and applying it replaces the one before.
+    # longer calls hosts outside, nor the API server. passer-by and reader reached
+    # both above. Nothing is deleted from the cluster: `cluster k8s` writes each
+    # policy again under the name it had, and applying it replaces the one before.
     # front's operator names whom its manifest admits in the same edit: the pods
     # of namespace ops, where ledger is. No rule of cloister's admits more.
+    before="$(k get pods -n reader -o jsonpath='{.items[*].metadata.name}')"
     node "$ROOT/dev/lowered-kind-edits.mjs" "$WORK"
     node "$ROOT/bin/cloister.mjs" cluster lower --dir "$WORK" --env "$ENV_NAME"
     node "$ROOT/bin/cloister.mjs" cluster k8s --dir "$WORK" --env "$ENV_NAME" --out "$WORK/again" --locked --fail-on unknown
     sh "$WORK/again/apply.sh" --context "$CONTEXT"
+    # reader's manifest says now that its pods hold no token, so its Deployment
+    # makes them anew. What is asked of reader from here on is asked of the new one.
+    k rollout status deployment/reader -n reader --timeout=180s
+    k wait "pod/$before" -n reader --for=delete --timeout=120s
+    must_hold reader deployment/reader "no token"
     held=()
     must_be_refused "passer-by ✗ published, at the port that no connection reaches any more" default pod/passer-by "$PUBLISHED" & held+=("$!")
     must_be_refused "reader ✗ a host outside the cluster, which it declares no more" reader deployment/reader "$outside:8080" & held+=("$!")
+    must_be_refused "reader ✗ the cluster's API server, which it declares no more" reader deployment/reader "$API_SERVER" & held+=("$!")
     must_be_refused "passer-by ✗ front, whose manifest admits namespace ops alone" default pod/passer-by "$front_hostport" & held+=("$!")
     all_held "${held[@]}"
     must_connect "caller → server, which is still declared" caller deployment/caller "$hostport"
@@ -749,6 +794,10 @@ else
   must_keep web "pod/$pod" "$ROOTS_RIGHTS" allowed web
   must_keep api deployment/api "$LOW_PORT_RIGHT" refused
   for bundle in client outsider; do must_keep "$bundle" "deployment/$bundle" "$NO_RIGHTS" refused; done
+
+  say "no program holds a token for the cluster's API server, which no bundle here declares that it calls"
+  must_hold web "pod/$pod" "no token" web
+  for bundle in api client outsider; do must_hold "$bundle" "deployment/$bundle" "no token"; done
 
   say "a pod that is no bundle's reaches the Knative Service, as cluster graph says"
   # Knative's ingress answers for web, and nothing cloister writes says who may

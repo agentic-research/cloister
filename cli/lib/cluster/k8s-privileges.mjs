@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // cli/lib/cluster/k8s-privileges.mjs — what a bundle's pods keep of root's
-// rights on Kubernetes, and what they ask for of the node they run on (ADR-0078
-// §11 and §12).
+// rights on Kubernetes, and what they ask for of the node they run on and of their
+// cluster's API server (ADR-0078 §11, §12 and §14).
 //
 // A runtime gives each container some of root's rights, unless its manifest takes
 // them away. A manifest that `cloister cluster lower` writes takes away each that
@@ -10,7 +10,8 @@
 // copied unchanged by `cloister cluster k8s`, which holds it to the same
 // (`holdPods`): a container keeps what its bundle declares, and no pod asks for
 // what is its node's. The node is the platform's, and every bundle is a guest
-// there (ADR-0080).
+// there (ADR-0080). A pod holds a token for the API server where its bundle
+// declares that it calls that server, and nowhere else (manifest-tokens.mjs).
 //
 // A bundle may have pods that no manifest shows: a controller makes them, or its
 // own program does. So the Namespace that `cluster k8s` writes has the API server
@@ -24,6 +25,7 @@ import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
 import { documentText, yamlNode } from "../yaml-text.mjs";
 import { isObject } from "./manifest-objects.mjs";
 import { podsIn } from "./manifest-pods.mjs";
+import { tokensIn } from "./manifest-tokens.mjs";
 import { FIRST_OPEN_PORT, LOW_PORTS } from "./privileges.mjs";
 
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -195,46 +197,67 @@ const askedOfNode = (objects) => [
     nodeFiles(o.spec, ["hostPath", "local"]).map((need) => ({ ...need, who: `PersistentVolume ${quoted(o.metadata?.name ?? "<unnamed>")}` }))),
 ].map(({ who, what, by, instead }) => ({ said: `${who} asks for ${what} (${by})`, instead }));
 
-// ── The two, held ─────────────────────────────────────────────────────────
+// ── All of it, held ───────────────────────────────────────────────────────
 
 /**
- * Refuse the manifests whose pods ask for what is their node's, or keep a right
- * of root's that their bundle does not declare (ADR-0078 §12). Each pod and
- * container is named at once, with what to write.
+ * Refuse the manifests whose pods ask for what is their node's, keep a right of
+ * root's that their bundle does not declare (ADR-0078 §12), or hold a token for
+ * the API server that it does not say it calls (§14). Each pod and container is
+ * named at once, with what to write.
  *
- * @param {Array<{name: string, kind: "kubernetes" | "knative", root: boolean, rights: string[],
- *   files: Array<{label: string, objects: Array<object>}>}>} bundles
+ * @param {Array<{name: string, kind: "kubernetes" | "knative", root: boolean, rights: string[], callsApi: boolean,
+ *   files: Array<{label: string, objects: Array<object>}>}>} bundles `callsApi`:
+ *   whether a connection of the bundle's names the cluster's API server
+ * @param {string} env the env whose placements these are
  */
-export function holdPods(bundles) {
-  /** What is said where `read` finds something in a manifest: the rule, each thing found, and what to write instead. */
+export function holdPods(bundles, env) {
+  /**
+   * What is said where `read` finds something in a manifest: the rule, each thing
+   * found, and what to write instead, which `next` puts in order: it is given the
+   * bundles it was found in, and what is said of each thing.
+   */
   const problem = (rule, read, next) => {
     const found = bundles.flatMap((bundle) => bundle.files.flatMap(({ label, objects }) =>
       read(objects, bundle).map(({ said, instead }) => ({ bundle, said: `  ${label}: ${said}`, instead }))));
     if (found.length === 0) return [];
-    const instead = new Set(found.flatMap((one) => one.instead ?? []));
-    return [rule, ...found.map(({ said }) => said), ...next([...new Set(found.map(({ bundle }) => bundle))]), ...instead];
+    const [those, instead] = [found.map(({ bundle }) => bundle), found.flatMap((one) => one.instead ?? [])].map((each) => [...new Set(each)]);
+    return [rule, ...found.map(({ said }) => said), ...next(those, instead)];
   };
+  const names = (those) => all(those.map(({ name }) => quoted(name)));
   const contextOf = ({ root, rights, kind }) => documentText([], yamlNode({ securityContext: securityContext({ root, rights }, kind) }));
   const problems = [
     ...problem(
       "a bundle is a guest of the node its pods run on (ADR-0078 §12), and these ask for what is the node's, or for less to hold them there:",
       askedOfNode,
-      () => [
+      (_, instead) => [
         "Take each out of its manifest: cluster.toml has no field for such a need. What runs a node, such as a network plugin or a storage " +
           "driver, is the platform's: apply that apart from these manifests, and name its Service where a bundle calls it " +
           "(kubernetesService, ADR-0069 §1).",
+        ...instead,
       ],
     ),
     ...problem(
       "each container's manifest says that it keeps none of root's rights but what its bundle declares, can gain none, and has its system " +
         "calls filtered (ADR-0078 §12). These do not:",
       keptUndeclared,
-      (those) => [
+      (those, instead) => [
         ...[...Map.groupBy(those, contextOf)].map(([context, sharing]) =>
-          `Write this in each of those containers of ${all(sharing.map(({ name }) => quoted(name)))}:\n${context.trimEnd().replace(/^/gm, "  ")}`),
+          `Write this in each of those containers of ${names(sharing)}:\n${context.trimEnd().replace(/^/gm, "  ")}`),
         ...(those.some(({ root }) => !root)
           ? ["Where a program needs root in its own container, declare that: needsRoot = true, in its bundle's [bundles.external] (ADR-0078 §11)."]
           : []),
+        ...instead,
+      ],
+    ),
+    ...problem(
+      "a bundle's pods hold a token for their cluster's API server only where cluster.toml declares that the bundle calls it (ADR-0078 §14). " +
+        "These ask for one, or do not say that they hold none:",
+      (objects, { callsApi }) => (callsApi ? [] : tokensIn(objects)),
+      (those, instead) => [
+        ...instead,
+        `Where a program of ${names(those)} calls that server, declare it: a connection from its bundle, with a target for env "${env}" ` +
+          `of kubernetesService = { name = "kubernetes", namespace = "default", port = 443 } (ADR-0069 §1), and outside = "any" in that ` +
+          "bundle's [bundles.external] (ADR-0078 §10).",
       ],
     ),
   ];

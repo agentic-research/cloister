@@ -6,52 +6,367 @@ name: measure
 permissions:
   contents: read
 jobs:
-  token:
+  kind:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - name: file
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-kind
       run: |
-        cat > /tmp/token4.sh <<'END_OF_FILE'
-        # Whether a certificate that a pod's volume asks for lets it in at the API server.
+        SECONDS=0
+        task smoke:lowered-kind
+        echo "took $SECONDS s"
+  knative:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-knative
+      run: |
+        SECONDS=0
+        task smoke:lowered-knative
+        echo "took $SECONDS s"
+  drafted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-drafted
+      run: |
+        SECONDS=0
+        task smoke:lowered-drafted
+        echo "took $SECONDS s"
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: file up/cluster.toml
+      run: |
+        mkdir -p $(dirname /tmp/w/up/cluster.toml)
+        cat > /tmp/w/up/cluster.toml <<'END_OF_FILE'
+        [metadata]
+        name = "up"
+        version = "0.1.0"
+
+        # A Job, a program that asks the cluster's API server, and one that does not.
+        [[bundles]]
+        name = "once"
+        description = "Runs once."
+        tier = "cluster"
+        kind = "external"
+
+        [[bundles.placements]]
+        env = "local"
+        kind = "kubernetes"
+        manifest = "once.yaml"
+
+        [bundles.external]
+        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        entryPoint = "/bin/sh"
+        args = ["-c", "echo done"]
+        runs = "job"
+
+        [[bundles]]
+        name = "tool"
+        description = "Asks the cluster's API server."
+        tier = "cluster"
+        kind = "external"
+
+        [[bundles.placements]]
+        env = "local"
+        kind = "kubernetes"
+        manifest = "tool.yaml"
+
+        [bundles.external]
+        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        entryPoint = "/agnhost"
+        args = ["pause"]
+        outside = "any"
+
+        [[bundles]]
+        name = "web"
+        description = "Asks it nothing."
+        tier = "cluster"
+        kind = "external"
+
+        [[bundles.placements]]
+        env = "local"
+        kind = "kubernetes"
+        manifest = "web.yaml"
+
+        [bundles.external]
+        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        entryPoint = "/agnhost"
+        args = ["pause"]
+
+        [[connections]]
+        from = "tool"
+        name = "cluster-api"
+        appProtocol = "art.http"
+
+        [[connections.targets]]
+        env = "local"
+
+        [connections.targets.kubernetesService]
+        name = "kubernetes"
+        namespace = "default"
+        port = 443
+        END_OF_FILE
+    - name: file ask.sh
+      run: |
+        mkdir -p $(dirname /tmp/w/ask.sh)
+        cat > /tmp/w/ask.sh <<'END_OF_FILE'
+        # Whether a program holds a token, and what the API server answers it with it and with none. $1: kubectl's context, $2: namespace, $3: pod or deployment, $4: container
+        D=/var/run/secrets/kubernetes.io/serviceaccount
+        kubectl --context "$1" -n "$2" exec "$3" ${4:+-c "$4"} -- sh -c '
+          cd '$D' 2>/dev/null || { echo "  no token; with none: $(curl -sS -o /dev/null -w "%{http_code}" -m 10 -k https://kubernetes.default.svc.cluster.local/api 2>&1)"; exit 0; }
+          a() { curl -sS -o /dev/null -w "%{http_code}" -m 10 --cacert ca.crt "$@" https://kubernetes.default.svc.cluster.local/api; }
+          echo "  a token; with it: $(printf "Authorization: Bearer %s" "$(cat token)" | a -H @-), with none: $(a)"' 2>&1 | sed "s#^#$2 ($3):#"
+        END_OF_FILE
+    - name: file upgrade.sh
+      run: |
+        mkdir -p $(dirname /tmp/w/upgrade.sh)
+        cat > /tmp/w/upgrade.sh <<'END_OF_FILE'
+        # The upgrade note followed on a cluster that runs what the code before wrote. $1: the new checkout, $2: the old one, $3: the cluster directory, $4: only-files
         set +e
         say() { echo "== $*"; }
-        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
-        kind create cluster --name token --wait 120s 2>&1 | tail -1
-        K="kubectl --context kind-token"
-        $K create namespace web; sleep 5
-        say "the signers that the cluster's own roles name"
-        $K get clusterroles -o json | python3 -c 'import json,sys
-        seen=set()
-        for r in json.load(sys.stdin)["items"]:
-          for rule in r.get("rules") or []:
-            if "signers" in (rule.get("resources") or []):
-              for n in rule.get("resourceNames") or ["(any)"]: seen.add((n, r["metadata"]["name"], ",".join(rule["verbs"])))
-        for s in sorted(seen): print("  ", *s)'
-        $K api-resources 2>/dev/null | grep -i certificate
-        for signer in kubernetes.io/kube-apiserver-client-pod kubernetes.io/kube-apiserver-client example.com/other; do
-          name="s-$(echo "$signer" | tr './' '--')"
-          cat > /tmp/$name.yaml <<END
-        apiVersion: v1
-        kind: Pod
-        metadata: { name: $name, namespace: web }
-        spec:
-          automountServiceAccountToken: false
-          volumes:
-            - name: cert
-              projected: { sources: [{ podCertificate: { signerName: $signer, keyType: ED25519, credentialBundlePath: b.pem } }] }
-          containers: [{ name: main, image: "$IMAGE", args: [pause], volumeMounts: [{ name: cert, mountPath: /c }] }]
-        END
-          say "a pod with a certificate of $signer"
-          $K apply -f /tmp/$name.yaml 2>&1 | cut -c1-300
-          $K -n web wait pod/$name --for=condition=Ready --timeout=45s 2>&1 | cut -c1-200
-          $K -n web get events --field-selector involvedObject.name=$name -o jsonpath='{range .items[*]}{.reason}{": "}{.message}{"\n"}{end}' | cut -c1-300 | tail -3
-          echo "  GET /api with it: $($K -n web exec $name -- sh -c "curl -sk -m 20 -o /dev/null -w '%{http_code}' --cert /c/b.pem https://kubernetes.default.svc/api" 2>&1 | tail -1 | cut -c1-200)"
-          echo "  GET /api with none: $($K -n web exec $name -- sh -c "curl -sk -m 20 -o /dev/null -w '%{http_code}' https://kubernetes.default.svc/api" 2>&1 | tail -1 | cut -c1-200)"
+        NEW="node $1/bin/cloister.mjs"; OLD="node $2/bin/cloister.mjs"; D=$3; T=/tmp/up; H=$(dirname "$0")
+        mkdir -p $T
+        k8s() { $NEW cluster k8s --dir $D --env local --out $T/out-$1 ${2:+--fail-on $2} > $T/said 2>&1; echo "  ended $?"; cut -c1-520 $T/said | grep -v "^cloister cluster k8s: wrote\|^  " | head -${3:-12}; }
+        $OLD cluster lower --dir $D --env local; echo "  the old code's lower ended $?"
+        $OLD cluster k8s --dir $D --env local --out $T/out-before > $T/said 2>&1; echo "== the old code: ended $?"
+        say "the new code, the same manifests"; $NEW cluster k8s --dir $D --env local --out $T/out-refused > $T/said 2>&1; echo "  ended $?"; cut -c1-520 $T/said
+        say "the line written in what the refusal names: once and web"
+        for b in once web; do sed -i 's/^\( *\)containers:$/\1automountServiceAccountToken: false\n&/' $D/$b.yaml; grep -n -A1 automount $D/$b.yaml; done
+        k8s after ""
+        say "the same, --fail-on unknown"; $NEW cluster k8s --dir $D --env local --out $T/out-strict --fail-on unknown > $T/said 2>&1; echo "  ended $?"; grep -A1 "unknown:" $T/said | cut -c1-520
+        say "the line that note says, in tool"
+        sed -i 's/^\( *\)containers:$/\1automountServiceAccountToken: true\n&/' $D/tool.yaml
+        $NEW cluster k8s --dir $D --env local --out $T/out-after --fail-on unknown > $T/said 2>&1; echo "  ended $?"; grep "evidenced:" $T/said | cut -c1-520
+        [ "$4" = only-files ] && exit 0
+        K="kubectl --context kind-up"
+        kind create cluster --name up --wait 120s 2>&1 | tail -1
+        apply() { sh $T/out-$1/apply.sh --context kind-up > $T/applied 2>&1; echo "  apply ended $?"; grep -vE "^networkpolicy|^namespace" $T/applied | cut -c1-600; }
+        names() { for b in once tool web; do $K -n $b get pods -o jsonpath='{range .items[*]}{"  "}{.metadata.name}{" "}{.status.phase}{" "}{.spec.volumes[*].name}{"\n"}{end}'; done; }
+        ready() { for b in tool web; do $K -n $b rollout status deployment/$b --timeout=150s | tail -1; done; $K -n once wait job/once --for=condition=Complete --timeout=90s; }
+        asked() { for b in tool web; do bash $H/ask.sh kind-up $b deployment/$b; done; }
+        say "what the old code wrote, applied"; apply before; ready; names; asked
+        say "the upgrade, with the Job still there"; apply after; names
+        say "the Job deleted, and applied again"; $K -n once delete job once; apply after; ready
+        for b in tool web; do $K -n $b wait pod --all --for=condition=Ready --timeout=60s > /dev/null; done
+        sleep 35; names; asked
+        say "the other way: the manifests removed, and lowered again"; rm $D/once.yaml $D/tool.yaml $D/web.yaml
+        $NEW cluster lower --dir $D --env local; echo "  lower ended $?"
+        $NEW cluster k8s --dir $D --env local --out $T/out-again --fail-on unknown > $T/said 2>&1; echo "  ended $?"
+        apply again
+        true
+        END_OF_FILE
+    - name: old
+      run: |
+        git fetch -q --depth=1 origin 5c983467a4d071ed330728874ccc8348f386f4c4
+        mkdir -p /tmp/old
+        git archive 5c983467a4d071ed330728874ccc8348f386f4c4 | tar -x -C /tmp/old
+        ln -s $PWD/node_modules /tmp/old/node_modules
+    - name: ask
+      run: |
+        bash /tmp/w/upgrade.sh $PWD /tmp/old /tmp/w/up
+  kncalls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: file kn/cluster.toml
+      run: |
+        mkdir -p $(dirname /tmp/w/kn/cluster.toml)
+        cat > /tmp/w/kn/cluster.toml <<'END_OF_FILE'
+        [metadata]
+        name = "kn"
+        version = "0.1.0"
+
+        # Two Knative Services: one asks the cluster's API server, and the other does not.
+        [[bundles]]
+        name = "asks"
+        description = "Asks the cluster's API server."
+        tier = "cluster"
+        kind = "external"
+
+        [[bundles.ports]]
+        name = "http"
+        port = 8080
+        appProtocol = "art.http"
+        expose = "cluster"
+
+        [[bundles.placements]]
+        env = "local"
+        kind = "knative"
+        manifest = "asks.yaml"
+
+        [[bundles.placements.ports]]
+        name = "http"
+        port = 80
+
+        [bundles.external]
+        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        entryPoint = "/agnhost"
+        args = ["netexec", "--http-port=8080", "--udp-port=-1"]
+        outside = "any"
+
+        [[bundles]]
+        name = "quiet"
+        description = "Asks it nothing."
+        tier = "cluster"
+        kind = "external"
+
+        [[bundles.ports]]
+        name = "http"
+        port = 8080
+        appProtocol = "art.http"
+        expose = "cluster"
+
+        [[bundles.placements]]
+        env = "local"
+        kind = "knative"
+        manifest = "quiet.yaml"
+
+        [[bundles.placements.ports]]
+        name = "http"
+        port = 80
+
+        [bundles.external]
+        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        entryPoint = "/agnhost"
+        args = ["netexec", "--http-port=8080", "--udp-port=-1"]
+
+        [[connections]]
+        from = "asks"
+        name = "cluster-api"
+        appProtocol = "art.http"
+
+        [[connections.targets]]
+        env = "local"
+
+        [connections.targets.kubernetesService]
+        name = "kubernetes"
+        namespace = "default"
+        port = 443
+        END_OF_FILE
+    - name: file ask.sh
+      run: |
+        mkdir -p $(dirname /tmp/w/ask.sh)
+        cat > /tmp/w/ask.sh <<'END_OF_FILE'
+        # Whether a program holds a token, and what the API server answers it with it and with none. $1: kubectl's context, $2: namespace, $3: pod or deployment, $4: container
+        D=/var/run/secrets/kubernetes.io/serviceaccount
+        kubectl --context "$1" -n "$2" exec "$3" ${4:+-c "$4"} -- sh -c '
+          cd '$D' 2>/dev/null || { echo "  no token; with none: $(curl -sS -o /dev/null -w "%{http_code}" -m 10 -k https://kubernetes.default.svc.cluster.local/api 2>&1)"; exit 0; }
+          a() { curl -sS -o /dev/null -w "%{http_code}" -m 10 --cacert ca.crt "$@" https://kubernetes.default.svc.cluster.local/api; }
+          echo "  a token; with it: $(printf "Authorization: Bearer %s" "$(cat token)" | a -H @-), with none: $(a)"' 2>&1 | sed "s#^#$2 ($3):#"
+        END_OF_FILE
+    - name: file kn.sh
+      run: |
+        mkdir -p $(dirname /tmp/w/kn.sh)
+        cat > /tmp/w/kn.sh <<'END_OF_FILE'
+        # A Knative bundle that asks the cluster's API server, from cluster.toml to what runs. $1: the checkout, $2: the cluster directory, $3: only-files
+        set +e
+        say() { echo "== $*"; }
+        C="node $1/bin/cloister.mjs"; D=$2; T=/tmp/kn-out; H=$(dirname "$0"); V=knative-v1.24.0
+        $C cluster lower --dir $D --env local; echo "  lower ended $?"; grep -hE "automount|for connection" $D/*.yaml
+        $C cluster k8s --dir $D --env local --out $T --fail-on unknown 2>&1 | grep -E "evidenced|unknown|refus" | cut -c1-400
+        [ "$3" = only-files ] && exit 0
+        kind create cluster --name kn --config $T/kind.conf --wait 120s 2>&1 | tail -1 || kind create cluster --name kn --wait 120s 2>&1 | tail -1
+        K="kubectl --context kind-kn"
+        for url in https://github.com/knative/serving/releases/download/$V/serving-crds.yaml https://github.com/knative/serving/releases/download/$V/serving-core.yaml https://github.com/knative-extensions/net-kourier/releases/download/$V/kourier.yaml; do
+          curl -fsSL --retry 2 -m 60 -o /tmp/part.yaml "$url" || echo "not fetched: $url"
+          $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1 || { sleep 5; $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1; echo "applied again: $?"; }
         done
-        $K -n web get podcertificaterequests 2>&1 | head -5
+        $K wait --for=condition=Available deployment --all -n knative-serving --timeout=300s | tail -1
+        $K wait --for=condition=Available deployment --all -n kourier-system --timeout=300s | tail -1
+        $K patch configmap/config-network -n knative-serving --type merge --patch '{"data":{"ingress-class":"kourier.ingress.networking.knative.dev"}}'
+        say "apply"
+        for i in 1 2 3; do sh $T/apply.sh --context kind-kn > /tmp/applied 2>&1; e=$?; echo "  apply ended $e"; [ $e = 0 ] && break; tail -n 2 /tmp/applied | cut -c1-300; sleep 10; done
+        for b in asks quiet; do $K -n $b wait ksvc/$b --for=condition=Ready --timeout=240s; done
+        for b in asks quiet; do
+          p=$($K -n $b get pod -l serving.knative.dev/service=$b -o jsonpath='{.items[0].metadata.name}')
+          $K -n $b get pod $p -o jsonpath='{range .spec.containers[*]}{"  "}{.name}{": "}{range .volumeMounts[*]}{.mountPath}{" "}{end}{"\n"}{end}'
+          bash $H/ask.sh kind-kn $b pod/$p $b
+        done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/token4.sh
+        bash /tmp/w/kn.sh $PWD /tmp/w/kn

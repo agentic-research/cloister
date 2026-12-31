@@ -17,6 +17,8 @@ spec:
       labels:
         app: orders
     spec:
+      # As dolt.yaml says of its own.
+      automountServiceAccountToken: false
       containers:
         - name: orders
           image: dolt-grpc-demo:dev
@@ -26,7 +28,7 @@ spec:
             - dolt.dolt.svc.cluster.local:3306
             - -listen
             - 0.0.0.0:50051
-          # As dolt.yaml says of its own.
+          # The same.
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
