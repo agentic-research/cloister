@@ -96,6 +96,9 @@ export const LAYERS = Object.freeze({
   // What a declared CPU or memory limit is, as one exact number every
   // placement applies (ADR-0088).
   "cli/lib/cluster/limits.mjs": "core/declaration",
+  // How a workload is held to what its bundle declares (ADR-0074 §4), whichever
+  // input says what the workload runs.
+  "cli/lib/cluster/bundle-start.mjs": "core/declaration",
   "cli/lib/cluster/names.mjs": "core/declaration",
   "cli/lib/cluster/lockfile.mjs": "core/declaration",
   // Where a command finds the declaration and its lock (ADR-0026).

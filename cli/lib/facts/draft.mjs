@@ -33,12 +33,13 @@
 
 import { stringify as stringifyToml } from "smol-toml";
 
+import { untextedForm } from "../cluster/bundle-start.mjs";
 import { DEFAULT_SECRET_KEY } from "../cluster/connections.mjs";
 import { LIMIT_FIELDS, limitValue } from "../cluster/limits.mjs";
 import { clusterNameProblem, dnsLabelProblem } from "../cluster/names.mjs";
 import { printedLine } from "../printed-text.mjs";
 import { AFTER_APPLY, SENSITIVE } from "./facts.mjs";
-import { sectionsOf, untextedForm } from "./report.mjs";
+import { sectionsOf } from "./report.mjs";
 
 /**
  * "its command is known only after apply", "its command and args are marked
