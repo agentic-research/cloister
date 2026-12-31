@@ -565,12 +565,12 @@ test("a Knative bundle exposed at the edge is lowered with a route from outside,
 // from rotting where a cluster-less gate can see it.
 test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the graph the smoke observes", async () => {
   // The whole directory, as the smoke copies it: reader's placement row lists
-  // two files of the operator's that lowering never writes, store's names one
+  // three files of the operator's that lowering never writes, store's names one
   // that is its whole manifest, and ledger.yaml is a Service cloister does not
   // place, which no row lists.
   await inCopyOf(KIND_SMOKE, async (dir) => {
     const operators = readdirSync(dir).filter((name) => name !== "cluster.toml").sort();
-    assert.deepEqual(operators, ["ledger.yaml", "reader-namespace.yaml", "reader-secret.yaml", "store.yaml"]);
+    assert.deepEqual(operators, ["ledger.yaml", "reader-namespace.yaml", "reader-rights.yaml", "reader-secret.yaml", "store.yaml"]);
     const before = Object.fromEntries(operators.map((name) => [name, readFileSync(join(dir, name), "utf8")]));
     const { written, kept } = await lowerDir({ root: dir, env: "local" });
     assert.deepEqual(kept, ["store.yaml"]);
@@ -672,10 +672,12 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     // smoke reads reader's from inside its pod.
     assert.deepEqual(containerOf(readFileSync(join(dir, "reader.yaml"), "utf8")).env, [{ name: "SERVER_URL", valueFrom: { secretKeyRef: { name: "reader-env", key: "server-url" } } }]);
     // What the smoke applies for reader, in the order kubectl reads a
-    // directory: the operator's Namespace, their Secret, the workload that
-    // reads it. cloister writes no Namespace beside one the operator states.
-    assert.deepEqual(readdirSync(join(dir, "k8s/reader")).sort(), ["10-1-reader-namespace.yaml", "10-2-reader-secret.yaml", "10-3-reader.yaml", "20-networkpolicy.yaml"]);
-    for (const [copy, source] of [["10-1-reader-namespace.yaml", "reader-namespace.yaml"], ["10-2-reader-secret.yaml", "reader-secret.yaml"], ["10-3-reader.yaml", "reader.yaml"]]) {
+    // directory: the operator's Namespace, their Secret, their Role and its
+    // binding, the workload that reads the one and has the other. cloister
+    // writes no Namespace beside one the operator states.
+    const [NAMESPACE, SECRET, RIGHTS, WORKLOAD] = ["10-1-reader-namespace.yaml", "10-2-reader-secret.yaml", "10-3-reader-rights.yaml", "10-4-reader.yaml"];
+    assert.deepEqual(readdirSync(join(dir, "k8s/reader")).sort(), [NAMESPACE, SECRET, RIGHTS, WORKLOAD, "20-networkpolicy.yaml"]);
+    for (const [copy, source] of [[NAMESPACE, "reader-namespace.yaml"], [SECRET, "reader-secret.yaml"], [RIGHTS, "reader-rights.yaml"], [WORKLOAD, "reader.yaml"]]) {
       assert.equal(readFileSync(join(dir, "k8s/reader", copy), "utf8"), readFileSync(join(dir, source), "utf8"), `${copy} is not ${source}, byte for byte`);
     }
     // The label the smoke looks for on the Namespace is the one the operator's
@@ -687,6 +689,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     const [ofServer] = objectsIn(readFileSync(join(dir, "k8s/server/00-namespace.yaml"), "utf8"));
     assert.deepEqual([ofServer.metadata.name, ofServer.metadata.labels[LEVEL]], ["server", "baseline"]);
     smokeRuns('node "$ROOT/dev/pod-levels.mjs" "$CONTEXT" server\n');
+    smokeRuns('node "$ROOT/dev/cluster-kinds.mjs" "$CONTEXT"\n');
     assert.ok(smokeScript().includes('"lowered-kind-smoke"'), "dev/lowered-kind.sh does not look for the label the operator's Namespace carries");
     // kind.conf publishes the node port vm dials on the host's loopback, and
     // front's, where the smoke looks for each and dials it.
@@ -778,6 +781,25 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
       'for bundle in server caller stranger; do must_hold "$bundle" "deployment/$bundle" "no token"; done', 'for bundle in published front; do must_hold "$bundle" "deployment/$bundle" "no token"; done',
       'must_hold store deployment/store-primary "no token" http\n', 'must_hold store deployment/store-replica "no token"\n',
       'must_hold values deployment/values "no token"\n', 'must_hold reader deployment/reader "a token"\n', 'must_be_known reader deployment/reader\n', '[ "$answers" = "200 with it, 403 with none" ]',
+    );
+    // What that one may do there. Its operator lets it write Roles and bindings
+    // in its Namespace, and the smoke has it try whether one of those, or
+    // anything else it may do, undoes what holds it there (ADR-0078 §15).
+    const [rights, bound] = objectsIn(before["reader-rights.yaml"]);
+    assert.deepEqual([rights.kind, bound.kind, bound.roleRef.name, bound.subjects], ["Role", "RoleBinding", rights.metadata.name, [{ kind: "ServiceAccount", name: "default", namespace: "reader" }]]);
+    assert.deepEqual(rights.rules.at(-1), {
+      apiGroups: ["rbac.authorization.k8s.io"], resources: ["roles", "rolebindings"], verbs: ["get", "list", "watch", "create", "update", "patch", "delete"],
+    });
+    smokeRuns(
+      'can() { must_be_answered "$2" reader deployment/reader "$1" "${@:3}"; }\n',
+      'can 200 "list the ConfigMaps of its Namespace" GET "$NAMESPACED/configmaps"\n', 'can 403 "list another bundle\'s" GET /api/v1/namespaces/server/configmaps\n',
+      'can 403 "relabel its Namespace" PATCH "$NAMESPACED" ', 'can 403 "write a policy there" POST /apis/networking.k8s.io/v1/namespaces/reader/networkpolicies ',
+      'can 403 "delete the policies there" DELETE /apis/networking.k8s.io/v1/namespaces/reader/networkpolicies\n',
+      'can 403 "say that its pod has another address" PATCH "$NAMESPACED/pods/reader/status" ', 'can 403 "take an address by a Service" POST "$NAMESPACED/services" ',
+      'can 201 "write a Role that gives a right it has" POST "$RBAC_API/roles" "$(role_giving "" configmaps)"\n',
+      'can 403 "write one that gives a right it has not" POST "$RBAC_API/roles" "$(role_giving networking.k8s.io networkpolicies)"\n',
+      'can 201 "bind the Role it has" POST "$RBAC_API/rolebindings" "$(binding_to Role reader)"\n',
+      'can 403 "bind the cluster\'s own admin" POST "$RBAC_API/rolebindings" "$(binding_to ClusterRole cluster-admin)"\n',
     );
     // And the script names the same bundles this file declares.
     for (const bundle of ["server", "caller", "stranger", "probe", "reader", "published", "vm", "front", "store", "values"]) assert.ok(smokeScript().includes(bundle), `dev/lowered-kind.sh does not mention "${bundle}"`);
@@ -897,8 +919,8 @@ test("the kind smoke's edge from reader to server is evidenced only because read
   await inCopyOf(KIND_SMOKE, async (dir) => {
     const unlisted = editToml(readFileSync(join(dir, "cluster.toml"), "utf8"), (doc) => {
       const [row] = bundleIn(doc, "reader").placements.filter((placement) => placement.env === "local");
-      assert.deepEqual(row.extraManifests, ["reader-secret.yaml", "reader-namespace.yaml"]);
-      row.extraManifests = ["reader-namespace.yaml"];
+      assert.deepEqual(row.extraManifests, ["reader-secret.yaml", "reader-rights.yaml", "reader-namespace.yaml"]);
+      row.extraManifests = ["reader-rights.yaml", "reader-namespace.yaml"];
     });
     writeFileSync(join(dir, "cluster.toml"), unlisted);
     await lowerDir({ root: dir, env: "local" });

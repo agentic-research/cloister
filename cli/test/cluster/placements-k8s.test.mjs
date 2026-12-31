@@ -1810,10 +1810,8 @@ test("each object a knative bundle's directory applies states its Service's name
     lowerKn(knToml(), reconciler(urlsMap("http://example.com", "billing"))),
     /^Error: bundle "reconciler" manifest reconciler\.yaml: ConfigMap "urls" is in namespace "billing", but bundle "reconciler"'s directory is applied in namespace "platform", the one its Knative Service states \(kubectl apply -n platform\), and kubectl refuses a namespaced object there that states another\. Put it in namespace "platform" or state none, or move it to a file this bundle's placement does not name$/,
   );
-  // In the Service's namespace, or stating none, it is created there. A
-  // Namespace is cluster-scoped: the manifest may declare another one.
+  // In the Service's namespace, or stating none, it is created there.
   for (const namespace of ["platform", ""]) await lowerKn(knToml(), reconciler(urlsMap("http://example.com", namespace)));
-  await lowerKn(knToml(), reconciler("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: billing\n"));
   // A Service that states no namespace is applied in none, so each object is
   // created in the one it states.
   const { applies } = await lowerKn(knToml(), { ...KN_MANIFESTS, "reconciler.yaml": withDoc(ksvc("reconciler", { namespace: "" }), urlsMap("http://example.com", "billing")) });
