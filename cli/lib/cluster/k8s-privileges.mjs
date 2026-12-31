@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // cli/lib/cluster/k8s-privileges.mjs — what a bundle's pods keep of root's
-// rights on Kubernetes, and what its manifest asks for of the node they run on, of
-// their cluster's API server and of the cluster (ADR-0078 §11, §12, §14 and §15).
+// rights on Kubernetes, and what they ask for of the node they run on and of their
+// cluster's API server (ADR-0078 §11, §12 and §14).
 //
 // A runtime gives each container some of root's rights, unless its manifest takes
 // them away. A manifest that `cloister cluster lower` writes takes away each that
 // its bundle does not declare (`securityContext`). One that an operator wrote is
 // copied unchanged by `cloister cluster k8s`, which holds it to the same
-// (`holdManifests`): a container keeps what its bundle declares, and no pod asks
-// for what is its node's. The node is the platform's, and every bundle is a guest
+// (`holdPods`): a container keeps what its bundle declares, and no pod asks for
+// what is its node's. The node is the platform's, and every bundle is a guest
 // there (ADR-0080). A pod holds a token for the API server where its bundle
-// declares that it calls that server, and nowhere else (manifest-tokens.mjs). A
-// manifest holds no object that is the whole cluster's (manifest-scope.mjs), and lets
-// no program undo what holds it (manifest-rights.mjs).
+// declares that it calls that server, and nowhere else (manifest-tokens.mjs).
 //
 // A bundle may have pods that no manifest shows: a controller makes them, or its
 // own program does. So the Namespace that `cluster k8s` writes has the API server
@@ -25,9 +23,8 @@
 
 import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
 import { documentText, yamlNode } from "../yaml-text.mjs";
+import { isObject } from "./manifest-objects.mjs";
 import { podsIn } from "./manifest-pods.mjs";
-import { rightsIn } from "./manifest-rights.mjs";
-import { clusterWide } from "./manifest-scope.mjs";
 import { tokensIn } from "./manifest-tokens.mjs";
 import { FIRST_OPEN_PORT, LOW_PORTS } from "./privileges.mjs";
 
@@ -167,17 +164,21 @@ const SYSCTLS = Object.freeze([
 const APP_ARMOR = "container.apparmor.security.beta.kubernetes.io/";
 const holdsByAnnotation = (value) => ["", "runtime/default"].includes(value) || (typeof value === "string" && value.startsWith("localhost/"));
 
-/** What a pod's volume asks for where it is a directory of its node's. */
-const nodeFiles = (volume) => [ownMember(volume, "hostPath")].filter((given) => given !== undefined && given !== null).map((given) => ({
-  what: "its node's files",
-  by: `volume ${quoted(volume.name)}, hostPath ${quoted(ownMember(given, "path"))}`,
-  instead: "A directory of a node's reaches a pod by a claim (persistentVolumeClaim), from a PersistentVolume that whoever runs the node applies.",
-}));
+/** What a volume of a pod's, or one that a pod claims, asks for where it names a node's own directory, by each of `sources` it has. */
+const nodeFiles = (volume, sources) => sources
+  .map((source) => [source, ownMember(volume, source)])
+  .filter(([, given]) => given !== undefined && given !== null)
+  .map(([source, given]) => ({
+    what: "its node's files",
+    by: `${source} ${quoted(ownMember(given, "path"))}`,
+    instead: "A directory of a node's reaches a pod by a claim (persistentVolumeClaim), from a PersistentVolume that whoever runs the node applies.",
+  }));
+const PERSISTENT_VOLUME = Object.freeze({ group: "", kind: "PersistentVolume" });
 
 /** What a pod asks for of its node, or of what holds it there, its containers apart. */
 const podAsks = ({ metadata, spec }) => [
   ...asks(spec, POD),
-  ...list(spec.volumes).flatMap(nodeFiles),
+  ...list(spec.volumes).flatMap((volume) => nodeFiles(volume, ["hostPath"]).map((need) => ({ ...need, by: `volume ${quoted(volume.name)}, ${need.by}` }))),
   ...list(ownMember(spec.securityContext, "sysctls")).map((sysctl) => ownMember(sysctl, "name"))
     .filter((name) => !SYSCTLS.includes(name))
     .map((name) => ({ ...offTheList("a kernel setting"), by: `sysctl ${quoted(name)}` })),
@@ -186,28 +187,30 @@ const podAsks = ({ metadata, spec }) => [
     .map(([key, value]) => ({ what: "no AppArmor profile", by: `annotation ${key} ${quoted(value)}` })),
 ];
 
-/** What the pods of `objects` ask for so, and their containers. */
-const askedOfNode = (objects) => podsIn(objects).flatMap((pod) => [
-  ...podAsks(pod).map((need) => ({ ...need, who: pod.workload })),
-  ...pod.containers.flatMap(({ name, spec }) => asks(spec, CONTAINER).map((need) => ({ ...need, who: `${pod.workload} container ${quoted(name)}` }))),
-]).map(({ who, what, by, instead }) => ({ said: `${who} asks for ${what} (${by})`, instead }));
+/** What the pods of `objects` ask for so, and their containers, and each PersistentVolume among them. */
+const askedOfNode = (objects) => [
+  ...podsIn(objects).flatMap((pod) => [
+    ...podAsks(pod).map((need) => ({ ...need, who: pod.workload })),
+    ...pod.containers.flatMap(({ name, spec }) => asks(spec, CONTAINER).map((need) => ({ ...need, who: `${pod.workload} container ${quoted(name)}` }))),
+  ]),
+  ...objects.filter((o) => isObject(o, PERSISTENT_VOLUME)).flatMap((o) =>
+    nodeFiles(o.spec, ["hostPath", "local"]).map((need) => ({ ...need, who: `PersistentVolume ${quoted(o.metadata?.name ?? "<unnamed>")}` }))),
+].map(({ who, what, by, instead }) => ({ said: `${who} asks for ${what} (${by})`, instead }));
 
 // ── All of it, held ───────────────────────────────────────────────────────
 
 /**
- * Refuse the manifests that hold what is the whole cluster's, or let a program undo
- * what holds it (ADR-0078 §15), and those whose pods ask for what is their node's,
- * keep a right of root's that their bundle does not declare (§12), or hold a token
- * for the API server that it does not say it calls (§14). Each object, pod and
- * container is named at once, with what to write.
+ * Refuse the manifests whose pods ask for what is their node's, keep a right of
+ * root's that their bundle does not declare (ADR-0078 §12), or hold a token for
+ * the API server that it does not say it calls (§14). Each pod and container is
+ * named at once, with what to write.
  *
- * @param {Array<{name: string, kind: "kubernetes" | "knative", namespace: string, root: boolean, rights: string[], callsApi: boolean,
- *   files: Array<{label: string, objects: Array<object>}>}>} bundles `namespace`:
- *   the bundle's, or "" where its Knative Service states none. `callsApi`:
+ * @param {Array<{name: string, kind: "kubernetes" | "knative", root: boolean, rights: string[], callsApi: boolean,
+ *   files: Array<{label: string, objects: Array<object>}>}>} bundles `callsApi`:
  *   whether a connection of the bundle's names the cluster's API server
  * @param {string} env the env whose placements these are
  */
-export function holdManifests(bundles, env) {
+export function holdPods(bundles, env) {
   /**
    * What is said where `read` finds something in a manifest: the rule, each thing
    * found, and what to write instead, which `next` puts in order: it is given the
@@ -223,17 +226,6 @@ export function holdManifests(bundles, env) {
   const names = (those) => all(those.map(({ name }) => quoted(name)));
   const contextOf = ({ root, rights, kind }) => documentText([], yamlNode({ securityContext: securityContext({ root, rights }, kind) }));
   const problems = [
-    ...problem(
-      "a bundle's manifest holds what is in its own namespace, and nothing that is the whole cluster's (ADR-0078 §15). These are:",
-      (objects, { namespace }) => clusterWide(objects, namespace),
-      (_, instead) => ["Take each out of its manifest.", ...instead],
-    ),
-    ...problem(
-      "a manifest gives rights at the cluster's API server to its bundle's own programs, over their own bundle, and none by which one could undo " +
-        "what holds it (ADR-0078 §15). These go further:",
-      (objects, bundle) => rightsIn(objects, { ...bundle, beside: bundles.filter((other) => other !== bundle && other.namespace === bundle.namespace).map(({ name }) => name) }),
-      (_, instead) => instead,
-    ),
     ...problem(
       "a bundle is a guest of the node its pods run on (ADR-0078 §12), and these ask for what is the node's, or for less to hold them there:",
       askedOfNode,

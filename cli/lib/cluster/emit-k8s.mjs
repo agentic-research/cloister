@@ -26,10 +26,9 @@
 // the cluster's network. So a bundle publishes a port outside it only where
 // cluster.toml says it is reached from there (`servicesOf`,
 // manifest-services.mjs), and no pod of one asks for what is its node's, its
-// network among it (`holdManifests`, k8s-privileges.mjs, which holds what its
-// containers keep of root's rights too, whether they hold a token for the
-// cluster's API server, and what else a manifest holds, the rights that it gives a
-// program there among it). It holds only while no other policy admits more, so the
+// network among it (`holdPods`, k8s-privileges.mjs, which holds what its
+// containers keep of root's rights too, and whether they hold a token for the
+// cluster's API server). It holds only while no other policy admits more, so the
 // NetworkPolicies in the manifest are held to cluster.toml too, and so are those
 // on what the pods may call (`holdCallers` and `holdCalls`,
 // manifest-policies.mjs). Every edge into a port with
@@ -63,12 +62,11 @@ import { isDeepStrictEqual } from "node:util";
 import { yamlStreamText } from "../yaml-text.mjs";
 
 import { MANAGED_BY, POLICY_FILE, admits, assertLabelled, callsAny, defaultDeny, knativePods, mayCall } from "./k8s-policies.mjs";
-import { GUESTS_ONLY, holdManifests, levelOf } from "./k8s-privileges.mjs";
+import { GUESTS_ONLY, holdPods, levelOf } from "./k8s-privileges.mjs";
 import { addressesIn, clusterService, configSources, containerStrings } from "./manifest-addresses.mjs";
 import { isObject, manifestObjects } from "./manifest-objects.mjs";
 import { containerImages, hostPorts, podTemplates } from "./manifest-pods.mjs";
 import { holdCalls, holdCallers, namespacesCalled, refuseWritten } from "./manifest-policies.mjs";
-import { statedNamespace } from "./manifest-scope.mjs";
 import { SERVICE, publishedHostPort, servicesOf, wholeLabel } from "./manifest-services.mjs";
 import { tokensIn } from "./manifest-tokens.mjs";
 import { callsOutside, isApiServer } from "./outside.mjs";
@@ -226,7 +224,7 @@ function inspectManifest(bundle, files, reach) {
       declaresNamespace = true;
       continue;
     }
-    const objNs = statedNamespace(obj);
+    const objNs = obj.metadata?.namespace;
     if (objNs !== undefined && objNs !== ns) {
       throw new Error(
         `${label}: ${obj.kind} "${name}" is in namespace "${objNs}", but bundle "${ns}"'s ` +
@@ -717,7 +715,7 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
   for (const b of knative) {
     for (const { label, objects } of manifests.get(b.name)) for (const obj of objects) {
       const declares = isObject(obj, NAMESPACE);
-      const ns = declares ? obj.metadata?.name : statedNamespace(obj);
+      const ns = declares ? obj.metadata?.name : obj.metadata?.namespace;
       if (typeof ns !== "string" || !inspected.has(ns)) continue;
       const own = `kubernetes bundle "${ns}"'s own (one namespace per bundle, named after it)`;
       if (declares) throw new Error(`${label}: declares Namespace "${ns}", which is ${own}. Only that bundle's manifest declares it`);
@@ -743,9 +741,10 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
   // there that states another: "the namespace from the provided object ...
   // does not match" (`RequireNamespace`, k8s.io/cli-runtime pkg/resource, read
   // at v0.37.3). So each object of the bundle's states that namespace or none,
-  // as each of a kubernetes bundle's states its own (`inspectManifest`). One
-  // that is the whole cluster's is refused, whatever it states, but for the
-  // Namespace that the Service states (`holdManifests`).
+  // as each of a kubernetes bundle's states its own (`inspectManifest`). A
+  // Namespace is the one kind read as cluster-scoped: cloister does not read
+  // which kinds are namespaced, and an object of another cluster-scoped kind
+  // needs no namespace.
   //
   // A file several bundles name is copied into each of their directories, and
   // each directory is applied whole. So another Knative Service in a knative
@@ -759,10 +758,10 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
   for (const k of checked) {
     const own = new Set(ownFiles.get(k.bundle).flatMap((f) => f.objects));
     for (const { label, objects } of manifests.get(k.bundle)) for (const obj of objects) {
-      const stated = statedNamespace(obj);
+      const stated = obj.metadata?.namespace;
       const name = JSON.stringify(obj.metadata?.name ?? "<unnamed>");
       if (own.has(obj) || !isObject(obj, KNATIVE_SERVICE)) {
-        if (k.namespace === "" || stated === undefined || stated === k.namespace) continue;
+        if (k.namespace === "" || isObject(obj, NAMESPACE) || stated === undefined || stated === k.namespace) continue;
         throw new Error(
           `${label}: ${obj.kind} ${name} is in namespace ${JSON.stringify(stated)}, but bundle "${k.bundle}"'s directory ` +
             `is applied in namespace "${k.namespace}", the one its Knative Service states (kubectl apply -n ${k.namespace}), ` +
@@ -935,16 +934,15 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
       content: yamlDocs([callsOf(b)]),
     });
   }
-  // What each bundle's manifest asks for, and what its pods keep and hold, held to
-  // what it declares. Its program answers a port that a Service carries where that
-  // sends it, and any other at the number the bundle gives it.
-  holdManifests([...placed, ...knative].map((b) => {
+  // What each bundle's pods keep, hold and ask for, held to what it declares. Its
+  // program answers a port that a Service carries where that sends it, and any
+  // other at the number the bundle gives it.
+  holdPods([...placed, ...knative].map((b) => {
     const files = ownFiles.get(b.name) ?? manifests.get(b.name);
     const info = inspected.get(b.name);
     const ports = b.ports.filter((p) => !isSocketPort(p)).flatMap((p) => (info?.podPorts.has(p.name) ? info.numbersIn(p.name) : [p.listen]));
     return {
-      name: b.name, kind: placementFor(b, env), namespace: info === undefined ? checked.find((k) => k.bundle === b.name).namespace : b.name,
-      root: needsRoot(b), rights: rightsKept({ root: needsRoot(b), ports }),
+      name: b.name, kind: placementFor(b, env), root: needsRoot(b), rights: rightsKept({ root: needsRoot(b), ports }),
       callsApi: serviceEdges.some((e) => e.dialer === b.name && isApiServer(e.service)), files,
     };
   }), env);

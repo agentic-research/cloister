@@ -621,6 +621,7 @@ function doltService(fields) {
 const publishing = [
   ["a NodePort Service", { type: "NodePort" }, /bundle "dolt" manifest dolt\.yaml: Service "dolt" has type "NodePort", "exposed on one port of every node" \(ServiceType, core\/v1\), so it publishes its ports outside the cluster's network, "mysql" among them\. A caller from outside may reach the pod as its node, which NetworkPolicy always admits \("the pod's local node": NetworkPolicySpec\.ingress, networking\/v1\)\. An edge into such a port of "dolt" would then not be held at "policy" \(ADR-0070 §3\)\. Remove `type` and any `nodePort`, so the Service is ClusterIP\. Or, if "mysql" is to be reached from outside the cluster, say so in cluster\.toml: by expose = "edge", or by the connection of the microvm bundle that dials it through a node port\. An edge into it is then "none"$/],
   ["a LoadBalancer Service", { type: "LoadBalancer" }, /Service "dolt" has type "LoadBalancer", which "builds on NodePort" \(ServiceSpec\.type, core\/v1\), so it publishes its ports outside the cluster's network, "mysql" among them\..*Remove `type` and any `nodePort`, so the Service is ClusterIP/s],
+  ["a ClusterIP Service with externalIPs", { externalIPs: ["192.0.2.10"] }, /Service "dolt" lists externalIPs, addresses "for which nodes in the cluster will also accept traffic for this service" \(ServiceSpec\.externalIPs, core\/v1\), so it publishes its ports outside the cluster's network, "mysql" among them\..*Remove externalIPs\./s],
 ];
 for (const [label, fields, re] of publishing) {
   test(`cluster k8s refuses ${label} when no microvm bundle dials the bundle, saying why`, async () => {
@@ -652,7 +653,7 @@ test("a ClusterIP Service is accepted, its type stated or not, and so is an empt
 });
 
 test("the port a microvm bundle dials may be published in another way too: every edge into it is none already", async () => {
-  const more = doltServiceIn(NODEPORT_DOLT, (service) => { service.spec.type = "LoadBalancer"; });
+  const more = doltServiceIn(NODEPORT_DOLT, (service) => { service.spec.externalIPs = ["192.0.2.10"]; });
   const files = await emit(bridgedToml(), { ...bridgedManifests, "dolt.yaml": more });
   assert.ok(files.some((f) => f.path === "dolt/20-networkpolicy.yaml"));
 });
@@ -1809,8 +1810,10 @@ test("each object a knative bundle's directory applies states its Service's name
     lowerKn(knToml(), reconciler(urlsMap("http://example.com", "billing"))),
     /^Error: bundle "reconciler" manifest reconciler\.yaml: ConfigMap "urls" is in namespace "billing", but bundle "reconciler"'s directory is applied in namespace "platform", the one its Knative Service states \(kubectl apply -n platform\), and kubectl refuses a namespaced object there that states another\. Put it in namespace "platform" or state none, or move it to a file this bundle's placement does not name$/,
   );
-  // In the Service's namespace, or stating none, it is created there.
+  // In the Service's namespace, or stating none, it is created there. A
+  // Namespace is cluster-scoped: the manifest may declare another one.
   for (const namespace of ["platform", ""]) await lowerKn(knToml(), reconciler(urlsMap("http://example.com", namespace)));
+  await lowerKn(knToml(), reconciler("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: billing\n"));
   // A Service that states no namespace is applied in none, so each object is
   // created in the one it states.
   const { applies } = await lowerKn(knToml(), { ...KN_MANIFESTS, "reconciler.yaml": withDoc(ksvc("reconciler", { namespace: "" }), urlsMap("http://example.com", "billing")) });

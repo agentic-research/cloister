@@ -6,343 +6,129 @@ name: measure
 permissions:
   contents: read
 jobs:
-  kind:
+  admin:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-kind
+    - name: file
       run: |
-        SECONDS=0
-        task smoke:lowered-kind
-        echo "took $SECONDS s"
-  knative:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-knative
-      run: |
-        SECONDS=0
-        task smoke:lowered-knative
-        echo "took $SECONDS s"
-  drafted:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-drafted
-      run: |
-        SECONDS=0
-        task smoke:lowered-drafted
-        echo "took $SECONDS s"
-  upgrade:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: file up/cluster.toml
-      run: |
-        mkdir -p $(dirname /tmp/w/up/cluster.toml)
-        cat > /tmp/w/up/cluster.toml <<'END_OF_FILE'
-        [metadata]
-        name = "up"
-        version = "0.1.0"
-
-        # A program that asks the cluster's API server, whose operator's manifest holds what it may do there.
-        [[bundles]]
-        name = "tool"
-        description = "Asks the cluster's API server."
-        tier = "cluster"
-        kind = "external"
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "kubernetes"
-        manifest = "tool.yaml"
-
-        [[bundles.ports]]
-        name = "http"
-        port = 8080
-        appProtocol = "art.http"
-        expose = "edge"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        entryPoint = "/agnhost"
-        args = ["netexec", "--http-port=8080"]
-        outside = "any"
-
-        [[connections]]
-        from = "tool"
-        name = "cluster-api"
-        appProtocol = "art.http"
-
-        [[connections.targets]]
-        env = "local"
-
-        [connections.targets.kubernetesService]
-        name = "kubernetes"
-        namespace = "default"
-        port = 443
-        END_OF_FILE
-    - name: file rights.yaml
-      run: |
-        mkdir -p $(dirname /tmp/w/rights.yaml)
-        cat > /tmp/w/rights.yaml <<'END_OF_FILE'
-        ---
-        apiVersion: v1
-        kind: PersistentVolume
-        metadata: { name: tool-data }
-        spec: { capacity: { storage: 1Gi }, accessModes: [ReadWriteOnce], storageClassName: "", csi: { driver: disk.example.com, volumeHandle: tool } }
-        ---
-        apiVersion: rbac.authorization.k8s.io/v1
-        kind: ClusterRole
-        metadata: { name: tool }
-        rules:
-          - { apiGroups: [""], resources: [pods, configmaps], verbs: [get, list, watch] }
-        ---
-        apiVersion: rbac.authorization.k8s.io/v1
-        kind: RoleBinding
-        metadata: { name: tool, namespace: tool }
-        roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: tool }
-        subjects: [{ kind: ServiceAccount, name: default, namespace: tool }]
-        ---
-        apiVersion: rbac.authorization.k8s.io/v1
-        kind: Role
-        metadata: { name: more, namespace: tool }
-        rules:
-          - { apiGroups: ["", networking.k8s.io], resources: ["*"], verbs: ["*"] }
-        ---
-        apiVersion: rbac.authorization.k8s.io/v1
-        kind: RoleBinding
-        metadata: { name: more, namespace: tool }
-        roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: more }
-        subjects: [{ kind: ServiceAccount, name: default, namespace: tool }]
-        END_OF_FILE
-    - name: file edit.mjs
-      run: |
-        mkdir -p $(dirname /tmp/w/edit.mjs)
-        cat > /tmp/w/edit.mjs <<'END_OF_FILE'
-        // Follow what the refusal says, one edit at a time: node edit.mjs <checkout> <manifest> <platform file> <step>
-        import { readFileSync, writeFileSync } from "node:fs";
-        import { createRequire } from "node:module";
-        import { join } from "node:path";
-        const [root, path, apart, step] = process.argv.slice(2);
-        const { parseAllDocuments, stringify } = createRequire(join(root, "package.json"))("yaml");
-        const docs = parseAllDocuments(readFileSync(path, "utf8")).map((d) => d.toJSON()).filter(Boolean);
-        const one = (kind, name) => docs.find((o) => o.kind === kind && o.metadata.name === name);
-        const write = (to, objects) => writeFileSync(to, objects.map((o) => stringify(o)).join("---\n"));
-        const WIDE = ["PersistentVolume", "ClusterRole"];
-        if (step === "0") { one("Service", "tool").spec.externalIPs = ["203.0.113.7"]; write(path, docs); }
-        if (step === "1") { write(apart, docs.filter((o) => WIDE.includes(o.kind))); write(path, docs.filter((o) => !WIDE.includes(o.kind))); }
-        if (step === "2") {
-          const role = { apiVersion: "rbac.authorization.k8s.io/v1", kind: "Role", metadata: { name: "tool", namespace: "tool" }, rules: [{ apiGroups: [""], resources: ["pods", "configmaps"], verbs: ["get", "list", "watch"] }] };
-          docs.push(role); write(path, docs);
+        cat > /tmp/admin.sh <<'END_OF_FILE'
+        #!/usr/bin/env bash
+        # What the cluster's own role admin lets an account do of each right the table names: asked of the API server itself.
+        set -uo pipefail
+        IMAGE=${1:-}
+        say() { printf '== %s\n' "$*"; }
+        kind create cluster --name ask ${IMAGE:+--image "$IMAGE"} > /tmp/kind.log 2>&1 || { tail -5 /tmp/kind.log; exit 1; }
+        k() { kubectl --context kind-ask "$@"; }
+        say "the server is $(k version -o json | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')"
+        k create namespace web > /dev/null
+        for role in admin edit; do
+          k create serviceaccount "$role" -n web > /dev/null
+          k create rolebinding "$role" -n web --clusterrole="$role" --serviceaccount="web:$role" > /dev/null
+        done
+        # A control: what both may do, and what neither may.
+        k wait --for=jsonpath='{.metadata.name}'=default serviceaccount/default -n web --timeout=60s > /dev/null 2>&1
+        may() { # may <role> <verb> <resource[.group]> [subresource]
+          local got
+          got=$(k auth can-i "$2" "$3" ${4:+--subresource="$4"} -n web --as="system:serviceaccount:web:$1" 2>&1 | grep -v '^Warning' | tail -n 1)
+          printf '%s' "$got"
         }
-        if (step === "3") { Object.assign(one("RoleBinding", "tool").roleRef, { kind: "Role" }); write(path, docs); }
-        if (step === "4") { one("Role", "more").rules = [{ apiGroups: [""], resources: ["secrets"], verbs: ["*"] }, { apiGroups: ["", "networking.k8s.io"], resources: ["services", "networkpolicies"], verbs: ["get", "list", "watch"] }]; write(path, docs); }
-        if (step === "5") { delete one("Service", "tool").spec.externalIPs; one("Service", "tool").spec.type = "LoadBalancer"; write(path, docs); }
+        ask() { # ask <resource[.group]> <subresource or -> <verb...>
+          local resource=$1 sub=$2; shift 2
+          [ "$sub" = - ] && sub=
+          for role in admin edit; do
+            local yes='' no='' odd=''
+            for verb in "$@"; do
+              case "$(may "$role" "$verb" "$resource" "$sub")" in yes) yes="$yes $verb" ;; no*) no="$no $verb" ;; *) odd="$odd $verb" ;; esac
+            done
+            printf '  %-6s %-46s yes:%s | no:%s%s\n' "$role" "$resource${sub:+/$sub}" "${yes:- none}" "${no:- none}" "${odd:+ | ODD:$odd}"
+          done
+        }
+        say "a control"
+        ask configmaps - get create delete
+        ask nodes - get delete
+        say "each right that the table names"
+        ask namespaces - get update patch delete
+        ask namespaces status update patch
+        ask namespaces finalize update
+        ask networkpolicies.networking.k8s.io - create update patch delete deletecollection
+        ask resourcequotas - create update patch delete deletecollection
+        ask resourcequotas status update patch
+        ask limitranges - create update patch delete deletecollection
+        ask pods status update patch
+        ask services - create update patch delete
+        ask services status update patch
+        ask endpoints - create update patch
+        ask endpointslices.discovery.k8s.io - create update patch
+        ask csistoragecapacities.storage.k8s.io - create update patch
+        ask resourceclaims.resource.k8s.io status update patch
+        ask roles.rbac.authorization.k8s.io - create update patch escalate bind
+        ask rolebindings.rbac.authorization.k8s.io - create update patch
+        ask clusterroles.rbac.authorization.k8s.io - escalate bind
         END_OF_FILE
-    - name: file upgrade.sh
-      run: |
-        mkdir -p $(dirname /tmp/w/upgrade.sh)
-        cat > /tmp/w/upgrade.sh <<'END_OF_FILE'
-        # What the refusal says followed one edit at a time, on a cluster that runs what the code before wrote. $1: the new checkout, $2: the old one, $3: the cluster directory, $4: only-files
-        set +e
-        say() { echo "== $*"; }
-        NEW="node $1/bin/cloister.mjs"; OLD="node $2/bin/cloister.mjs"; D=$3; T=/tmp/up; H=$(dirname "$0")
-        mkdir -p $T
-        k8s() { $NEW cluster k8s --dir $D --env local --out $T/out-$1 --fail-on unknown > $T/said 2>&1; echo "  ended $?"; cut -c1-520 $T/said | grep -v "^cloister cluster k8s: wrote" | head -24; }
-        $OLD cluster lower --dir $D --env local > /dev/null; echo "  the old code's lower ended $?"; cat $H/rights.yaml >> $D/tool.yaml; node $H/edit.mjs $1 $D/tool.yaml $D/platform.yaml 0
-        $OLD cluster k8s --dir $D --env local --out $T/out-before > $T/said 2>&1; echo "== the old code: ended $?"
-        say "the new code, the same manifest"; k8s refused
-        for step in 1 2 3 4 5; do node $H/edit.mjs $1 $D/tool.yaml $D/platform.yaml $step; say "after edit $step"; k8s "$step"; done
-        [ "$4" = only-files ] && exit 0
-        K="kubectl --context kind-up"
-        kind create cluster --name up --wait 120s 2>&1 | tail -1
-        apply() { sh $T/out-$1/apply.sh --context kind-up > $T/applied 2>&1; echo "  apply ended $?"; cut -c1-300 $T/applied; }
-        can() { echo "  may the program $*: $($K auth can-i "$@" --as=system:serviceaccount:tool:default -n tool 2>&1 | tail -1)"; }
-        asked() { can list pods; can list configmaps; can patch namespaces/tool; can create networkpolicies; can create services; }
-        say "what the old code wrote, applied"; apply before; $K -n tool rollout status deployment/tool --timeout=150s | tail -1; asked
-        say "what the new code writes, applied over it"; apply 5
-        say "a binding's roleRef cannot be changed, so the binding is deleted first"; $K -n tool delete rolebinding tool; apply 5; $K -n tool rollout status deployment/tool --timeout=150s | tail -1; asked
-        say "what was taken out is still on the cluster"; $K get persistentvolume,clusterrole tool-data tool --ignore-not-found 2>&1 | cut -c1-120; $K get clusterrole tool -o name; $K get persistentvolume tool-data -o name
-        say "and is applied apart"; $K apply -f $D/platform.yaml
-        true
-        END_OF_FILE
-    - name: old
-      run: |
-        git fetch -q --depth=1 origin 2129d1c1c85bb6cbb6f97772e4ba1907061eeb0a
-        mkdir -p /tmp/old
-        git archive 2129d1c1c85bb6cbb6f97772e4ba1907061eeb0a | tar -x -C /tmp/old
-        ln -s $PWD/node_modules /tmp/old/node_modules
     - name: ask
       run: |
-        bash /tmp/w/upgrade.sh $PWD /tmp/old /tmp/w/up
-  count:
+        bash /tmp/admin.sh
+  older:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: file counted.mjs
+    - name: file
       run: |
-        mkdir -p $(dirname /tmp/w/counted.mjs)
-        cat > /tmp/w/counted.mjs <<'END_OF_FILE'
-        // What the rules of ADR-0078 §15 say of published manifests, each read as if it were one bundle's: node counted.mjs <dir of manifests> <checkout>
-        import { readFileSync, readdirSync } from "node:fs";
-        import { join } from "node:path";
-        const [dir, root] = process.argv.slice(2);
-        const at = (name) => import(join(root, "cli/lib/cluster", name));
-        const [{ manifestObjects }, { podsIn }, { clusterWide }, { rightsIn }] = [await at("manifest-objects.mjs"), await at("manifest-pods.mjs"), await at("manifest-scope.mjs"), await at("manifest-rights.mjs")];
-        const count = {}; const add = (key, n = 1) => { count[key] = (count[key] ?? 0) + n; };
-        for (const f of readdirSync(dir).sort()) {
-          let objects;
-          try { objects = manifestObjects(readFileSync(join(dir, f), "utf8"), f); } catch { console.log(`   ${f}: not read`); continue; }
-          add("files");
-          const workloads = podsIn(objects).length;
-          if (workloads > 0) add("files with workloads");
-          const wide = clusterWide(objects, "").filter(({ said }) => !said.startsWith("Namespace "));
-          if (workloads > 0 && wide.length === 0) add("files with workloads and nothing of the cluster's but a Namespace");
-          add("objects of the cluster's, no Namespace among them", wide.length);
-          // Each binding is read as its own namespace's bundle's.
-          const namespaces = [...new Set(objects.filter((o) => o.kind === "RoleBinding").map((o) => o.metadata?.namespace ?? ""))];
-          add("Roles", objects.filter((o) => o.kind === "Role").length); add("RoleBindings", objects.filter((o) => o.kind === "RoleBinding").length);
-          for (const namespace of namespaces) {
-            const there = objects.filter((o) => (o.metadata?.namespace ?? "") === namespace);
-            for (const { said } of rightsIn(there, { namespace, beside: [], files: [{ objects: there }] })) {
-              console.log(`   ${f} (${namespace || "no namespace stated"}): ${said.slice(0, 260)}`);
-              add(said.replace(/^(\w+) "[^"]*" /, "$1 … ").replace(/ \(rules.*/, "").replace(/"[^"]*"/g, "…"));
-            }
-          }
+        cat > /tmp/admin.sh <<'END_OF_FILE'
+        #!/usr/bin/env bash
+        # What the cluster's own role admin lets an account do of each right the table names: asked of the API server itself.
+        set -uo pipefail
+        IMAGE=${1:-}
+        say() { printf '== %s\n' "$*"; }
+        kind create cluster --name ask ${IMAGE:+--image "$IMAGE"} > /tmp/kind.log 2>&1 || { tail -5 /tmp/kind.log; exit 1; }
+        k() { kubectl --context kind-ask "$@"; }
+        say "the server is $(k version -o json | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')"
+        k create namespace web > /dev/null
+        for role in admin edit; do
+          k create serviceaccount "$role" -n web > /dev/null
+          k create rolebinding "$role" -n web --clusterrole="$role" --serviceaccount="web:$role" > /dev/null
+        done
+        # A control: what both may do, and what neither may.
+        k wait --for=jsonpath='{.metadata.name}'=default serviceaccount/default -n web --timeout=60s > /dev/null 2>&1
+        may() { # may <role> <verb> <resource[.group]> [subresource]
+          local got
+          got=$(k auth can-i "$2" "$3" ${4:+--subresource="$4"} -n web --as="system:serviceaccount:web:$1" 2>&1 | grep -v '^Warning' | tail -n 1)
+          printf '%s' "$got"
         }
-        console.log("== in all"); for (const [k, v] of Object.entries(count).sort()) console.log(`   ${k}: ${v}`);
+        ask() { # ask <resource[.group]> <subresource or -> <verb...>
+          local resource=$1 sub=$2; shift 2
+          [ "$sub" = - ] && sub=
+          for role in admin edit; do
+            local yes='' no='' odd=''
+            for verb in "$@"; do
+              case "$(may "$role" "$verb" "$resource" "$sub")" in yes) yes="$yes $verb" ;; no*) no="$no $verb" ;; *) odd="$odd $verb" ;; esac
+            done
+            printf '  %-6s %-46s yes:%s | no:%s%s\n' "$role" "$resource${sub:+/$sub}" "${yes:- none}" "${no:- none}" "${odd:+ | ODD:$odd}"
+          done
+        }
+        say "a control"
+        ask configmaps - get create delete
+        ask nodes - get delete
+        say "each right that the table names"
+        ask namespaces - get update patch delete
+        ask namespaces status update patch
+        ask namespaces finalize update
+        ask networkpolicies.networking.k8s.io - create update patch delete deletecollection
+        ask resourcequotas - create update patch delete deletecollection
+        ask resourcequotas status update patch
+        ask limitranges - create update patch delete deletecollection
+        ask pods status update patch
+        ask services - create update patch delete
+        ask services status update patch
+        ask endpoints - create update patch
+        ask endpointslices.discovery.k8s.io - create update patch
+        ask csistoragecapacities.storage.k8s.io - create update patch
+        ask resourceclaims.resource.k8s.io status update patch
+        ask roles.rbac.authorization.k8s.io - create update patch escalate bind
+        ask rolebindings.rbac.authorization.k8s.io - create update patch
+        ask clusterroles.rbac.authorization.k8s.io - escalate bind
         END_OF_FILE
-    - name: list
+    - name: ask
       run: |
-        cat > /tmp/real.txt <<'END_OF_FILE'
-        knative-crds https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-crds.yaml
-        knative-core https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-core.yaml
-        kourier https://github.com/knative-extensions/net-kourier/releases/download/knative-v1.24.0/kourier.yaml
-        cert-manager https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml
-        ingress-nginx https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.12.0/deploy/static/provider/kind/deploy.yaml
-        metallb https://raw.githubusercontent.com/metallb/metallb/v0.14.9/config/manifests/metallb-native.yaml
-        calico https://raw.githubusercontent.com/projectcalico/calico/v3.29.1/manifests/calico.yaml
-        argo-cd https://raw.githubusercontent.com/argoproj/argo-cd/v2.13.2/manifests/install.yaml
-        flux https://github.com/fluxcd/flux2/releases/download/v2.4.0/install.yaml
-        prometheus-operator https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.79.2/bundle.yaml
-        metrics-server https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
-        strimzi https://github.com/strimzi/strimzi-kafka-operator/releases/download/0.45.0/strimzi-cluster-operator-0.45.0.yaml
-        bookinfo https://raw.githubusercontent.com/istio/istio/1.24.2/samples/bookinfo/platform/kube/bookinfo.yaml
-        guestbook https://raw.githubusercontent.com/kubernetes/examples/master/guestbook/all-in-one/guestbook-all-in-one.yaml
-        online-boutique https://raw.githubusercontent.com/GoogleCloudPlatform/microservices-demo/v0.10.2/release/kubernetes-manifests.yaml
-        longhorn https://raw.githubusercontent.com/longhorn/longhorn/v1.7.2/deploy/longhorn.yaml
-        gateway-api https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.2.1/experimental-install.yaml
-        contour https://raw.githubusercontent.com/projectcontour/contour/v1.30.1/examples/render/contour.yaml
-        keda https://github.com/kedacore/keda/releases/download/v2.16.1/keda-2.16.1.yaml
-        rook-crds https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/crds.yaml
-        rook-operator https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/operator.yaml
-        cnpg https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.25/releases/cnpg-1.25.0.yaml
-        tekton https://storage.googleapis.com/tekton-releases/pipeline/previous/v0.66.0/release.yaml
-        emojivoto https://run.linkerd.io/emojivoto.yml
-        cassandra https://raw.githubusercontent.com/kubernetes/examples/master/cassandra/cassandra-statefulset.yaml
-        flannel https://github.com/flannel-io/flannel/releases/download/v0.26.2/kube-flannel.yml
-        kured https://github.com/kubereboot/kured/releases/download/1.17.0/kured-1.17.0-dockerhub.yaml
-        sealed-secrets https://github.com/bitnami-labs/sealed-secrets/releases/download/v0.27.3/controller.yaml
-        external-secrets-crds https://raw.githubusercontent.com/external-secrets/external-secrets/v0.12.1/deploy/crds/bundle.yaml
-        dashboard https://raw.githubusercontent.com/kubernetes/dashboard/v2.7.0/aio/deploy/recommended.yaml
-        argo-workflows https://github.com/argoproj/argo-workflows/releases/download/v3.6.2/install.yaml
-        node-problem https://raw.githubusercontent.com/kubernetes/node-problem-detector/v0.8.20/deployment/node-problem-detector.yaml
-        nvidia-plugin https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.0/deployments/static/nvidia-device-plugin.yml
-        local-path https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.30/deploy/local-path-storage.yaml
-        kyverno https://github.com/kyverno/kyverno/releases/download/v1.13.2/install.yaml
-        gatekeeper https://raw.githubusercontent.com/open-policy-agent/gatekeeper/v3.18.1/deploy/gatekeeper.yaml
-        vitess https://raw.githubusercontent.com/vitessio/vitess/v21.0.1/examples/operator/operator.yaml
-        elastic https://download.elastic.co/downloads/eck/2.16.0/crds.yaml
-        END_OF_FILE
-    - name: fetch
-      run: |
-        mkdir -p /tmp/real
-        while read -r name url; do
-          [ -n "$name" ] || continue
-          curl -fsSL --retry 2 -m 60 -o "/tmp/real/$name.yaml" "$url" || { echo "not fetched: $name"; rm -f "/tmp/real/$name.yaml"; }
-        done < /tmp/real.txt
-        ls /tmp/real | wc -l
-    - name: count
-      run: |
-        node /tmp/w/counted.mjs /tmp/real "$PWD"
+        bash /tmp/admin.sh kindest/node:v1.34.0

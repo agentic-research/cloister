@@ -225,6 +225,7 @@ test("a second Service may publish a port with expose = \"edge\", and kind.conf 
     // Where it goes says which port it is: its own name and number are those callers from outside use.
     [[outside([{ port: 80, targetPort: "http", nodePort: 30080 }])], [at(30080)]],
     [[outside([{ port: 80, targetPort: 8080 }], { type: "LoadBalancer" })], []],
+    [[outside([{ port: 80, targetPort: 8080 }], { externalIPs: ["192.0.2.10"] })], []],
     [[ofPod("web-0", 30081), ofPod("web-1", 30082)], [at(30081), at(30082)]],
   ]) assert.deepEqual((await open(more)).published, published);
 });

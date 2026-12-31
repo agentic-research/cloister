@@ -542,7 +542,7 @@ const publishedBy = async (bundles, edit) => {
 };
 
 test("a Service whose every port has expose = \"edge\" may publish them, and one that has another may not", async () => {
-  const ways = [{ type: "NodePort" }, { type: "LoadBalancer" }];
+  const ways = [{ type: "NodePort" }, { type: "LoadBalancer" }, { externalIPs: ["192.0.2.10"] }];
   for (const spec of ways) assert.deepEqual(await publishedBy(ONE_PORT, serving(spec)), []);
   // The node port it states is the one kind.conf publishes on this host.
   assert.deepEqual(await publishedBy(ONE_PORT, serving({ type: "NodePort" }, { nodePort: 30081 })), [{ bundle: "web", port: "http", hostPort: 30081 }]);
