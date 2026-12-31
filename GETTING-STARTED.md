@@ -1516,8 +1516,9 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
      - Leave `defaultAllowedSubs` out. It lists the peers that may call the
        server themselves, by `/vault/proxy/tickets`, and the tools need none.
      - `rateLimitPerMinute` holds each peer's calls and, apart from them, the
-       gateway's own listing of the tools, which takes a few requests once a
-       minute. Keep it at 10 or more.
+       gateway's own listing of the tools. That takes a few requests once a
+       minute, and one for each page the server lists its tools in. Keep it at 10
+       or more, and higher for a server whose tools fill many pages.
 
    A binding the code reads by a fixed name (`env.X`) is typed in `CoreEnv`
    or `Env` (`src/core-env.ts`, `src/types.ts`), and is declared on both

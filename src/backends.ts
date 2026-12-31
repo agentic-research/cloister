@@ -52,14 +52,14 @@ export interface ToolBackend {
    */
   refreshTools?(env: Env, context: RequestContext): Promise<void>;
   /**
-   * Optional cache metadata from the backend's last refresh (SEP-2549 /
-   * cloister-db6ac8). For proxy backends this is whatever the UPSTREAM's
-   * tools/list declared; the MCP edge merges across backends by taking the
-   * MINIMUM ttlMs — serving one backend's entries past the freshness it
-   * declared is a correctness bug — and never widens cacheScope beyond
-   * "private". Backends without an opinion omit the method.
+   * How much longer the tools the backend lists are fresh, in milliseconds
+   * (SEP-2549 / cloister-db6ac8). For a proxy backend that is what is left of
+   * the time its upstream gave its listing (ADR-0006, amended 2026-12-31). The
+   * MCP edge gives a client the least that any backend says: serving one
+   * backend's entries past the freshness it declared is a correctness bug. A
+   * backend without an opinion omits the method, or gives none.
    */
-  cacheMeta?(): { ttlMs?: number; cacheScope?: "public" | "private" } | undefined;
+  listingTtlMs?(): number | undefined;
   /**
    * The content-origin set for what this backend ingests (ADR-0065 phase 2,
    * threat model §21). A backend that omits it says nothing of where its

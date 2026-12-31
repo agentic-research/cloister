@@ -703,7 +703,7 @@ export class McpEdgeRoute implements EdgeRoute {
         // unconditionally — this response was authorized by a specific cert
         // (ADR-0016), and an upstream's "public" must never widen that.
         const ttls = this.backends
-          .map(b => b.cacheMeta?.()?.ttlMs)
+          .map(b => b.listingTtlMs?.())
           .filter((t): t is number => typeof t === "number");
         return okResponse(req.id, {
           tools,

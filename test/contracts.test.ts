@@ -1174,27 +1174,28 @@ describe("a tool's result is written whole", () => {
 //
 // ttlMs + cacheScope are REQUIRED on list results in 2026-07-28. Rules here:
 // cacheScope is "private" unconditionally — the response was authorized by a
-// specific cert (ADR-0016 private registry), and an upstream's "public" must
-// never widen that. ttlMs merges as the MINIMUM across backends that report
-// one (serving a backend's entries past their declared freshness is a
-// correctness bug, not a tuning choice); no reports ⇒ 0 (always revalidate).
+// specific cert (ADR-0016 private registry), so no backend says one, and an
+// upstream's "public" goes no further. ttlMs merges as the MINIMUM across
+// backends that report one (serving a backend's entries past their declared
+// freshness is a correctness bug, not a tuning choice); no reports ⇒ 0 (always
+// revalidate).
 describe("CacheableResult on tools/list", () => {
-  const post = (backends: ToolBackend[]) =>
+  const post = (backends: ToolBackend[], env = fakeEnv()) =>
     new McpEdgeRoute(backends, GOLDEN_GATEWAY).handle(
       new Request("http://x/mcp", {
         method: "POST",
         headers: { "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28" },
         body: JSON.stringify(withSessionlessMeta({ jsonrpc: "2.0", id: 1, method: "tools/list" })),
       }),
-      fakeEnv(), createExecutionContext(),
+      env, createExecutionContext(),
     );
 
-  function stubBackend(name: string, meta?: { ttlMs?: number; cacheScope?: "public" | "private" }): ToolBackend {
+  function stubBackend(name: string, ttlMs?: number): ToolBackend {
     return {
       handles: (t: string) => t === name,
       tools:   () => [{ name, description: name, inputSchemaJson: '{"type":"object"}' }],
       invoke:  async () => ({ content: [] }),
-      ...(meta ? { cacheMeta: () => meta } : {}),
+      ...(ttlMs === undefined ? {} : { listingTtlMs: () => ttlMs }),
     } as unknown as ToolBackend;
   }
 
@@ -1208,8 +1209,8 @@ describe("CacheableResult on tools/list", () => {
 
   it("ttlMs merges as the MINIMUM across reporting backends", async () => {
     const res = await post([
-      stubBackend("a_tool", { ttlMs: 60000, cacheScope: "private" }),
-      stubBackend("b_tool", { ttlMs: 5000,  cacheScope: "private" }),
+      stubBackend("a_tool", 60000),
+      stubBackend("b_tool", 5000),
       stubBackend("c_tool"), // silent backend must not veto the merge
     ]);
     const result = ((await res.json()) as JsonRpcResponse).result as Record<string, unknown>;
@@ -1217,8 +1218,12 @@ describe("CacheableResult on tools/list", () => {
   });
 
   it("an upstream declaring public cannot widen the merged scope", async () => {
-    const res = await post([stubBackend("a_tool", { ttlMs: 60000, cacheScope: "public" })]);
-    const result = ((await res.json()) as JsonRpcResponse).result as Record<string, unknown>;
+    const spec = declaredProxy({ protocolMode: "current", serviceBinding: "TOOLS", dynamicTools: true, stripPrefix: "a_" });
+    const listing = { tools: [{ name: "tool", inputSchema: { type: "object" } }], ttlMs: 60000, cacheScope: "public" };
+    const TOOLS = { fetch: async () => Response.json({ jsonrpc: "2.0", id: 0, result: listing }) };
+    const res = await post([new McpProxyToolBackend(spec, "a_")], { ...fakeEnv(), TOOLS } as unknown as Env);
+    const result = ((await res.json()) as JsonRpcResponse).result as { tools: Array<{ name: string }>; cacheScope: string };
+    expect(result.tools.map(t => t.name)).toEqual(["a_tool"]);
     expect(result.cacheScope).toBe("private");
   });
 

@@ -134,11 +134,11 @@ each of a backend's requests says who it is made for.
   inside the call. The notice that the peer's roots changed counts for it too,
   since it can send one as often as it likes. The vault is the one the gateway's
   vault route names (`bundleIdName`), so a peer has one budget by either way.
-- **The backend**, by its name: the listing of the server's tools, with the
-  session it may need. Every client shares a listing, and one that succeeds is
-  kept for a minute, so no client can have it asked for more often. One that
-  fails is asked for again at each client's `tools/list`, so from then until one
-  succeeds it counts for the peer that lists, where a lease names one.
+- **The backend**, by its name: the listing of the server's tools, each page of
+  it, with the session it may need. Every client shares a listing, and one that
+  succeeds is kept for a minute, so no client can have it asked for more often.
+  One that fails is asked for again at each client's `tools/list`, so from then
+  until one succeeds it counts for the peer that lists, where a lease names one.
 
 What one peer has spent then refuses no other:
 

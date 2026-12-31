@@ -54,7 +54,8 @@ Semantics:
 - **`dynamicTools = false` (default).** Existing behavior. The `tools` field
   is the catalog. Asserted evidence — drift is the consumer's problem.
 - **`dynamicTools = true`.** On the first `tools/list` request the backend
-  POSTs `tools/list` to `urlBinding`'s URL. Each returned tool is advertised
+  POSTs `tools/list` to `urlBinding`'s URL (for every page of it, amended
+  2026-12-31, below). Each returned tool is advertised
   as `${handlesPrefix}${upstream_name}` (amended 2026-12-23, below: as
   `${stripPrefix}${upstream_name}`). Result is cached with a 60-second
   TTL; concurrent first-fetches share one inflight Promise (amended
@@ -390,3 +391,54 @@ runtime is handed. `lint/test/kept-promises.test.mjs` refuses a promise the
 gateway's Worker keeps between requests anywhere else, and
 `lint/test/workerd-caller-departure.test.mjs` holds the pinned workerd to what a
 Durable Object keeps.
+
+## Amendment 2026-12-31 — a listing that comes in pages is read whole (cloister-ca2582)
+
+MCP lets a server list its tools in pages. A result that others follow gives a
+`nextCursor`, and the next page is asked for by sending that back as `cursor`
+(`PaginatedResult` and `PaginatedRequestParams`, 2026-07-28). The proxy asked
+once and never read the cursor, so every tool after the first page was left out,
+and nothing said so.
+
+What the gateway takes from an upstream is now a whole listing, or none:
+
+- **Each page is asked for as the first one is**, by the cursor the page before
+  it gave, which goes back as it came. It is asked for on the revision the
+  listing began on, in the session held, and for whoever the listing is made for
+  ([ADR-0092](0092-a-backends-credential-is-the-vaults.md) §4).
+- **A page that gives no cursor is the last.** So is one whose `nextCursor` is
+  null or the empty text: a server that writes every member of a result writes
+  one of those where it has no value. Any other value that is not text says that
+  there is more and not how to ask for it, and fails the listing.
+- **A page that cannot be had fails the whole listing**, as the first page
+  always has (amended 2026-12-22, above). The tools listed before stay, the log
+  says why, and the next `tools/list` begins again at the first page.
+- **The entries of all the pages are read together.** So a name that two of them
+  give names neither, as on one page.
+- **A listing ends.** A cursor the upstream gives twice leads back to a page
+  that is read already, and fails the listing. And no page is asked for once 30
+  seconds have passed since the listing began, when nobody waits for it any more
+  (the amendment before this one).
+
+On 2026-07-28 a server says how long its listing is fresh (`ttlMs`). A listing of
+several pages is as fresh as the least any of them says, each from when it came.
+The gateway keeps a listing for a minute whatever its upstream says of it, and it
+told each client the whole of that time, however old the listing was by then. It
+now tells a client what is left of it. It no longer keeps an upstream's
+`cacheScope`, which nothing read: what the gateway answers is `private` whatever
+an upstream says of its own.
+
+Considered:
+
+- *List the pages that came.* A client may ask for the tools once, when it
+  starts, and would then work without the rest for as long as it runs, with
+  nothing to tell it so. And a listing that was whole would give way to a part of
+  one whenever a page failed.
+- *Hand the upstream's pages on.* The gateway's answer is every backend's tools,
+  in the order of their names, so no page of an upstream's is a page of it.
+- *A limit on how many pages are read.* A server is free to put one tool on a
+  page, so any number refuses somebody's whole listing. What a client waits for
+  is time, and that has its limit already.
+
+`test/manifest/mcp-proxy-dynamic.test.ts` holds each of these, and
+`test/manifest/vaulted-upstream.test.ts` whom each page counts for.
