@@ -176,6 +176,35 @@ Kubernetes' `baseline` level, so the cluster refuses such a pod whoever makes it
 ([ADR-0078](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)
 §11, §12).
 
+A pod holds a token for its cluster's API server only where its bundle calls
+that server. Kubernetes gives one to each pod whose manifest does not say
+otherwise, so `cluster lower` writes `automountServiceAccountToken: false` in
+the pod's `spec`, and `cluster k8s` refuses a manifest of yours that does not,
+or that asks for such a token by a volume or a Secret. A bundle whose program
+calls that server, as a dashboard of the cluster does, declares a connection to
+it:
+
+```toml
+[bundles.external]
+outside = "any"          # that server's address is no pod's
+
+[[connections]]
+from = "dashboard"
+name = "cluster-api"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "prod"
+kubernetesService = { name = "kubernetes", namespace = "default", port = 443 }
+```
+
+Then leave that line out of a manifest of yours. `true` says the same, but
+Knative refuses it. What the program may do at that server is what its service
+account may: bind a Role to the account in a file of your own, and list the file
+in the placement row's `extraManifests`
+([ADR-0078](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)
+§14).
+
 If your cluster adds a container to each pod that changes the pod's network, as
 a mesh's may, that level refuses the pod. Declare the bundle's Namespace in its
 manifest then, or in a file the placement row lists in `extraManifests`, with
