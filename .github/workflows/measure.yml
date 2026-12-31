@@ -6,114 +6,70 @@ name: measure
 permissions:
   contents: read
 jobs:
-  six-host:
+  v6-podman:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
-    env:
-      KIND: host
-    steps:
-    - name: file six.sh
-      run: |
-        cat > /tmp/six.sh <<'END_OF_FILE'
-        # Whether a container on an internal network that leaves its host no IPv4 address reaches the host by IPv6.
-        # KIND: a Docker release run as root in a container of its own (docker:<v>-dind), "host" for the runner's own
-        # Docker, "rootless" for a Docker run without root, "podman" or "podman-root".
-        set +e
-        IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
-        say() { echo "== $*"; }
-        cat > /tmp/serve.py <<'P'
-        import socket, threading
-        def serve(family, address):
-            s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-            s.bind((address, 8123)); s.listen(16)
-            while True:
-                c, _ = s.accept(); c.sendall(b"served"); c.close()
-        for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-            threading.Thread(target=serve, args=(f, a)).start()
-        P
-        cat > /tmp/ask.py <<'P'
-        import socket, sys
-        print("  its IPv6 addresses:", [l.split()[0] + " " + l.split()[-1] for l in open("/proc/net/if_inet6")] if __import__("os").path.exists("/proc/net/if_inet6") else "no IPv6 at all")
-        try: print("  its routes:", [" ".join(l.split()[:3]) for l in open("/proc/net/route").read().splitlines()[1:]])
-        except OSError as e: print("  its routes:", e)
-        for a in sys.argv[1:]:
-            family = socket.AF_INET6 if ":" in a else socket.AF_INET
-            s = socket.socket(family); s.settimeout(4)
-            try:
-                s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
-            except OSError as e: print("  " + a, "=", e)
-        P
-        case "$KIND" in
-          host) D="docker"; H="sudo" ;;
-          podman) systemctl --user start podman.socket; D="podman"; H="podman unshare --rootless-netns" ;;
-          podman-root) D="sudo podman"; H="sudo" ;;
-          *)
-            tag=$KIND-dind; [ "$KIND" = rootless ] && tag=29-dind-rootless
-            docker pull -q docker:$tag > /dev/null || docker pull -q docker:$tag > /dev/null
-            docker run -d --privileged --name engine --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 docker:$tag > /dev/null
-            D="docker exec -i engine docker"; H="docker exec -i engine"
-            for i in $(seq 40); do $D info > /dev/null 2>&1 && break; sleep 1; done
-            docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 | $D load > /dev/null; IMG=probe:1 ;;
-        esac
-        say "$KIND: $($D version --format '{{.Server.Version}}' 2>/dev/null || $D --version)"
-        case "$KIND" in
-          host|podman-root) sudo python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          podman) python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          rootless) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-          *) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-        esac
-        $D pull -q $IMG > /dev/null 2>&1
-        sleep 2
-        for net in plain asked; do
-          opt=""; [ $net = asked ] && opt="-o com.docker.network.bridge.inhibit_ipv4=true"
-          $D network create --internal $opt -d bridge $net > /dev/null 2>&1 || echo "$net was not made"
-          $D run -d --name peer-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          $D run -d --name me-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          sleep 1
-          id=$($D network inspect $net --format '{{.Id}}' 2>/dev/null || $D network inspect $net --format '{{.ID}}'); bridge=br-${id:0:12}
-          case "$KIND" in podman*) bridge=$($D network inspect $net --format '{{.NetworkInterface}}') ;; esac
-          here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-          first=$($D network inspect $net | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
-          say "$net: the host's bridge $bridge has: $here"
-          $D exec -i me-$net python3 - $here $first < /tmp/ask.py
-        done
-        true
-        END_OF_FILE
-    - name: ask
-      run: |
-        bash /tmp/six.sh
-  six-podman:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     env:
       KIND: podman
     steps:
-    - name: file six.sh
+    - name: file v6.sh
       run: |
-        cat > /tmp/six.sh <<'END_OF_FILE'
-        # Whether a container on an internal network that leaves its host no IPv4 address reaches the host by IPv6.
-        # KIND: a Docker release run as root in a container of its own (docker:<v>-dind), "host" for the runner's own
-        # Docker, "rootless" for a Docker run without root, "podman" or "podman-root".
+        cat > /tmp/v6.sh <<'END_OF_FILE'
+        # What an internal network of a compose file leaves of its host by IPv6, where the engine gives each network
+        # IPv6 by its own default, and whether `enable_ipv6: false` in the file undoes that.
+        # KIND: a Docker release run as root in a container of its own, with that default; "podman" or "podman-root".
         set +e
         IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
         say() { echo "== $*"; }
-        cat > /tmp/serve.py <<'P'
-        import socket, threading
-        def serve(family, address):
-            s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-            s.bind((address, 8123)); s.listen(16)
-            while True:
-                c, _ = s.accept(); c.sendall(b"served"); c.close()
-        for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-            threading.Thread(target=serve, args=(f, a)).start()
-        P
+        mkdir -p ~/.docker/cli-plugins
+        case "$KIND" in
+          podman) systemctl --user start podman.socket; E=podman; H="podman unshare --rootless-netns"; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; E="sudo podman"; H="sudo"; export DOCKER_HOST=unix:///run/podman/podman.sock ;;
+          *)
+            docker pull -q docker:$KIND-dind > /dev/null || docker pull -q docker:$KIND-dind > /dev/null
+            docker pull -q $IMG > /dev/null || docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 -o /tmp/probe.tar
+            mkdir -p /tmp/engine
+            docker run -d --privileged --name engine -v /tmp/engine:/var/run --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 \
+              docker:$KIND-dind --default-network-opt=bridge=com.docker.network.enable_ipv6=true > /dev/null
+            for i in $(seq 40); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done
+            docker logs engine 2>&1 | grep -iE "unknown flag|invalid|unsupported" | head -3 | cut -c1-200
+            sudo chmod 755 /tmp/engine; sudo chmod 666 /tmp/engine/docker.sock
+            export DOCKER_HOST=unix:///tmp/engine/docker.sock
+            docker load -q -i /tmp/probe.tar > /dev/null; IMG=probe:1; E=docker; H="env -u DOCKER_HOST docker exec -i engine" ;;
+        esac
+        say "$KIND: $($E version --format '{{.Server.Version}}' 2>/dev/null || $E --version)"
+        cat > /tmp/six.yaml <<Y
+        name: six
+        networks:
+          plain: { internal: true }
+          asked: { internal: true, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+          none: { internal: true, enable_ipv6: false, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+        services:
+          server:
+            image: $IMG
+            network_mode: host
+            init: true
+            command:
+              - python3
+              - -c
+              - |
+                import socket, threading
+                def serve(family, address):
+                    s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    s.bind((address, 8123)); s.listen(16)
+                    while True:
+                        c, _ = s.accept(); c.sendall(b"served"); c.close()
+                for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+                    threading.Thread(target=serve, args=(f, a)).start()
+        Y
+        for net in plain asked none; do for who in me peer; do cat >> /tmp/six.yaml <<Y
+          $who-$net: { image: "$IMG", init: true, networks: [$net], command: [python3, -c, "import time; time.sleep(600)"] }
+        Y
+        done; done
         cat > /tmp/ask.py <<'P'
         import socket, sys
-        print("  its IPv6 addresses:", [l.split()[0] + " " + l.split()[-1] for l in open("/proc/net/if_inet6")] if __import__("os").path.exists("/proc/net/if_inet6") else "no IPv6 at all")
-        try: print("  its routes:", [" ".join(l.split()[:3]) for l in open("/proc/net/route").read().splitlines()[1:]])
-        except OSError as e: print("  its routes:", e)
+        print("  its addresses:", [l.split()[-1] + " " + l.split()[0] for l in open("/proc/net/if_inet6") if not l.split()[-1] == "lo"])
         for a in sys.argv[1:]:
             family = socket.AF_INET6 if ":" in a else socket.AF_INET
             s = socket.socket(family); s.settimeout(4)
@@ -121,76 +77,91 @@ jobs:
                 s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
             except OSError as e: print("  " + a, "=", e)
         P
-        case "$KIND" in
-          host) D="docker"; H="sudo" ;;
-          podman) systemctl --user start podman.socket; D="podman"; H="podman unshare --rootless-netns" ;;
-          podman-root) D="sudo podman"; H="sudo" ;;
-          *)
-            tag=$KIND-dind; [ "$KIND" = rootless ] && tag=29-dind-rootless
-            docker pull -q docker:$tag > /dev/null || docker pull -q docker:$tag > /dev/null
-            docker run -d --privileged --name engine --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 docker:$tag > /dev/null
-            D="docker exec -i engine docker"; H="docker exec -i engine"
-            for i in $(seq 40); do $D info > /dev/null 2>&1 && break; sleep 1; done
-            docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 | $D load > /dev/null; IMG=probe:1 ;;
-        esac
-        say "$KIND: $($D version --format '{{.Server.Version}}' 2>/dev/null || $D --version)"
-        case "$KIND" in
-          host|podman-root) sudo python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          podman) python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          rootless) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-          *) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-        esac
-        $D pull -q $IMG > /dev/null 2>&1
-        sleep 2
-        for net in plain asked; do
-          opt=""; [ $net = asked ] && opt="-o com.docker.network.bridge.inhibit_ipv4=true"
-          $D network create --internal $opt -d bridge $net > /dev/null 2>&1 || echo "$net was not made"
-          $D run -d --name peer-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          $D run -d --name me-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          sleep 1
-          id=$($D network inspect $net --format '{{.Id}}' 2>/dev/null || $D network inspect $net --format '{{.ID}}'); bridge=br-${id:0:12}
-          case "$KIND" in podman*) bridge=$($D network inspect $net --format '{{.NetworkInterface}}') ;; esac
-          here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-          first=$($D network inspect $net | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
-          say "$net: the host's bridge $bridge has: $here"
-          $D exec -i me-$net python3 - $here $first < /tmp/ask.py
+        for v in 2.20.3 2.33.1 2.39.4 5.1.3; do
+          for t in 1 2 3; do curl -fsSL -o ~/.docker/cli-plugins/docker-compose "https://github.com/docker/compose/releases/download/v$v/docker-compose-linux-x86_64" && break; done
+          chmod +x ~/.docker/cli-plugins/docker-compose
+          say "Compose $(docker compose version --short)"
+          docker compose -f /tmp/six.yaml up -d > /tmp/u.txt 2>&1; code=$?; [ $code = 0 ] || { echo "up ended $code"; tail -3 /tmp/u.txt | cut -c1-300; }
+          sleep 4
+          for net in plain asked none; do
+            id=$($E network inspect six_$net --format '{{.Id}}' 2>/dev/null || $E network inspect six_$net --format '{{.ID}}'); bridge=br-${id:0:12}
+            case "$KIND" in podman*) bridge=$($E network inspect six_$net --format '{{.NetworkInterface}}') ;; esac
+            here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
+            echo "$net: the host has there: $here"
+            $E exec -i six-me-$net-1 python3 - $here < /tmp/ask.py
+            $E exec -i six-me-$net-1 python3 -c "import socket; print('  its peer:', sorted({a[4][0] for a in socket.getaddrinfo('peer-$net', 1)}))"
+          done
+          docker compose -f /tmp/six.yaml down -v -t 1 > /tmp/u.txt 2>&1
         done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/six.sh
-  six-podman-root:
+        bash /tmp/v6.sh
+  v6-podman-root:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     env:
       KIND: podman-root
     steps:
-    - name: file six.sh
+    - name: file v6.sh
       run: |
-        cat > /tmp/six.sh <<'END_OF_FILE'
-        # Whether a container on an internal network that leaves its host no IPv4 address reaches the host by IPv6.
-        # KIND: a Docker release run as root in a container of its own (docker:<v>-dind), "host" for the runner's own
-        # Docker, "rootless" for a Docker run without root, "podman" or "podman-root".
+        cat > /tmp/v6.sh <<'END_OF_FILE'
+        # What an internal network of a compose file leaves of its host by IPv6, where the engine gives each network
+        # IPv6 by its own default, and whether `enable_ipv6: false` in the file undoes that.
+        # KIND: a Docker release run as root in a container of its own, with that default; "podman" or "podman-root".
         set +e
         IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
         say() { echo "== $*"; }
-        cat > /tmp/serve.py <<'P'
-        import socket, threading
-        def serve(family, address):
-            s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-            s.bind((address, 8123)); s.listen(16)
-            while True:
-                c, _ = s.accept(); c.sendall(b"served"); c.close()
-        for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-            threading.Thread(target=serve, args=(f, a)).start()
-        P
+        mkdir -p ~/.docker/cli-plugins
+        case "$KIND" in
+          podman) systemctl --user start podman.socket; E=podman; H="podman unshare --rootless-netns"; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; E="sudo podman"; H="sudo"; export DOCKER_HOST=unix:///run/podman/podman.sock ;;
+          *)
+            docker pull -q docker:$KIND-dind > /dev/null || docker pull -q docker:$KIND-dind > /dev/null
+            docker pull -q $IMG > /dev/null || docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 -o /tmp/probe.tar
+            mkdir -p /tmp/engine
+            docker run -d --privileged --name engine -v /tmp/engine:/var/run --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 \
+              docker:$KIND-dind --default-network-opt=bridge=com.docker.network.enable_ipv6=true > /dev/null
+            for i in $(seq 40); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done
+            docker logs engine 2>&1 | grep -iE "unknown flag|invalid|unsupported" | head -3 | cut -c1-200
+            sudo chmod 755 /tmp/engine; sudo chmod 666 /tmp/engine/docker.sock
+            export DOCKER_HOST=unix:///tmp/engine/docker.sock
+            docker load -q -i /tmp/probe.tar > /dev/null; IMG=probe:1; E=docker; H="env -u DOCKER_HOST docker exec -i engine" ;;
+        esac
+        say "$KIND: $($E version --format '{{.Server.Version}}' 2>/dev/null || $E --version)"
+        cat > /tmp/six.yaml <<Y
+        name: six
+        networks:
+          plain: { internal: true }
+          asked: { internal: true, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+          none: { internal: true, enable_ipv6: false, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+        services:
+          server:
+            image: $IMG
+            network_mode: host
+            init: true
+            command:
+              - python3
+              - -c
+              - |
+                import socket, threading
+                def serve(family, address):
+                    s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    s.bind((address, 8123)); s.listen(16)
+                    while True:
+                        c, _ = s.accept(); c.sendall(b"served"); c.close()
+                for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+                    threading.Thread(target=serve, args=(f, a)).start()
+        Y
+        for net in plain asked none; do for who in me peer; do cat >> /tmp/six.yaml <<Y
+          $who-$net: { image: "$IMG", init: true, networks: [$net], command: [python3, -c, "import time; time.sleep(600)"] }
+        Y
+        done; done
         cat > /tmp/ask.py <<'P'
         import socket, sys
-        print("  its IPv6 addresses:", [l.split()[0] + " " + l.split()[-1] for l in open("/proc/net/if_inet6")] if __import__("os").path.exists("/proc/net/if_inet6") else "no IPv6 at all")
-        try: print("  its routes:", [" ".join(l.split()[:3]) for l in open("/proc/net/route").read().splitlines()[1:]])
-        except OSError as e: print("  its routes:", e)
+        print("  its addresses:", [l.split()[-1] + " " + l.split()[0] for l in open("/proc/net/if_inet6") if not l.split()[-1] == "lo"])
         for a in sys.argv[1:]:
             family = socket.AF_INET6 if ":" in a else socket.AF_INET
             s = socket.socket(family); s.settimeout(4)
@@ -198,307 +169,91 @@ jobs:
                 s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
             except OSError as e: print("  " + a, "=", e)
         P
-        case "$KIND" in
-          host) D="docker"; H="sudo" ;;
-          podman) systemctl --user start podman.socket; D="podman"; H="podman unshare --rootless-netns" ;;
-          podman-root) D="sudo podman"; H="sudo" ;;
-          *)
-            tag=$KIND-dind; [ "$KIND" = rootless ] && tag=29-dind-rootless
-            docker pull -q docker:$tag > /dev/null || docker pull -q docker:$tag > /dev/null
-            docker run -d --privileged --name engine --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 docker:$tag > /dev/null
-            D="docker exec -i engine docker"; H="docker exec -i engine"
-            for i in $(seq 40); do $D info > /dev/null 2>&1 && break; sleep 1; done
-            docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 | $D load > /dev/null; IMG=probe:1 ;;
-        esac
-        say "$KIND: $($D version --format '{{.Server.Version}}' 2>/dev/null || $D --version)"
-        case "$KIND" in
-          host|podman-root) sudo python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          podman) python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          rootless) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-          *) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-        esac
-        $D pull -q $IMG > /dev/null 2>&1
-        sleep 2
-        for net in plain asked; do
-          opt=""; [ $net = asked ] && opt="-o com.docker.network.bridge.inhibit_ipv4=true"
-          $D network create --internal $opt -d bridge $net > /dev/null 2>&1 || echo "$net was not made"
-          $D run -d --name peer-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          $D run -d --name me-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          sleep 1
-          id=$($D network inspect $net --format '{{.Id}}' 2>/dev/null || $D network inspect $net --format '{{.ID}}'); bridge=br-${id:0:12}
-          case "$KIND" in podman*) bridge=$($D network inspect $net --format '{{.NetworkInterface}}') ;; esac
-          here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-          first=$($D network inspect $net | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
-          say "$net: the host's bridge $bridge has: $here"
-          $D exec -i me-$net python3 - $here $first < /tmp/ask.py
+        for v in 2.20.3 2.33.1 2.39.4 5.1.3; do
+          for t in 1 2 3; do curl -fsSL -o ~/.docker/cli-plugins/docker-compose "https://github.com/docker/compose/releases/download/v$v/docker-compose-linux-x86_64" && break; done
+          chmod +x ~/.docker/cli-plugins/docker-compose
+          say "Compose $(docker compose version --short)"
+          docker compose -f /tmp/six.yaml up -d > /tmp/u.txt 2>&1; code=$?; [ $code = 0 ] || { echo "up ended $code"; tail -3 /tmp/u.txt | cut -c1-300; }
+          sleep 4
+          for net in plain asked none; do
+            id=$($E network inspect six_$net --format '{{.Id}}' 2>/dev/null || $E network inspect six_$net --format '{{.ID}}'); bridge=br-${id:0:12}
+            case "$KIND" in podman*) bridge=$($E network inspect six_$net --format '{{.NetworkInterface}}') ;; esac
+            here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
+            echo "$net: the host has there: $here"
+            $E exec -i six-me-$net-1 python3 - $here < /tmp/ask.py
+            $E exec -i six-me-$net-1 python3 -c "import socket; print('  its peer:', sorted({a[4][0] for a in socket.getaddrinfo('peer-$net', 1)}))"
+          done
+          docker compose -f /tmp/six.yaml down -v -t 1 > /tmp/u.txt 2>&1
         done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/six.sh
-  six-rootless:
+        bash /tmp/v6.sh
+  v6-24:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
-    env:
-      KIND: rootless
-    steps:
-    - name: file six.sh
-      run: |
-        cat > /tmp/six.sh <<'END_OF_FILE'
-        # Whether a container on an internal network that leaves its host no IPv4 address reaches the host by IPv6.
-        # KIND: a Docker release run as root in a container of its own (docker:<v>-dind), "host" for the runner's own
-        # Docker, "rootless" for a Docker run without root, "podman" or "podman-root".
-        set +e
-        IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
-        say() { echo "== $*"; }
-        cat > /tmp/serve.py <<'P'
-        import socket, threading
-        def serve(family, address):
-            s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-            s.bind((address, 8123)); s.listen(16)
-            while True:
-                c, _ = s.accept(); c.sendall(b"served"); c.close()
-        for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-            threading.Thread(target=serve, args=(f, a)).start()
-        P
-        cat > /tmp/ask.py <<'P'
-        import socket, sys
-        print("  its IPv6 addresses:", [l.split()[0] + " " + l.split()[-1] for l in open("/proc/net/if_inet6")] if __import__("os").path.exists("/proc/net/if_inet6") else "no IPv6 at all")
-        try: print("  its routes:", [" ".join(l.split()[:3]) for l in open("/proc/net/route").read().splitlines()[1:]])
-        except OSError as e: print("  its routes:", e)
-        for a in sys.argv[1:]:
-            family = socket.AF_INET6 if ":" in a else socket.AF_INET
-            s = socket.socket(family); s.settimeout(4)
-            try:
-                s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
-            except OSError as e: print("  " + a, "=", e)
-        P
-        case "$KIND" in
-          host) D="docker"; H="sudo" ;;
-          podman) systemctl --user start podman.socket; D="podman"; H="podman unshare --rootless-netns" ;;
-          podman-root) D="sudo podman"; H="sudo" ;;
-          *)
-            tag=$KIND-dind; [ "$KIND" = rootless ] && tag=29-dind-rootless
-            docker pull -q docker:$tag > /dev/null || docker pull -q docker:$tag > /dev/null
-            docker run -d --privileged --name engine --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 docker:$tag > /dev/null
-            D="docker exec -i engine docker"; H="docker exec -i engine"
-            for i in $(seq 40); do $D info > /dev/null 2>&1 && break; sleep 1; done
-            docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 | $D load > /dev/null; IMG=probe:1 ;;
-        esac
-        say "$KIND: $($D version --format '{{.Server.Version}}' 2>/dev/null || $D --version)"
-        case "$KIND" in
-          host|podman-root) sudo python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          podman) python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          rootless) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-          *) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-        esac
-        $D pull -q $IMG > /dev/null 2>&1
-        sleep 2
-        for net in plain asked; do
-          opt=""; [ $net = asked ] && opt="-o com.docker.network.bridge.inhibit_ipv4=true"
-          $D network create --internal $opt -d bridge $net > /dev/null 2>&1 || echo "$net was not made"
-          $D run -d --name peer-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          $D run -d --name me-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          sleep 1
-          id=$($D network inspect $net --format '{{.Id}}' 2>/dev/null || $D network inspect $net --format '{{.ID}}'); bridge=br-${id:0:12}
-          case "$KIND" in podman*) bridge=$($D network inspect $net --format '{{.NetworkInterface}}') ;; esac
-          here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-          first=$($D network inspect $net | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
-          say "$net: the host's bridge $bridge has: $here"
-          $D exec -i me-$net python3 - $here $first < /tmp/ask.py
-        done
-        true
-        END_OF_FILE
-    - name: ask
-      run: |
-        bash /tmp/six.sh
-  six-20-10:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    env:
-      KIND: '20.10'
-    steps:
-    - name: file six.sh
-      run: |
-        cat > /tmp/six.sh <<'END_OF_FILE'
-        # Whether a container on an internal network that leaves its host no IPv4 address reaches the host by IPv6.
-        # KIND: a Docker release run as root in a container of its own (docker:<v>-dind), "host" for the runner's own
-        # Docker, "rootless" for a Docker run without root, "podman" or "podman-root".
-        set +e
-        IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
-        say() { echo "== $*"; }
-        cat > /tmp/serve.py <<'P'
-        import socket, threading
-        def serve(family, address):
-            s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-            s.bind((address, 8123)); s.listen(16)
-            while True:
-                c, _ = s.accept(); c.sendall(b"served"); c.close()
-        for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-            threading.Thread(target=serve, args=(f, a)).start()
-        P
-        cat > /tmp/ask.py <<'P'
-        import socket, sys
-        print("  its IPv6 addresses:", [l.split()[0] + " " + l.split()[-1] for l in open("/proc/net/if_inet6")] if __import__("os").path.exists("/proc/net/if_inet6") else "no IPv6 at all")
-        try: print("  its routes:", [" ".join(l.split()[:3]) for l in open("/proc/net/route").read().splitlines()[1:]])
-        except OSError as e: print("  its routes:", e)
-        for a in sys.argv[1:]:
-            family = socket.AF_INET6 if ":" in a else socket.AF_INET
-            s = socket.socket(family); s.settimeout(4)
-            try:
-                s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
-            except OSError as e: print("  " + a, "=", e)
-        P
-        case "$KIND" in
-          host) D="docker"; H="sudo" ;;
-          podman) systemctl --user start podman.socket; D="podman"; H="podman unshare --rootless-netns" ;;
-          podman-root) D="sudo podman"; H="sudo" ;;
-          *)
-            tag=$KIND-dind; [ "$KIND" = rootless ] && tag=29-dind-rootless
-            docker pull -q docker:$tag > /dev/null || docker pull -q docker:$tag > /dev/null
-            docker run -d --privileged --name engine --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 docker:$tag > /dev/null
-            D="docker exec -i engine docker"; H="docker exec -i engine"
-            for i in $(seq 40); do $D info > /dev/null 2>&1 && break; sleep 1; done
-            docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 | $D load > /dev/null; IMG=probe:1 ;;
-        esac
-        say "$KIND: $($D version --format '{{.Server.Version}}' 2>/dev/null || $D --version)"
-        case "$KIND" in
-          host|podman-root) sudo python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          podman) python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          rootless) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-          *) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-        esac
-        $D pull -q $IMG > /dev/null 2>&1
-        sleep 2
-        for net in plain asked; do
-          opt=""; [ $net = asked ] && opt="-o com.docker.network.bridge.inhibit_ipv4=true"
-          $D network create --internal $opt -d bridge $net > /dev/null 2>&1 || echo "$net was not made"
-          $D run -d --name peer-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          $D run -d --name me-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          sleep 1
-          id=$($D network inspect $net --format '{{.Id}}' 2>/dev/null || $D network inspect $net --format '{{.ID}}'); bridge=br-${id:0:12}
-          case "$KIND" in podman*) bridge=$($D network inspect $net --format '{{.NetworkInterface}}') ;; esac
-          here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-          first=$($D network inspect $net | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
-          say "$net: the host's bridge $bridge has: $here"
-          $D exec -i me-$net python3 - $here $first < /tmp/ask.py
-        done
-        true
-        END_OF_FILE
-    - name: ask
-      run: |
-        bash /tmp/six.sh
-  six-23:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    env:
-      KIND: '23'
-    steps:
-    - name: file six.sh
-      run: |
-        cat > /tmp/six.sh <<'END_OF_FILE'
-        # Whether a container on an internal network that leaves its host no IPv4 address reaches the host by IPv6.
-        # KIND: a Docker release run as root in a container of its own (docker:<v>-dind), "host" for the runner's own
-        # Docker, "rootless" for a Docker run without root, "podman" or "podman-root".
-        set +e
-        IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
-        say() { echo "== $*"; }
-        cat > /tmp/serve.py <<'P'
-        import socket, threading
-        def serve(family, address):
-            s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-            s.bind((address, 8123)); s.listen(16)
-            while True:
-                c, _ = s.accept(); c.sendall(b"served"); c.close()
-        for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-            threading.Thread(target=serve, args=(f, a)).start()
-        P
-        cat > /tmp/ask.py <<'P'
-        import socket, sys
-        print("  its IPv6 addresses:", [l.split()[0] + " " + l.split()[-1] for l in open("/proc/net/if_inet6")] if __import__("os").path.exists("/proc/net/if_inet6") else "no IPv6 at all")
-        try: print("  its routes:", [" ".join(l.split()[:3]) for l in open("/proc/net/route").read().splitlines()[1:]])
-        except OSError as e: print("  its routes:", e)
-        for a in sys.argv[1:]:
-            family = socket.AF_INET6 if ":" in a else socket.AF_INET
-            s = socket.socket(family); s.settimeout(4)
-            try:
-                s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
-            except OSError as e: print("  " + a, "=", e)
-        P
-        case "$KIND" in
-          host) D="docker"; H="sudo" ;;
-          podman) systemctl --user start podman.socket; D="podman"; H="podman unshare --rootless-netns" ;;
-          podman-root) D="sudo podman"; H="sudo" ;;
-          *)
-            tag=$KIND-dind; [ "$KIND" = rootless ] && tag=29-dind-rootless
-            docker pull -q docker:$tag > /dev/null || docker pull -q docker:$tag > /dev/null
-            docker run -d --privileged --name engine --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 docker:$tag > /dev/null
-            D="docker exec -i engine docker"; H="docker exec -i engine"
-            for i in $(seq 40); do $D info > /dev/null 2>&1 && break; sleep 1; done
-            docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 | $D load > /dev/null; IMG=probe:1 ;;
-        esac
-        say "$KIND: $($D version --format '{{.Server.Version}}' 2>/dev/null || $D --version)"
-        case "$KIND" in
-          host|podman-root) sudo python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          podman) python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          rootless) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-          *) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-        esac
-        $D pull -q $IMG > /dev/null 2>&1
-        sleep 2
-        for net in plain asked; do
-          opt=""; [ $net = asked ] && opt="-o com.docker.network.bridge.inhibit_ipv4=true"
-          $D network create --internal $opt -d bridge $net > /dev/null 2>&1 || echo "$net was not made"
-          $D run -d --name peer-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          $D run -d --name me-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          sleep 1
-          id=$($D network inspect $net --format '{{.Id}}' 2>/dev/null || $D network inspect $net --format '{{.ID}}'); bridge=br-${id:0:12}
-          case "$KIND" in podman*) bridge=$($D network inspect $net --format '{{.NetworkInterface}}') ;; esac
-          here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-          first=$($D network inspect $net | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
-          say "$net: the host's bridge $bridge has: $here"
-          $D exec -i me-$net python3 - $here $first < /tmp/ask.py
-        done
-        true
-        END_OF_FILE
-    - name: ask
-      run: |
-        bash /tmp/six.sh
-  six-24:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     env:
       KIND: '24'
     steps:
-    - name: file six.sh
+    - name: file v6.sh
       run: |
-        cat > /tmp/six.sh <<'END_OF_FILE'
-        # Whether a container on an internal network that leaves its host no IPv4 address reaches the host by IPv6.
-        # KIND: a Docker release run as root in a container of its own (docker:<v>-dind), "host" for the runner's own
-        # Docker, "rootless" for a Docker run without root, "podman" or "podman-root".
+        cat > /tmp/v6.sh <<'END_OF_FILE'
+        # What an internal network of a compose file leaves of its host by IPv6, where the engine gives each network
+        # IPv6 by its own default, and whether `enable_ipv6: false` in the file undoes that.
+        # KIND: a Docker release run as root in a container of its own, with that default; "podman" or "podman-root".
         set +e
         IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
         say() { echo "== $*"; }
-        cat > /tmp/serve.py <<'P'
-        import socket, threading
-        def serve(family, address):
-            s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-            s.bind((address, 8123)); s.listen(16)
-            while True:
-                c, _ = s.accept(); c.sendall(b"served"); c.close()
-        for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-            threading.Thread(target=serve, args=(f, a)).start()
-        P
+        mkdir -p ~/.docker/cli-plugins
+        case "$KIND" in
+          podman) systemctl --user start podman.socket; E=podman; H="podman unshare --rootless-netns"; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; E="sudo podman"; H="sudo"; export DOCKER_HOST=unix:///run/podman/podman.sock ;;
+          *)
+            docker pull -q docker:$KIND-dind > /dev/null || docker pull -q docker:$KIND-dind > /dev/null
+            docker pull -q $IMG > /dev/null || docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 -o /tmp/probe.tar
+            mkdir -p /tmp/engine
+            docker run -d --privileged --name engine -v /tmp/engine:/var/run --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 \
+              docker:$KIND-dind --default-network-opt=bridge=com.docker.network.enable_ipv6=true > /dev/null
+            for i in $(seq 40); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done
+            docker logs engine 2>&1 | grep -iE "unknown flag|invalid|unsupported" | head -3 | cut -c1-200
+            sudo chmod 755 /tmp/engine; sudo chmod 666 /tmp/engine/docker.sock
+            export DOCKER_HOST=unix:///tmp/engine/docker.sock
+            docker load -q -i /tmp/probe.tar > /dev/null; IMG=probe:1; E=docker; H="env -u DOCKER_HOST docker exec -i engine" ;;
+        esac
+        say "$KIND: $($E version --format '{{.Server.Version}}' 2>/dev/null || $E --version)"
+        cat > /tmp/six.yaml <<Y
+        name: six
+        networks:
+          plain: { internal: true }
+          asked: { internal: true, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+          none: { internal: true, enable_ipv6: false, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+        services:
+          server:
+            image: $IMG
+            network_mode: host
+            init: true
+            command:
+              - python3
+              - -c
+              - |
+                import socket, threading
+                def serve(family, address):
+                    s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    s.bind((address, 8123)); s.listen(16)
+                    while True:
+                        c, _ = s.accept(); c.sendall(b"served"); c.close()
+                for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+                    threading.Thread(target=serve, args=(f, a)).start()
+        Y
+        for net in plain asked none; do for who in me peer; do cat >> /tmp/six.yaml <<Y
+          $who-$net: { image: "$IMG", init: true, networks: [$net], command: [python3, -c, "import time; time.sleep(600)"] }
+        Y
+        done; done
         cat > /tmp/ask.py <<'P'
         import socket, sys
-        print("  its IPv6 addresses:", [l.split()[0] + " " + l.split()[-1] for l in open("/proc/net/if_inet6")] if __import__("os").path.exists("/proc/net/if_inet6") else "no IPv6 at all")
-        try: print("  its routes:", [" ".join(l.split()[:3]) for l in open("/proc/net/route").read().splitlines()[1:]])
-        except OSError as e: print("  its routes:", e)
+        print("  its addresses:", [l.split()[-1] + " " + l.split()[0] for l in open("/proc/net/if_inet6") if not l.split()[-1] == "lo"])
         for a in sys.argv[1:]:
             family = socket.AF_INET6 if ":" in a else socket.AF_INET
             s = socket.socket(family); s.settimeout(4)
@@ -506,76 +261,91 @@ jobs:
                 s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
             except OSError as e: print("  " + a, "=", e)
         P
-        case "$KIND" in
-          host) D="docker"; H="sudo" ;;
-          podman) systemctl --user start podman.socket; D="podman"; H="podman unshare --rootless-netns" ;;
-          podman-root) D="sudo podman"; H="sudo" ;;
-          *)
-            tag=$KIND-dind; [ "$KIND" = rootless ] && tag=29-dind-rootless
-            docker pull -q docker:$tag > /dev/null || docker pull -q docker:$tag > /dev/null
-            docker run -d --privileged --name engine --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 docker:$tag > /dev/null
-            D="docker exec -i engine docker"; H="docker exec -i engine"
-            for i in $(seq 40); do $D info > /dev/null 2>&1 && break; sleep 1; done
-            docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 | $D load > /dev/null; IMG=probe:1 ;;
-        esac
-        say "$KIND: $($D version --format '{{.Server.Version}}' 2>/dev/null || $D --version)"
-        case "$KIND" in
-          host|podman-root) sudo python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          podman) python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          rootless) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-          *) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-        esac
-        $D pull -q $IMG > /dev/null 2>&1
-        sleep 2
-        for net in plain asked; do
-          opt=""; [ $net = asked ] && opt="-o com.docker.network.bridge.inhibit_ipv4=true"
-          $D network create --internal $opt -d bridge $net > /dev/null 2>&1 || echo "$net was not made"
-          $D run -d --name peer-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          $D run -d --name me-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          sleep 1
-          id=$($D network inspect $net --format '{{.Id}}' 2>/dev/null || $D network inspect $net --format '{{.ID}}'); bridge=br-${id:0:12}
-          case "$KIND" in podman*) bridge=$($D network inspect $net --format '{{.NetworkInterface}}') ;; esac
-          here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-          first=$($D network inspect $net | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
-          say "$net: the host's bridge $bridge has: $here"
-          $D exec -i me-$net python3 - $here $first < /tmp/ask.py
+        for v in 2.20.3 2.33.1 2.39.4 5.1.3; do
+          for t in 1 2 3; do curl -fsSL -o ~/.docker/cli-plugins/docker-compose "https://github.com/docker/compose/releases/download/v$v/docker-compose-linux-x86_64" && break; done
+          chmod +x ~/.docker/cli-plugins/docker-compose
+          say "Compose $(docker compose version --short)"
+          docker compose -f /tmp/six.yaml up -d > /tmp/u.txt 2>&1; code=$?; [ $code = 0 ] || { echo "up ended $code"; tail -3 /tmp/u.txt | cut -c1-300; }
+          sleep 4
+          for net in plain asked none; do
+            id=$($E network inspect six_$net --format '{{.Id}}' 2>/dev/null || $E network inspect six_$net --format '{{.ID}}'); bridge=br-${id:0:12}
+            case "$KIND" in podman*) bridge=$($E network inspect six_$net --format '{{.NetworkInterface}}') ;; esac
+            here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
+            echo "$net: the host has there: $here"
+            $E exec -i six-me-$net-1 python3 - $here < /tmp/ask.py
+            $E exec -i six-me-$net-1 python3 -c "import socket; print('  its peer:', sorted({a[4][0] for a in socket.getaddrinfo('peer-$net', 1)}))"
+          done
+          docker compose -f /tmp/six.yaml down -v -t 1 > /tmp/u.txt 2>&1
         done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/six.sh
-  six-25:
+        bash /tmp/v6.sh
+  v6-25:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     env:
       KIND: '25'
     steps:
-    - name: file six.sh
+    - name: file v6.sh
       run: |
-        cat > /tmp/six.sh <<'END_OF_FILE'
-        # Whether a container on an internal network that leaves its host no IPv4 address reaches the host by IPv6.
-        # KIND: a Docker release run as root in a container of its own (docker:<v>-dind), "host" for the runner's own
-        # Docker, "rootless" for a Docker run without root, "podman" or "podman-root".
+        cat > /tmp/v6.sh <<'END_OF_FILE'
+        # What an internal network of a compose file leaves of its host by IPv6, where the engine gives each network
+        # IPv6 by its own default, and whether `enable_ipv6: false` in the file undoes that.
+        # KIND: a Docker release run as root in a container of its own, with that default; "podman" or "podman-root".
         set +e
         IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
         say() { echo "== $*"; }
-        cat > /tmp/serve.py <<'P'
-        import socket, threading
-        def serve(family, address):
-            s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-            s.bind((address, 8123)); s.listen(16)
-            while True:
-                c, _ = s.accept(); c.sendall(b"served"); c.close()
-        for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-            threading.Thread(target=serve, args=(f, a)).start()
-        P
+        mkdir -p ~/.docker/cli-plugins
+        case "$KIND" in
+          podman) systemctl --user start podman.socket; E=podman; H="podman unshare --rootless-netns"; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; E="sudo podman"; H="sudo"; export DOCKER_HOST=unix:///run/podman/podman.sock ;;
+          *)
+            docker pull -q docker:$KIND-dind > /dev/null || docker pull -q docker:$KIND-dind > /dev/null
+            docker pull -q $IMG > /dev/null || docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 -o /tmp/probe.tar
+            mkdir -p /tmp/engine
+            docker run -d --privileged --name engine -v /tmp/engine:/var/run --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 \
+              docker:$KIND-dind --default-network-opt=bridge=com.docker.network.enable_ipv6=true > /dev/null
+            for i in $(seq 40); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done
+            docker logs engine 2>&1 | grep -iE "unknown flag|invalid|unsupported" | head -3 | cut -c1-200
+            sudo chmod 755 /tmp/engine; sudo chmod 666 /tmp/engine/docker.sock
+            export DOCKER_HOST=unix:///tmp/engine/docker.sock
+            docker load -q -i /tmp/probe.tar > /dev/null; IMG=probe:1; E=docker; H="env -u DOCKER_HOST docker exec -i engine" ;;
+        esac
+        say "$KIND: $($E version --format '{{.Server.Version}}' 2>/dev/null || $E --version)"
+        cat > /tmp/six.yaml <<Y
+        name: six
+        networks:
+          plain: { internal: true }
+          asked: { internal: true, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+          none: { internal: true, enable_ipv6: false, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+        services:
+          server:
+            image: $IMG
+            network_mode: host
+            init: true
+            command:
+              - python3
+              - -c
+              - |
+                import socket, threading
+                def serve(family, address):
+                    s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    s.bind((address, 8123)); s.listen(16)
+                    while True:
+                        c, _ = s.accept(); c.sendall(b"served"); c.close()
+                for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+                    threading.Thread(target=serve, args=(f, a)).start()
+        Y
+        for net in plain asked none; do for who in me peer; do cat >> /tmp/six.yaml <<Y
+          $who-$net: { image: "$IMG", init: true, networks: [$net], command: [python3, -c, "import time; time.sleep(600)"] }
+        Y
+        done; done
         cat > /tmp/ask.py <<'P'
         import socket, sys
-        print("  its IPv6 addresses:", [l.split()[0] + " " + l.split()[-1] for l in open("/proc/net/if_inet6")] if __import__("os").path.exists("/proc/net/if_inet6") else "no IPv6 at all")
-        try: print("  its routes:", [" ".join(l.split()[:3]) for l in open("/proc/net/route").read().splitlines()[1:]])
-        except OSError as e: print("  its routes:", e)
+        print("  its addresses:", [l.split()[-1] + " " + l.split()[0] for l in open("/proc/net/if_inet6") if not l.split()[-1] == "lo"])
         for a in sys.argv[1:]:
             family = socket.AF_INET6 if ":" in a else socket.AF_INET
             s = socket.socket(family); s.settimeout(4)
@@ -583,76 +353,91 @@ jobs:
                 s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
             except OSError as e: print("  " + a, "=", e)
         P
-        case "$KIND" in
-          host) D="docker"; H="sudo" ;;
-          podman) systemctl --user start podman.socket; D="podman"; H="podman unshare --rootless-netns" ;;
-          podman-root) D="sudo podman"; H="sudo" ;;
-          *)
-            tag=$KIND-dind; [ "$KIND" = rootless ] && tag=29-dind-rootless
-            docker pull -q docker:$tag > /dev/null || docker pull -q docker:$tag > /dev/null
-            docker run -d --privileged --name engine --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 docker:$tag > /dev/null
-            D="docker exec -i engine docker"; H="docker exec -i engine"
-            for i in $(seq 40); do $D info > /dev/null 2>&1 && break; sleep 1; done
-            docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 | $D load > /dev/null; IMG=probe:1 ;;
-        esac
-        say "$KIND: $($D version --format '{{.Server.Version}}' 2>/dev/null || $D --version)"
-        case "$KIND" in
-          host|podman-root) sudo python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          podman) python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          rootless) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-          *) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-        esac
-        $D pull -q $IMG > /dev/null 2>&1
-        sleep 2
-        for net in plain asked; do
-          opt=""; [ $net = asked ] && opt="-o com.docker.network.bridge.inhibit_ipv4=true"
-          $D network create --internal $opt -d bridge $net > /dev/null 2>&1 || echo "$net was not made"
-          $D run -d --name peer-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          $D run -d --name me-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          sleep 1
-          id=$($D network inspect $net --format '{{.Id}}' 2>/dev/null || $D network inspect $net --format '{{.ID}}'); bridge=br-${id:0:12}
-          case "$KIND" in podman*) bridge=$($D network inspect $net --format '{{.NetworkInterface}}') ;; esac
-          here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-          first=$($D network inspect $net | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
-          say "$net: the host's bridge $bridge has: $here"
-          $D exec -i me-$net python3 - $here $first < /tmp/ask.py
+        for v in 2.20.3 2.33.1 2.39.4 5.1.3; do
+          for t in 1 2 3; do curl -fsSL -o ~/.docker/cli-plugins/docker-compose "https://github.com/docker/compose/releases/download/v$v/docker-compose-linux-x86_64" && break; done
+          chmod +x ~/.docker/cli-plugins/docker-compose
+          say "Compose $(docker compose version --short)"
+          docker compose -f /tmp/six.yaml up -d > /tmp/u.txt 2>&1; code=$?; [ $code = 0 ] || { echo "up ended $code"; tail -3 /tmp/u.txt | cut -c1-300; }
+          sleep 4
+          for net in plain asked none; do
+            id=$($E network inspect six_$net --format '{{.Id}}' 2>/dev/null || $E network inspect six_$net --format '{{.ID}}'); bridge=br-${id:0:12}
+            case "$KIND" in podman*) bridge=$($E network inspect six_$net --format '{{.NetworkInterface}}') ;; esac
+            here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
+            echo "$net: the host has there: $here"
+            $E exec -i six-me-$net-1 python3 - $here < /tmp/ask.py
+            $E exec -i six-me-$net-1 python3 -c "import socket; print('  its peer:', sorted({a[4][0] for a in socket.getaddrinfo('peer-$net', 1)}))"
+          done
+          docker compose -f /tmp/six.yaml down -v -t 1 > /tmp/u.txt 2>&1
         done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/six.sh
-  six-26:
+        bash /tmp/v6.sh
+  v6-26:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     env:
       KIND: '26'
     steps:
-    - name: file six.sh
+    - name: file v6.sh
       run: |
-        cat > /tmp/six.sh <<'END_OF_FILE'
-        # Whether a container on an internal network that leaves its host no IPv4 address reaches the host by IPv6.
-        # KIND: a Docker release run as root in a container of its own (docker:<v>-dind), "host" for the runner's own
-        # Docker, "rootless" for a Docker run without root, "podman" or "podman-root".
+        cat > /tmp/v6.sh <<'END_OF_FILE'
+        # What an internal network of a compose file leaves of its host by IPv6, where the engine gives each network
+        # IPv6 by its own default, and whether `enable_ipv6: false` in the file undoes that.
+        # KIND: a Docker release run as root in a container of its own, with that default; "podman" or "podman-root".
         set +e
         IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
         say() { echo "== $*"; }
-        cat > /tmp/serve.py <<'P'
-        import socket, threading
-        def serve(family, address):
-            s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-            s.bind((address, 8123)); s.listen(16)
-            while True:
-                c, _ = s.accept(); c.sendall(b"served"); c.close()
-        for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-            threading.Thread(target=serve, args=(f, a)).start()
-        P
+        mkdir -p ~/.docker/cli-plugins
+        case "$KIND" in
+          podman) systemctl --user start podman.socket; E=podman; H="podman unshare --rootless-netns"; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; E="sudo podman"; H="sudo"; export DOCKER_HOST=unix:///run/podman/podman.sock ;;
+          *)
+            docker pull -q docker:$KIND-dind > /dev/null || docker pull -q docker:$KIND-dind > /dev/null
+            docker pull -q $IMG > /dev/null || docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 -o /tmp/probe.tar
+            mkdir -p /tmp/engine
+            docker run -d --privileged --name engine -v /tmp/engine:/var/run --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 \
+              docker:$KIND-dind --default-network-opt=bridge=com.docker.network.enable_ipv6=true > /dev/null
+            for i in $(seq 40); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done
+            docker logs engine 2>&1 | grep -iE "unknown flag|invalid|unsupported" | head -3 | cut -c1-200
+            sudo chmod 755 /tmp/engine; sudo chmod 666 /tmp/engine/docker.sock
+            export DOCKER_HOST=unix:///tmp/engine/docker.sock
+            docker load -q -i /tmp/probe.tar > /dev/null; IMG=probe:1; E=docker; H="env -u DOCKER_HOST docker exec -i engine" ;;
+        esac
+        say "$KIND: $($E version --format '{{.Server.Version}}' 2>/dev/null || $E --version)"
+        cat > /tmp/six.yaml <<Y
+        name: six
+        networks:
+          plain: { internal: true }
+          asked: { internal: true, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+          none: { internal: true, enable_ipv6: false, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+        services:
+          server:
+            image: $IMG
+            network_mode: host
+            init: true
+            command:
+              - python3
+              - -c
+              - |
+                import socket, threading
+                def serve(family, address):
+                    s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    s.bind((address, 8123)); s.listen(16)
+                    while True:
+                        c, _ = s.accept(); c.sendall(b"served"); c.close()
+                for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+                    threading.Thread(target=serve, args=(f, a)).start()
+        Y
+        for net in plain asked none; do for who in me peer; do cat >> /tmp/six.yaml <<Y
+          $who-$net: { image: "$IMG", init: true, networks: [$net], command: [python3, -c, "import time; time.sleep(600)"] }
+        Y
+        done; done
         cat > /tmp/ask.py <<'P'
         import socket, sys
-        print("  its IPv6 addresses:", [l.split()[0] + " " + l.split()[-1] for l in open("/proc/net/if_inet6")] if __import__("os").path.exists("/proc/net/if_inet6") else "no IPv6 at all")
-        try: print("  its routes:", [" ".join(l.split()[:3]) for l in open("/proc/net/route").read().splitlines()[1:]])
-        except OSError as e: print("  its routes:", e)
+        print("  its addresses:", [l.split()[-1] + " " + l.split()[0] for l in open("/proc/net/if_inet6") if not l.split()[-1] == "lo"])
         for a in sys.argv[1:]:
             family = socket.AF_INET6 if ":" in a else socket.AF_INET
             s = socket.socket(family); s.settimeout(4)
@@ -660,76 +445,91 @@ jobs:
                 s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
             except OSError as e: print("  " + a, "=", e)
         P
-        case "$KIND" in
-          host) D="docker"; H="sudo" ;;
-          podman) systemctl --user start podman.socket; D="podman"; H="podman unshare --rootless-netns" ;;
-          podman-root) D="sudo podman"; H="sudo" ;;
-          *)
-            tag=$KIND-dind; [ "$KIND" = rootless ] && tag=29-dind-rootless
-            docker pull -q docker:$tag > /dev/null || docker pull -q docker:$tag > /dev/null
-            docker run -d --privileged --name engine --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 docker:$tag > /dev/null
-            D="docker exec -i engine docker"; H="docker exec -i engine"
-            for i in $(seq 40); do $D info > /dev/null 2>&1 && break; sleep 1; done
-            docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 | $D load > /dev/null; IMG=probe:1 ;;
-        esac
-        say "$KIND: $($D version --format '{{.Server.Version}}' 2>/dev/null || $D --version)"
-        case "$KIND" in
-          host|podman-root) sudo python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          podman) python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          rootless) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-          *) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-        esac
-        $D pull -q $IMG > /dev/null 2>&1
-        sleep 2
-        for net in plain asked; do
-          opt=""; [ $net = asked ] && opt="-o com.docker.network.bridge.inhibit_ipv4=true"
-          $D network create --internal $opt -d bridge $net > /dev/null 2>&1 || echo "$net was not made"
-          $D run -d --name peer-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          $D run -d --name me-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          sleep 1
-          id=$($D network inspect $net --format '{{.Id}}' 2>/dev/null || $D network inspect $net --format '{{.ID}}'); bridge=br-${id:0:12}
-          case "$KIND" in podman*) bridge=$($D network inspect $net --format '{{.NetworkInterface}}') ;; esac
-          here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-          first=$($D network inspect $net | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
-          say "$net: the host's bridge $bridge has: $here"
-          $D exec -i me-$net python3 - $here $first < /tmp/ask.py
+        for v in 2.20.3 2.33.1 2.39.4 5.1.3; do
+          for t in 1 2 3; do curl -fsSL -o ~/.docker/cli-plugins/docker-compose "https://github.com/docker/compose/releases/download/v$v/docker-compose-linux-x86_64" && break; done
+          chmod +x ~/.docker/cli-plugins/docker-compose
+          say "Compose $(docker compose version --short)"
+          docker compose -f /tmp/six.yaml up -d > /tmp/u.txt 2>&1; code=$?; [ $code = 0 ] || { echo "up ended $code"; tail -3 /tmp/u.txt | cut -c1-300; }
+          sleep 4
+          for net in plain asked none; do
+            id=$($E network inspect six_$net --format '{{.Id}}' 2>/dev/null || $E network inspect six_$net --format '{{.ID}}'); bridge=br-${id:0:12}
+            case "$KIND" in podman*) bridge=$($E network inspect six_$net --format '{{.NetworkInterface}}') ;; esac
+            here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
+            echo "$net: the host has there: $here"
+            $E exec -i six-me-$net-1 python3 - $here < /tmp/ask.py
+            $E exec -i six-me-$net-1 python3 -c "import socket; print('  its peer:', sorted({a[4][0] for a in socket.getaddrinfo('peer-$net', 1)}))"
+          done
+          docker compose -f /tmp/six.yaml down -v -t 1 > /tmp/u.txt 2>&1
         done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/six.sh
-  six-27:
+        bash /tmp/v6.sh
+  v6-27:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     env:
       KIND: '27'
     steps:
-    - name: file six.sh
+    - name: file v6.sh
       run: |
-        cat > /tmp/six.sh <<'END_OF_FILE'
-        # Whether a container on an internal network that leaves its host no IPv4 address reaches the host by IPv6.
-        # KIND: a Docker release run as root in a container of its own (docker:<v>-dind), "host" for the runner's own
-        # Docker, "rootless" for a Docker run without root, "podman" or "podman-root".
+        cat > /tmp/v6.sh <<'END_OF_FILE'
+        # What an internal network of a compose file leaves of its host by IPv6, where the engine gives each network
+        # IPv6 by its own default, and whether `enable_ipv6: false` in the file undoes that.
+        # KIND: a Docker release run as root in a container of its own, with that default; "podman" or "podman-root".
         set +e
         IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
         say() { echo "== $*"; }
-        cat > /tmp/serve.py <<'P'
-        import socket, threading
-        def serve(family, address):
-            s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-            s.bind((address, 8123)); s.listen(16)
-            while True:
-                c, _ = s.accept(); c.sendall(b"served"); c.close()
-        for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-            threading.Thread(target=serve, args=(f, a)).start()
-        P
+        mkdir -p ~/.docker/cli-plugins
+        case "$KIND" in
+          podman) systemctl --user start podman.socket; E=podman; H="podman unshare --rootless-netns"; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; E="sudo podman"; H="sudo"; export DOCKER_HOST=unix:///run/podman/podman.sock ;;
+          *)
+            docker pull -q docker:$KIND-dind > /dev/null || docker pull -q docker:$KIND-dind > /dev/null
+            docker pull -q $IMG > /dev/null || docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 -o /tmp/probe.tar
+            mkdir -p /tmp/engine
+            docker run -d --privileged --name engine -v /tmp/engine:/var/run --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 \
+              docker:$KIND-dind --default-network-opt=bridge=com.docker.network.enable_ipv6=true > /dev/null
+            for i in $(seq 40); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done
+            docker logs engine 2>&1 | grep -iE "unknown flag|invalid|unsupported" | head -3 | cut -c1-200
+            sudo chmod 755 /tmp/engine; sudo chmod 666 /tmp/engine/docker.sock
+            export DOCKER_HOST=unix:///tmp/engine/docker.sock
+            docker load -q -i /tmp/probe.tar > /dev/null; IMG=probe:1; E=docker; H="env -u DOCKER_HOST docker exec -i engine" ;;
+        esac
+        say "$KIND: $($E version --format '{{.Server.Version}}' 2>/dev/null || $E --version)"
+        cat > /tmp/six.yaml <<Y
+        name: six
+        networks:
+          plain: { internal: true }
+          asked: { internal: true, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+          none: { internal: true, enable_ipv6: false, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+        services:
+          server:
+            image: $IMG
+            network_mode: host
+            init: true
+            command:
+              - python3
+              - -c
+              - |
+                import socket, threading
+                def serve(family, address):
+                    s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    s.bind((address, 8123)); s.listen(16)
+                    while True:
+                        c, _ = s.accept(); c.sendall(b"served"); c.close()
+                for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+                    threading.Thread(target=serve, args=(f, a)).start()
+        Y
+        for net in plain asked none; do for who in me peer; do cat >> /tmp/six.yaml <<Y
+          $who-$net: { image: "$IMG", init: true, networks: [$net], command: [python3, -c, "import time; time.sleep(600)"] }
+        Y
+        done; done
         cat > /tmp/ask.py <<'P'
         import socket, sys
-        print("  its IPv6 addresses:", [l.split()[0] + " " + l.split()[-1] for l in open("/proc/net/if_inet6")] if __import__("os").path.exists("/proc/net/if_inet6") else "no IPv6 at all")
-        try: print("  its routes:", [" ".join(l.split()[:3]) for l in open("/proc/net/route").read().splitlines()[1:]])
-        except OSError as e: print("  its routes:", e)
+        print("  its addresses:", [l.split()[-1] + " " + l.split()[0] for l in open("/proc/net/if_inet6") if not l.split()[-1] == "lo"])
         for a in sys.argv[1:]:
             family = socket.AF_INET6 if ":" in a else socket.AF_INET
             s = socket.socket(family); s.settimeout(4)
@@ -737,76 +537,91 @@ jobs:
                 s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
             except OSError as e: print("  " + a, "=", e)
         P
-        case "$KIND" in
-          host) D="docker"; H="sudo" ;;
-          podman) systemctl --user start podman.socket; D="podman"; H="podman unshare --rootless-netns" ;;
-          podman-root) D="sudo podman"; H="sudo" ;;
-          *)
-            tag=$KIND-dind; [ "$KIND" = rootless ] && tag=29-dind-rootless
-            docker pull -q docker:$tag > /dev/null || docker pull -q docker:$tag > /dev/null
-            docker run -d --privileged --name engine --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 docker:$tag > /dev/null
-            D="docker exec -i engine docker"; H="docker exec -i engine"
-            for i in $(seq 40); do $D info > /dev/null 2>&1 && break; sleep 1; done
-            docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 | $D load > /dev/null; IMG=probe:1 ;;
-        esac
-        say "$KIND: $($D version --format '{{.Server.Version}}' 2>/dev/null || $D --version)"
-        case "$KIND" in
-          host|podman-root) sudo python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          podman) python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          rootless) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-          *) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-        esac
-        $D pull -q $IMG > /dev/null 2>&1
-        sleep 2
-        for net in plain asked; do
-          opt=""; [ $net = asked ] && opt="-o com.docker.network.bridge.inhibit_ipv4=true"
-          $D network create --internal $opt -d bridge $net > /dev/null 2>&1 || echo "$net was not made"
-          $D run -d --name peer-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          $D run -d --name me-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          sleep 1
-          id=$($D network inspect $net --format '{{.Id}}' 2>/dev/null || $D network inspect $net --format '{{.ID}}'); bridge=br-${id:0:12}
-          case "$KIND" in podman*) bridge=$($D network inspect $net --format '{{.NetworkInterface}}') ;; esac
-          here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-          first=$($D network inspect $net | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
-          say "$net: the host's bridge $bridge has: $here"
-          $D exec -i me-$net python3 - $here $first < /tmp/ask.py
+        for v in 2.20.3 2.33.1 2.39.4 5.1.3; do
+          for t in 1 2 3; do curl -fsSL -o ~/.docker/cli-plugins/docker-compose "https://github.com/docker/compose/releases/download/v$v/docker-compose-linux-x86_64" && break; done
+          chmod +x ~/.docker/cli-plugins/docker-compose
+          say "Compose $(docker compose version --short)"
+          docker compose -f /tmp/six.yaml up -d > /tmp/u.txt 2>&1; code=$?; [ $code = 0 ] || { echo "up ended $code"; tail -3 /tmp/u.txt | cut -c1-300; }
+          sleep 4
+          for net in plain asked none; do
+            id=$($E network inspect six_$net --format '{{.Id}}' 2>/dev/null || $E network inspect six_$net --format '{{.ID}}'); bridge=br-${id:0:12}
+            case "$KIND" in podman*) bridge=$($E network inspect six_$net --format '{{.NetworkInterface}}') ;; esac
+            here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
+            echo "$net: the host has there: $here"
+            $E exec -i six-me-$net-1 python3 - $here < /tmp/ask.py
+            $E exec -i six-me-$net-1 python3 -c "import socket; print('  its peer:', sorted({a[4][0] for a in socket.getaddrinfo('peer-$net', 1)}))"
+          done
+          docker compose -f /tmp/six.yaml down -v -t 1 > /tmp/u.txt 2>&1
         done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/six.sh
-  six-28:
+        bash /tmp/v6.sh
+  v6-28:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     env:
       KIND: '28'
     steps:
-    - name: file six.sh
+    - name: file v6.sh
       run: |
-        cat > /tmp/six.sh <<'END_OF_FILE'
-        # Whether a container on an internal network that leaves its host no IPv4 address reaches the host by IPv6.
-        # KIND: a Docker release run as root in a container of its own (docker:<v>-dind), "host" for the runner's own
-        # Docker, "rootless" for a Docker run without root, "podman" or "podman-root".
+        cat > /tmp/v6.sh <<'END_OF_FILE'
+        # What an internal network of a compose file leaves of its host by IPv6, where the engine gives each network
+        # IPv6 by its own default, and whether `enable_ipv6: false` in the file undoes that.
+        # KIND: a Docker release run as root in a container of its own, with that default; "podman" or "podman-root".
         set +e
         IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
         say() { echo "== $*"; }
-        cat > /tmp/serve.py <<'P'
-        import socket, threading
-        def serve(family, address):
-            s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-            s.bind((address, 8123)); s.listen(16)
-            while True:
-                c, _ = s.accept(); c.sendall(b"served"); c.close()
-        for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-            threading.Thread(target=serve, args=(f, a)).start()
-        P
+        mkdir -p ~/.docker/cli-plugins
+        case "$KIND" in
+          podman) systemctl --user start podman.socket; E=podman; H="podman unshare --rootless-netns"; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; E="sudo podman"; H="sudo"; export DOCKER_HOST=unix:///run/podman/podman.sock ;;
+          *)
+            docker pull -q docker:$KIND-dind > /dev/null || docker pull -q docker:$KIND-dind > /dev/null
+            docker pull -q $IMG > /dev/null || docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 -o /tmp/probe.tar
+            mkdir -p /tmp/engine
+            docker run -d --privileged --name engine -v /tmp/engine:/var/run --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 \
+              docker:$KIND-dind --default-network-opt=bridge=com.docker.network.enable_ipv6=true > /dev/null
+            for i in $(seq 40); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done
+            docker logs engine 2>&1 | grep -iE "unknown flag|invalid|unsupported" | head -3 | cut -c1-200
+            sudo chmod 755 /tmp/engine; sudo chmod 666 /tmp/engine/docker.sock
+            export DOCKER_HOST=unix:///tmp/engine/docker.sock
+            docker load -q -i /tmp/probe.tar > /dev/null; IMG=probe:1; E=docker; H="env -u DOCKER_HOST docker exec -i engine" ;;
+        esac
+        say "$KIND: $($E version --format '{{.Server.Version}}' 2>/dev/null || $E --version)"
+        cat > /tmp/six.yaml <<Y
+        name: six
+        networks:
+          plain: { internal: true }
+          asked: { internal: true, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+          none: { internal: true, enable_ipv6: false, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+        services:
+          server:
+            image: $IMG
+            network_mode: host
+            init: true
+            command:
+              - python3
+              - -c
+              - |
+                import socket, threading
+                def serve(family, address):
+                    s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    s.bind((address, 8123)); s.listen(16)
+                    while True:
+                        c, _ = s.accept(); c.sendall(b"served"); c.close()
+                for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+                    threading.Thread(target=serve, args=(f, a)).start()
+        Y
+        for net in plain asked none; do for who in me peer; do cat >> /tmp/six.yaml <<Y
+          $who-$net: { image: "$IMG", init: true, networks: [$net], command: [python3, -c, "import time; time.sleep(600)"] }
+        Y
+        done; done
         cat > /tmp/ask.py <<'P'
         import socket, sys
-        print("  its IPv6 addresses:", [l.split()[0] + " " + l.split()[-1] for l in open("/proc/net/if_inet6")] if __import__("os").path.exists("/proc/net/if_inet6") else "no IPv6 at all")
-        try: print("  its routes:", [" ".join(l.split()[:3]) for l in open("/proc/net/route").read().splitlines()[1:]])
-        except OSError as e: print("  its routes:", e)
+        print("  its addresses:", [l.split()[-1] + " " + l.split()[0] for l in open("/proc/net/if_inet6") if not l.split()[-1] == "lo"])
         for a in sys.argv[1:]:
             family = socket.AF_INET6 if ":" in a else socket.AF_INET
             s = socket.socket(family); s.settimeout(4)
@@ -814,76 +629,91 @@ jobs:
                 s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
             except OSError as e: print("  " + a, "=", e)
         P
-        case "$KIND" in
-          host) D="docker"; H="sudo" ;;
-          podman) systemctl --user start podman.socket; D="podman"; H="podman unshare --rootless-netns" ;;
-          podman-root) D="sudo podman"; H="sudo" ;;
-          *)
-            tag=$KIND-dind; [ "$KIND" = rootless ] && tag=29-dind-rootless
-            docker pull -q docker:$tag > /dev/null || docker pull -q docker:$tag > /dev/null
-            docker run -d --privileged --name engine --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 docker:$tag > /dev/null
-            D="docker exec -i engine docker"; H="docker exec -i engine"
-            for i in $(seq 40); do $D info > /dev/null 2>&1 && break; sleep 1; done
-            docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 | $D load > /dev/null; IMG=probe:1 ;;
-        esac
-        say "$KIND: $($D version --format '{{.Server.Version}}' 2>/dev/null || $D --version)"
-        case "$KIND" in
-          host|podman-root) sudo python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          podman) python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          rootless) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-          *) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-        esac
-        $D pull -q $IMG > /dev/null 2>&1
-        sleep 2
-        for net in plain asked; do
-          opt=""; [ $net = asked ] && opt="-o com.docker.network.bridge.inhibit_ipv4=true"
-          $D network create --internal $opt -d bridge $net > /dev/null 2>&1 || echo "$net was not made"
-          $D run -d --name peer-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          $D run -d --name me-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          sleep 1
-          id=$($D network inspect $net --format '{{.Id}}' 2>/dev/null || $D network inspect $net --format '{{.ID}}'); bridge=br-${id:0:12}
-          case "$KIND" in podman*) bridge=$($D network inspect $net --format '{{.NetworkInterface}}') ;; esac
-          here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-          first=$($D network inspect $net | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
-          say "$net: the host's bridge $bridge has: $here"
-          $D exec -i me-$net python3 - $here $first < /tmp/ask.py
+        for v in 2.20.3 2.33.1 2.39.4 5.1.3; do
+          for t in 1 2 3; do curl -fsSL -o ~/.docker/cli-plugins/docker-compose "https://github.com/docker/compose/releases/download/v$v/docker-compose-linux-x86_64" && break; done
+          chmod +x ~/.docker/cli-plugins/docker-compose
+          say "Compose $(docker compose version --short)"
+          docker compose -f /tmp/six.yaml up -d > /tmp/u.txt 2>&1; code=$?; [ $code = 0 ] || { echo "up ended $code"; tail -3 /tmp/u.txt | cut -c1-300; }
+          sleep 4
+          for net in plain asked none; do
+            id=$($E network inspect six_$net --format '{{.Id}}' 2>/dev/null || $E network inspect six_$net --format '{{.ID}}'); bridge=br-${id:0:12}
+            case "$KIND" in podman*) bridge=$($E network inspect six_$net --format '{{.NetworkInterface}}') ;; esac
+            here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
+            echo "$net: the host has there: $here"
+            $E exec -i six-me-$net-1 python3 - $here < /tmp/ask.py
+            $E exec -i six-me-$net-1 python3 -c "import socket; print('  its peer:', sorted({a[4][0] for a in socket.getaddrinfo('peer-$net', 1)}))"
+          done
+          docker compose -f /tmp/six.yaml down -v -t 1 > /tmp/u.txt 2>&1
         done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/six.sh
-  six-29:
+        bash /tmp/v6.sh
+  v6-29:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     env:
       KIND: '29'
     steps:
-    - name: file six.sh
+    - name: file v6.sh
       run: |
-        cat > /tmp/six.sh <<'END_OF_FILE'
-        # Whether a container on an internal network that leaves its host no IPv4 address reaches the host by IPv6.
-        # KIND: a Docker release run as root in a container of its own (docker:<v>-dind), "host" for the runner's own
-        # Docker, "rootless" for a Docker run without root, "podman" or "podman-root".
+        cat > /tmp/v6.sh <<'END_OF_FILE'
+        # What an internal network of a compose file leaves of its host by IPv6, where the engine gives each network
+        # IPv6 by its own default, and whether `enable_ipv6: false` in the file undoes that.
+        # KIND: a Docker release run as root in a container of its own, with that default; "podman" or "podman-root".
         set +e
         IMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
         say() { echo "== $*"; }
-        cat > /tmp/serve.py <<'P'
-        import socket, threading
-        def serve(family, address):
-            s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-            s.bind((address, 8123)); s.listen(16)
-            while True:
-                c, _ = s.accept(); c.sendall(b"served"); c.close()
-        for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
-            threading.Thread(target=serve, args=(f, a)).start()
-        P
+        mkdir -p ~/.docker/cli-plugins
+        case "$KIND" in
+          podman) systemctl --user start podman.socket; E=podman; H="podman unshare --rootless-netns"; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; E="sudo podman"; H="sudo"; export DOCKER_HOST=unix:///run/podman/podman.sock ;;
+          *)
+            docker pull -q docker:$KIND-dind > /dev/null || docker pull -q docker:$KIND-dind > /dev/null
+            docker pull -q $IMG > /dev/null || docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 -o /tmp/probe.tar
+            mkdir -p /tmp/engine
+            docker run -d --privileged --name engine -v /tmp/engine:/var/run --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 \
+              docker:$KIND-dind --default-network-opt=bridge=com.docker.network.enable_ipv6=true > /dev/null
+            for i in $(seq 40); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done
+            docker logs engine 2>&1 | grep -iE "unknown flag|invalid|unsupported" | head -3 | cut -c1-200
+            sudo chmod 755 /tmp/engine; sudo chmod 666 /tmp/engine/docker.sock
+            export DOCKER_HOST=unix:///tmp/engine/docker.sock
+            docker load -q -i /tmp/probe.tar > /dev/null; IMG=probe:1; E=docker; H="env -u DOCKER_HOST docker exec -i engine" ;;
+        esac
+        say "$KIND: $($E version --format '{{.Server.Version}}' 2>/dev/null || $E --version)"
+        cat > /tmp/six.yaml <<Y
+        name: six
+        networks:
+          plain: { internal: true }
+          asked: { internal: true, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+          none: { internal: true, enable_ipv6: false, driver_opts: { com.docker.network.bridge.inhibit_ipv4: "true" } }
+        services:
+          server:
+            image: $IMG
+            network_mode: host
+            init: true
+            command:
+              - python3
+              - -c
+              - |
+                import socket, threading
+                def serve(family, address):
+                    s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    s.bind((address, 8123)); s.listen(16)
+                    while True:
+                        c, _ = s.accept(); c.sendall(b"served"); c.close()
+                for f, a in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+                    threading.Thread(target=serve, args=(f, a)).start()
+        Y
+        for net in plain asked none; do for who in me peer; do cat >> /tmp/six.yaml <<Y
+          $who-$net: { image: "$IMG", init: true, networks: [$net], command: [python3, -c, "import time; time.sleep(600)"] }
+        Y
+        done; done
         cat > /tmp/ask.py <<'P'
         import socket, sys
-        print("  its IPv6 addresses:", [l.split()[0] + " " + l.split()[-1] for l in open("/proc/net/if_inet6")] if __import__("os").path.exists("/proc/net/if_inet6") else "no IPv6 at all")
-        try: print("  its routes:", [" ".join(l.split()[:3]) for l in open("/proc/net/route").read().splitlines()[1:]])
-        except OSError as e: print("  its routes:", e)
+        print("  its addresses:", [l.split()[-1] + " " + l.split()[0] for l in open("/proc/net/if_inet6") if not l.split()[-1] == "lo"])
         for a in sys.argv[1:]:
             family = socket.AF_INET6 if ":" in a else socket.AF_INET
             s = socket.socket(family); s.settimeout(4)
@@ -891,162 +721,27 @@ jobs:
                 s.connect(socket.getaddrinfo(a + ("%eth0" if a.startswith("fe80") else ""), 8123, family, socket.SOCK_STREAM)[0][4]); print("  " + a, "=", s.recv(16).decode())
             except OSError as e: print("  " + a, "=", e)
         P
-        case "$KIND" in
-          host) D="docker"; H="sudo" ;;
-          podman) systemctl --user start podman.socket; D="podman"; H="podman unshare --rootless-netns" ;;
-          podman-root) D="sudo podman"; H="sudo" ;;
-          *)
-            tag=$KIND-dind; [ "$KIND" = rootless ] && tag=29-dind-rootless
-            docker pull -q docker:$tag > /dev/null || docker pull -q docker:$tag > /dev/null
-            docker run -d --privileged --name engine --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 docker:$tag > /dev/null
-            D="docker exec -i engine docker"; H="docker exec -i engine"
-            for i in $(seq 40); do $D info > /dev/null 2>&1 && break; sleep 1; done
-            docker pull -q $IMG > /dev/null; docker tag $IMG probe:1; docker save probe:1 | $D load > /dev/null; IMG=probe:1 ;;
-        esac
-        say "$KIND: $($D version --format '{{.Server.Version}}' 2>/dev/null || $D --version)"
-        case "$KIND" in
-          host|podman-root) sudo python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          podman) python3 /tmp/serve.py > /dev/null 2>&1 & ;;
-          rootless) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-          *) $D run -d --name server --network host $IMG python3 -c "$(cat /tmp/serve.py)" > /dev/null ;;
-        esac
-        $D pull -q $IMG > /dev/null 2>&1
-        sleep 2
-        for net in plain asked; do
-          opt=""; [ $net = asked ] && opt="-o com.docker.network.bridge.inhibit_ipv4=true"
-          $D network create --internal $opt -d bridge $net > /dev/null 2>&1 || echo "$net was not made"
-          $D run -d --name peer-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          $D run -d --name me-$net --network $net $IMG python3 -c 'import time; time.sleep(300)' > /dev/null
-          sleep 1
-          id=$($D network inspect $net --format '{{.Id}}' 2>/dev/null || $D network inspect $net --format '{{.ID}}'); bridge=br-${id:0:12}
-          case "$KIND" in podman*) bridge=$($D network inspect $net --format '{{.NetworkInterface}}') ;; esac
-          here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
-          first=$($D network inspect $net | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
-          say "$net: the host's bridge $bridge has: $here"
-          $D exec -i me-$net python3 - $here $first < /tmp/ask.py
+        for v in 2.20.3 2.33.1 2.39.4 5.1.3; do
+          for t in 1 2 3; do curl -fsSL -o ~/.docker/cli-plugins/docker-compose "https://github.com/docker/compose/releases/download/v$v/docker-compose-linux-x86_64" && break; done
+          chmod +x ~/.docker/cli-plugins/docker-compose
+          say "Compose $(docker compose version --short)"
+          docker compose -f /tmp/six.yaml up -d > /tmp/u.txt 2>&1; code=$?; [ $code = 0 ] || { echo "up ended $code"; tail -3 /tmp/u.txt | cut -c1-300; }
+          sleep 4
+          for net in plain asked none; do
+            id=$($E network inspect six_$net --format '{{.Id}}' 2>/dev/null || $E network inspect six_$net --format '{{.ID}}'); bridge=br-${id:0:12}
+            case "$KIND" in podman*) bridge=$($E network inspect six_$net --format '{{.NetworkInterface}}') ;; esac
+            here=$($H ip -o addr show dev $bridge 2>&1 | grep -oE 'inet6? [0-9a-f:.]+' | cut -d' ' -f2 | tr '\n' ' ')
+            echo "$net: the host has there: $here"
+            $E exec -i six-me-$net-1 python3 - $here < /tmp/ask.py
+            $E exec -i six-me-$net-1 python3 -c "import socket; print('  its peer:', sorted({a[4][0] for a in socket.getaddrinfo('peer-$net', 1)}))"
+          done
+          docker compose -f /tmp/six.yaml down -v -t 1 > /tmp/u.txt 2>&1
         done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/six.sh
-  hold-docker:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      KIND: docker
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: connections
-      run: |
-        case "$KIND" in
-          podman) systemctl --user start podman.socket ;;
-          podman-root)
-            sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;
-        esac
-        set +e
-        SECONDS=0
-        case "$KIND" in
-          podman-root) sudo env "PATH=$PATH" node dev/compose-hold.mjs podman > /tmp/h.txt 2>&1 ;;
-          *) node dev/compose-hold.mjs "$KIND" > /tmp/h.txt 2>&1 ;;
-        esac
-        status=$?
-        echo "== compose-hold on $KIND: ended $status after $SECONDS s"
-        cut -c1-330 /tmp/h.txt
-        exit $status
-  hold-podman:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      KIND: podman
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: connections
-      run: |
-        case "$KIND" in
-          podman) systemctl --user start podman.socket ;;
-          podman-root)
-            sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;
-        esac
-        set +e
-        SECONDS=0
-        case "$KIND" in
-          podman-root) sudo env "PATH=$PATH" node dev/compose-hold.mjs podman > /tmp/h.txt 2>&1 ;;
-          *) node dev/compose-hold.mjs "$KIND" > /tmp/h.txt 2>&1 ;;
-        esac
-        status=$?
-        echo "== compose-hold on $KIND: ended $status after $SECONDS s"
-        cut -c1-330 /tmp/h.txt
-        exit $status
-  hold-podman-root:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      KIND: podman-root
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: connections
-      run: |
-        case "$KIND" in
-          podman) systemctl --user start podman.socket ;;
-          podman-root)
-            sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;
-        esac
-        set +e
-        SECONDS=0
-        case "$KIND" in
-          podman-root) sudo env "PATH=$PATH" node dev/compose-hold.mjs podman > /tmp/h.txt 2>&1 ;;
-          *) node dev/compose-hold.mjs "$KIND" > /tmp/h.txt 2>&1 ;;
-        esac
-        status=$?
-        echo "== compose-hold on $KIND: ended $status after $SECONDS s"
-        cut -c1-330 /tmp/h.txt
-        exit $status
+        bash /tmp/v6.sh
   alone-docker:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1076,6 +771,7 @@ jobs:
         git worktree add -q /tmp/old FETCH_HEAD && ln -s "$PWD/node_modules" /tmp/old/node_modules
         git log -1 --format='main is %h %s' FETCH_HEAD
         P=compose-hold
+        export COMPOSE_CMD="docker compose"
         cat > /tmp/ask.py <<'EOF'
         import os, sys, urllib.request
         for name in sys.argv[1:]:
@@ -1111,10 +807,11 @@ jobs:
           b=$(ids); echo "  made anew: $(left "$a" "$b") of $(echo "$b" | wc -l), running $(docker ps -q --filter "label=com.docker.compose.project=$P" | wc -l), networks:$(nets)"; peers
         }
         over "the whole cluster"
-        node bin/cloister.mjs cluster up --dir "$work" -d > /tmp/u.txt 2>&1; echo "then \`cluster up\`: exit $?"
+        node bin/cloister.mjs cluster up --dir "$work" -d > /tmp/u.txt 2>&1; code=$?; echo "then \`cluster up\`: exit $code"; [ $code = 0 ] || tail -5 /tmp/u.txt | cut -c1-300
         c=$(ids); echo "  made anew: $(left "$b" "$c") of $(echo "$c" | wc -l), networks:$(nets)"; peers
         node bin/cloister.mjs cluster down --dir "$work" --destroy > /tmp/u.txt 2>&1 || tail -5 /tmp/u.txt
         echo "left after down: $(nets)"
         over "four of its services" caller web api store
+        docker compose -f "$work/cluster.compose.yaml" up -d caller web api store > /tmp/u.txt 2>&1; echo "again: exit $?"; c=$(ids); echo "  made anew: $(left "$b" "$c")"; peers
         docker compose -f "$work/cluster.compose.yaml" down -v > /tmp/u.txt 2>&1; echo "left after compose's down: $(nets)"
         exit 0
