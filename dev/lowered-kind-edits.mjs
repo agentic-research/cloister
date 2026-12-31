@@ -34,9 +34,6 @@ export const KIND_SMOKE_NODE_PORTS = Object.freeze({
   front: Object.freeze({ file: "front.yaml", port: "http", nodePort: 30081 }),
 });
 
-/** The connection by which `reader` calls its cluster's API server, and the manifest that says that its pods hold a token there. */
-const API = Object.freeze({ from: "reader", name: "cluster-api", file: "reader.yaml" });
-
 /** Whom `front`'s operator admits in the end: the pods of the namespace `ledger.yaml` declares. */
 const FROM_OPS = Object.freeze({ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "ops" } } });
 
@@ -55,27 +52,26 @@ export function asTheKindSmokeEdits(dir) {
 
 /**
  * Take out of the scenario's cluster.toml that `vm` dials `published`, that
- * `reader` calls its cluster's API server and hosts outside, and the bundle
- * `values`. No microVM dials `published` then, so no Service of its states a node
- * port, and no pod of `reader`'s holds a token: the manifests that say otherwise
- * are removed, for `cluster lower` to write again. And name whom the policy in
- * `front`'s manifest admits, where it admitted every source.
+ * `reader` calls hosts outside the cluster, and the bundle `values`. No microVM
+ * dials `published` then, so no Service of its states a node port: the manifest
+ * that holds one is removed, for `cluster lower` to write again. And name whom
+ * the policy in `front`'s manifest admits, where it admitted every source.
  *
  * @param {string} dir the cluster directory
  */
 export function declareLess(dir) {
   edit(dir, "cluster.toml", (text) => {
     const cluster = parse(text);
-    const connections = cluster.connections.filter((c) => c.from !== "vm" && !(c.from === API.from && c.name === API.name));
+    const connections = cluster.connections.filter((c) => c.from !== "vm");
     const bundles = cluster.bundles.filter((b) => b.name !== "values");
-    const { external } = bundles.find((b) => b.name === API.from);
-    if (connections.length !== cluster.connections.length - 2 || bundles.length !== cluster.bundles.length - 1 || external.outside === undefined) {
-      throw new Error(`${join(dir, "cluster.toml")} does not declare one connection from "vm", one "${API.name}" from "${API.from}", which calls hosts outside, and a bundle "values"`);
+    const { external } = bundles.find((b) => b.name === "reader");
+    if (connections.length !== cluster.connections.length - 1 || bundles.length !== cluster.bundles.length - 1 || external.outside === undefined) {
+      throw new Error(`${join(dir, "cluster.toml")} does not declare one connection from "vm", a bundle "values", and that "reader" calls hosts outside`);
     }
     delete external.outside;
     return stringify({ ...cluster, bundles, connections });
   });
-  for (const file of [KIND_SMOKE_NODE_PORTS.published.file, API.file]) rmSync(join(dir, file));
+  rmSync(join(dir, KIND_SMOKE_NODE_PORTS.published.file));
   edit(dir, KIND_SMOKE_NODE_PORTS.front.file, (text) => {
     const docs = parseAllDocuments(text);
     const policies = docs.filter((doc) => doc.get("kind") === "NetworkPolicy");

@@ -11,16 +11,12 @@
 #   outsider  ✗  api        NOT declared: must be refused by the cluster
 #   outsider  ✗  web        NOT declared: a pod that is no bundle's reaches web,
 #                           and outsider's own policy keeps it from Knative's ingress
-#   watcher  ──▶ the cluster's API server    knative → a Service cloister does not
-#                           place. Its pods hold a token for it, and no other
-#                           bundle's do (ADR-0078 §14). Strength "none".
 #
-# watcher declares that it calls hosts outside the cluster, since that server's
-# address is no pod's. None of the others does, and none reaches one (ADR-0078
-# §10).
+# None of them declares that it calls hosts outside the cluster, and none
+# reaches one (ADR-0078 §10).
 #
 # web needs root, and api listens at a port below 1024. The image starts all
-# five as root, and each keeps what its bundle asks for of root's rights and
+# four as root, and each keeps what its bundle asks for of root's rights and
 # nothing else (ADR-0078 §11).
 #
 # `web` listens on 8080 and is dialled on 80, as every Knative Service is, and
@@ -118,32 +114,6 @@ env = "local"
 kind = "kubernetes"
 manifest = "outsider.yaml"
 
-[[bundles]]
-name = "watcher"
-kind = "external"
-tier = "cluster"
-
-[bundles.external]
-image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-entryPoint = "/agnhost"
-args = ["netexec", "--http-port=8080"]
-outside = "any"
-
-[[bundles.ports]]
-name = "http"
-port = 8080
-appProtocol = "art.http"
-expose = "cluster"
-
-[[bundles.placements]]
-env = "local"
-kind = "knative"
-manifest = "watcher.yaml"
-
-[[bundles.placements.ports]]
-name = "http"
-port = 80
-
 [[connections]]
 from = "client"
 name = "web"
@@ -164,16 +134,3 @@ minStrength = "policy"
 env = "local"
 bundle = "api"
 port = "http"
-
-[[connections]]
-from = "watcher"
-name = "cluster-api"
-appProtocol = "art.http"
-
-[[connections.targets]]
-env = "local"
-
-[connections.targets.kubernetesService]
-name = "kubernetes"
-namespace = "default"
-port = 443

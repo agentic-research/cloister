@@ -171,11 +171,6 @@ See [`tenancy-model.md`](tenancy-model.md) and
   whose pods do, and the namespace it writes for a bundle placed `kubernetes`
   has the cluster refuse any other such pod. A node's directory reaches a pod by
   a claim, from a volume that whoever runs the node applies.
-- **A token for the cluster's API is for a bundle that calls it** (ADR-0078 §14)
-  — such a bundle declares a connection to its cluster's API server. The pods of
-  any other hold no token for that server: `cloister cluster lower` writes that
-  they don't, and `cloister cluster k8s` refuses a manifest that does not say
-  it.
 
 ### What's forthcoming
 

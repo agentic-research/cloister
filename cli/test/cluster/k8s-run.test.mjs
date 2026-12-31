@@ -548,7 +548,6 @@ spec:
       labels:
         app: published
     spec:
-      automountServiceAccountToken: false
       containers:
         - name: published
           image: example.com/published:1

@@ -212,6 +212,6 @@ test("cluster k8s checks what is read so: what a list holds, what a merge gives,
     () => pods('{containers: [{<<: {env: [{name: SHOP_URL, value: "http://shop.shop:8080"}]}, name: app}]}'),
     /^Error: bundle "web" manifest web\.yaml: container "app" env SHOP_URL names shop\.shop:8080 \(bundle "shop"\), but cluster\.toml declares no connection from "web" to "shop"/,
   );
-  const { images } = pods(`{hostNetwork: no, automountServiceAccountToken: no, containers: [{name: app, image: example.com/beside:1, securityContext: ${JSON.stringify(held())}}]}`);
+  const { images } = pods(`{hostNetwork: no, containers: [{name: app, image: example.com/beside:1, securityContext: ${JSON.stringify(held())}}]}`);
   assert.deepEqual(images.find((of) => of.bundle === "web").images.at(-1), { workload: 'Deployment "beside"', container: "app", image: "example.com/beside:1" });
 });

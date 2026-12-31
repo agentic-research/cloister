@@ -6,9 +6,9 @@ name: measure
 permissions:
   contents: read
 jobs:
-  kind:
+  count:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -26,206 +26,248 @@ jobs:
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
       run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-kind
+    - name: files
       run: |
-        SECONDS=0
-        task smoke:lowered-kind
-        echo "took $SECONDS s"
-  knative:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-knative
-      run: |
-        SECONDS=0
-        task smoke:lowered-knative
-        echo "took $SECONDS s"
-  drafted:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-drafted
-      run: |
-        SECONDS=0
-        task smoke:lowered-drafted
-        echo "took $SECONDS s"
-  upgrade:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: file up/cluster.toml
-      run: |
-        mkdir -p $(dirname /tmp/w/up/cluster.toml)
-        cat > /tmp/w/up/cluster.toml <<'END_OF_FILE'
-        [metadata]
-        name = "up"
-        version = "0.1.0"
-
-        # A Job, a program that asks the cluster's API server, and one that does not.
-        [[bundles]]
-        name = "once"
-        description = "Runs once."
-        tier = "cluster"
-        kind = "external"
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "kubernetes"
-        manifest = "once.yaml"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        entryPoint = "/bin/sh"
-        args = ["-c", "echo done"]
-        runs = "job"
-
-        [[bundles]]
-        name = "tool"
-        description = "Asks the cluster's API server."
-        tier = "cluster"
-        kind = "external"
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "kubernetes"
-        manifest = "tool.yaml"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        entryPoint = "/agnhost"
-        args = ["pause"]
-        outside = "any"
-
-        [[bundles]]
-        name = "web"
-        description = "Asks it nothing."
-        tier = "cluster"
-        kind = "external"
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "kubernetes"
-        manifest = "web.yaml"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        entryPoint = "/agnhost"
-        args = ["pause"]
-
-        [[connections]]
-        from = "tool"
-        name = "cluster-api"
-        appProtocol = "art.http"
-
-        [[connections.targets]]
-        env = "local"
-
-        [connections.targets.kubernetesService]
-        name = "kubernetes"
-        namespace = "default"
-        port = 443
+        cat > /tmp/scope.mjs <<'END_OF_FILE'
+        // What published manifests hold that no namespace does, and what their bindings give whom: node scope.mjs <dir of manifests> <checkout>
+        import { readFileSync, readdirSync } from "node:fs";
+        import { join } from "node:path";
+        const [dir, root] = process.argv.slice(2);
+        const { manifestObjects } = await import(join(root, "cli/lib/cluster/manifest-objects.mjs"));
+        const { podsIn } = await import(join(root, "cli/lib/cluster/manifest-pods.mjs"));
+        const list = (v) => (Array.isArray(v) ? v : []);
+        const group = (o) => (String(o.apiVersion).includes("/") ? o.apiVersion.split("/")[0] : "");
+        const OF_THE_CLUSTER = new Set(["Namespace", "Node", "PersistentVolume", "ClusterRole", "ClusterRoleBinding", "CustomResourceDefinition", "APIService", "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration",
+          "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding", "PriorityClass", "StorageClass", "CSIDriver", "IngressClass", "RuntimeClass", "FlowSchema", "PriorityLevelConfiguration"]);
+        const builtIn = (g) => g === "" || !g.includes(".") || g.endsWith(".k8s.io") && !["gateway.networking.k8s.io"].includes(g);
+        const count = {}; const add = (key) => { count[key] = (count[key] ?? 0) + 1; };
+        const all = (file, key) => { add(key); };
+        for (const f of readdirSync(dir).sort()) {
+          let objects;
+          try { objects = manifestObjects(readFileSync(join(dir, f), "utf8"), f); } catch (e) { console.log(`${f}: not read`); continue; }
+          add("files");
+          const scopes = new Map(objects.filter((o) => o.kind === "CustomResourceDefinition").map((o) => [`${o.spec?.group}/${o.spec?.names?.kind}`, o.spec?.scope]));
+          const wide = objects.filter((o) => (builtIn(group(o)) ? OF_THE_CLUSTER.has(o.kind) : scopes.get(`${group(o)}/${o.kind}`) === "Cluster"));
+          const custom = objects.filter((o) => !builtIn(group(o)));
+          const kinds = [...new Set(wide.map((o) => o.kind))].filter((k) => k !== "Namespace");
+          const pods = podsIn(objects);
+          if (pods.length > 0) { add("files with workloads"); if (kinds.length === 0) add("files with workloads that hold nothing of the cluster's but a Namespace"); }
+          for (const k of kinds) add(`files with ${k}`);
+          if (custom.length > 0) { add("files with a custom resource"); console.log(`   ${f}: custom: ${[...new Set(custom.map((o) => `${o.kind}(${scopes.get(`${group(o)}/${o.kind}`) ?? "unknown"}, ${o.metadata?.namespace === undefined ? "states no namespace" : "states one"})`))].join(", ")}`); }
+          const accounts = new Set(objects.filter((o) => o.kind === "ServiceAccount").map((o) => `${o.metadata?.namespace ?? ""}/${o.metadata?.name}`));
+          const names = new Set([...accounts].map((a) => a.split("/")[1]));
+          for (const b of objects.filter((o) => o.kind === "RoleBinding" || o.kind === "ClusterRoleBinding")) {
+            const held = objects.some((o) => o.kind === b.roleRef?.kind && o.metadata?.name === b.roleRef?.name);
+            add(`${b.kind} to a ${b.roleRef?.kind} ${held ? "in the file" : `not in it (${b.roleRef?.name})`}`);
+            for (const s of list(b.subjects)) {
+              const own = s.kind === "ServiceAccount" && names.has(s.name);
+              add(`${b.kind} subject: ${own ? "an account of the file's" : `${s.kind} ${s.name}`}${s.kind === "ServiceAccount" && s.namespace === undefined ? ", which states no namespace" : ""}`);
+            }
+          }
+          for (const r of objects.filter((o) => o.kind === "Role")) {
+            const writes = (rule) => list(rule.verbs).some((v) => !["get", "list", "watch"].includes(v));
+            const of = (rule, resource, g) => (list(rule.resources).includes(resource) || list(rule.resources).includes("*")) && (list(rule.apiGroups).includes(g) || list(rule.apiGroups).includes("*"));
+            const rules = list(r.rules);
+            add("Roles");
+            if (rules.some((rule) => list(rule.verbs).includes("*") || list(rule.resources).includes("*") || list(rule.apiGroups).includes("*"))) { add("Roles with a *"); console.log(`   ${f}: Role ${r.metadata?.name} has a *`); }
+            if (rules.some((rule) => writes(rule) && of(rule, "networkpolicies", "networking.k8s.io"))) { add("Roles that write NetworkPolicies"); console.log(`   ${f}: Role ${r.metadata?.name} writes NetworkPolicies`); }
+            if (rules.some((rule) => writes(rule) && of(rule, "namespaces", ""))) { add("Roles that write Namespaces"); console.log(`   ${f}: Role ${r.metadata?.name} writes Namespaces`); }
+            if (rules.some((rule) => list(rule.verbs).some((v) => ["escalate", "bind", "impersonate", "*"].includes(v)))) { add("Roles with escalate, bind or impersonate"); console.log(`   ${f}: Role ${r.metadata?.name} may escalate, bind or impersonate`); }
+          }
+          // Which workloads' accounts are given nothing beyond their namespace.
+          for (const { workload, spec } of pods) {
+            const name = spec.serviceAccountName || spec.serviceAccount || "default";
+            const to = (kind) => objects.some((b) => b.kind === kind && list(b.subjects).some((s) => s.kind === "ServiceAccount" && s.name === name));
+            add(`workloads: ${to("ClusterRoleBinding") ? "bound over the cluster" : to("RoleBinding") ? "bound in a namespace alone" : "bound to nothing"}`);
+            if (!to("ClusterRoleBinding") && to("RoleBinding")) console.log(`   ${f}: ${workload} as ${name} is bound in a namespace alone`);
+          }
+        }
+        console.log("== in all"); for (const [k, v] of Object.entries(count).sort()) console.log(`   ${k}: ${v}`);
         END_OF_FILE
-    - name: file ask.sh
-      run: |
-        mkdir -p $(dirname /tmp/w/ask.sh)
-        cat > /tmp/w/ask.sh <<'END_OF_FILE'
-        # Whether a program holds a token, and what the API server answers it with it and with none. $1: kubectl's context, $2: namespace, $3: pod or deployment, $4: container
-        D=/var/run/secrets/kubernetes.io/serviceaccount
-        kubectl --context "$1" -n "$2" exec "$3" ${4:+-c "$4"} -- sh -c '
-          cd '$D' 2>/dev/null || { echo "  no token; with none: $(curl -sS -o /dev/null -w "%{http_code}" -m 10 -k https://kubernetes.default.svc.cluster.local/api 2>&1)"; exit 0; }
-          a() { curl -sS -o /dev/null -w "%{http_code}" -m 10 --cacert ca.crt "$@" https://kubernetes.default.svc.cluster.local/api; }
-          echo "  a token; with it: $(printf "Authorization: Bearer %s" "$(cat token)" | a -H @-), with none: $(a)"' 2>&1 | sed "s#^#$2 ($3):#"
+        cat > /tmp/real.txt <<'END_OF_FILE'
+        knative-crds https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-crds.yaml
+        knative-core https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-core.yaml
+        kourier https://github.com/knative-extensions/net-kourier/releases/download/knative-v1.24.0/kourier.yaml
+        cert-manager https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml
+        ingress-nginx https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.12.0/deploy/static/provider/kind/deploy.yaml
+        metallb https://raw.githubusercontent.com/metallb/metallb/v0.14.9/config/manifests/metallb-native.yaml
+        calico https://raw.githubusercontent.com/projectcalico/calico/v3.29.1/manifests/calico.yaml
+        argo-cd https://raw.githubusercontent.com/argoproj/argo-cd/v2.13.2/manifests/install.yaml
+        flux https://github.com/fluxcd/flux2/releases/download/v2.4.0/install.yaml
+        prometheus-operator https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.79.2/bundle.yaml
+        metrics-server https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
+        strimzi https://github.com/strimzi/strimzi-kafka-operator/releases/download/0.45.0/strimzi-cluster-operator-0.45.0.yaml
+        bookinfo https://raw.githubusercontent.com/istio/istio/1.24.2/samples/bookinfo/platform/kube/bookinfo.yaml
+        guestbook https://raw.githubusercontent.com/kubernetes/examples/master/guestbook/all-in-one/guestbook-all-in-one.yaml
+        online-boutique https://raw.githubusercontent.com/GoogleCloudPlatform/microservices-demo/v0.10.2/release/kubernetes-manifests.yaml
+        longhorn https://raw.githubusercontent.com/longhorn/longhorn/v1.7.2/deploy/longhorn.yaml
+        gateway-api https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.2.1/experimental-install.yaml
+        contour https://raw.githubusercontent.com/projectcontour/contour/v1.30.1/examples/render/contour.yaml
+        keda https://github.com/kedacore/keda/releases/download/v2.16.1/keda-2.16.1.yaml
+        rook-crds https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/crds.yaml
+        rook-operator https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/operator.yaml
+        cnpg https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.25/releases/cnpg-1.25.0.yaml
+        tekton https://storage.googleapis.com/tekton-releases/pipeline/previous/v0.66.0/release.yaml
+        emojivoto https://run.linkerd.io/emojivoto.yml
+        cassandra https://raw.githubusercontent.com/kubernetes/examples/master/cassandra/cassandra-statefulset.yaml
+        flannel https://github.com/flannel-io/flannel/releases/download/v0.26.2/kube-flannel.yml
+        kured https://github.com/kubereboot/kured/releases/download/1.17.0/kured-1.17.0-dockerhub.yaml
+        sealed-secrets https://github.com/bitnami-labs/sealed-secrets/releases/download/v0.27.3/controller.yaml
+        external-secrets-crds https://raw.githubusercontent.com/external-secrets/external-secrets/v0.12.1/deploy/crds/bundle.yaml
+        dashboard https://raw.githubusercontent.com/kubernetes/dashboard/v2.7.0/aio/deploy/recommended.yaml
+        argo-workflows https://github.com/argoproj/argo-workflows/releases/download/v3.6.2/install.yaml
+        node-problem https://raw.githubusercontent.com/kubernetes/node-problem-detector/v0.8.20/deployment/node-problem-detector.yaml
+        nvidia-plugin https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.0/deployments/static/nvidia-device-plugin.yml
+        local-path https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.30/deploy/local-path-storage.yaml
+        kyverno https://github.com/kyverno/kyverno/releases/download/v1.13.2/install.yaml
+        gatekeeper https://raw.githubusercontent.com/open-policy-agent/gatekeeper/v3.18.1/deploy/gatekeeper.yaml
+        vitess https://raw.githubusercontent.com/vitessio/vitess/v21.0.1/examples/operator/operator.yaml
+        elastic https://download.elastic.co/downloads/eck/2.16.0/crds.yaml
         END_OF_FILE
-    - name: file upgrade.sh
+    - name: fetch
       run: |
-        mkdir -p $(dirname /tmp/w/upgrade.sh)
-        cat > /tmp/w/upgrade.sh <<'END_OF_FILE'
-        # The upgrade note followed on a cluster that runs what the code before wrote. $1: the new checkout, $2: the old one, $3: the cluster directory, $4: only-files
+        mkdir -p /tmp/real
+        while read -r name url; do
+          [ -n "$name" ] || continue
+          curl -fsSL --retry 2 -m 60 -o "/tmp/real/$name.yaml" "$url" || { echo "not fetched: $name"; rm -f "/tmp/real/$name.yaml"; }
+        done < /tmp/real.txt
+        ls /tmp/real | wc -l
+    - name: count
+      run: |
+        node /tmp/scope.mjs /tmp/real "$PWD"
+  rights:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - name: file
+      run: |
+        cat > /tmp/rights.sh <<'END_OF_FILE'
+        # Which kinds are the cluster's, what a Role in a namespace lets an account do, and whom a binding there takes in.
         set +e
         say() { echo "== $*"; }
-        NEW="node $1/bin/cloister.mjs"; OLD="node $2/bin/cloister.mjs"; D=$3; T=/tmp/up; H=$(dirname "$0")
-        mkdir -p $T
-        k8s() { $NEW cluster k8s --dir $D --env local --out $T/out-$1 ${2:+--fail-on $2} > $T/said 2>&1; echo "  ended $?"; cut -c1-520 $T/said | grep -v "^cloister cluster k8s: wrote\|^  " | head -${3:-12}; }
-        $OLD cluster lower --dir $D --env local; echo "  the old code's lower ended $?"
-        $OLD cluster k8s --dir $D --env local --out $T/out-before > $T/said 2>&1; echo "== the old code: ended $?"
-        say "the new code, the same manifests"; $NEW cluster k8s --dir $D --env local --out $T/out-refused > $T/said 2>&1; echo "  ended $?"; cut -c1-520 $T/said
-        say "the line written in what the refusal names: once and web"
-        for b in once web; do sed -i 's/^\( *\)containers:$/\1automountServiceAccountToken: false\n&/' $D/$b.yaml; grep -n -A1 automount $D/$b.yaml; done
-        k8s after ""
-        say "the same, --fail-on unknown: tool's manifest is as the old code wrote it"; grep -c automount $D/tool.yaml
-        $NEW cluster k8s --dir $D --env local --out $T/out-strict --fail-on unknown > $T/said 2>&1; echo "  ended $?"; grep "unknown:\|evidenced:" $T/said | cut -c1-520
-        [ "$4" = only-files ] && exit 0
-        K="kubectl --context kind-up"
-        kind create cluster --name up --wait 120s 2>&1 | tail -1
-        apply() { sh $T/out-$1/apply.sh --context kind-up > $T/applied 2>&1; echo "  apply ended $?"; grep -vE "^networkpolicy|^namespace" $T/applied | cut -c1-600; }
-        names() { for b in once tool web; do $K -n $b get pods -o jsonpath='{range .items[*]}{"  "}{.metadata.name}{" "}{.status.phase}{" "}{.spec.volumes[*].name}{"\n"}{end}'; done; }
-        ready() { for b in tool web; do $K -n $b rollout status deployment/$b --timeout=150s | tail -1; done; $K -n once wait job/once --for=condition=Complete --timeout=90s; }
-        asked() { for b in tool web; do bash $H/ask.sh kind-up $b deployment/$b; done; }
-        say "what the old code wrote, applied"; apply before; ready; names; asked
-        say "the upgrade, with the Job still there"; apply after; names
-        say "the Job deleted, and applied again"; $K -n once delete job once; apply after; ready
-        for b in tool web; do $K -n $b wait pod --all --for=condition=Ready --timeout=60s > /dev/null; done
-        sleep 35; names; asked
-        say "the other way: the manifests removed, and lowered again"; rm $D/once.yaml $D/tool.yaml $D/web.yaml
-        $NEW cluster lower --dir $D --env local; echo "  lower ended $?"
-        $NEW cluster k8s --dir $D --env local --out $T/out-again --fail-on unknown > $T/said 2>&1; echo "  ended $?"
-        apply again
+        kind create cluster --name rights --wait 120s 2>&1 | tail -1
+        K="kubectl --context kind-rights"
+        $K version 2>/dev/null | tail -1
+        say "kinds of no namespace"
+        $K api-resources --namespaced=false --no-headers | awk '{print "  " $(NF-2) " " $NF}'
+        say "kinds of a namespace"
+        $K api-resources --namespaced=true --no-headers | awk '{print "  " $(NF-2) " " $NF}'
+        say "the API's own words"
+        for of in role clusterrole rolebinding clusterrolebinding role.rules.verbs role.rules.resources role.rules.apiGroups role.rules.resourceNames rolebinding.roleRef rolebinding.subjects rolebinding.subjects.kind rolebinding.subjects.name rolebinding.subjects.namespace clusterrole.aggregationRule mutatingwebhookconfiguration apiservice customresourcedefinition priorityclass validatingadmissionpolicy metadata.namespace; do
+          case "$of" in metadata.namespace) q=configmap.metadata.namespace ;; *) q=$of ;; esac
+          echo "-- $of"; $K explain "$q" 2>/dev/null | sed -n '/^DESCRIPTION/,/^FIELDS/p' | grep -v "^DESCRIPTION\|^FIELDS\|^$" | head -9
+        done
+        $K create namespace web; $K create namespace other; sleep 4
+        $K -n web create serviceaccount a; $K -n web create serviceaccount b
+        SERVER=$($K config view --minify --raw -o jsonpath='{.clusters[0].cluster.server}')
+        CA=$($K config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
+        umask 077
+        as() { # <namespace> <account>, then kubectl's arguments
+          local f="/tmp/as-$1-$2.conf"
+          [ -e "$f" ] || printf 'apiVersion: v1\nkind: Config\nclusters: [{ name: c, cluster: { server: "%s", certificate-authority-data: "%s" } }]\nusers: [{ name: u, user: { token: "%s" } }]\ncontexts: [{ name: x, context: { cluster: c, user: u } }]\ncurrent-context: x\n' "$SERVER" "$CA" "$($K -n "$1" create token "$2")" > "$f"
+          shift 2
+          kubectl --kubeconfig "$f" "$@" 2>&1 | head -2 | cut -c1-330
+        }
+        role() { # <rules as YAML flow> : the Role "r" in web, bound to a
+          $K -n web delete role r --ignore-not-found > /dev/null 2>&1; $K -n web delete rolebinding r --ignore-not-found > /dev/null 2>&1
+          printf 'apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata: { name: r, namespace: web }\nrules: %s\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata: { name: r, namespace: web }\nroleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: r }\nsubjects: [{ kind: ServiceAccount, name: a, namespace: web }]\n' "$1" | $K apply -f - 2>&1 | grep -v "created$"
+          sleep 2
+        }
+        say "an object of no namespace that states one"
+        try() { printf '%s' "$2" | $K apply $1 --dry-run=server -f - 2>&1 | head -2 | cut -c1-260 | sed 's/^/  /'; }
+        PC='{apiVersion: scheduling.k8s.io/v1, kind: PriorityClass, metadata: {name: high, namespace: web}, value: 10}'
+        CR='{apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: wide, namespace: web}, rules: []}'
+        for o in "$PC" "$CR"; do echo "  with -n web:"; try "-n web" "$o"; echo "  with none:"; try "" "$o"; echo "  with -n other:"; try "-n other" "$o"; done
+        $K apply -f - <<'CRD' > /dev/null
+        apiVersion: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        metadata: { name: wides.example.com }
+        spec: { group: example.com, scope: Cluster, names: { kind: Wide, plural: wides, singular: wide, listKind: WideList }, versions: [{ name: v1, served: true, storage: true, schema: { openAPIV3Schema: { type: object, x-kubernetes-preserve-unknown-fields: true } } }] }
+        ---
+        apiVersion: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        metadata: { name: narrows.example.com }
+        spec: { group: example.com, scope: Namespaced, names: { kind: Narrow, plural: narrows, singular: narrow, listKind: NarrowList }, versions: [{ name: v1, served: true, storage: true, schema: { openAPIV3Schema: { type: object, x-kubernetes-preserve-unknown-fields: true } } }] }
+        CRD
+        $K wait --for=condition=Established crd/wides.example.com crd/narrows.example.com --timeout=30s > /dev/null
+        echo "  a custom one, with -n web:"; try "-n web" '{apiVersion: example.com/v1, kind: Wide, metadata: {name: w, namespace: web}}'
+        echo "  a custom one that states none, with -n web:"; try "-n web" '{apiVersion: example.com/v1, kind: Wide, metadata: {name: w}}'
+        echo "  a custom one of a namespace that states none, with -n web:"; try "-n web" '{apiVersion: example.com/v1, kind: Narrow, metadata: {name: n}}'
+        say "a Role on its own Namespace"
+        role '[{ apiGroups: [""], resources: [namespaces], verbs: [get, patch, update, delete] }]'
+        as web a get namespace web -o name; as web a label namespace web pod-security.kubernetes.io/enforce=privileged --overwrite
+        as web a get namespace other -o name; as web a get namespaces -o name
+        say "a Role on the policies of its namespace"
+        printf '{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: p, namespace: web}, spec: {podSelector: {}, policyTypes: [Egress]}}' | $K apply -f - > /dev/null
+        as web a delete networkpolicy p -n web
+        role '[{ apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [deletecollection] }]'
+        as web a delete networkpolicy p -n web; as web a delete networkpolicy --all -n web; $K -n web get networkpolicy -o name | sed 's/^/  left: /'
+        say "a Role that writes Roles and bindings"
+        role '[{ apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: ["*"] }]'
+        as web a create role more -n web --verb=delete --resource=networkpolicies.networking.k8s.io
+        as web a create rolebinding more -n web --clusterrole=cluster-admin --serviceaccount=web:a
+        as web a create role same -n web --verb=get --resource=roles.rbac.authorization.k8s.io
+        echo "  (that Role says verbs *, which takes in escalate and bind)"
+        role '[{ apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [get, create, update, patch, delete] }]'
+        $K -n web delete role more same --ignore-not-found > /dev/null 2>&1; $K -n web delete rolebinding more --ignore-not-found > /dev/null 2>&1
+        as web a create role more -n web --verb=delete --resource=networkpolicies.networking.k8s.io
+        as web a create rolebinding more -n web --clusterrole=cluster-admin --serviceaccount=web:a
+        as web a create rolebinding view -n web --clusterrole=view --serviceaccount=web:a
+        role '[{ apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [create] }, { apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], verbs: [bind] }]'
+        echo "  with bind on clusterroles, in a Role:"; as web a create rolebinding more -n web --clusterrole=cluster-admin --serviceaccount=web:a
+        sleep 2; as web a auth can-i delete networkpolicies.networking.k8s.io -n web; as web a auth can-i get secrets -n other
+        $K -n web delete rolebinding more view --ignore-not-found > /dev/null 2>&1
+        say "a Role that takes another account's place"
+        role '[{ apiGroups: [""], resources: [serviceaccounts], verbs: [impersonate] }]'
+        as web a get secrets -n web --as system:serviceaccount:web:b; as web a get secrets -n web --as system:serviceaccount:other:default
+        say "a Role that names what is of no namespace"
+        role '[{ apiGroups: [""], resources: [nodes, persistentvolumes], verbs: ["*"] }, { apiGroups: ["*"], resources: ["*"], verbs: ["*"] }]'
+        as web a get nodes -o name; as web a get persistentvolumes -o name; as web a get secrets -n other; as web a get secrets -n web -o name; as web a label namespace web pod-security.kubernetes.io/enforce=baseline --overwrite
+        $K -n web delete role r > /dev/null; $K -n web delete rolebinding r > /dev/null
+        say "whom a binding in web takes in: may other's default account list web's Secrets?"
+        $K -n web create role reads --verb=list --resource=secrets > /dev/null
+        bind() { # <what> <subjects as YAML flow>
+          $K -n web delete rolebinding s --ignore-not-found > /dev/null 2>&1; sleep 1
+          local made; made=$(printf 'apiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata: { name: s }\nroleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: reads }\nsubjects: %s\n' "$2" | $K apply -n web -f - 2>&1 | cut -c1-230)
+          sleep 2; echo "  $1: $made | other's default: $(as other default auth can-i list secrets -n web) | web's a: $(as web a auth can-i list secrets -n web)"
+        }
+        bind "other's account" '[{ kind: ServiceAccount, name: default, namespace: other }]'
+        bind "an account that states no namespace" '[{ kind: ServiceAccount, name: a }]'
+        bind "an account of an empty namespace" '[{ kind: ServiceAccount, name: a, namespace: "" }]'
+        bind "Group system:serviceaccounts:other" '[{ kind: Group, name: "system:serviceaccounts:other", apiGroup: rbac.authorization.k8s.io }]'
+        bind "Group system:serviceaccounts:web" '[{ kind: Group, name: "system:serviceaccounts:web", apiGroup: rbac.authorization.k8s.io }]'
+        bind "Group system:serviceaccounts" '[{ kind: Group, name: "system:serviceaccounts", apiGroup: rbac.authorization.k8s.io }]'
+        bind "Group system:authenticated" '[{ kind: Group, name: "system:authenticated", apiGroup: rbac.authorization.k8s.io }]'
+        bind "Group system:unauthenticated" '[{ kind: Group, name: "system:unauthenticated", apiGroup: rbac.authorization.k8s.io }]'
+        bind "User system:serviceaccount:other:default" '[{ kind: User, name: "system:serviceaccount:other:default", apiGroup: rbac.authorization.k8s.io }]'
+        bind "User system:serviceaccount:other:default, no apiGroup" '[{ kind: User, name: "system:serviceaccount:other:default" }]'
+        bind "User *" '[{ kind: User, name: "*", apiGroup: rbac.authorization.k8s.io }]'
+        bind "Group ops" '[{ kind: Group, name: "ops", apiGroup: rbac.authorization.k8s.io }]'
+        bind "kind Robot" '[{ kind: Robot, name: a, namespace: web }]'
+        bind "no subjects" '[]'
+        say "a binding's roleRef"
+        for ref in '{ apiGroup: rbac.authorization.k8s.io, kind: Role, name: missing }' '{ kind: Role, name: reads }' '{ apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: missing }' '{ apiGroup: "", kind: ClusterRole, name: view }' '{ apiGroup: rbac.authorization.k8s.io, kind: Robot, name: view }'; do
+          printf 'apiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata: { name: t }\nroleRef: %s\nsubjects: []\n' "$ref" | $K apply -n web --dry-run=server -f - 2>&1 | head -1 | cut -c1-230 | sed "s|^|  $ref: |"
+        done
+        say "what the cluster's own roles let an account do, of what cloister writes and of rights"
+        for r in view edit admin cluster-admin; do
+          $K get clusterrole $r -o json | python3 -c '
+        import json, sys
+        of = json.load(sys.stdin); wanted = {"networkpolicies", "namespaces", "roles", "rolebindings", "secrets", "pods/exec", "serviceaccounts/token", "serviceaccounts", "*"}
+        print("  " + of["metadata"]["name"], "| aggregates:", json.dumps(of.get("aggregationRule")))
+        for rule in of["rules"]:
+            named = sorted(wanted & set(rule.get("resources", [])))
+            if named: print("    ", ",".join(named), rule["verbs"])
+        print("     impersonates:", any("impersonate" in rule["verbs"] for rule in of["rules"]))'
+        done
+        say "whom the cluster's own bindings let do what, beside its system"
+        $K get clusterrolebindings -o json | python3 -c '
+        import json, sys
+        for b in json.load(sys.stdin)["items"]:
+            for s in b.get("subjects") or []:
+                if s["kind"] == "Group" and s["name"].startswith("system:") and "auth" in s["name"] or s["name"].startswith("system:serviceaccounts"): print("  ", b["metadata"]["name"], "->", b["roleRef"]["name"], s["name"])'
         true
         END_OF_FILE
-    - name: old
-      run: |
-        git fetch -q --depth=1 origin 5c983467a4d071ed330728874ccc8348f386f4c4
-        mkdir -p /tmp/old
-        git archive 5c983467a4d071ed330728874ccc8348f386f4c4 | tar -x -C /tmp/old
-        ln -s $PWD/node_modules /tmp/old/node_modules
     - name: ask
       run: |
-        bash /tmp/w/upgrade.sh $PWD /tmp/old /tmp/w/up
+        bash /tmp/rights.sh

@@ -582,9 +582,6 @@ export const COMMANDS = [
       "rights and no more (needsRoot, and a port below 1024), and its securityContext says so: it drops " +
       "the others, sets allowPrivilegeEscalation to false and names a seccompProfile. One that does not " +
       "is refused, with what to write. " +
-      "A pod holds a token for its cluster's API server only where its bundle declares a connection to that " +
-      "server, Service kubernetes in namespace default (ADR-0078 §14). Any other pod says that it holds none, " +
-      "by automountServiceAccountToken: false. One that does not is refused, and so is a volume or a Secret that brings such a token. " +
       "For both kinds, the in-cluster addresses in each container's " +
       "environment (resolved through envFrom, env, valueFrom and variable " +
       "references, for a ConfigMap or Secret that any manifest read in this run " +
@@ -679,8 +676,7 @@ export const COMMANDS = [
       "are the CPU and memory limits ([bundles.external.limits]), as the container's " +
       "resources.limits, which its requests default to (ADR-0088). The container keeps " +
       "none of root's rights unless the bundle declares needsRoot = true, and the " +
-      "manifest's header says which (ADR-0078 §11). Its pod holds a token for the cluster's API server only " +
-      "where the bundle declares a connection to that server (ADR-0078 §14). An " +
+      "manifest's header says which (ADR-0078 §11). An " +
       "env row bound to a connection is set to that connection's address in this " +
       "placement, plus its path. An env row bound to a secret becomes a secretKeyRef, and " +
       "the manifest says which Secret to create. The Secret's name and key are the env row's, " +

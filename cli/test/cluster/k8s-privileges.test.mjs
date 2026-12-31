@@ -157,8 +157,7 @@ test("cluster k8s refuses each pod that Kubernetes' level baseline refuses, and 
     const asked = (docs) => {
       const given = template(docs);
       Object.assign(given.metadata, structuredClone(pod.metadata));
-      // The level says nothing of the token that a pod holds (ADR-0078 §14).
-      given.spec = { automountServiceAccountToken: false, ...structuredClone(pod.spec) };
+      given.spec = structuredClone(pod.spec);
     };
     if (said === null) {
       await assert.rejects(k8s([bundle("app")], { app: asked }), /^Error: bundle "app" manifest app\.yaml: Deployment "app" container "app" sets hostPort 8080, /, what);

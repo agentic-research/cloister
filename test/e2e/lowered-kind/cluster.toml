@@ -40,18 +40,14 @@
 #                           pod is refused a second port front listens on, which
 #                           nothing here declares
 #   reader   ──▶ a host outside the cluster    declared: outside = "any"
-#   reader   ──▶ the cluster's API server      declared: a Service cloister does not
-#                           place either. So reader's pods hold a token for it, and
-#                           no other bundle's do (ADR-0078 §14)
 #   caller    ✗  a host outside the cluster    NOT declared (ADR-0078 §10)
 #   caller    ✗  store      at the port of a fourth Service there, which nothing
 #                           here declares: it is for store's own pods
 #
-# Then the smoke takes three of these out, vm's connection, that reader calls
-# hosts outside and that it calls the API server, and the bundle values
-# (dev/lowered-kind-edits.mjs), and applies what `cluster k8s` writes of the rest:
-# a pod that is no bundle's is refused published, reader is refused the host
-# outside and holds no token, and leftovers.sh lists values.
+# Then the smoke takes two of these out, vm's connection and that reader calls
+# hosts outside, and the bundle values (dev/lowered-kind-edits.mjs), and applies
+# what `cluster k8s` writes of the rest: a pod that is no bundle's is refused
+# published, reader is refused the host outside, and leftovers.sh lists values.
 # With them front's operator names whom its manifest admits, the pods of
 # ledger's namespace: they reach front, and that pod no longer does.
 #
@@ -447,20 +443,3 @@ env = "local"
 name = "ledger"
 namespace = "ops"
 port = 8080
-
-# The Service every cluster gives its own API server. A program finds it by
-# variables that Kubernetes gives each container, so no env row of reader's names
-# the connection: what shows that it is used is the token that reader's manifest
-# gives its pod, since this declares it (ADR-0078 §14).
-[[connections]]
-from = "reader"
-name = "cluster-api"
-appProtocol = "art.http"
-
-[[connections.targets]]
-env = "local"
-
-[connections.targets.kubernetesService]
-name = "kubernetes"
-namespace = "default"
-port = 443

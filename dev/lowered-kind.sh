@@ -24,9 +24,7 @@
 #      reach one that pod does reach (ADR-0078 §10). And each program has the
 #      rights of root's that its bundle asks for, by what the kernel says of its
 #      process, and no others, though its image starts it as root (ADR-0078
-#      §11): one that needs root may change a file's owner, and no other may.
-#      And no program holds a token for the cluster's API server, but one whose
-#      bundle declares that it calls that server (ADR-0078 §14)
+#      §11): one that needs root may change a file's owner, and no other may
 #
 # Three scenarios, chosen by the first argument:
 #
@@ -70,13 +68,11 @@
 #       - an undeclared bundle reaches neither: its own policy admits no call it
 #         declares no connection for (ADR-0078 §10)
 #       - a bundle that declares it calls hosts outside the cluster reaches one,
-#         and the cluster's API server, which it declares a connection to and
-#         which knows it by its token. One that declares none reaches neither,
+#         and the cluster's API server. One that declares none reaches neither,
 #         but for a host's port 53, as `cluster graph` says
 #       - what cluster.toml declares no more is refused once its directories are
 #         applied again, at the end that admitted it, with nothing deleted from
-#         the cluster (ADR-0070 §4). The bundle that calls the API server no more
-#         has a new pod by then, which holds no token
+#         the cluster (ADR-0070 §4)
 #       - a bundle taken out of cluster.toml is still there then, and is the one
 #         leftovers.sh lists, until its namespace is deleted (ADR-0071)
 #       - a process holds every argument and variable its bundle declares,
@@ -95,9 +91,6 @@
 #         reaches it too. An undeclared bundle does not: its own policy admits
 #         no pod of Knative's ingress
 #       - its own pod reaches a kubernetes Service (knative → kubernetes)
-#       - a Knative bundle that declares it calls the cluster's API server holds a
-#         token for it, by which that server knows it, though Knative takes no
-#         Service that asks for one (ADR-0078 §14)
 #       - an undeclared bundle is REFUSED by that kubernetes Service
 #
 #   drafted                test/e2e/drafted-kind/plan.show.json
@@ -291,33 +284,6 @@ must_keep() { # <bundle> <pod or deployment/name> <its rights> <what the attempt
   [ "$said" = "$expected" ] || fail "$1's program may do otherwise as root than cluster.toml says: \"$said\", not \"$expected\""
   echo "ok: $1 — $said"
 }
-# Whether a bundle's program holds a token for the cluster's API server. Kubernetes
-# puts its account's at this path in each container of a pod whose manifest does
-# not say otherwise (ADR-0078 §14).
-must_hold() { # <bundle> <pod or deployment/name> <a token | no token> [container]
-  local said
-  said="$(k exec -n "$1" "$2" ${4:+-c "$4"} -- sh -c \
-    'if [ -e /var/run/secrets/kubernetes.io/serviceaccount/token ]; then printf "a token"; else printf "no token"; fi' 2>&1)" \
-    || fail "$1 could not be asked whether its program holds a token: $said"
-  [ "$said" = "$3" ] || fail "$1's program holds other than cluster.toml says for the cluster's API server: \"$said\", not \"$3\""
-  echo "ok: $1 — $said for the cluster's API server"
-}
-# That the API server knows a bundle's program by the token its pod holds: it says
-# what APIs it has to whom it knows, and to nobody else. Both are asked from inside
-# the pod, which the token does not leave.
-must_be_known() { # <bundle> <pod or deployment/name> [container]
-  local answers
-  # shellcheck disable=SC2016 # what the quotes hold is for the container's own shell
-  answers="$(k exec -n "$1" "$2" ${3:+-c "$3"} -- sh -c '
-    cd /var/run/secrets/kubernetes.io/serviceaccount || exit 1
-    ask() { curl -sS -o /dev/null -w "%{http_code}" --max-time 20 --cacert ca.crt "$@"; }
-    known="$(printf "Authorization: Bearer %s" "$(cat token)" | ask -H @- "https://$1/api")" || exit 1
-    unknown="$(ask "https://$1/api")" || exit 1
-    printf "%s with it, %s with none" "$known" "$unknown"' sh "$API_SERVER" 2>&1)" \
-    || fail "$1 could not ask the cluster's API server: $answers"
-  [ "$answers" = "200 with it, 403 with none" ] || fail "the API server does not know $1 by its token: it answers $answers"
-  echo "ok: $1 is known to the API server by its token: $answers"
-}
 # The bundles the leftovers.sh beside the directories lists on the cluster: those
 # given, one on a line, and no other.
 must_be_left() { # <directory> <lines, or nothing>
@@ -480,13 +446,11 @@ k run passer-by -n default --image="$image" --restart=Never --command -- /agnhos
 k wait pod/passer-by -n default --for=condition=Ready --timeout=180s
 must_connect "passer-by → a host outside the cluster, at $outside" default pod/passer-by "$outside:8080"
 
-# An address no bundle is given: a program finds the API server by variables that
-# Kubernetes gives each container.
-API_SERVER="kubernetes.default.svc.cluster.local:443"
-
 if [ "$SCENARIO" != "knative" ]; then
-  # Another: the port vm dials from the host, at published's own Service.
+  # Two addresses no bundle is given: the port vm dials from the host, at
+  # published's own Service, and the API server's.
   PUBLISHED="published.published.svc.cluster.local:8080"
+  API_SERVER="kubernetes.default.svc.cluster.local:443"
 
   say "wait for the workloads"
   bundles=(server caller stranger)
@@ -512,14 +476,6 @@ if [ "$SCENARIO" != "knative" ]; then
     # (ADR-0078 §12). The API server is asked of each kind of pod that cluster
     # k8s is tested with, so what it refuses by takes in what the level does.
     node "$ROOT/dev/pod-levels.mjs" "$CONTEXT" server
-  fi
-
-  say "no program holds a token for the cluster's API server, where its bundle does not declare that it calls that server"
-  for bundle in server caller stranger; do must_hold "$bundle" "deployment/$bundle" "no token"; done
-  if [ "$SCENARIO" = "kubernetes" ]; then
-    for bundle in published front; do must_hold "$bundle" "deployment/$bundle" "no token"; done
-    must_hold store deployment/store-primary "no token" http
-    must_hold store deployment/store-replica "no token"
   fi
 
   if [ "$SCENARIO" = "drafted" ]; then
@@ -647,10 +603,6 @@ if [ "$SCENARIO" != "knative" ]; then
     # no pod's either, and a bundle that calls it declares the same.
     must_connect "reader → a host outside the cluster, as it declares" reader deployment/reader "$outside:8080"
     must_connect "reader → the cluster's API server" reader deployment/reader "$API_SERVER"
-    # reader declares a connection to that server as well, so its pod holds its
-    # account's token, by which the server knows it (ADR-0078 §14).
-    must_hold reader deployment/reader "a token"
-    must_be_known reader deployment/reader
 
     say "a process holds every value its bundle declares, as declared"
     # values declares arguments and variables that a reader would take for
@@ -723,25 +675,18 @@ if [ "$SCENARIO" != "knative" ]; then
   if [ "$SCENARIO" = "kubernetes" ]; then
     say "what cluster.toml declares no more is refused, once its directories are applied again"
     # vm dials published no more, so that port admits nobody, and reader no
-    # longer calls hosts outside, nor the API server. passer-by and reader reached
-    # both above. Nothing is deleted from the cluster: `cluster k8s` writes each
-    # policy again under the name it had, and applying it replaces the one before.
+    # longer calls hosts outside. passer-by and reader reached both above.
+    # Nothing is deleted from the cluster: `cluster k8s` writes each policy
+    # again under the name it had, and applying it replaces the one before.
     # front's operator names whom its manifest admits in the same edit: the pods
     # of namespace ops, where ledger is. No rule of cloister's admits more.
-    before="$(k get pods -n reader -o jsonpath='{.items[*].metadata.name}')"
     node "$ROOT/dev/lowered-kind-edits.mjs" "$WORK"
     node "$ROOT/bin/cloister.mjs" cluster lower --dir "$WORK" --env "$ENV_NAME"
     node "$ROOT/bin/cloister.mjs" cluster k8s --dir "$WORK" --env "$ENV_NAME" --out "$WORK/again" --locked --fail-on unknown
     sh "$WORK/again/apply.sh" --context "$CONTEXT"
-    # reader's manifest says now that its pods hold no token, so its Deployment
-    # makes them anew. What is asked of reader from here on is asked of the new one.
-    k rollout status deployment/reader -n reader --timeout=180s
-    k wait "pod/$before" -n reader --for=delete --timeout=120s
-    must_hold reader deployment/reader "no token"
     held=()
     must_be_refused "passer-by ✗ published, at the port that no connection reaches any more" default pod/passer-by "$PUBLISHED" & held+=("$!")
     must_be_refused "reader ✗ a host outside the cluster, which it declares no more" reader deployment/reader "$outside:8080" & held+=("$!")
-    must_be_refused "reader ✗ the cluster's API server, which it declares no more" reader deployment/reader "$API_SERVER" & held+=("$!")
     must_be_refused "passer-by ✗ front, whose manifest admits namespace ops alone" default pod/passer-by "$front_hostport" & held+=("$!")
     all_held "${held[@]}"
     must_connect "caller → server, which is still declared" caller deployment/caller "$hostport"
@@ -759,7 +704,7 @@ else
   for bundle in api client outsider; do
     k rollout status "deployment/$bundle" -n "$bundle" --timeout=180s
   done
-  for bundle in web watcher; do k wait "ksvc/$bundle" -n "$bundle" --for=condition=Ready --timeout=300s; done
+  k wait ksvc/web -n web --for=condition=Ready --timeout=300s
 
   say "the Knative Service has no route from outside the cluster"
   # expose = "cluster" was lowered to Knative's visibility label. Knative shows
@@ -804,26 +749,6 @@ else
   must_keep web "pod/$pod" "$ROOTS_RIGHTS" allowed web
   must_keep api deployment/api "$LOW_PORT_RIGHT" refused
   for bundle in client outsider; do must_keep "$bundle" "deployment/$bundle" "$NO_RIGHTS" refused; done
-
-  say "no program holds a token for the cluster's API server, where its bundle does not declare that it calls that server"
-  must_hold web "pod/$pod" "no token" web
-  for bundle in api client outsider; do must_hold "$bundle" "deployment/$bundle" "no token"; done
-
-  say "a Knative bundle that declares it calls the cluster's API server is known there by its token"
-  # Knative refuses a Service whose manifest says automountServiceAccountToken:
-  # true, so lowering writes nothing there, and the cluster gives watcher's pods
-  # their account's token (ADR-0078 §14). A request starts one of them, and is
-  # answered with its name.
-  watcher=""
-  for _ in $(seq 1 30); do
-    watcher="$(k exec -n default pod/passer-by -- curl -fsS --max-time 20 http://watcher.watcher.svc.cluster.local/hostname 2>/dev/null || true)"
-    case "$watcher" in watcher-*) break ;; esac
-    sleep 2
-  done
-  case "$watcher" in watcher-*) ;; *) fail "no pod of watcher's answered through Knative's ingress: ${watcher:-no response}" ;; esac
-  must_keep watcher "pod/$watcher" "$NO_RIGHTS" refused watcher
-  must_hold watcher "pod/$watcher" "a token" watcher
-  must_be_known watcher "pod/$watcher" watcher
 
   say "a pod that is no bundle's reaches the Knative Service, as cluster graph says"
   # Knative's ingress answers for web, and nothing cloister writes says who may

@@ -176,8 +176,7 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   that, whatever it is for, as a relay's is. `cluster k8s` holds a manifest's to
   it, and refuses a pod that asks for what is its node's (§12,
   `k8s-privileges.mjs`): give a pod field that does a rule there, and a row of
-  `cli/test/fixtures/pod-levels.mjs`. A pod holds a token for its cluster's API
-  server where its bundle declares that call alone (§14, `manifest-tokens.mjs`).
+  `cli/test/fixtures/pod-levels.mjs`.
 - **What follows the declaration on Kubernetes is one object a bundle, always
   written** (ADR-0070 §4). `kubectl apply` removes nothing it is no longer given,
   so with an object for each connection, one taken out would go on being admitted.
@@ -187,7 +186,8 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   bundle once, so the parser refuses a perTenant bundle placed there, and one
   that no tenant reaches (ADR-0078 §6, amended 2026-12-28). An input that runs
   once per tenant runs in such a bundle: `tenancy.mode` is withheld (ADR-0030
-  §A5; [`tenancy-model.md`](../../../docs/reference/tenancy-model.md)).
+  §A5). See
+  [`docs/reference/tenancy-model.md`](../../../docs/reference/tenancy-model.md).
 
 ## What the graph says of an edge, a rail holds
 

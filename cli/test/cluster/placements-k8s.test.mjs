@@ -844,7 +844,6 @@ metadata:
 ${namespace ? `  namespace: ${namespace}\n` : ""}${visibility ? `  labels:\n    networking.knative.dev/visibility: ${visibility}\n` : ""}spec:
   template:
     spec:
-      automountServiceAccountToken: false
       containers:
         - image: example.com/${name}:1
           name: app${envRows}

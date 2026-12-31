@@ -223,9 +223,6 @@ test("a bundle whose image its input names is lowered by the lock's digest, and 
       "Its program has none of root's rights that cluster.toml does not ask for (ADR-0078 §11). One",
       "that changes a file's owner, or goes on as another user, needs needsRoot = true there.",
       "",
-      "Its pod holds no token for the cluster's API server, since cluster.toml does not declare that",
-      "this bundle calls it (ADR-0078 §14).",
-      "",
       "`cloister cluster k8s` admits only its declared callers: none.",
     ].join("\n")), manifest);
     const out = join(dir, "out");

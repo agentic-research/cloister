@@ -66,9 +66,6 @@ bundle declares, and its pods are guests of the node they run on.
 Amended a third time 2026-12-31 (§10, §13): under Docker, a container that is
 kept in its cluster reaches nothing of its engine's host either.
 
-Amended a fourth time 2026-12-31 (§12, §14): a pod holds a token for its
-cluster's API server only where its bundle declares that it calls that server.
-
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -984,9 +981,7 @@ Namespace in its manifest, at `privileged`.
   call of the node's to a host that `outside` (§10) says nothing of;
 - a device that a manifest asks for by a resource's name, which whoever runs the
   cluster has put there;
-- what a pod may do through the cluster's API, by its service account. *Amended
-  2026-12-31:* a pod holds a token for that API only where its bundle declares
-  that it calls it (§14);
+- what a pod may do through the cluster's API, by its service account;
 - a cluster whose API server is older than 1.37, which goes by its own rules;
 - what a plan says of any of this, which `inspect` does not compare.
 
@@ -1098,124 +1093,6 @@ compose-hold job each container that is kept in its cluster asks for what the
 engine's host serves, at each IPv4 address that host has, on Docker run as root
 and on podman run without it, and is to have no IPv6 address but the link-local
 one podman gives each container (`dev/compose-hold.mjs`).
-
-### 14. Amendment (2026-12-31): a pod holds a token for its cluster's API server only where its bundle calls that server
-
-Kubernetes gives each pod a token of its service account, in a file, unless its
-manifest says not to. With it the pod's program is known to its cluster's API
-server, and may do there what that account may. Nothing in `cluster.toml` said
-which bundle needs one, and neither compose nor a microVM gives a bundle any. So
-a bundle had on Kubernetes what it had not declared, which §12 left open.
-
-**The declaration is the connection.** A bundle that calls that server declares
-it as it does any Service that cloister does not place
-([ADR-0069](0069-declared-connections.md) §1):
-
-```toml
-[[connections]]
-from = "dashboard"
-name = "cluster-api"
-appProtocol = "art.http"
-
-[[connections.targets]]
-env = "prod"
-kubernetesService = { name = "kubernetes", namespace = "default", port = 443 }
-```
-
-It declares `outside = "any"` too, since that server's address is no pod's
-([ADR-0070](0070-placements-and-channel-strength.md) §4). In an environment
-where a connection of the bundle's has such a target its pods hold a token, and
-no other bundle's do. A Worker's calls are its host's to make
-([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md)), so the host's
-pods hold the token for a connection that a Worker declares.
-
-**Each pod says which it is.** `cluster lower` writes
-`automountServiceAccountToken` in the spec of each pod, `true` or `false`, and
-`cluster k8s` holds an operator's manifest to the same. A manifest gives a pod a
-token in three ways (each tried on kind 0.33.0, which is release 1.37.0):
-
-| In the manifest | What the pod's containers hold |
-|---|---|
-| a pod that says nothing, or `true` | its account's token |
-| a volume that asks for a token (`serviceAccountToken`) | that token, whatever the pod says |
-| a Secret of type `kubernetes.io/service-account-token` | the token that the cluster writes into the Secret, where a container reads it |
-
-A pod that says `false`, and has neither of the others, holds none. Where the
-bundle declares no such connection, `cluster k8s` refuses each of the three by
-name, and says what to write.
-
-A service account may say it for its pods. `cluster k8s` does not go by that. A
-pod that says `true` is given the token all the same, and an account changed to
-say `false` took it from no pod that ran. A pod whose own manifest comes to say
-`false` is made anew by its Deployment, without one.
-
-**A token is for somebody.** A volume may ask for one for an audience of its
-own, such as a store of secrets. The API server answers such a one 401, so it is
-not refused. A token is for that server where the volume names no audience, or
-names the server as its cluster does (`kubernetes.default.svc`).
-
-**What the token lets a program do is what its account may.** Each bundle placed
-`kubernetes` has a namespace of its own, so the account its pods run as by
-default is its own too. With nothing bound to that account, the API server told
-a pod what it says of itself (`/api` and `/apis`: 200 with the token, 403 with
-none) and refused it the cluster's namespaces, pods and Secrets. More is for a
-Role that the bundle's operator binds to the account, in a file that the
-placement row lists (`extraManifests`). A bundle that declares `outside = "any"`
-and no such connection reaches that server as it does any host, and is nobody
-there.
-
-**Asking for the token is what shows that the connection is used.** A program
-finds that server by variables that Kubernetes gives every container
-(`KUBERNETES_SERVICE_HOST`), so no address in the manifest need name it. A
-manifest that asks for the token, in any of the three ways, evidences the
-connection. Where none does, the connection is an `unknown` note, which says
-what to write and which `--fail-on unknown` refuses (ADR-0070 §2). A pod that
-says nothing asks for nothing.
-
-**What is not held yet:**
-
-- what the account may do at that server: the Roles and bindings that a manifest
-  holds are copied as they are;
-- a pod that no manifest shows, which holds its account's token unless what
-  makes it says otherwise. The admission policy that §12 names would hold it
-  too;
-- a token for that server by another name. Each API server is told which
-  audience it goes by, and kind's goes by
-  `https://kubernetes.default.svc.cluster.local` alone;
-- a certificate that a volume asks for in the pod's name (`podCertificate`).
-  kind 0.33.0 issued none for three signers tried, so whether that server knows
-  a pod by one was not seen;
-- a credential for that server that an operator keeps in a Secret or ConfigMap
-  of their own, which is not told from any other value there;
-- what a plan says of any of this, which `inspect` does not compare.
-
-Prior art: GKE's guide asks the same of a pod that does not call the API server
-("set automountServiceAccountToken=false in the Pod specification"), and gives
-each workload an account of its own, with a least-privilege role ([best
-practices for GKE
-RBAC](https://docs.cloud.google.com/kubernetes-engine/docs/best-practices/rbac),
-read on 2026-12-31). Of 86 workloads in 31 published manifests read that day, 75
-left it to the default, and 27 held the token of an account that their file
-binds to no role.
-
-Rejected:
-
-- **A field for it.** The connection says it already, and a token that no
-  connection uses would be a grant (§9).
-- **Go by the account.** Above. None of those 86 workloads relies on its account
-  to say `false`.
-- **Write the line into the manifest.** It is its operator's, and copied
-  unchanged (ADR-0070 §2).
-- **Write the namespace's `default` account, with the line.** The cluster makes
-  that account by itself as soon as the namespace is there. A directory that
-  held both failed to apply 37 times of 40.
-- **A note in place of a refusal.** A need nobody declared would be met on one
-  placement alone.
-
-Held by `cli/test/cluster/manifest-tokens.test.mjs`. CI's lowered-kind and
-lowered-knative jobs ask the pods they start whether they hold a token. In the
-first, the API server knows the one bundle that declares the connection by its
-token, and once that bundle declares none, its new pod holds none.
 
 ## Consequences
 

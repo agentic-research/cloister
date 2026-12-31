@@ -381,12 +381,12 @@ test("a connection to a socket is not held when someone else is in the directory
 
 test("a connection's strength is what its two placements deliver, with the mechanism named", async () => {
   const kind = clusterGraph(await cluster("test/e2e/lowered-kind/cluster.toml"), "local");
-  // The last two edges' far ends are Services cloister does not place: no
-  // placement delivers anything there, so each is "none", and says why
+  // The last edge's far end is a Service cloister does not place: no
+  // placement delivers anything there, so it is "none", and says why
   // (ADR-0069 §1 and ADR-0070 §3, amendments of 2026-12-08).
   assert.deepEqual(kind.edges.map((e) => [e.from, toLabel(e), e.strength]), [
     ["caller", "server", "policy"], ["probe", "server", "policy"], ["reader", "server", "policy"], ["caller", "store", "policy"], ["vm", "published", "none"], ["caller", "published", "policy"],
-    ["caller", "front", "none"], ["caller", 'Service "ledger" in namespace "ops", port 8080', "none"], ["reader", 'Service "kubernetes" in namespace "default", port 443', "none"],
+    ["caller", "front", "none"], ["caller", 'Service "ledger" in namespace "ops", port 8080', "none"],
   ]);
   // Who reaches a port with expose = "edge" is its manifest's to say. The reason of each other edge is a NetworkPolicy's.
   const open = kind.edges.find((e) => e.to === "front");
@@ -516,9 +516,9 @@ test("`cloister cluster graph` prints the graph, and --json prints it as data", 
   lines.length = 0;
   assert.equal(await clusterMain(["graph", "--dir", resolve(ROOT, "test/e2e/lowered-kind"), "--json"], deps), 0);
   const edges = JSON.parse(lines.join("\n")).edges;
-  assert.deepEqual(edges.map((e) => e.role), ["peer", "peer", "peer", "peer", "peer", "peer", "peer", "unplaced", "unplaced"]);
+  assert.deepEqual(edges.map((e) => e.role), ["peer", "peer", "peer", "peer", "peer", "peer", "peer", "unplaced"]);
   // An edge to a Service names it as data, and a bundle edge names none.
-  assert.deepEqual(edges.map((e) => [e.to, e.service]).slice(-3), [
-    ["front", { name: "", namespace: "", port: 0 }], ["", { name: "ledger", namespace: "ops", port: 8080 }], ["", { name: "kubernetes", namespace: "default", port: 443 }],
+  assert.deepEqual(edges.map((e) => [e.to, e.service]).slice(-2), [
+    ["front", { name: "", namespace: "", port: 0 }], ["", { name: "ledger", namespace: "ops", port: 8080 }],
   ]);
 });

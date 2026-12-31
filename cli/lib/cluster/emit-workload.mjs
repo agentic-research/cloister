@@ -55,7 +55,6 @@ import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
 import { dialerOf, placedConnections, placedEnvRows } from "./hosts.mjs";
 import { securityContext } from "./k8s-privileges.mjs";
-import { isApiServer } from "./outside.mjs";
 import { needsRoot, rightsOf } from "./privileges.mjs";
 import { hostStart, workerConnections } from "./worker-connections.mjs";
 
@@ -311,28 +310,6 @@ const rightsLines = (bundle) => needsRoot(bundle)
   ];
 
 /**
- * The names of the connections by which bundle `name`'s pods call their cluster's
- * API server in `env`, a Worker's inside it among them.
- */
-const apiCalls = (name, { byName, connections, env }) => connections
-  .filter((c) => dialerOf(c, byName) === name && c.targets.some((t) => t.env === env && isApiServer(t.kubernetesService)))
-  .map((c) => c.name);
-
-/** What the header says of whether the pod holds a token for that server, by those connections. */
-const tokenLines = (calls, kind) => calls.length === 0
-  ? [
-    "Its pod holds no token for the cluster's API server, since cluster.toml does not declare that",
-    "this bundle calls it (ADR-0078 §14).",
-  ]
-  : [
-    `Its pod holds its account's token for the cluster's API server, for ${calls.map((c) => `connection "${c}"`).join(" and ")}`,
-    "(ADR-0078 §14). What that account may do there is for a Role bound to it to say, in a file of",
-    "yours that this placement row's extraManifests lists.",
-    // Knative v1.24.0 takes a Service that says `false`, and refuses one that says `true`.
-    ...(kind === "knative" ? ["Nothing below asks for it: Kubernetes gives it unasked, and Knative refuses a Service that asks."] : []),
-  ];
-
-/**
  * A container's `command` and `args`, from the bundle's start (`startOf`),
  * each only when it has one, and each item as kubelet passes it on
  * (`kubeletLiteral`). An address token in args is where the pod listens
@@ -450,8 +427,6 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
     ...(resources.limits ? { resources } : {}),
     securityContext: securityContext({ root: needsRoot(bundle), rights: rightsOf(bundle, env) }, "kubernetes"),
   };
-  const calls = apiCalls(name, { byName, connections, env });
-  const pod = { automountServiceAccountToken: calls.length > 0, containers: [container] };
   const labels = () => ({ [LABEL]: name });
   const metadata = () => ({ name, namespace: name, labels: labels() });
   const objects = [];
@@ -460,14 +435,14 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
       apiVersion: "batch/v1",
       kind: "Job",
       metadata: metadata(),
-      spec: { template: { metadata: { labels: labels() }, spec: { ...pod, restartPolicy: "Never" } } },
+      spec: { template: { metadata: { labels: labels() }, spec: { containers: [container], restartPolicy: "Never" } } },
     });
   } else {
     objects.push({
       apiVersion: "apps/v1",
       kind: "Deployment",
       metadata: metadata(),
-      spec: { replicas: 1, selector: { matchLabels: labels() }, template: { metadata: { labels: labels() }, spec: pod } },
+      spec: { replicas: 1, selector: { matchLabels: labels() }, template: { metadata: { labels: labels() }, spec: { containers: [container] } } },
     });
   }
   if (ports.length) {
@@ -507,7 +482,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
   const header = headerOf({
     name, env, external, source, literal, bound, secrets, inside, pinnedBy, resources,
     what: `a ${job ? "Job" : "Deployment"}${edge.length ? ", a Service and a NetworkPolicy" : ports.length ? " and a Service" : ""}`,
-    tail: [...rightsLines(bundle), "", ...tokenLines(calls, "kubernetes"), "", ...admitted(callers, bridges, kept), ...(edge.length ? ["", ...opened(policy, edge.map((p) => p.name), kept)] : [])],
+    tail: [...rightsLines(bundle), "", ...admitted(callers, bridges, kept), ...(edge.length ? ["", ...opened(policy, edge.map((p) => p.name), kept)] : [])],
   });
   return yamlStreamText(header, objects, `the manifest lowered for "${name}"`);
 }
@@ -551,21 +526,18 @@ export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, 
     ...(resources.limits ? { resources } : {}),
     securityContext: securityContext({ root: needsRoot(bundle), rights: rightsOf(bundle, env) }, "knative"),
   };
-  const calls = apiCalls(name, { byName, connections, env });
   const service = {
     apiVersion: "serving.knative.dev/v1",
     kind: "Service",
     // expose = "cluster" means no route from outside: Knative's own label for it.
     metadata: { name, namespace: name, labels: { [LABEL]: name, ...(port.expose === "edge" ? {} : { [KNATIVE_VISIBILITY_LABEL]: KNATIVE_CLUSTER_LOCAL }) } },
-    spec: { template: { metadata: { labels: { [LABEL]: name } }, spec: { ...(calls.length > 0 ? {} : { automountServiceAccountToken: false }), containers: [container] } } },
+    spec: { template: { metadata: { labels: { [LABEL]: name } }, spec: { containers: [container] } } },
   };
   const header = headerOf({
     name, env, external, source, literal, bound, secrets, inside, pinnedBy, resources,
     what: "a Knative Service",
     tail: [
       ...rightsLines(bundle),
-      "",
-      ...tokenLines(calls, "knative"),
       "",
       `Peers dial it on port ${port.port}; its container listens on ${port.listen}.`,
       port.expose === "edge"

@@ -28,7 +28,7 @@ const workload = (name, labels, ports) => ({
     selector: { matchLabels: { ...labels } },
     template: {
       metadata: { labels: { ...labels } },
-      spec: { automountServiceAccountToken: false, containers: [{ name, image: `example.com/${name}:1`, ports: Object.entries(ports).map(([port, containerPort]) => ({ name: port, containerPort })), securityContext: held() }] },
+      spec: { containers: [{ name, image: `example.com/${name}:1`, ports: Object.entries(ports).map(([port, containerPort]) => ({ name: port, containerPort })), securityContext: held() }] },
     },
   },
 });
