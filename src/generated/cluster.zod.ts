@@ -140,6 +140,8 @@ export const InputSpecSchema: z.ZodType<InputSpec> = z.lazy(() =>
     requiresSessionRetired: z.boolean().default(false),
     connection: ConnectionSchema,
     mutableTagReason: z.string().default(""),
+    /** The name of the vault service that makes the requests to the input's server, with the credential it asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding. */
+    vaultService: z.string().default(""),
   }).strict());
 
 export interface InputSpec {
@@ -156,6 +158,7 @@ export interface InputSpec {
   requiresSessionRetired: boolean;
   connection: Connection;
   mutableTagReason: string;
+  vaultService: string;
 }
 
 export const RouteSchema: z.ZodType<Route> = z.lazy(() =>
@@ -411,7 +414,7 @@ export const PlacementSpecSchema: z.ZodType<PlacementSpec> = z.lazy(() =>
   z.object({
     /** The environment this row applies to, for example 'local'. Unique per bundle. */
     env: z.string().default(""),
-    /** Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own. */
+    /** Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it, 'compose' for env 'compose' alone. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own. */
     kind: z.string().default(""),
     /** Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'. */
     manifest: z.string().default(""),
@@ -771,6 +774,8 @@ export const HttpForwardBackendSchema: z.ZodType<HttpForwardBackend> = z.lazy(()
     claims: z.array(z.string()).readonly().default([]),
     /** Which MCP revision the gateway speaks to the upstream: 'current' (2025-11-25), 'next' (2026-07-28, sessionless) or 'auto'. */
     protocolMode: ProtocolModeSchema.default("current"),
+    /** The name of the vault service that makes the backend's requests, with the credential its server asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding. */
+    vaultService: z.string().default(""),
   }).strict());
 
 export interface HttpForwardBackend {
@@ -783,6 +788,7 @@ export interface HttpForwardBackend {
   serviceBinding: string;
   claims: readonly string[];
   protocolMode: ProtocolMode;
+  vaultService: string;
 }
 
 export const McpToolSchema: z.ZodType<McpTool> = z.lazy(() =>
@@ -1020,6 +1026,7 @@ export const GeneratedBackendSchema: z.ZodType<GeneratedBackend> = z.lazy(() =>
     claims: z.array(z.string()).readonly().default([]),
     kind: GeneratedBackendKindSchema.default("mcpProxy"),
     socketPath: z.string().default(""),
+    vaultService: z.string().default(""),
   }).strict());
 
 export interface GeneratedBackend {
@@ -1034,6 +1041,7 @@ export interface GeneratedBackend {
   claims: readonly string[];
   kind: GeneratedBackendKind;
   socketPath: string;
+  vaultService: string;
 }
 
 export const LockedInputEntrySchema: z.ZodType<LockedInputEntry> = z.lazy(() =>

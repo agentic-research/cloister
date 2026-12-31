@@ -82,6 +82,11 @@ function redactBundleId(message: string, bundleIdName: string): string {
   return message.split(bundleIdName).join("<bundleIdName>");
 }
 
+/** The store that asks the vault `bundleIdName` names, or null where `env` binds no vault. */
+export function vaultStore(env: Env, bundleIdName: string): CredentialStore | null {
+  return env.VAULT_STORE ? new VaultDoCredentialStore({ env, bundleIdName }) : null;
+}
+
 export class VaultDoCredentialStore implements CredentialStore {
   private readonly env:          Env;
   private readonly bundleIdName: string;

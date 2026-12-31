@@ -369,7 +369,8 @@ own, which issues a certificate each time the shim asks for one.
   master (`DEV_CA_MASTER`), the epoch every run's authority carries
   (`RUN_EPOCH`, 1) as `DEV_CA_EPOCH`, and the fingerprint every certificate
   claims as `DEV_ALLOWED_SUBS` *(and, since 2026-12-24, when it made the
-  authority, as `DEV_CA_ISSUED_AT_MS`: below)*.
+  authority, as `DEV_CA_ISSUED_AT_MS`; since 2026-12-31 the fingerprint is
+  `DEV_RUN_PEER`: below)*.
 - **Each certificate** names a key pair made when it is issued, has a serial
   of its own, and is valid from the second it is issued for the gateway's
   declared maximum, `[gateway.policy].maxCertLifetimeSeconds` (300 seconds
@@ -775,7 +776,9 @@ now, and the vault reads it at each call
 - **It writes the binding of each other service empty.** `DEV_ALLOWED_SUBS`
   admits the run's peer to every service, and `wrangler dev` binds every name
   `.env.local` holds, so a key kept there would serve the run otherwise. In
-  audit mode the run writes every service's empty.
+  audit mode the run writes every service's empty. *(Since 2026-12-31 a run
+  admits its peer to one service, and leaves the others' to `.env.local`:
+  below.)*
 - **A target that declares custody needs its service to name one.**
   `cloister run` refuses it otherwise, before anything is minted, and names
   the service.
@@ -816,6 +819,49 @@ what a dry run says of the port, and
 `cli/test/harness/confinement-shape.test.mjs` what a run and its dry run
 refuse. `cli/test/cli-surface.test.mjs` holds that the command calls the
 launch in its own process.
+
+### A run changes one service, the one its harness uses (amended 2026-12-31)
+
+A run admitted its peer to every service of the vault, so it wrote the binding
+of each but its harness's own empty. A backend can name a service now, and the
+vault makes the backend's requests with that service's credential
+([ADR-0092](0092-a-backends-credential-is-the-vaults.md)). A run's gateway had
+none for it, so the backend's tools were not listed there.
+
+- **The run names the service it changes** (`applyDevRun`,
+  `src/routes/vault-proxy-route.ts`). `DEV_RUN_SERVICE` is the one its harness
+  uses, and that one admits `DEV_RUN_PEER`, the peer the run's certificates
+  name. With `DEV_RUN_MODE` at `audit`, the route passes its calls through.
+  Every other service is as the declaration has it. `DEV_ALLOWED_SUBS` and
+  `DEV_PASSTHROUGH_SERVICES` are gone.
+- **It gives that service's credential, and no other's**: the key in custody,
+  and the empty text in audit, where the harness brings its own. Another
+  service's is `.env.local`'s to give, as it is under `task dev`. The vault
+  sends it for a backend that names the service, or for a peer the declaration
+  admits. A run's peer is new each run, so the vault's route refuses it there
+  unless the declaration admits any peer, by a glob.
+- **It says which backend it leaves without one.** Where a backend's service
+  has no credential, the run names the two and says why, before it makes
+  anything, and goes on: only that backend's requests are refused. The
+  checkout's wrangler reads `.env.local` for it, as `wrangler dev` binds the
+  file, and only where a backend's service is one the run does not decide.
+
+`test/routes/vault-proxy-dev-mode.test.ts` holds what a run changes, and calls a
+tool of such a backend with a run's certificate.
+`cli/test/harness/run-variables.test.mjs` holds what a run gives, and
+`cli/test/harness/backend-credentials.test.mjs` what it says.
+
+### A run starts the gateway `cluster.toml` declares now (amended 2026-12-31)
+
+A run reads `cluster.toml` for its harness, its skills and how long its
+certificates last. Its gateway serves `gateway/gateway.json`, which
+`cloister cluster generate` writes from the same file, so after an edit that was
+not generated the two said different things, and a run did not notice.
+
+A run, and its dry run, refuse such a declaration before anything is made, with
+exit 1, and name the command that writes it
+([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md) §4,
+amended the same day). `cli/test/harness/served-declaration.test.mjs` holds it.
 
 ## Consequences
 

@@ -266,7 +266,7 @@ test("a connection between two compose bundles is held by a network of its own, 
   assert.deepEqual(beside, held);
 
   // A minStrength the edge does not meet is marked, as for any connection.
-  const elsewhere = { ...ext("db", [port]), placements: [{ env: "local", kind: "compose" }] };
+  const elsewhere = { ...ext("db", [port]), placements: [{ env: "local", kind: "microvm" }] };
   const below = clusterGraph({ bundles: [ext("api"), elsewhere], connections: [{ ...store("api"), minStrength: "capability" }] }, "compose").edges[0];
   assert.deepEqual([below.strength, below.meetsMinimum], ["none", false]);
 });

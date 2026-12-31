@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Which bundles the compose file runs (ADR-0070 §2 amendment 2026-11-19).
+// Which bundles the compose file runs (ADR-0070 §2, amendments of 2026-11-19
+// and 2026-12-31).
 //
 // `compose` is a placement kind. `emit-compose` writes a service for each
 // external bundle placed `compose` in the compose env, and for no other. A
-// bundle that says it is a microVM is no longer run as a plain container
-// because compose happened to be the thing started.
-//
-// One compatibility rule, stated and not inferred per bundle: a cluster in
-// which NO bundle declares a placement row was written before this existed,
-// and compose ran every external bundle in it. It still does, and the file
-// says so. The first placement row anywhere ends that: from then on the rows
-// are what is run.
+// bundle that says it is a microVM, in a row or, with no row, by its
+// executionMode, is not run as a plain container because compose happened to
+// be the thing started.
 //
 // `emit-compose` and `graph.mjs` both read this, so the graph cannot describe
 // a service the file does not contain.
@@ -29,10 +25,7 @@ const isExternal = (bundle) => Boolean(bundle?.kind && typeof bundle.kind === "o
 
 /**
  * @param {object} cluster a parsed cluster
- * @param {string} [env] the env compose is emitted for
  * @returns {{
- *   env: string,
- *   legacy: boolean,
  *   cluster: object,
  *   skipped: Array<{name: string, kind: string|null, reason: string}>,
  * }}
@@ -42,26 +35,24 @@ const isExternal = (bundle) => Boolean(bundle?.kind && typeof bundle.kind === "o
  *   removed: those are bindings in the host's workerd config, and compose
  *   carries nothing for them (ADR-0089 §4). Which those are is read from the
  *   cluster as declared, where every host is. `skipped` names each removed
- *   bundle and why. `legacy` is true when no bundle declares a placement row.
+ *   bundle and why.
  */
-export function composeView(cluster, env = COMPOSE_ENV) {
-  const bundles = cluster.bundles ?? [];
-  const legacy = !bundles.some((b) => (b.placements ?? []).length > 0);
+export function composeView(cluster) {
   const skipped = [];
-  const kept = bundles.filter((b) => {
-    if (!isExternal(b) || legacy) return true;
-    const kind = placementFor(checkableBundle(b), env);
+  const kept = (cluster.bundles ?? []).filter((b) => {
+    if (!isExternal(b)) return true;
+    const kind = placementFor(checkableBundle(b), COMPOSE_ENV);
     if (kind === "compose") return true;
     skipped.push({
       name: b.name,
       kind,
       reason: kind === null
-        ? `it has placements, and none is for env "${env}"`
-        : `it is placed "${kind}" for env "${env}"${(b.placements ?? []).length === 0 ? " (implicitly, from its executionMode)" : ""}`,
+        ? `it has placements, and none is for env "${COMPOSE_ENV}"`
+        : `it is placed "${kind}" for env "${COMPOSE_ENV}"${(b.placements ?? []).length === 0 ? " (implicitly, from its executionMode)" : ""}`,
     });
     return false;
   });
-  return { env, legacy, cluster: { ...cluster, bundles: kept, connections: placedConnections(cluster) }, skipped };
+  return { cluster: { ...cluster, bundles: kept, connections: placedConnections(cluster) }, skipped };
 }
 
 /**
@@ -87,14 +78,13 @@ export function composeView(cluster, env = COMPOSE_ENV) {
  * reader says who it is before it.
  *
  * @param {Array<object>} bundles validated bundles; one that is not external reads none
- * @param {string} [env] the compose env
  * @returns {Map<string, {variable: string, secret: string, key: string, bundle: string, row: string}>}
  *   keyed `bundle\0row`
  */
-export function secretVariables(bundles, env = COMPOSE_ENV) {
+export function secretVariables(bundles) {
   const out = new Map();
   const byVariable = new Map();
-  const named = `a [[bundles.placements.secrets]] row on its compose placement for env "${env}" names the variable`;
+  const named = `a [[bundles.placements.secrets]] row on its compose placement for env "${COMPOSE_ENV}" names the variable`;
   for (const b of bundles ?? []) {
     if (!isExternal(b)) continue;
     for (const row of placedEnvRows(b)) {
@@ -107,7 +97,7 @@ export function secretVariables(bundles, env = COMPOSE_ENV) {
             "the vault injects one on its way out (ADR-0081 §2, ADR-0082). A value that is not a credential is a literal",
         );
       }
-      const { secret: variable, placed } = secretIn(row, b, env);
+      const { secret: variable, placed } = secretIn(row, b, COMPOSE_ENV);
       const key = secretKeyOf(row);
       if (key !== DEFAULT_SECRET_KEY && !placed.secret) {
         throw new Error(

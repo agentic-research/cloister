@@ -24,6 +24,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { parseTomlToCluster } from "../cluster/toml-to-cluster.mjs";
+import { backendServices } from "../cluster/vault-services.mjs";
 import { environmentNames } from "./environment.mjs";
 
 /**
@@ -112,7 +113,8 @@ export function declaredModes(target) {
 
 /**
  * Load `[[gateway.harnessTargets]]`, `[[gateway.vaultProxyServices]]`,
- * `[[gateway.skills]]` and `[gateway.policy]` from the operator surface.
+ * `[[gateway.skills]]` and `[gateway.policy]` from the operator surface, and
+ * which of the services make a backend's requests (ADR-0092).
  *
  * cluster.toml is read by the CLI's one reader of it, `parseTomlToCluster`,
  * which every cluster command uses: the schema's types and defaults, and the
@@ -129,6 +131,7 @@ export function declaredModes(target) {
  *
  * @param {string} clusterTomlPath
  * @returns {Promise<{targets: readonly HarnessTarget[], services: readonly VaultProxyService[],
+ *   backendServices: ReturnType<typeof backendServices>,
  *   skills: readonly SkillDeclaration[], policy: InterlacePolicy}>}
  */
 export async function loadHarnessConfig(clusterTomlPath) {
@@ -144,6 +147,7 @@ export async function loadHarnessConfig(clusterTomlPath) {
   return {
     targets: cluster.gateway.harnessTargets,
     services: cluster.gateway.vaultProxyServices,
+    backendServices: backendServices(cluster),
     // ADR-0061 — declared skills, verified at load by verifySkills().
     skills: cluster.gateway.skills,
     // What the gateway publishes of a certificate it admits: a run's

@@ -529,14 +529,8 @@ export async function main(argv, deps = {}) {
   if (args.sub === "up") {
     // The bundle that runs the gateway is given gateway/, which must be what
     // cluster.toml renders now, as the compose file must (ADR-0090 §4).
-    let stale;
-    let notes = [];
-    try {
-      const { gatewayDrift } = await import("../lib/cluster/generate.mjs");
-      ({ stale, notes } = await gatewayDrift({ root, env: deps.env ?? process.env }));
-    } catch (error) {
-      stale = [error.message];
-    }
+    const { gatewayDrift } = await import("../lib/cluster/generate.mjs");
+    const { stale, notes } = await gatewayDrift(root);
     if (stale.length > 0) {
       for (const problem of stale) errLog(`cloister cluster up: ${problem}`);
       errLog("cloister cluster up: nothing was started");

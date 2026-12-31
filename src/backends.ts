@@ -23,6 +23,7 @@ import * as z from "zod";
 
 import mcpSchema from "./generated/mcp/protocol.2026-07-28.json";
 import { fixedCodes } from "./mcp-error-codes.ts";
+import type { AfterAnswer } from "./router.ts";
 import type { Env, McpTool } from "./types.ts";
 import { isRecord } from "./wire/json-object.ts";
 import type { OriginSet } from "./wire/origin.ts";
@@ -31,11 +32,10 @@ export interface ToolBackend {
   tools(): McpTool[];
   handles(toolName: string): boolean;
   /**
-   * Invoke a tool. `context` is who calls and what else the call brings,
-   * which the edge always gives; an `mcpProxy` backend reads it, and the
-   * other kinds have no use for it.
+   * Invoke a tool. `context` is who calls and what else the call brings: an
+   * `mcpProxy` backend reads it, and the other kinds have no use for it.
    */
-  invoke(toolName: string, args: Record<string, unknown>, env: Env, context?: CallContext): Promise<ToolResult>;
+  invoke(toolName: string, args: Record<string, unknown>, env: Env, context: CallContext): Promise<ToolResult>;
   /**
    * Whether the backend carries a tool's request for input to the client and
    * its answers back (`CallContext.input`; ADR-0015, amended 2026-12-26). One
@@ -50,16 +50,16 @@ export interface ToolBackend {
    * the hot path: implementations cache with a TTL and dedupe concurrent
    * calls. Errors are swallowed — Asserted catalog stays as fallback.
    */
-  refreshTools?(env: Env): Promise<void>;
+  refreshTools?(env: Env, context: RequestContext): Promise<void>;
   /**
-   * Optional cache metadata from the backend's last refresh (SEP-2549 /
-   * cloister-db6ac8). For proxy backends this is whatever the UPSTREAM's
-   * tools/list declared; the MCP edge merges across backends by taking the
-   * MINIMUM ttlMs — serving one backend's entries past the freshness it
-   * declared is a correctness bug — and never widens cacheScope beyond
-   * "private". Backends without an opinion omit the method.
+   * How much longer the tools the backend lists are fresh, in milliseconds
+   * (SEP-2549 / cloister-db6ac8). For a proxy backend that is what is left of
+   * the time its upstream gave its listing (ADR-0006, amended 2026-12-31). The
+   * MCP edge gives a client the least that any backend says: serving one
+   * backend's entries past the freshness it declared is a correctness bug. A
+   * backend without an opinion omits the method, or gives none.
    */
-  cacheMeta?(): { ttlMs?: number; cacheScope?: "public" | "private" } | undefined;
+  listingTtlMs?(): number | undefined;
   /**
    * The content-origin set for what this backend ingests (ADR-0065 phase 2,
    * threat model §21). A backend that omits it says nothing of where its
@@ -95,14 +95,21 @@ export class JsonRpcInvocationError extends Error {
   }
 }
 
-/** Who calls a tool, and what the call brings beside the tool's name and arguments. */
-export interface CallContext {
+/** The client's request a backend is asked inside: whose it is, and what keeps its work running. */
+export interface RequestContext {
   /**
-   * The calling peer's fingerprint, from its verified lease, or the anonymous
-   * sentinel with the gate off. The proxy answers an upstream's `roots/list`
-   * from this peer's cache.
+   * The peer's fingerprint, from its verified lease, or the anonymous sentinel
+   * with the gate off. The proxy answers an upstream's `roots/list` from this
+   * peer's cache, and has the vault count what the request causes for it
+   * (ADR-0092).
    */
   readonly peerFp: string;
+  /** What sees through the work that other clients' requests wait for too, though this one's client leaves. */
+  readonly ctx: AfterAnswer;
+}
+
+/** The request that calls a tool, and what the call brings beside the tool's name and arguments. */
+export interface CallContext extends RequestContext {
   /** What the client can be asked for, and what it answers. Absent for a client on the legacy revision, which has neither. */
   readonly input?: ClientInput;
 }

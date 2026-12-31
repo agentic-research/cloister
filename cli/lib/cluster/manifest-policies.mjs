@@ -157,7 +157,7 @@ export function refuseWritten(files, { bundle, kind }) {
  * @returns {Array<{port: string, policy: string, source: string}>} each caller besides the declared ones that a
  *   policy admits, in words, with the port of `open` it reaches
  */
-export function holdPolicies(files, { bundle, env, selector, callers, open }) {
+export function holdCallers(files, { bundle, env, selector, callers, open }) {
   const objects = files.flatMap((f) => f.objects);
   const templates = podTemplates(objects);
   const answering = servicePods(objects, selector);

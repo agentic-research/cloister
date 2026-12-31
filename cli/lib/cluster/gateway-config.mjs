@@ -376,9 +376,14 @@ function declaredTextNames(declaration) {
   return named;
 }
 
-/** The field each kind of backend that asks a peer names its service in, and the one it names a URL var in, if it has one. */
+/**
+ * The field each kind of backend that asks a peer names its service in, and the
+ * one it names a URL var in, if it has one. A backend that gives the field
+ * `instead` names neither: an `mcpProxy` one whose requests the vault makes, at
+ * the URL of the vault service it names (ADR-0092).
+ */
 const BACKEND_PEER = {
-  mcpProxy: { service: "serviceBinding", url: "urlBinding" },
+  mcpProxy: { service: "serviceBinding", url: "urlBinding", instead: "vaultService" },
   serviceBinding: { service: "binding" },
   udsForward: { service: "companionBinding", url: "companionUrlBinding" },
   leylineNet: { service: "companionBinding", url: "companionUrlBinding" },
@@ -387,13 +392,13 @@ const BACKEND_PEER = {
 /**
  * Each service binding `declaration` names that the gateway's Worker asks
  * under workerd: the name, empty where the field is left out, the field that
- * gives it, what declares that, and the URL var named beside it (ADR-0090
- * §8). They are the fields typed `BindingName<"service", P>` with "workerd"
- * in `P` (src/core-env.ts), to which cli/test/cluster/gateway-config.test.mjs
- * holds this list.
+ * gives it, what declares that, the URL var named beside it, and the field that
+ * would stand in place of both (ADR-0090 §8). They are the fields typed
+ * `BindingName<"service", P>` with "workerd" in `P` (src/core-env.ts), to which
+ * cli/test/cluster/gateway-config.test.mjs holds this list.
  *
  * @param {object} declaration gateway/gateway.json, parsed
- * @returns {Array<{at: string, by: string, field: string, name: string, url: string}>}
+ * @returns {Array<{at: string, by: string, field: string, name: string, url: string, instead?: string}>}
  */
 export function declaredServiceNames(declaration) {
   return (declaration.routes ?? []).flatMap(({ path, kind = {} }, i) => {
@@ -405,8 +410,9 @@ export function declaredServiceNames(declaration) {
       ...(tenantDispatch?.tenants ?? []).map((tenant, j) => named(`tenantDispatch.tenants[${j}]`, `tenant "${tenant.name}" of ${route}`, "binding", tenant)),
       ...(mcp?.backends ?? []).flatMap(({ name, kind: backend = {} }, j) =>
         Object.entries(BACKEND_PEER)
-          .filter(([member]) => backend[member] !== undefined)
-          .map(([member, { service, url }]) => named(`mcp.backends[${j}].kind.${member}`, `backend "${name}" of ${route}`, service, backend[member], url)),
+          .filter(([member, { instead }]) => backend[member] !== undefined && (instead === undefined || (backend[member][instead] ?? "") === ""))
+          .map(([member, { service, url, instead }]) =>
+            ({ ...named(`mcp.backends[${j}].kind.${member}`, `backend "${name}" of ${route}`, service, backend[member], url), instead })),
       ),
     ];
   });
@@ -621,7 +627,7 @@ export function renderGatewayConfig(template, cluster, declaration) {
   }
   // Nor does one that names a service the cluster gives no binding for (§8).
   const peers = clusterServices(cluster, built.worker).map(({ name }) => name);
-  for (const { by, field, name, url } of declaredServiceNames(declaration)) {
+  for (const { by, field, name, url, instead } of declaredServiceNames(declaration)) {
     if (peers.includes(name)) continue;
     const says = name !== "" ? `names ${JSON.stringify(name)} as its ${field}, and the cluster gives the gateway no service of that name`
       : `gives no ${field}${url === "" ? "" : `, only the URL var ${JSON.stringify(url)}, and a workerd config holds no URL (ADR-0090 §5)`}`;
@@ -629,7 +635,8 @@ export function renderGatewayConfig(template, cluster, declaration) {
     throw new Error(
       `gateway.json: ${by}${input === undefined ? "" : `, which input "${input.name}" brings,`} ${says}, so under workerd it would reach nothing. A service is bound by an env row of ` +
         `"${host.name}" that names a connection (ADR-0075 §14), or by the serviceBinding of an input that runs in no bundle ` +
-        `(§17). ${peers.length === 0 ? "This cluster declares neither" : `This cluster's are ${peers.join(", ")}`} (ADR-0090 §8)`,
+        `(§17). ${peers.length === 0 ? "This cluster declares neither" : `This cluster's are ${peers.join(", ")}`} (ADR-0090 §8)` +
+        (instead === undefined ? "" : `. A server outside the cluster is asked through the vault service ${input === undefined ? "a backend" : "an input"} names as its ${instead} (ADR-0092)`),
     );
   }
 

@@ -7,13 +7,14 @@
 //   node gen/cluster-ts.mjs --check   fail if it is stale (the gate)
 //
 // `cloister cluster generate` writes what a cluster directory runs from:
-// canonical cluster.toml, gateway/gateway.json and cluster.compose.yaml. This file
-// is not one of them. Its readers are this repository's rails, tests and dev
-// launcher (lint:bundle-isolation reads it, for one), and nothing a cluster
-// runs reads it. The command wrote it into every directory it generated, a
-// scaffold included, where nothing reads it. As ADR-0087 decided for the page
-// that documents this repository's cluster, a file only this repository reads
-// is written by a script here, not by the command an operator runs.
+// canonical cluster.toml, gateway/ and cluster.compose.yaml. This file is not
+// one of them. Its readers are this repository's rails and tests
+// (lint:bundle-isolation reads it, for one): nothing a cluster runs reads it,
+// and nothing that starts one. The command wrote it into every directory it
+// generated, a scaffold included, where nothing reads it. As ADR-0087 decided
+// for the page that documents this repository's cluster, a file only this
+// repository reads is written by a script here, not by the command an
+// operator runs.
 
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";

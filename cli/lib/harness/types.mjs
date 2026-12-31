@@ -172,9 +172,11 @@ export class PreconditionError extends Error {
  * @property {import("./targets.mjs").HarnessTarget} target
  *                                         The harness-targets.mjs row.
  * @property {any} service                 The vaultProxyServices row.
- * @property {readonly import("./targets.mjs").VaultProxyService[]} services
- *                                         Every row, whose credential bindings
- *                                         a run sets, its own to the key.
+ * @property {ReturnType<typeof import("../cluster/vault-services.mjs").backendServices>} backendServices
+ *                                         The rows that make a backend's
+ *                                         requests, with the names of the
+ *                                         backends and inputs that name it
+ *                                         (ADR-0092).
  * @property {readonly import("./targets.mjs").SkillDeclaration[]} skills
  *                                         Declared skills, verified BEFORE
  *                                         minting (ADR-0061).
@@ -318,6 +320,9 @@ export class PreconditionError extends Error {
  * @property {() => string} [homedir]  The home directory a target's state
  *                                     directory is under.
  * @property {typeof import("./targets.mjs").loadHarnessConfig} [loadHarnessConfig]
+ *   Reads what a run needs of a cluster.toml. The default also refuses a
+ *   gateway/gateway.json, which the run's gateway serves, that is not what
+ *   the file renders now (`loadServedConfig`, ./launch.mjs).
  * @property {Function} [resolveNativeHelper]
  * @property {Function} [startLocalRouter]
  * @property {(dir: string) => import("../dev/wrangler-bin.mjs").InstalledWrangler | null} [wranglerBin]

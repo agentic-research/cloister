@@ -138,6 +138,11 @@ bootstrap fails with a named error and leaves nothing behind. That ordering is
 deliberate: minting is the security-relevant step, and a half-bootstrapped tree
 with a stray credential is worse than a clean refusal.
 
+It checks the gateway's declaration there too. The gateway a run starts serves
+`gateway/gateway.json`, which `cloister cluster generate` writes from
+`cluster.toml`. After an edit that changes what the gateway serves, a run
+refuses until you have run that command, and names it.
+
 This is a prerequisite for **`cloister run` only**. `task lint`, `task test` and
 `task verify` do not need it and must never need it — a gate that required a
 local credential to run would be a gate contributors could not run.
@@ -219,8 +224,9 @@ It refuses what a run refuses of the command and of `cluster.toml`, with exit
 2: a harness no `[[gateway.harnessTargets]]` row declares, `--audit` for a
 harness that declares no audit mode, a file the parser refuses, a `--repo`
 given twice, inside another, or reaching the checkout, and a `--shim-port` that
-is another of the run's own ports. What it finds on the machine it reports, and
-exits 0. When a declared skill is ABSENT, CHANGED or
+is another of the run's own ports. It refuses a `gateway/gateway.json` that is
+not what `cluster.toml` renders now with exit 1, as a run does. What it finds on
+the machine it reports, and exits 0. When a declared skill is ABSENT, CHANGED or
 UNREADABLE, or when a directory every confined run is granted reaches the
 checkout (a checkout under the system's temporary directory on macOS, say), it
 says a run refuses to start; `cloister skills list` is the command that exits
@@ -245,14 +251,22 @@ Both are useful for checking your setup before a demo.
 `wrangler dev` is named two files, and binds those alone, a later file's value
 over an earlier one's: the checkout's `.env.local`, then a file of the run's
 own, `gateway.env`. That file holds dev mode and its inputs: `CLOISTER_MODE`,
-the dev CA's master and epoch, the peer the run's cert names, and in audit
-mode the service passed through, or in custody mode the key, as the binding
-its service names (`credentialBinding` in `cluster.toml`). The run writes every
-one of them, and each other service's binding, empty when its mode does not
-use it, so a value in `.env.local` reaches neither a run's dev mode nor its
-vault's services. It writes
-each value as wrangler reads it, and refuses, before anything is minted, one
-wrangler would read as something else, naming the variable and not the value.
+the dev CA's master and epoch, the vault service your harness uses, the peer the
+run's cert names, which that service admits, and the run's mode. It holds the
+key too, as the binding that service names (`credentialBinding` in
+`cluster.toml`), which is empty in audit mode. The run writes every one of them,
+so a value of one in `.env.local` never reaches it. It writes each value as
+wrangler reads it, and refuses, before anything is minted, one wrangler would
+read as something else, naming the variable and not the value.
+
+Any other vault service's key is `.env.local`'s to give. The vault sends it for a
+`/mcp` backend that names the service, whether you declare the backend or an
+input brings it
+([GETTING-STARTED §12](../GETTING-STARTED.md#12-reference--adding-a-new-mcp-fronted-service),
+step 3). Your harness uses such a service through the backend's tools, and by
+the vault's own route only where `cluster.toml` admits any peer to it. Where
+`.env.local` gives such a service no key, the run names it, and the backend or
+input that uses it, before it makes anything, and goes on without those tools.
 
 The file is readable by you alone, in a directory of the run's own beneath
 `~/.local/state/cloister/harness-runs/` (`$CLOISTER_STATE_DIR/harness-runs/`

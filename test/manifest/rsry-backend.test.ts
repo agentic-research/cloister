@@ -32,8 +32,7 @@ describe("ADR-0033 / cloister-c2bd47 — rsry_* mcpProxy backend pinned in manif
     expect(rsry).toBeDefined();
     expect(rsry && "mcpProxy" in rsry.kind).toBe(true);
     if (rsry && "mcpProxy" in rsry.kind) {
-      expect(rsry.kind.mcpProxy.serviceBinding).toBe("ROSARY_BUNDLE");
-      expect(rsry.kind.mcpProxy.urlBinding).toBe("ROSARY_MCP_URL");
+      expect(rsry.kind.mcpProxy).toMatchObject({ serviceBinding: "ROSARY_BUNDLE", urlBinding: "ROSARY_MCP_URL" });
     }
   });
 

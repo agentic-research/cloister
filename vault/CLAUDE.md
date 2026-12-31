@@ -2,8 +2,9 @@
 
 What a change to the vault needs, beside the root's [`CLAUDE.md`](../CLAUDE.md).
 [`README.md`](README.md) says what each file is for. The Durable Object that
-uses this library is `src/vault-store.ts`, and the route in front of it
-`src/routes/vault-proxy-route.ts`.
+uses this library is `src/vault-store.ts`. Two things ask it: the vault's route,
+`src/routes/vault-proxy-route.ts`, and an `mcpProxy` backend that names a vault
+service, `src/manifest/backends/vaulted-upstream.ts` (ADR-0092).
 
 ## Credential injection happens in one place: `vault/src/inject.ts`
 

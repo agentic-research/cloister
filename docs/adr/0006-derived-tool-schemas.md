@@ -54,10 +54,13 @@ Semantics:
 - **`dynamicTools = false` (default).** Existing behavior. The `tools` field
   is the catalog. Asserted evidence — drift is the consumer's problem.
 - **`dynamicTools = true`.** On the first `tools/list` request the backend
-  POSTs `tools/list` to `urlBinding`'s URL. Each returned tool is advertised
+  POSTs `tools/list` to `urlBinding`'s URL (for every page of it, amended
+  2026-12-31, below). Each returned tool is advertised
   as `${handlesPrefix}${upstream_name}` (amended 2026-12-23, below: as
   `${stripPrefix}${upstream_name}`). Result is cached with a 60-second
-  TTL; concurrent first-fetches share one inflight Promise.
+  TTL; concurrent first-fetches share one inflight Promise (amended
+  2026-12-31, below: one the runtime sees through, and nobody waits for without
+  end).
 - **`stripPrefix`.** Applied to tool names before forwarding `tools/call`.
   For mache: advertised `mache_get_overview` → wire `get_overview`. For LLO
   whose upstream already prefixes with `lsp_`, leave `stripPrefix = ""`.
@@ -110,6 +113,8 @@ ships and a `signed-by-cloister` token can wrap the cached manifest.
   signing pass.
 - **Concurrent first-fetch thundering herd.** Single inflight Promise per
   cache slot; secondary callers await the same fetch. Standard pattern.
+  Amended 2026-12-31, below: the fetch goes on though the client whose request
+  began it leaves.
 - **Tool name collision with another backend.** Build-time validator in
   `scripts/build-manifest.mjs` already rejects duplicate tool names across
   backends; with `dynamicTools = true` we cannot validate at build time
@@ -327,3 +332,113 @@ for nested prefixes. `test/contracts.test.ts` calls `find_callers` and
 `mache_find_callers` through the edge with the `callgraph`-shaped backend
 named first, and each reaches the upstream that lists it.
 `test/manifest/runtime.test.ts` holds each refusal.
+
+## Amendment 2026-12-31 — what several requests wait for is seen through (cloister-ca2582)
+
+The Decision has the first fetches that come at once share one promise in
+flight, and a session with an upstream that asks for one is opened so too. One
+client's request begins the ask, and the others' requests wait for what it comes
+to. The runtime cancels what a request started once its client leaves, and a
+promise of that then settles for nobody, so whoever waited for it would wait on.
+
+Such an ask is a `SharedAsk` (`src/manifest/backends/shared-ask.ts`), with two
+rules:
+
+- **It is seen through.** The request that begins an ask hands the runtime its
+  own wait for it (`AfterAnswer`, ADR-0002, amended 2026-12-23), so the ask goes
+  on when that client leaves. No more than the ask is kept: what a request asks
+  for its own client, a call of a tool above all, still ends when that client
+  leaves, as a call through the vault does (ADR-0082, amended 2026-12-23).
+- **Nobody waits for it without end.** Each request waits by a timer of its own,
+  until 30 seconds after the ask began, and is then told that the upstream did
+  not answer. A request that comes later begins another. So what the others are
+  given rests neither on the upstream nor on how long a platform keeps what a
+  request left behind.
+
+Nothing bounded that wait before. An upstream that does not answer is now left
+out of a listing after 30 seconds, which is half of what a client on MCP's
+TypeScript SDK waits for an answer unless it is told otherwise
+(`DEFAULT_REQUEST_TIMEOUT_MSEC` of version 1.32.3), so the client is given the
+other upstreams' tools while it still waits. A call of a tool takes as long as
+the tool does, and nothing here bounds it.
+
+A session is held for other requests once the upstream has taken its whole
+handshake, `notifications/initialized` included. It was held from the answer to
+`initialize`, so a call that came between the two was sent in a session the
+upstream did not serve yet, and one whose handshake failed there stayed held.
+
+A Durable Object needs neither rule. What it starts runs on when the caller of
+the RPC that had it start goes away, so the vault keeps the promise of its key
+itself (`kekPromise`, `src/vault-store.ts`).
+
+Considered:
+
+- *Each request asks for itself.* None waits for another's, and the upstream
+  gets a listing for each client that comes at once, which the Decision set out
+  to avoid, and a session for each, of which the backend holds one.
+- *The runtime sees the ask through, with no limit.* What the others are given
+  would rest on the upstream's answer, and on the platform's keeping what it was
+  handed for as long as that takes.
+- *A limit, with nothing seen through.* Each client that leaves would cost the
+  others up to 30 seconds.
+
+`gen/test/emit-workerd-code.test.mjs` has a client leave the gateway the image
+runs while three upstreams hold their answers, and has the next one be given
+what the first one's request asked for, each upstream asked once.
+`test/manifest/shared-ask.test.ts` holds both rules, and
+`test/manifest/mcp-proxy-dynamic.test.ts` what of a listing and of a call the
+runtime is handed. `lint/test/kept-promises.test.mjs` refuses a promise the
+gateway's Worker keeps between requests anywhere else, and
+`lint/test/workerd-caller-departure.test.mjs` holds the pinned workerd to what a
+Durable Object keeps.
+
+## Amendment 2026-12-31 — a listing that comes in pages is read whole (cloister-ca2582)
+
+MCP lets a server list its tools in pages. A result that others follow gives a
+`nextCursor`, and the next page is asked for by sending that back as `cursor`
+(`PaginatedResult` and `PaginatedRequestParams`, 2026-07-28). The proxy asked
+once and never read the cursor, so every tool after the first page was left out,
+and nothing said so.
+
+What the gateway takes from an upstream is now a whole listing, or none:
+
+- **Each page is asked for as the first one is**, by the cursor the page before
+  it gave, which goes back as it came. It is asked for on the revision the
+  listing began on, in the session held, and for whoever the listing is made for
+  ([ADR-0092](0092-a-backends-credential-is-the-vaults.md) §4).
+- **A page that gives no cursor is the last.** So is one whose `nextCursor` is
+  null or the empty text: a server that writes every member of a result writes
+  one of those where it has no value. Any other value that is not text says that
+  there is more and not how to ask for it, and fails the listing.
+- **A page that cannot be had fails the whole listing**, as the first page
+  always has (amended 2026-12-22, above). The tools listed before stay, the log
+  says why, and the next `tools/list` begins again at the first page.
+- **The entries of all the pages are read together.** So a name that two of them
+  give names neither, as on one page.
+- **A listing ends.** A cursor the upstream gives twice leads back to a page
+  that is read already, and fails the listing. And no page is asked for once 30
+  seconds have passed since the listing began, when nobody waits for it any more
+  (the amendment before this one).
+
+On 2026-07-28 a server says how long its listing is fresh (`ttlMs`). A listing of
+several pages is as fresh as the least any of them says, each from when it came.
+The gateway keeps a listing for a minute whatever its upstream says of it, and it
+told each client the whole of that time, however old the listing was by then. It
+now tells a client what is left of it. It no longer keeps an upstream's
+`cacheScope`, which nothing read: what the gateway answers is `private` whatever
+an upstream says of its own.
+
+Considered:
+
+- *List the pages that came.* A client may ask for the tools once, when it
+  starts, and would then work without the rest for as long as it runs, with
+  nothing to tell it so. And a listing that was whole would give way to a part of
+  one whenever a page failed.
+- *Hand the upstream's pages on.* The gateway's answer is every backend's tools,
+  in the order of their names, so no page of an upstream's is a page of it.
+- *A limit on how many pages are read.* A server is free to put one tool on a
+  page, so any number refuses somebody's whole listing. What a client waits for
+  is time, and that has its limit already.
+
+`test/manifest/mcp-proxy-dynamic.test.ts` holds each of these, and
+`test/manifest/vaulted-upstream.test.ts` whom each page counts for.

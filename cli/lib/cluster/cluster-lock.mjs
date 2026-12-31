@@ -45,6 +45,15 @@ export async function readResolvedCluster(dir) {
 }
 
 /**
+ * What renders a cluster directory's files, as the refusal of a stale one says
+ * it: its cluster.toml, and the lock where there is one (`lock`, as
+ * `readResolvedCluster` gives it).
+ */
+export function rendersNow(lock) {
+  return lock === null ? "cluster.toml renders now" : "cluster.toml and cluster.lock.toml render now";
+}
+
+/**
  * The cluster.lock.toml at `path`, read as every command reads a lock
  * (`readLock`) and held to `cluster`, the cluster.toml beside it. Null when
  * there is none and the cluster declares no input, since a lock would then
@@ -146,9 +155,10 @@ function inputDifferences(input, row, backends) {
   if (byTag.length > 0 && (input.mutableTagReason ?? "") === "") {
     said.push(`the lock pins ${[...new Set(byTag.map(ociImageRef))].join(", ")} by no digest, and it states no mutableTagReason`);
   }
-  // A row names no kind when it is an mcpProxy's, and holds no field another
-  // kind's row writes (`heldLock`), so the fields compared are all there are.
-  for (const [field, value] of Object.entries({ kind: "mcpProxy", ...declaredTransport(input) })) {
+  // A row names no kind when it is an mcpProxy's, and no vault service when a
+  // binding or a socket reaches its upstream. It holds no field of another way
+  // to reach one (`heldLock`), so the fields compared are all there are.
+  for (const [field, value] of Object.entries({ kind: "mcpProxy", vaultService: "", ...declaredTransport(input) })) {
     const locked = new Set(backends.map((backend) => backend[field] ?? (field === "kind" ? "mcpProxy" : "")));
     locked.delete(value);
     if (locked.size > 0) {

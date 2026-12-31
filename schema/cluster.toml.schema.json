@@ -238,6 +238,10 @@
         },
         "mutableTagReason": {
           "type": "string"
+        },
+        "vaultService": {
+          "type": "string",
+          "description": "The name of the vault service that makes the requests to the input's server, with the credential it asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding."
         }
       }
     },
@@ -632,7 +636,7 @@
         },
         "kind": {
           "type": "string",
-          "description": "Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own."
+          "description": "Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it, 'compose' for env 'compose' alone. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own."
         },
         "manifest": {
           "type": "string",
@@ -1087,6 +1091,10 @@
         "protocolMode": {
           "$ref": "#/$defs/ProtocolMode",
           "description": "Which MCP revision the gateway speaks to the upstream: 'current' (2025-11-25), 'next' (2026-07-28, sessionless) or 'auto'."
+        },
+        "vaultService": {
+          "type": "string",
+          "description": "The name of the vault service that makes the backend's requests, with the credential its server asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding."
         }
       }
     },
@@ -1485,6 +1493,10 @@
         },
         "mutableTagReason": {
           "type": "string"
+        },
+        "vaultService": {
+          "type": "string",
+          "description": "The name of the vault service that makes the requests to the input's server, with the credential it asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding."
         }
       }
     }

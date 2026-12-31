@@ -185,7 +185,8 @@ directory:
 
 Both files are written only when their content changes. `generate --check`
 compares them, and `cluster up` refuses a stale one, as it does a stale
-compose file (ADR-0087's amendment of 2026-12-09).
+compose file (ADR-0087's amendment of 2026-12-09). So does whatever else starts
+a gateway from them (§4, amended 2026-12-31).
 
 ### 3. The gateway reads its declaration when it starts, and refuses a bad one
 
@@ -232,6 +233,46 @@ parser refuses a gateway host whose args name another config file.
 `hostStartProblem` reads `-I<dir>` (`--import-path=<dir>`) as opening
 nothing: it says where the config's imports resolve, and opens no listener
 and reaches no service.
+
+**Amended 2026-12-31: what starts a gateway asks first.** A gateway serves what
+`gateway/` held when it started, and an edit to `cluster.toml` reaches that
+directory when `cloister cluster generate` runs. `cluster up` compared the two
+(§2). Nothing else that starts a gateway from a cluster directory did, so after
+an edit that was not generated a run (`cloister run`) took its harness and its
+skills from `cluster.toml`, and its gateway served what the last `generate` had
+written.
+
+Whatever starts a gateway from a cluster directory starts the one its
+`cluster.toml` declares now, or starts nothing and names the command that writes
+it.
+
+- **What is compared is what is served.** workerd serves
+  `gateway/config.capnp`, which embeds the declaration, so `cluster up` and
+  `task serve:local` compare both files (`gatewayDrift`,
+  `cli/lib/cluster/generate.mjs`). wrangler bundles `gateway/gateway.json` and
+  no other file of the directory, so `cloister run`, `cloister dev serve`,
+  `task cluster:dev`, the cold-start bench and the smoke test compare that one
+  (`declarationDrift`). Both render with the code `generate` writes with, and an
+  edit that changes nothing the gateway serves is not refused.
+- **It is asked before anything is made or started.** A run asks before its
+  authority issues a certificate, and its dry run asks too.
+- **A launcher does not generate.** `generate` also rewrites `cluster.toml` in
+  canonical form, which drops its comments, and starting a gateway is no reason
+  to rewrite the operator's file
+  ([ADR-0087](0087-a-page-that-restates-a-declaration-is-rendered-from-it.md),
+  "`cluster up` starts only what cluster.toml renders"). This repository's own
+  file is canonical, which `task lint` holds, so its `task cluster:up`,
+  `task cluster:dev` and `task image:run` generate first.
+- **A deploy to Cloudflare is not asked.** `wrangler deploy` is run by hand, and
+  bundles the `gateway/gateway.json` that is there. In this repository
+  `cluster:toml:check-drift` holds the committed file to `cluster.toml`. A check
+  in `wrangler.toml`'s own `[build]` command would run in the image's build as
+  well, which reads no declaration (§1).
+
+A test of each launcher edits a `cluster.toml` and generates nothing, and one
+holds the three tasks to generating first; row P.8 of the
+[threat model](../security/threat-model.md) lists them. No test runs the smoke
+test's script, whose check calls the same function.
 
 ### 5. A configuration value is the host's environment
 
@@ -671,7 +712,7 @@ says which.
 | Part | State |
 |---|---|
 | §2 `gateway/gateway.json`, §3 the one function, §7 `cloister.capnp` retires | built (slice 1). `cloister cluster generate` writes `gateway/gateway.json` after `readGatewayDeclaration` (`src/manifest/declaration.ts`) reads it, and `--check` compares it. `lint:recipes` reads each recipe's `gateway.json` through the same function. `lint:tenant-docs` reads the routes from `cluster.toml` through its parser, the routes `cloister.capnp` carried: `gateway.json` adds the lock's generated backends, which it did not check before (since 2026-12-27 it reads those too, from the lock). Slice 1 kept one entry, which imported this repository's `gateway.json` on both platforms; slice 2 split it |
-| §1 the image carries code, §2 `gateway/config.capnp`, §3's two entries, §4 compose, §6 | built (slice 2). The build writes `code.capnp` beside the modules wrangler bundles (`gen/emit-workerd-code.mjs`, through `codeCapnp` in `cli/lib/cluster/gateway-config.mjs`), and the image recipe installs the three under `/usr/share/cloister`. `gen/test/emit-workerd-code.test.mjs` runs the recipe's stage step and serves this repository's `gateway/` with what it installs, by the image's command; no CI job builds the image itself. That command is `GATEWAY_ARGS` (`cli/lib/cluster/gateway-host.mjs`), which `apko.yaml` and every gateway host's `args` are held to. `cloister cluster generate` renders `gateway/config.capnp` (`renderGatewayConfig`) for a cluster that runs the gateway's Worker in a bundle, and `--check`, `recipes:check` and `cluster up` compare it as they compare the compose file. The workerd entry, `src/index.ts`, reads the declaration from `CLOISTER_GATEWAY` once the two digests agree (`renderedDeclaration`, `src/gateway.ts`); the Cloudflare entry, `src/cloudflare.ts`, imports `gateway/gateway.json`. The compose lowering mounts `gateway/` read-only at `/etc/cloister`, and so does `task image:run`; `task serve:local` serves `gateway/config.capnp` from the checkout, with the code `task build:local` builds. The parser refuses a gateway host that its placements do not give the directory (`assertGatewayHost`), and `hostStartProblem` reads `-I<dir>` only joined to its flag. `lint:binding-parity` counted the three bindings the render writes as declared on the workerd path alone, until it read the rendered config (§8). `recipes/multi-tenant-smoke`'s tenants stop at start, as Consequences says |
+| §1 the image carries code, §2 `gateway/config.capnp`, §3's two entries, §4 compose, §6 | built (slice 2). The build writes `code.capnp` beside the modules wrangler bundles (`gen/emit-workerd-code.mjs`, through `codeCapnp` in `cli/lib/cluster/gateway-config.mjs`), and the image recipe installs the three under `/usr/share/cloister`. `gen/test/emit-workerd-code.test.mjs` runs the recipe's stage step and serves this repository's `gateway/` with what it installs, by the image's command; no CI job builds the image itself. That command is `GATEWAY_ARGS` (`cli/lib/cluster/gateway-host.mjs`), which `apko.yaml` and every gateway host's `args` are held to. `cloister cluster generate` renders `gateway/config.capnp` (`renderGatewayConfig`) for a cluster that runs the gateway's Worker in a bundle, and `--check`, `recipes:check` and `cluster up` compare it as they compare the compose file, and since 2026-12-31 so does whatever else has workerd serve it (§4). The workerd entry, `src/index.ts`, reads the declaration from `CLOISTER_GATEWAY` once the two digests agree (`renderedDeclaration`, `src/gateway.ts`); the Cloudflare entry, `src/cloudflare.ts`, imports `gateway/gateway.json`. The compose lowering mounts `gateway/` read-only at `/etc/cloister`, and so does `task image:run`; `task serve:local` serves `gateway/config.capnp` from the checkout, with the code `task build:local` builds. The parser refuses a gateway host that its placements do not give the directory (`assertGatewayHost`), and `hostStartProblem` reads `-I<dir>` only joined to its flag. `lint:binding-parity` counted the three bindings the render writes as declared on the workerd path alone, until it read the rendered config (§8). `recipes/multi-tenant-smoke`'s tenants stop at start, as Consequences says |
 | §4 Kubernetes and Knative | not built. The gateway's host declares state, which the Kubernetes lowering does not give yet ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §4, where a claim mounted at `/data` is that engineering), so the parser refuses the placement before the ConfigMap would matter. The ConfigMap is built with the claim |
 | §4 microVM | not built. It waits on the gateway running as a guest; until then the parser refuses a microVM placement of the gateway's host |
 | §5 configuration values | built (slice 3). Under compose a secret of the gateway's host is taken from compose's environment (ADR-0074 §4, amendment of 2026-12-09), and a microVM refuses one (§5, "As built"). `renderGatewayConfig` keeps a binding the template takes `fromEnvironment` when the gateway's host declares the value (`gatewayValueRows`, `cli/lib/cluster/hosts.mjs`) and binds it to the empty text otherwise. Since §8's third amendment the actor's public key is not one of them: the render binds the text the declaration names for it the same way. Every placement sets the host's value rows through `placedEnvRows`: compose writes a literal, `task cluster:dev` passes one as `--var`, and `task serve:local` gives one to workerd with nothing else of the shell's environment, and a secret from the variable compose reads it from (ADR-0074 §4, amendment of 2026-12-19). `gen/test/emit-workerd-code.test.mjs` runs the image's workerd on three configs: a declared value it is given is read, a declared value its process lacks reads as unset, and the committed config, which declares none, reads none whatever the process has. Since 2026-12-20 the render binds the variable a literal `env://` key source of the host's names, a secret of the host's (§5, amended 2026-12-20), and `dev/test/serve-local.test.mjs` reads a key through it with the vault's own code |

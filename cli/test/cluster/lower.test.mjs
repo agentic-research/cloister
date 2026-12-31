@@ -490,8 +490,8 @@ test("on Kubernetes a dialled port becomes the Service port, and the bundle's po
 });
 
 const portRefusals = [
-  ["a dialled port on a constructed placement", (t) => t.replace('kind = "kubernetes"\nmanifest = "payments.yaml"', 'kind = "compose"\n\n[[bundles.placements.ports]]\nname = "http"\nport = 80'),
-    /bundle "payments" placement env "local": kind "compose" is constructed by cloister, and nothing sits in front of the workload: a peer dials the number it listens on, and the port is reached as the bundle's port says\. Its ports row sets only hostPort \(port and expose are for forwarded kinds: kubernetes, knative, cloudRun\)/],
+  ["a dialled port on a constructed placement", (t) => t.replace('env = "local"\nkind = "kubernetes"\nmanifest = "payments.yaml"', 'env = "compose"\nkind = "compose"\n\n[[bundles.placements.ports]]\nname = "http"\nport = 80'),
+    /bundle "payments" placement env "compose": kind "compose" is constructed by cloister, and nothing sits in front of the workload: a peer dials the number it listens on, and the port is reached as the bundle's port says\. Its ports row sets only hostPort \(port and expose are for forwarded kinds: kubernetes, knative, cloudRun\)/],
   ["a dialled port for a port the bundle does not have", (t) => t.replace('manifest = "payments.yaml"', 'manifest = "payments.yaml"\n\n[[bundles.placements.ports]]\nname = "grpc"\nport = 80'),
     /ports row names "grpc", which is not a port of bundle "payments" \(it declares: http\)/],
   ["a dialled port that is not a port number", (t) => t.replace('manifest = "payments.yaml"', 'manifest = "payments.yaml"\n\n[[bundles.placements.ports]]\nname = "http"\nport = 0'),
@@ -1393,8 +1393,8 @@ test("a compose placement's secrets row names the variable that holds the secret
 });
 
 const secretRefusals = [
-  ["a secrets row on a compose placement that names a key", (t) => t.replace('kind = "kubernetes"\nmanifest = "orders.yaml"', () => `kind = "compose"${SECRET_ROW('variable = "DB_PASSWORD"\nsecret = "ORDERS_DB"\nsecretKey = "password"')}`),
-    /bundle "orders" placement env "local": secrets row for variable "DB_PASSWORD" sets secretKey, and compose reads a secret from a variable of the environment it runs in, which holds one value, with no key or version\. Set `secret` to the variable's name/],
+  ["a secrets row on a compose placement that names a key", (t) => t.replace('env = "local"\nkind = "kubernetes"\nmanifest = "orders.yaml"', () => `env = "compose"\nkind = "compose"${SECRET_ROW('variable = "DB_PASSWORD"\nsecret = "ORDERS_DB"\nsecretKey = "password"')}`),
+    /bundle "orders" placement env "compose": secrets row for variable "DB_PASSWORD" sets secretKey, and compose reads a secret from a variable of the environment it runs in, which holds one value, with no key or version\. Set `secret` to the variable's name/],
   ["a secrets row on a microVM placement", (t) => t
     .replace('entryPoint = "/bin/orders"', () => 'entryPoint = "/bin/orders"\nexecutionMode = "microvm"')
     .replace('kind = "kubernetes"\nmanifest = "orders.yaml"', () => `kind = "microvm"${SECRET_ROW('variable = "DB_PASSWORD"\nsecret = "orders-db"')}`),

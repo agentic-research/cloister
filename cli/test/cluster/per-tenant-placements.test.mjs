@@ -13,6 +13,7 @@ import { strict as assert } from "node:assert";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { buildLaunchPlan } from "../../commands/runtime-plan.mjs";
 import { PLACEMENT_KINDS, TENANT_PLACEMENTS } from "../../lib/cluster/connections.mjs";
+import { editToml } from "../fixtures/parsed.mjs";
 import { TENANT_PORT, dispatcherTo, tenantRoute, withTenant } from "../fixtures/tenants.mjs";
 
 /** A bundle, with a placement row for each [env, kind] pair in `rows`. */
@@ -70,6 +71,17 @@ test("a perTenant bundle placed where it runs once is refused, naming the placem
       message: refusal(`its "${kind}" placement for env "prod" runs it once`),
     });
   }
+});
+
+test("it is refused for that where the connections of two tenants reach it there, which are two edges only where each has an instance", async () => {
+  const there = { env: "prod", kind: "kubernetes" };
+  const reached = editToml(toml(served({ rows: [["prod", "kubernetes"]] })), (doc) => {
+    doc.bundles[1].placements = [there];
+    const [alice] = doc.connections;
+    alice.targets[0].env = "prod";
+    doc.connections.push({ ...alice, name: "bob" });
+  });
+  await assert.rejects(parseTomlToCluster(reached), { message: refusal('its "kubernetes" placement for env "prod" runs it once') });
 });
 
 test("the microvm placement executionMode gives a bundle with no placement row is refused too", async () => {

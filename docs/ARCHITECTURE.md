@@ -272,6 +272,12 @@ graph TB
   (`src/manifest/check.ts`). `cloister cluster generate` runs the same
   function before it writes the file, so a declaration the gateway would
   refuse is refused where it is made.
+- **What starts a gateway asks first whether its files are current.** An edit to
+  `cluster.toml` reaches `gateway/` when `cloister cluster generate` runs. So
+  `cloister cluster up`, `cloister run`, `cloister dev serve` and this
+  repository's own launchers render the files a gateway would serve, compare
+  them with the ones that are there (`cli/lib/cluster/generate.mjs`), and start
+  nothing when they differ (ADR-0090 §4).
 - **The image is code; the cluster directory is configuration.** The image
   carries the Worker's code and no config. `gateway/config.capnp` imports the
   code from the image (`code.capnp`), and records the digest of the template
@@ -332,7 +338,9 @@ graph TB
 A backend is of one of the kinds
 [`reference/backend-kinds.md`](reference/backend-kinds.md) lists, with when to
 use each. The bead store's is a `durableObject` backend, and each tool family an
-input brings over HTTP is an `mcpProxy` one.
+input brings over HTTP is an `mcpProxy` one. Where an MCP server asks for a
+token, the vault makes its backend's requests
+([ADR-0092](adr/0092-a-backends-credential-is-the-vaults.md)).
 
 ### EdgeRoute — HTTP/SSE multiplexing
 
@@ -351,9 +359,9 @@ gives no answer
 ([ADR-0002](adr/0002-edge-router-protocol-agnostic-backends.md), amended
 four times 2026-12-25 and twice 2026-12-26). Routes never see one another and
 never call back into the Router. `afterAnswer` holds the request's
-`waitUntil` alone, which keeps work a route starts running after it answers
-(`AfterAnswer`, `src/router.ts`); a route reads no identity from it, and
-derives the caller's from the lease.
+`waitUntil` alone, which keeps work a route starts running after it answers,
+or though its client leaves (`AfterAnswer`, `src/router.ts`); a route reads no
+identity from it, and derives the caller's from the lease.
 
 ### ToolBackend — MCP tool dispatch
 
@@ -772,10 +780,10 @@ what each is for, not every entry.
 | Trust anchors | `INTERLACE_ROOT_PUBKEY`, `INTERLACE_MASTER_PUBKEY`, `INTERLACE_ACTOR_FP` | the authority's master key, whose CA bundle the lease gate takes; the actor's public key, which the identity routes publish; that key's fingerprint, which they publish and each receipt names |
 | Receipts | `RECEIPT_SIGNING_KEY`, `RECEIPT_EPOCH` | signed response receipts |
 | Vault | `VAULT_KEK_SOURCE`, `VAULT_KEK_TENANT_SCOPED`, `KEK_HELPER_TOKEN` | where the key-encryption key comes from (a URL spec, ADR-0014), and, under workerd, the caller token the vault sends the key helper (ADR-0019, amended 2026-12-23) |
-| Vault services | the binding each service names, its `credentialBinding` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`), a secret | the credential the vault sends that service's upstream (ADR-0058, amended 2026-12-29) |
+| Vault services | the binding each service names, its `credentialBinding` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`), a secret | the credential the vault sends that service's upstream (ADR-0058, amended 2026-12-29), for a caller the service admits or a backend that names it (ADR-0092) |
 | Operator knobs | `CLOISTER_MODE`, `ALLOWED_HOSTS`, `ALLOWED_ORIGINS` | dev mode, the hosts the gateway answers to beyond the ones every gateway does (ADR-0002, amended 2026-12-26), the web pages it serves (ADR-0015, amended 2026-12-26) |
 | The placement's (workerd only) | `CLOISTER_AUTHORITIES`, `CLOISTER_NAMES` | the authority of each address the placement gives a binding, which every request through that binding names, and the name the gateway's host has on its network, which the gateway answers to (ADR-0075 §18) |
-| Dev only | `DEV_CA_MASTER`, `DEV_CA_EPOCH`, `DEV_CA_ISSUED_AT_MS`, `DEV_RECEIPT_SIGNER`, `DEV_RECEIPT_SIGNER_TOKEN`, `DEV_ALLOWED_SUBS`, `DEV_PASSTHROUGH_SERVICES` | read only when `CLOISTER_MODE=dev`; `lint:no-dev-mode` rejects committed dev material. A run writes each, one its mode does not use empty: its authority's master, its epoch and when the run made it, which its gateway publishes as its actor, and where its receipt signer listens and the token it answers, among them (ADR-0042, amended 2026-12-22, 2026-12-23 and 2026-12-24) |
+| Dev only | `DEV_CA_MASTER`, `DEV_CA_EPOCH`, `DEV_CA_ISSUED_AT_MS`, `DEV_RECEIPT_SIGNER`, `DEV_RECEIPT_SIGNER_TOKEN`, `DEV_RUN_SERVICE`, `DEV_RUN_PEER`, `DEV_RUN_MODE` | read only when `CLOISTER_MODE=dev`; `lint:no-dev-mode` rejects committed dev material. A run writes each: its authority's master, its epoch and when the run made it, which its gateway publishes as its actor; where its receipt signer listens and the token it answers; and the vault service its harness uses, the peer that service admits for it, and the run's mode (ADR-0042, amended 2026-12-22, 2026-12-23, 2026-12-24 and 2026-12-31) |
 | The gateway's directory (workerd only) | `CLOISTER_GATEWAY`, `CLOISTER_TEMPLATE_RENDERED`, `CLOISTER_TEMPLATE_BUILT` | written by the render into `gateway/config.capnp`: the declaration, and the digests of the template the config was rendered from and the code was built from, compared at start (ADR-0090). On Cloudflare the entry imports the declaration |
 
 Each trust secret is read only in its resolver (`lint:trust-env-locality`). A

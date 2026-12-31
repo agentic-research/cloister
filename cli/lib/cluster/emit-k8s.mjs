@@ -27,7 +27,7 @@
 // `refuseNodeNetwork`), and no pod runs on its node's network
 // (`refuseNodeNetwork`). It holds only while no other policy admits more, so the
 // NetworkPolicies in the manifest are held to cluster.toml too, and so are those
-// on what the pods may call (`holdPolicies` and `holdCalls`,
+// on what the pods may call (`holdCallers` and `holdCalls`,
 // manifest-policies.mjs). Every edge into a port with
 // `expose = "edge"`, and into a bundle a microvm bundle dials, is "none"
 // (`strengthsIn`, ADR-0070 §3, amendments of 2026-12-08 and 2026-12-30).
@@ -63,7 +63,7 @@ import {
 } from "./manifest-addresses.mjs";
 import { MANAGED_BY, POLICY_FILE, admits, assertLabelled, callsAny, defaultDeny, knativePods, mayCall } from "./k8s-policies.mjs";
 import { manifestObjects } from "./manifest-objects.mjs";
-import { holdCalls, holdPolicies, namespacesCalled, refuseWritten } from "./manifest-policies.mjs";
+import { holdCalls, holdCallers, namespacesCalled, refuseWritten } from "./manifest-policies.mjs";
 import { callsOutside } from "./outside.mjs";
 import { imageRefProblem, parseImageRef } from "../oci-artifact.mjs";
 import {
@@ -1093,7 +1093,7 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
     const info = inspected.get(b.name);
     const dialled = new Set(bridged.filter((e) => e.to === b.name).map((e) => e.port));
     const open = b.ports.filter((p) => p.expose === "edge" || dialled.has(p.name)).map((p) => ({ name: p.name, at: info.podPorts.get(p.name) }));
-    const admitted = holdPolicies(manifests.get(b.name), { bundle: b.name, env, selector: info.selector, callers: callersOf(info), open });
+    const admitted = holdCallers(manifests.get(b.name), { bundle: b.name, env, selector: info.selector, callers: callersOf(info), open });
     edgePorts.push(...open.filter((p) => !dialled.has(p.name)).map((p) => ({ bundle: b.name, port: p.name, admitted: admitted.filter((a) => a.port === p.name) })));
   }
 

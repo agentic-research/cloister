@@ -39,6 +39,15 @@ for whichever comes next, as every object's alarm does, a run that fails too
 (`runAlarm`, `src/storage/alarm.ts`; ADR-0012, amended twice 2026-12-24 and
 twice 2026-12-26).
 
+## What several requests wait for is a `SharedAsk`
+
+The runtime cancels what a request started once its client leaves, and a promise
+of that then settles for nobody. So a promise the Worker keeps between requests
+is a `SharedAsk`'s (`src/manifest/backends/shared-ask.ts`), which has the
+runtime see it through and lets nobody wait for it without end (ADR-0006,
+amended 2026-12-31). `lint/test/kept-promises.test.mjs` refuses one kept
+anywhere else but in a Durable Object, whose work runs on when its caller goes.
+
 ## One call to a Durable Object carries at most 32 MiB
 
 So the registry's blobs cross to and from the blob store in parts of at most 8

@@ -7,7 +7,10 @@
 //   - which fields name a binding, the kind it is read as and the deployment
 //     paths that bind it (`BindingName`, src/core-env.ts);
 //   - which fields the schema keeps for their ordinals alone, which no reader
-//     takes a value of (`WITHHELD`, cli/lib/cluster/withheld-fields.mjs).
+//     takes a value of (`WITHHELD`, cli/lib/cluster/withheld-fields.mjs);
+//   - which fields of a struct go together, where a declaration gives it in one
+//     of several ways: a union of the ways, each made of the struct, which
+//     leaves out what another way holds.
 //
 // Anything more is a copy of what the schema says, and goes stale in the copy
 // first (ADR-0025, amended 2026-12-30). TypeScript holds a field written here to
@@ -44,6 +47,9 @@ const fieldsOf = (type) => new Map(type.members.map((member) => [member.name.tex
 const kindsOf = (type) =>
   new Map((ts.isUnionTypeNode(type) ? [...type.types] : [type]).filter(ts.isTypeLiteralNode).flatMap((kind) => [...fieldsOf(kind)]));
 
+/** The types a union names, each a way to give one struct, or none for a type that is no union of names. */
+const waysOf = (type) => (ts.isUnionTypeNode(type) && type.types.every(ts.isTypeReferenceNode) ? type.types.map((way) => way.getText()) : []);
+
 /** The struct an interface is made of, `Declared.<struct>` or an `Omit` of it, and what it leaves out, each as it is written. */
 function madeOf(type) {
   const [base, ...more] = (type.heritageClauses ?? []).flatMap((clause) => [...clause.types]);
@@ -67,20 +73,35 @@ function problems(files, withheld) {
       : ts.isTypeOperatorNode(type) ? adds(type.type)
         : ts.isArrayTypeNode(type) ? adds(type.elementType)
           : ts.isTypeReferenceNode(type) && (type.typeName.getText() === "BindingName" || written.has(type.typeName.getText()));
+  const made = new Map([...written].map(([name, { type }]) => [name, ts.isInterfaceDeclaration(type) ? madeOf(type) : null]));
+  /** Whether an interface has a field of the struct it is made of. */
+  const holds = (name, field) => !made.get(name).leftOut.includes(field) || fieldsOf(written.get(name).type).has(field);
+  /** The ways to give the struct `name` is made of, by each union that names it. */
+  const waysBeside = (name) =>
+    [...written.values()]
+      .map(({ type }) => (ts.isTypeAliasDeclaration(type) ? waysOf(type.type) : []))
+      .flatMap((ways) => (ways.includes(name) ? ways : []))
+      .filter((way) => made.get(way)?.struct === made.get(name).struct);
   const found = [];
   for (const [name, { type, schema }] of written) {
     if (ts.isTypeAliasDeclaration(type)) {
+      const ways = waysOf(type.type);
+      if (ways.length > 0) {
+        const structs = new Set(ways.map((way) => made.get(way)?.struct));
+        if (structs.size !== 1 || structs.has(undefined)) found.push(`${name}: its types are not each a way to give one struct`);
+        continue;
+      }
       const kinds = kindsOf(type.type);
       if (kinds.size === 0) found.push(`${name}: written by hand. Take the generated type`);
       for (const [kind, spec] of kinds) if (!adds(spec)) found.push(`${name}.${kind}: the schema says as much. Take it out`);
       continue;
     }
-    const made = madeOf(type);
-    if (made === null) {
+    const from = made.get(name);
+    if (from === null) {
       found.push(`${name}: written by hand. Make it of the generated type`);
       continue;
     }
-    const declared = fieldsOf(schema.get(made.struct));
+    const declared = fieldsOf(schema.get(from.struct));
     const own = fieldsOf(type);
     for (const [field, fieldType] of own) {
       if (!declared.has(field)) found.push(`${name}.${field}: the schema has no such field, so no declaration gives it`);
@@ -92,8 +113,8 @@ function problems(files, withheld) {
         if (!its.has(kind)) found.push(`${union.name.text}.${kind}: the schema has no such kind, so no declaration gives it`);
       }
     }
-    for (const field of made.leftOut) {
-      if (own.has(field) || Object.hasOwn(withheld, `${made.struct}.${field}`)) continue;
+    for (const field of from.leftOut) {
+      if (Object.hasOwn(withheld, `${from.struct}.${field}`) || [name, ...waysBeside(name)].some((way) => holds(way, field))) continue;
       found.push(`${name}.${field}: left out, and a declaration may give it`);
     }
   }
@@ -143,6 +164,17 @@ test("a type written by hand, and a field or a kind that says what the schema sa
   assert.deepEqual(found({}, kinds, "export interface More extends Omit<Declared.Spec, keyof Spec> {}"), [
     "More.keyof Spec: left out, and a declaration may give it",
   ]);
+  // A struct given in one of several ways: what one way leaves out, another holds.
+  const ways = (one, two, union = "One | Two") => found({}, kinds, `export type Way = ${union}; export interface One ${one} export interface Two ${two}`);
+  const [bound, moded] = ['extends Omit<Declared.Spec, "mode"> { binding: BindingName<"text"> }', 'extends Omit<Declared.Spec, "binding"> {}'];
+  const leftOut = (field) => `${field}: left out, and a declaration may give it`;
+  assert.deepEqual(ways(bound, moded), []);
+  assert.deepEqual(ways(bound, 'extends Omit<Declared.Spec, "binding" | "mode"> {}'), [leftOut("One.mode"), leftOut("Two.mode")]);
+  assert.deepEqual(ways(bound, moded, "One | Spec"), [leftOut("Two.binding")]);
+  const oneStruct = "Way: its types are not each a way to give one struct";
+  assert.deepEqual(ways(bound, 'extends Omit<Declared.Route, "path"> {}'), [oneStruct, leftOut("One.mode"), leftOut("Two.path")]);
+  assert.deepEqual(ways(bound, moded, "One | Two | RouteKind"), [oneStruct]);
+  assert.deepEqual(ways(bound, moded, "One | Two | Declared.Spec"), [oneStruct]);
   assert.deepEqual(found({}, `{ proxy: Spec } | ${kinds}`), ["RouteKind.proxy: the schema has no such kind, so no declaration gives it"]);
   assert.deepEqual(found({}, `{ health: null } | ${kinds}`), ["RouteKind.health: the schema says as much. Take it out"]);
 });

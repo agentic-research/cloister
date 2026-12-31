@@ -11,11 +11,14 @@ import {
   boundedQuote,
   definitionProblems,
   valueResult,
+  type CallContext,
   type CallToolResult,
+  type RequestContext,
   type ToolBackend,
 } from "../src/backends.ts";
 import mcpSchema from "../src/generated/mcp/protocol.2026-07-28.json";
 import type { Env, JsonRpcResponse, McpTool } from "../src/types.ts";
+import { heldToTheEnd } from "./helpers/after-answer.ts";
 import { GOLDEN_GATEWAY } from "./helpers/signed-request.ts";
 import { declaredProxy } from "./helpers/declared.ts";
 
@@ -108,6 +111,27 @@ describe("McpEdgeRoute tools/list aggregation", () => {
     const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const res = await postMcp(route, { jsonrpc: "2.0", method: "tools/list", id: 1 });
     expect((res.result as { tools: McpTool[] }).tools).toEqual([]);
+  });
+
+  it("gives each backend the request's own waitUntil, for a listing and for a call, to see through what other clients wait for", async () => {
+    const given: unknown[] = [];
+    class Asking extends FakeBackend {
+      async refreshTools(_env: Env, { ctx }: RequestContext): Promise<void> { given.push(ctx); }
+      override async invoke(name: string, args: Record<string, unknown>, _env?: Env, context?: CallContext): Promise<CallToolResult> {
+        given.push(context?.ctx);
+        return super.invoke(name, args);
+      }
+    }
+    const route = new McpEdgeRoute([new Asking("a_", [tool("a_one")]), new Asking("b_", [tool("b_one")])], GOLDEN_GATEWAY);
+    const { afterAnswer } = heldToTheEnd();
+    for (const [message, times] of [[{ method: "tools/list" }, 2], [{ method: "tools/call", params: { name: "b_one", arguments: {} } }, 1]] as const) {
+      given.length = 0;
+      await route.handle(new Request("http://x/mcp", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...message }),
+      }), fakeEnv(), afterAnswer);
+      expect(given, message.method).toHaveLength(times);
+      for (const ctx of given) expect(ctx, message.method).toBe(afterAnswer);
+    }
   });
 
   it("rejects construction when two backends advertise the same tool name", () => {
@@ -975,11 +999,6 @@ describe("a notification is accepted with 202 and no body", () => {
       env,
       afterAnswer,
     );
-  // The work the edge hands the request's context, to keep running after it answers.
-  const recording = () => {
-    const handed: Promise<unknown>[] = [];
-    return { handed, afterAnswer: { waitUntil: (promise: Promise<unknown>) => { handed.push(promise); } } };
-  };
 
   afterEach(() => resetRootsStateForTests());
 
@@ -1056,17 +1075,17 @@ describe("a notification is accepted with 202 and no body", () => {
   it("forgets the peer's roots when a legacy client says they changed, and tells each proxied upstream after it answers", async () => {
     setRoots(ANONYMOUS_PEER, [{ uri: "file:///work" }]);
     const upstreams = [proxied("p_"), proxied("q_")];
-    const { handed, afterAnswer } = recording();
+    const { held, afterAnswer } = heldToTheEnd();
     const res = await post({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }, {}, new McpEdgeRoute(upstreams, GOLDEN_GATEWAY), fakeEnv(), afterAnswer);
     expect(res.status).toBe(202);
     expect(await res.text()).toBe("");
     expect(getRoots(ANONYMOUS_PEER)).toBeUndefined();
     // The 202 does not wait for the upstreams: each is told under the
     // request's waitUntil, which keeps it running after the answer.
-    expect(handed).toHaveLength(2);
+    expect(held).toHaveLength(2);
     expect(upstreams.map((u) => u.told)).toEqual([0, 0]);
     for (const u of upstreams) u.release();
-    await Promise.all(handed);
+    await Promise.all(held);
     expect(upstreams.map((u) => u.told)).toEqual([1, 1]);
   });
 
@@ -1074,12 +1093,12 @@ describe("a notification is accepted with 202 and no body", () => {
   // in answer to a request for them, so the gateway keeps what it holds.
   it("keeps the peer's roots when a sessionless client sends notifications/roots/list_changed, which its revision does not define", async () => {
     setRoots(ANONYMOUS_PEER, [{ uri: "file:///work" }]);
-    const { handed, afterAnswer } = recording();
+    const { held, afterAnswer } = heldToTheEnd();
     const res = await post({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }, SESSIONLESS, new McpEdgeRoute([proxied("p_")], GOLDEN_GATEWAY), fakeEnv(), afterAnswer);
     expect(res.status).toBe(202);
     expect(await res.text()).toBe("");
     expect(getRoots(ANONYMOUS_PEER)?.roots).toEqual([{ uri: "file:///work" }]);
-    expect(handed).toEqual([]);
+    expect(held).toEqual([]);
   });
 
   // A notification is gated as a request is, so one the gate refuses is
@@ -1155,27 +1174,28 @@ describe("a tool's result is written whole", () => {
 //
 // ttlMs + cacheScope are REQUIRED on list results in 2026-07-28. Rules here:
 // cacheScope is "private" unconditionally — the response was authorized by a
-// specific cert (ADR-0016 private registry), and an upstream's "public" must
-// never widen that. ttlMs merges as the MINIMUM across backends that report
-// one (serving a backend's entries past their declared freshness is a
-// correctness bug, not a tuning choice); no reports ⇒ 0 (always revalidate).
+// specific cert (ADR-0016 private registry), so no backend says one, and an
+// upstream's "public" goes no further. ttlMs merges as the MINIMUM across
+// backends that report one (serving a backend's entries past their declared
+// freshness is a correctness bug, not a tuning choice); no reports ⇒ 0 (always
+// revalidate).
 describe("CacheableResult on tools/list", () => {
-  const post = (backends: ToolBackend[]) =>
+  const post = (backends: ToolBackend[], env = fakeEnv()) =>
     new McpEdgeRoute(backends, GOLDEN_GATEWAY).handle(
       new Request("http://x/mcp", {
         method: "POST",
         headers: { "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28" },
         body: JSON.stringify(withSessionlessMeta({ jsonrpc: "2.0", id: 1, method: "tools/list" })),
       }),
-      fakeEnv(), createExecutionContext(),
+      env, createExecutionContext(),
     );
 
-  function stubBackend(name: string, meta?: { ttlMs?: number; cacheScope?: "public" | "private" }): ToolBackend {
+  function stubBackend(name: string, ttlMs?: number): ToolBackend {
     return {
       handles: (t: string) => t === name,
       tools:   () => [{ name, description: name, inputSchemaJson: '{"type":"object"}' }],
       invoke:  async () => ({ content: [] }),
-      ...(meta ? { cacheMeta: () => meta } : {}),
+      ...(ttlMs === undefined ? {} : { listingTtlMs: () => ttlMs }),
     } as unknown as ToolBackend;
   }
 
@@ -1189,8 +1209,8 @@ describe("CacheableResult on tools/list", () => {
 
   it("ttlMs merges as the MINIMUM across reporting backends", async () => {
     const res = await post([
-      stubBackend("a_tool", { ttlMs: 60000, cacheScope: "private" }),
-      stubBackend("b_tool", { ttlMs: 5000,  cacheScope: "private" }),
+      stubBackend("a_tool", 60000),
+      stubBackend("b_tool", 5000),
       stubBackend("c_tool"), // silent backend must not veto the merge
     ]);
     const result = ((await res.json()) as JsonRpcResponse).result as Record<string, unknown>;
@@ -1198,8 +1218,12 @@ describe("CacheableResult on tools/list", () => {
   });
 
   it("an upstream declaring public cannot widen the merged scope", async () => {
-    const res = await post([stubBackend("a_tool", { ttlMs: 60000, cacheScope: "public" })]);
-    const result = ((await res.json()) as JsonRpcResponse).result as Record<string, unknown>;
+    const spec = declaredProxy({ protocolMode: "current", serviceBinding: "TOOLS", dynamicTools: true, stripPrefix: "a_" });
+    const listing = { tools: [{ name: "tool", inputSchema: { type: "object" } }], ttlMs: 60000, cacheScope: "public" };
+    const TOOLS = { fetch: async () => Response.json({ jsonrpc: "2.0", id: 0, result: listing }) };
+    const res = await post([new McpProxyToolBackend(spec, "a_")], { ...fakeEnv(), TOOLS } as unknown as Env);
+    const result = ((await res.json()) as JsonRpcResponse).result as { tools: Array<{ name: string }>; cacheScope: string };
+    expect(result.tools.map(t => t.name)).toEqual(["a_tool"]);
     expect(result.cacheScope).toBe("private");
   });
 

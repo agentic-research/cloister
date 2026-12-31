@@ -693,7 +693,7 @@ export class McpEdgeRoute implements EdgeRoute {
         });
 
       case "tools/list": {
-        await Promise.all(this.backends.map(b => b.refreshTools?.(env)));
+        await Promise.all(this.backends.map(b => b.refreshTools?.(env, { peerFp, ctx })));
         const tools = this.allTools();
         if (!sessionless) return okResponse(req.id, { tools: tools.map(legacyTool) });
         // CacheableResult (SEP-2549, required on the 2026-07-28 surface).
@@ -703,7 +703,7 @@ export class McpEdgeRoute implements EdgeRoute {
         // unconditionally — this response was authorized by a specific cert
         // (ADR-0016), and an upstream's "public" must never widen that.
         const ttls = this.backends
-          .map(b => b.cacheMeta?.()?.ttlMs)
+          .map(b => b.listingTtlMs?.())
           .filter((t): t is number => typeof t === "number");
         return okResponse(req.id, {
           tools,
@@ -874,7 +874,7 @@ export class McpEdgeRoute implements EdgeRoute {
       // to MCP's schema first, so cloister never writes a result MCP does not
       // define (`writtenToolResult`), and seals the state in one that asks
       // for input.
-      const result = writtenToolResult(await backend.invoke(name, args, env, { peerFp, input }), input);
+      const result = writtenToolResult(await backend.invoke(name, args, env, { peerFp, ctx, input }), input);
       return okResponse(req.id, asksForInput(result) && result.requestState !== undefined
         ? { ...result, requestState: await sealedText(env, result.requestState, state) }
         : result);
@@ -930,21 +930,22 @@ export class McpEdgeRoute implements EdgeRoute {
     ctx:         AfterAnswer,
   ): void {
     if (!sessionless && note.method === "notifications/roots/list_changed") {
-      clearRoots(lease?.peerFp ?? ANONYMOUS_PEER);
-      this.fanOutRootsListChanged(env, ctx);
+      const peerFp = lease?.peerFp ?? ANONYMOUS_PEER;
+      clearRoots(peerFp);
+      this.fanOutRootsListChanged(env, ctx, peerFp);
     }
   }
 
   /**
    * Tell each upstream the gateway proxies (an `mcpProxy` backend) that the
-   * client's roots changed; a backend of another kind holds no roots. The
-   * client's 202 does not wait for them: each runs under `ctx.waitUntil`,
-   * so the runtime keeps it running after the answer, and each records an
-   * upstream it could not tell (`notifyRootsChanged`).
+   * roots of the client, `peerFp`, changed; a backend of another kind holds no
+   * roots. The client's 202 does not wait for them: each runs under
+   * `ctx.waitUntil`, so the runtime keeps it running after the answer, and
+   * each records an upstream it could not tell (`notifyRootsChanged`).
    */
-  private fanOutRootsListChanged(env: Env, ctx: AfterAnswer): void {
+  private fanOutRootsListChanged(env: Env, ctx: AfterAnswer, peerFp: string): void {
     for (const b of this.backends) {
-      if (b instanceof McpProxyToolBackend) ctx.waitUntil(b.notifyRootsChanged(env));
+      if (b instanceof McpProxyToolBackend) ctx.waitUntil(b.notifyRootsChanged(env, { peerFp, ctx }));
     }
   }
 }

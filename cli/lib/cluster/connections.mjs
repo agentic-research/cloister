@@ -95,7 +95,8 @@ export const CONSTRUCTED_KINDS = Object.freeze(["microvm", "compose"]);
 
 /**
  * The env `emit-compose` writes a compose file for. A bundle placed `compose`
- * in this env is a service in that file (ADR-0070 §2 amendment 2026-11-19).
+ * in this env is a service in that file, and a placement row of that kind
+ * names no other env (ADR-0070 §2, amendments of 2026-11-19 and 2026-12-31).
  */
 export const COMPOSE_ENV = "compose";
 export const FORWARDED_KINDS = Object.freeze(["kubernetes", "knative", "cloudRun"]);
@@ -457,6 +458,16 @@ function assertPlacements(b) {
           `(the bundle declares ${JSON.stringify(b.executionMode)}) — the two must agree`,
       );
     }
+    // One compose file is written, for one env. A row that placed a bundle
+    // `compose` for another would say that it runs there, and nothing would
+    // run it.
+    if (p.kind === "compose" && p.env !== COMPOSE_ENV) {
+      throw new Error(
+        `${where}: kind "compose" runs a bundle from the compose file, which is written for env "${COMPOSE_ENV}" alone, so ` +
+          `nothing would run it in env "${p.env}". Write env = "${COMPOSE_ENV}" in the row, or, where the bundle has a row for ` +
+          `env "${COMPOSE_ENV}", take this one out (ADR-0070 §2)`,
+      );
+    }
     if (CONSTRUCTED_KINDS.includes(p.kind) && (p.name ?? "") !== "") {
       throw new Error(
         `${where}: kind "${p.kind}" is constructed by cloister and named after the bundle; it takes no \`name\` ` +
@@ -745,17 +756,16 @@ function portNameProblem(name) {
  * its port and its connections are read through its host (ADR-0089 §4).
  */
 function endpointProblem(b, env) {
-  const rows = b.placements ?? [];
   const kind = placementFor(b, env);
   if (kind === null) {
     return `has no placement for env "${env}" — declare a [[bundles.placements]] row ` +
       `(a bundle with no rows at all is placed implicitly: "microvm" if that is its executionMode, else "compose")`;
   }
-  // One compose file is written, for one env. A connection declared for
-  // any other env between compose bundles would be accepted here and then
-  // lowered by nothing.
+  // One compose file is written, for one env. A bundle with no rows is placed
+  // `compose` in every env, and a connection declared for any other between
+  // two of them would be accepted here and then lowered by nothing.
   if (kind === "compose" && env !== COMPOSE_ENV) {
-    return `is placed "compose" for env "${env}"${rows.length === 0 ? ` (implicitly: it has executionMode ${JSON.stringify(b.executionMode)} and no placements)` : ""}, ` +
+    return `is placed "compose" for env "${env}" (implicitly: it has executionMode ${JSON.stringify(b.executionMode)} and no placements), ` +
       `and compose lowers connections only for env "${COMPOSE_ENV}": give the connection a target row for env "${COMPOSE_ENV}", ` +
       `or place the bundle for "${env}" as something that is lowered there`;
   }
@@ -984,7 +994,7 @@ export function perTenantRefusal(name, runs) {
  *
  * @param {Array} bundles checkable bundles, with `perTenant` (see `checkableBundle`)
  */
-export function assertTenantPlacements(bundles) {
+function assertTenantPlacements(bundles) {
   for (const b of bundles) {
     if (!b.perTenant) continue;
     const rows = b.placements ?? [];
@@ -1002,22 +1012,22 @@ export function assertTenantPlacements(bundles) {
   }
 }
 
-/** The names of the env rows bound to a connection that reaches the bundle in `env`, as declared. */
-function rowsReaching(bundleName, cluster, env) {
+/** The names of the env rows bound to a connection that reaches the bundle in the compose env, as declared. */
+function rowsReaching(bundleName, cluster) {
   const bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
-  const reaching = normalizeConnections(cluster.connections ?? []).filter((c) => c.targets.find((t) => t.env === env)?.bundle === bundleName);
+  const reaching = normalizeConnections(cluster.connections ?? []).filter((c) => c.targets.find((t) => t.env === COMPOSE_ENV)?.bundle === bundleName);
   return new Set(reaching.flatMap((c) => boundRowNames(c, bundles)));
 }
 
 /**
  * The tenant instances a `perTenant` bundle fans out to: every
  * `tenantDispatch` row whose binding is the name of an env row bound to a
- * connection that reaches the bundle in `env`, in dispatch-table order. Empty
- * when no row matches, which a bundle placed in `env` is refused for
- * (`placedTenants`).
+ * connection that reaches the bundle in the compose env, the one it is placed
+ * in (`assertTenantPlacements`), in dispatch-table order. Empty when no row
+ * matches, which a bundle placed there is refused for (`placedTenants`).
  */
-export function tenantInstances(bundleName, cluster, env = COMPOSE_ENV) {
-  const incoming = rowsReaching(bundleName, cluster, env);
+export function tenantInstances(bundleName, cluster) {
+  const incoming = rowsReaching(bundleName, cluster);
   if (incoming.size === 0) return [];
   // One instance per tenant, named for it, carrying its row's mode and
   // matchValue. Two rows that name one tenant would be two containers of one
@@ -1046,18 +1056,18 @@ export function tenantInstances(bundleName, cluster, env = COMPOSE_ENV) {
 
 /**
  * The tenants a `perTenant` bundle runs an instance for where it is placed,
- * in `env`: one at least (ADR-0078 §6, amended 2026-12-28). A bundle no
- * tenant reaches would run once, under its own name, and whatever does reach
- * it would share that instance: the boundary the bundle declares would be
- * dropped, as it would by a placement that runs it once.
+ * in the compose env: one at least (ADR-0078 §6, amended 2026-12-28). A bundle
+ * no tenant reaches would run once, under its own name, and whatever does
+ * reach it would share that instance: the boundary the bundle declares would
+ * be dropped, as it would by a placement that runs it once.
  */
-export function placedTenants(bundleName, cluster, env = COMPOSE_ENV) {
-  const tenants = tenantInstances(bundleName, cluster, env);
+export function placedTenants(bundleName, cluster) {
+  const tenants = tenantInstances(bundleName, cluster);
   if (tenants.length > 0) return tenants;
-  const reaching = [...rowsReaching(bundleName, cluster, env)];
+  const reaching = [...rowsReaching(bundleName, cluster)];
   const dispatched = (cluster.routes ?? []).flatMap((r) => r.kind?.tenantDispatch?.tenants ?? []).map((row) => row.binding);
   throw new Error(
-    `bundle ${JSON.stringify(bundleName)} is perTenant, and no tenant reaches it in env "${env}", so it would run as one ` +
+    `bundle ${JSON.stringify(bundleName)} is perTenant, and no tenant reaches it in env "${COMPOSE_ENV}", so it would run as one ` +
       `instance. A tenant reaches it when its tenantDispatch row's binding names an env row bound to a connection to the ` +
       `bundle: ${reaching.length === 0 ? "no such env row is declared" : `such env rows are ${reaching.join(", ")}`}, and ` +
       `${dispatched.length === 0 ? "there is no tenantDispatch row" : `the tenantDispatch rows name ${[...new Set(dispatched)].join(", ")}`}. ` +
@@ -1079,7 +1089,7 @@ export function assertTenants(cluster) {
 }
 
 /**
- * The one tenant a connection reaches in `env` (ADR-0075 §12).
+ * The one tenant a connection reaches in the compose env (ADR-0075 §12).
  *
  * A `perTenant` bundle with tenants runs one instance per tenant. A
  * connection to it reaches the tenant its source names the way the gateway's
@@ -1088,17 +1098,16 @@ export function assertTenants(cluster) {
  * and the result is `unaddressed`, with the reason.
  *
  * @param {object} c a normalized connection
- * @param {string} env
  * @param {object} cluster the validated cluster (the zod shape)
+ * @param {Map<string, object>} bundles its bundles, by name
  * @returns {null | {tenant: string} | {unaddressed: string}} null when the
- *   connection has no target in `env`, or its target there runs as one
- *   instance.
+ *   connection has no target there, or its target runs as one instance.
  */
-export function connectionTenant(c, env, cluster, bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, b]))) {
-  const to = c.targets.find((t) => t.env === env)?.bundle;
+export function connectionTenant(c, cluster, bundles) {
+  const to = c.targets.find((t) => t.env === COMPOSE_ENV)?.bundle;
   if (to === undefined) return null;
   const target = bundles.get(to);
-  const tenants = externalOf(target) && target.perTenant === true ? tenantInstances(to, cluster, env) : [];
+  const tenants = externalOf(target) && target.perTenant === true ? tenantInstances(to, cluster) : [];
   if (tenants.length === 0) return null;
   const rows = boundRowNames(c, bundles);
   const noOne = `"${to}" runs as one instance per tenant, and connection "${c.name}" names no one tenant`;
@@ -1136,6 +1145,7 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
     assertPlacements(b);
   }
   assertPlacementNames(bundles);
+  assertTenantPlacements(bundles);
   for (const b of bundles) {
     const names = new Set();
     const numbers = new Map();
@@ -1370,8 +1380,9 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       // two connections to it are two edges when each names a tenant of its
       // own (ADR-0075 §12). Two that name one tenant cannot both be written:
       // each is bound to an env row of its own, and two dispatch rows naming
-      // one tenant are refused (`tenantInstances`).
-      const addressed = target.perTenant && !inside ? connectionTenant(c, t.env, cluster) : null;
+      // one tenant are refused (`tenantInstances`). Such a bundle is placed for
+      // the compose env alone, so `t` is the connection's target there.
+      const addressed = target.perTenant && !inside ? connectionTenant(c, cluster, declared) : null;
       const tenant = addressed !== null && "tenant" in addressed ? addressed.tenant : "";
       const edge = `${c.from}\u0000${t.env}\u0000${t.bundle}\u0000${t.port}\u0000${tenant}`;
       if (edges.has(edge)) {
@@ -1830,10 +1841,9 @@ export function assertEnvBindings(bundles, connections) {
  * would serve the relay's number, or one the relay does not dial.
  */
 function assertPresentedNumbers(b) {
-  const env = (b.placements ?? []).find((p) => p.kind === "compose")?.env ?? COMPOSE_ENV;
   const written = [...(b?.kind?.external?.args ?? []), ...envRowsOf(b).map((row) => row?.value)].map(text);
   const taken = new Set(written.flatMap((w) => addressTokens(w).tokens).filter((t) => t.form !== "HOST").map((t) => t.port));
-  for (const { name, port, program } of relayedPorts(checkableBundle(b), env)) {
+  for (const { name, port, program } of relayedPorts(checkableBundle(b), COMPOSE_ENV)) {
     if (taken.has(name)) continue;
     throw new Error(
       `bundle "${b.name}" port "${name}" is served on loopback alone (loopbackOnly), so compose presents it on ${port} with ` +

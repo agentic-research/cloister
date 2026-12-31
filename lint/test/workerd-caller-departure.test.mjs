@@ -34,7 +34,12 @@
 //     upstream had ended it, and the caller has it framed as the upstream
 //     framed it;
 //   - a request a Worker makes for its own caller (the audit passthrough's)
-//     is stopped when that caller goes away, with no lifeline.
+//     is stopped when that caller goes away, with no lifeline;
+//   - a promise the object keeps of what it asked for comes to its end though
+//     the caller that had it ask has gone, and the callers that come after are
+//     given it. So the vault may keep that of its key, where what the
+//     gateway's Worker keeps for several requests is a `SharedAsk`'s
+//     (ADR-0006, amended 2026-12-31; `lint/test/kept-promises.test.mjs`).
 //
 // The Workers are written on the gateway's compatibility date and flags, as
 // `wrangler.toml` states them, and the Durable Object is the gateway's
@@ -77,6 +82,7 @@ const GATEWAY = (() => {
 // is a request the Worker makes for its own caller, as the audit passthrough
 // is. The Worker records each rejection its isolate leaves unhandled, the
 // object's included (`/unhandled`), and each test asks for them at its end.
+// `shared` asks the object for what it asks the upstream for once, and keeps.
 const GATEWAY_MODULE = `import { DurableObject } from "cloudflare:workers";
 
 const unhandled = [];
@@ -112,6 +118,10 @@ export class Vault extends DurableObject {
   async lifeline() {
     return (await this.ctx.storage.get("lifeline")) ?? { broke: false };
   }
+  shared(url) {
+    this.asked ??= fetch(url).then((answer) => answer.text());
+    return this.asked;
+  }
 }
 
 export default {
@@ -124,6 +134,7 @@ export default {
     if (kind === "lifeline") return Response.json(await vault().lifeline());
     const base = "http://127.0.0.1:" + url.searchParams.get("port");
     if (kind === "direct") return fetch(base + "/direct/" + id);
+    if (kind === "shared") return new Response(await vault().shared(base + "/keep/" + id));
     if (kind === "kept") ctx.waitUntil(fetch(base + "/keep/" + id + "-kept").then((kept) => kept.text()));
     const lifeline = new TransformStream();
     const outcome = await vault().answer(base + "/" + (kind === "kept" ? "held" : kind) + "/" + id, lifeline.readable);
@@ -300,5 +311,19 @@ test("a request a Worker makes for its caller is stopped at the upstream when th
   await withGateway(async ({ socket, upstream, query }) => {
     callAndLeave(socket, `/direct/four${query}`, upstream.until("four", "arrived"));
     await upstream.until("four", "cut");
+  });
+});
+
+test("a promise a Durable Object keeps of what it asked for comes to its end though the caller that had it ask has gone, and the next caller is given it", async () => {
+  await withGateway(async ({ socket, upstream, query }) => {
+    const reached = upstream.until("six", "arrived");
+    callAndLeave(socket, `/shared/six${query}`, reached);
+    await reached;
+    // The gateway has answered another caller since that one left.
+    await get(socket, "/ready");
+    assert.equal(upstream.has("six", "cut"), false, "what the object asked for was stopped when its caller left");
+    const next = callAndRead(socket, `/shared/six${query}`);
+    upstream.release("six");
+    assert.deepEqual(await next, { status: 200, length: "8", body: "released" });
   });
 });

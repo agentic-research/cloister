@@ -132,11 +132,12 @@ secret, and `lint:binding-parity` refuses one (ADR-0090 §5, amended
 The requirement is that **each binding has one owner** — no silent
 config-vs-env override dups:
 
-- **Dev mode is a run's, and so are its vault services' keys.** A run's file
-  sets every dev-mode name the gateway reads (`CLOISTER_MODE` and each
-  `DEV_*`), and the binding each vault service names for its key, an unused
-  one empty, which the gateway reads as unset, so a value of one in
-  `.env.local` never reaches a run. Every other key is `.env.local`'s.
+- **Dev mode is a run's, and so is the key of the vault service its harness
+  uses.** A run's file sets every dev-mode name the gateway reads
+  (`CLOISTER_MODE` and each `DEV_*`), and the binding that service names for its
+  key, which is empty in audit, so a value of one in `.env.local` never reaches
+  a run. Every other key is `.env.local`'s, another vault service's among them
+  (ADR-0042, amended 2026-12-31).
   `cli/test/harness/run-variables.test.mjs` holds the names to the ones
   TypeScript's checker finds the gateway reading, and to the declaration's.
 - **The `= ""` entries of `wrangler.toml [vars]` are settings a deployment

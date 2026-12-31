@@ -4,9 +4,9 @@
 // Cold-start cluster boot bench (cloister-e4daae surface 4).
 //
 // Starts the checkout's gateway, `wrangler dev` run as every launch here runs
-// it (ADR-0042), and asks http://127.0.0.1:8787/health every 10 ms until the
-// first 200. The time from the start to that answer is one sample, and the
-// bench takes five.
+// it (ADR-0042), serving what its cluster.toml declares now (ADR-0090 §4), and
+// asks http://127.0.0.1:8787/health every 10 ms until the first 200. The time
+// from the start to that answer is one sample, and the bench takes five.
 //
 // A sample is of the server its run started. That server is a tree of
 // processes (wrangler, workerd, esbuild), so a run starts it in a process
@@ -30,6 +30,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { endWith, listenForStop, runInGroup } from "../cli/lib/child-processes.mjs";
+import { declarationDrift } from "../cli/lib/cluster/generate.mjs";
 import { wranglerBin } from "../cli/lib/dev/wrangler-bin.mjs";
 import { checkoutWranglerConfig } from "../cli/lib/dev/wrangler-config.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs, localEnvFile } from "../cli/lib/dev/wrangler-env-files.mjs";
@@ -92,14 +93,14 @@ export function benchWranglerArgs(checkout = ROOT, port = PORT) {
  *
  * @param {string} command
  * @param {string[]} args
- * @param {{ env: Record<string, string | undefined>, port: number, stop: AbortSignal, spawn?: Function }} run
+ * @param {{ cwd?: string, env: Record<string, string | undefined>, port: number, stop: AbortSignal, spawn?: Function }} run
  */
-export async function timeStart(command, args, { env, port, stop, spawn = nodeSpawn }) {
+export async function timeStart(command, args, { cwd, env, port, stop, spawn = nodeSpawn }) {
   const timed = new AbortController();
   const signal = AbortSignal.any([timed.signal, stop]);
   const start = performance.now();
   // Its output is dropped, so the bench's own is clean.
-  const server = runInGroup(command, args, { spawn, cwd: ROOT, env, stderr: "ignore", stop: signal });
+  const server = runInGroup(command, args, { spawn, cwd, env, stderr: "ignore", stop: signal });
   const ended = server.then((end) => {
     throw new Error(`the server ended before it answered, by ${end.signal ?? `status ${end.status}`}`);
   });
@@ -123,10 +124,12 @@ function summarize(samples) {
   };
 }
 
-/** Take the samples and print them, until `stop` aborts. */
-export async function bench({ stop, port = PORT, spawn }) {
-  const wrangler = wranglerBin(ROOT);
-  if (wrangler === null) throw new Error(`wrangler is not installed in ${ROOT}: run task install`);
+/** Take the samples of `checkout`'s gateway and print them, until `stop` aborts. */
+export async function bench({ checkout = ROOT, stop, port = PORT, spawn }) {
+  const stale = await declarationDrift(checkout);
+  if (stale !== null) throw new Error(stale);
+  const wrangler = wranglerBin(checkout);
+  if (wrangler === null) throw new Error(`wrangler is not installed in ${checkout}: run task install`);
   const env = { ...process.env, ...ENV_FILE_SETTINGS, NO_COLOR: "1" };
 
   console.log("");
@@ -140,7 +143,7 @@ export async function bench({ stop, port = PORT, spawn }) {
     await letGo(port, i === 0 ? 0 : LET_GO_MS, stop);
     process.stdout.write(`run ${i + 1}/${N_RUNS} ... `);
     try {
-      const r = await timeStart(process.execPath, [wrangler.bin, ...benchWranglerArgs(ROOT, port)], { env, port, stop, spawn });
+      const r = await timeStart(process.execPath, [wrangler.bin, ...benchWranglerArgs(checkout, port)], { cwd: checkout, env, port, stop, spawn });
       results.push(r);
       process.stdout.write(`first 200 at ${r.firstHealthyMs.toFixed(0)}ms (total ${r.totalMs.toFixed(0)}ms)\n`);
     } catch (e) {

@@ -53,12 +53,11 @@ import { assertOutside } from "./outside.mjs";
 import { assertWorkerHosts } from "./worker-connections.mjs";
 import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
   assertNoNamespaceByName,
-  assertTenantPlacements,
   assertTenants,
 } from "./connections.mjs";
 import { assertNames } from "./names.mjs";
 import { WITHHELD } from "./withheld-fields.mjs";
-import { connectionProblem } from "./input-connection.mjs";
+import { connectionProblem, vaultServiceProblem } from "./input-connection.mjs";
 import { undeclared } from "./toml-schema.mjs";
 import { capnpShape, isTable } from "./toml-shape.mjs";
 import { imageRefProblem, isSha256Digest } from "../oci-artifact.mjs";
@@ -228,21 +227,26 @@ async function checkCluster(validated) {
   //        key with a value, a host that is no bundle, inputs that say they
   //        share a host and do not run in one, and an input whose trusted
   //        tier is not its host's (ADR-0030 §A5) are refused, by input.
-  const inputHostProblems = inputHosts(validated.inputs ?? [], validated.bundles).problems;
+  const { hosts: runsIn, problems: inputHostProblems } = inputHosts(validated.inputs ?? [], validated.bundles);
   if (inputHostProblems.length > 0) throw new Error(inputHostProblems.join("\n"));
 
   //    4b-3. Each input's connection is one cloister dials (ADR-0051 §5): a
   //        uds connection names its socket as a canonical absolute path, and
-  //        no other transport names one. The input resolver reads the same
-  //        rule (input-connection.mjs), so the two refuse the same file.
+  //        no other transport names one. One that names a vault service gives
+  //        no other way to reach it (ADR-0092 §6). The input resolver reads
+  //        the same rule (input-connection.mjs), so the two refuse the same
+  //        file.
   const connectionProblems = (validated.inputs ?? []).map((input) => connectionProblem(input)).filter((p) => p !== null);
   if (connectionProblems.length > 0) throw new Error(connectionProblems.join("\n"));
 
   //    4c-1. Declared ports, placements + connections resolve (ADR-0069 §1–2,
   //        cloister-991e65). Port names / numbers unique per bundle, every
   //        connection's target names an exposed port on another declared
-  //        bundle, and the two ends agree on appProtocol. Shared with
-  //        `cloister runtime plan`, which lowers the same declarations.
+  //        bundle, and the two ends agree on appProtocol. A bundle that runs
+  //        once per tenant is placed only where each tenant is given an
+  //        instance of its own (ADR-0078 §6): any other placement starts one,
+  //        which every tenant would reach. Shared with `cloister runtime
+  //        plan`, which lowers the same declarations.
   assertPortsAndConnections(
     validated.bundles.map(checkableBundle),
     validated.connections ?? [],
@@ -276,11 +280,9 @@ async function checkCluster(validated) {
   //    4c-1d-i. Declared state is one every placement of the bundle gives it
   //        at /data, under a name no other bundle keeps (ADR-0078 §4).
   assertStates(validated.bundles);
-  //    4c-1d-ii. A bundle that runs once per tenant is placed only where each
-  //        tenant is given an instance of its own (ADR-0078 §6): any other
-  //        placement starts one, which every tenant would reach. Where it
-  //        is placed a tenant reaches it, or it would run as one there too.
-  assertTenantPlacements(validated.bundles.map(checkableBundle));
+  //    4c-1d-ii. A bundle that runs once per tenant is reached by a tenant
+  //        where it is placed, or it would run as one instance there (ADR-0078
+  //        §6).
   assertTenants(validated);
   //    4c-1d-iii. The bundle that runs the gateway's Worker starts the image's
   //        workerd on the config a placement gives it, keeps its state, and is
@@ -363,6 +365,15 @@ async function checkCluster(validated) {
       );
     }
   }
+
+  //    4c-4. An input that names a vault service names a declared one, whose
+  //        credential the deployment gives, and runs outside the cluster
+  //        (ADR-0092 §6). The gateway would refuse the first two of each
+  //        backend the input brings, by a name the operator did not write.
+  const vaultServiceProblems = (validated.inputs ?? [])
+    .map((input) => vaultServiceProblem(input, { host: runsIn.get(input.name), services }))
+    .filter((p) => p !== null);
+  if (vaultServiceProblems.length > 0) throw new Error(vaultServiceProblems.join("\n"));
 
   //    4d. What an input provides or requires is named as a capability is
   //        (ADR-0028), and the lattice they declare resolves (ADR-0027 /

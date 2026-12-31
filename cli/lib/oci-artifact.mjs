@@ -278,13 +278,14 @@ export function lockProblems(lock) {
 /**
  * The fields of a `[[generatedBackends]]` row that one kind of backend reads,
  * beside those every row writes (ADR-0051 §3). The gateway reaches an
- * mcpProxy upstream by a binding, and a udsForward one at its socket, so a
- * row that writes the other kind's field writes one nothing reads. capnp
+ * mcpProxy upstream by a binding, or through a vault service (ADR-0092 §6),
+ * and a udsForward one at its socket, so a row that writes the other kind's
+ * field writes one nothing reads. capnp
  * cannot say so of fields a struct already holds, which no union can take
  * in, so it is said here; the test holds the kinds to `GeneratedBackendKind`.
  */
 export const GENERATED_KINDS = Object.freeze({
-  mcpProxy: Object.freeze({ row: "an mcpProxy row", fields: Object.freeze(["urlBinding", "serviceBinding", "requiresSession"]) }),
+  mcpProxy: Object.freeze({ row: "an mcpProxy row", fields: Object.freeze(["urlBinding", "serviceBinding", "vaultService", "requiresSession"]) }),
   udsForward: Object.freeze({ row: "a udsForward row", fields: Object.freeze(["socketPath"]) }),
 });
 
@@ -305,6 +306,11 @@ function generatedRowProblems(row) {
     for (const field of fields) {
       if (field in row) problems.push(`it writes ${field}, which only ${otherRow} reads, and it is ${its}`);
     }
+  }
+  // A vault service stands in place of both bindings (ADR-0092 §6).
+  if ((row.vaultService ?? "") !== "") {
+    const beside = ["serviceBinding", "urlBinding"].filter((field) => (row[field] ?? "") !== "");
+    if (beside.length > 0) problems.push(`it writes vaultService and ${beside.join(" and ")}, and a backend is reached one way (ADR-0092 §6)`);
   }
   if (kind === "udsForward") {
     if (row.socketPath === undefined || row.socketPath === "") {

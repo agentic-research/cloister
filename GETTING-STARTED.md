@@ -108,6 +108,12 @@ Full walkthrough, including what is still rough: [docs/RUNNING.md](docs/RUNNING.
 
 Three equivalent paths — same code, different launcher.
 
+Each serves what [`cluster.toml`](cluster.toml) declares, from the files
+`task cluster:toml` writes into `gateway/`. After an edit that changes what is
+served, `task dev` and `task serve:local` start nothing until that task has run,
+and say so. `task cluster:dev` and `task image:run` run it first
+([ADR-0090 §4](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+
 ### Path A — `wrangler dev` (hot reload, easiest, single process)
 
 ```sh
@@ -687,7 +693,7 @@ leyline daemon --mcp-port 8384 --mcp-no-auth
 ```
 
 The daemon listens on loopback. Without `--mcp-no-auth` it asks each caller
-for a token, which the gateway has no way to send
+for a token, which nothing gives the gateway
 ([c](#c-what-no-deployment-does-yet)).
 
 Verify cloister can reach it, through the shim ([§5](#5-smoke-tests)):
@@ -730,7 +736,9 @@ cloister keeps working either way.
 > speaks MCP.
 
 **Nothing gives the gateway the daemon's token** (its own ADR-0022), so the
-daemon is started without that gate. The hop then has no identity, and with no
+daemon is started without that gate. The vault sends a token for a backend
+([ADR-0092](docs/adr/0092-a-backends-credential-is-the-vaults.md)), and over TLS
+alone, which the daemon does not speak. The hop then has no identity, and with no
 identity there is nothing for scope to bind to: `task smoke` verifies
 **dispatch**, not authorization. Do not read a green smoke as evidence the trust
 surface works. Under compose, who may call the daemon is who is on its network,
@@ -809,12 +817,15 @@ docker run --rm -p 127.0.0.1:8787:8787 -v cloister-do:/data \
   -v "$PWD/gateway:/etc/cloister:ro" -e 'CLOISTER_AUTHORITIES={}' cloister:0.1.0
 ```
 
-`task image:run` runs the same. The image carries the gateway's code and no
+`task image:run` runs the same, once `task cluster:toml` has rendered
+`gateway/`. The image carries the gateway's code and no
 config: its command serves `/etc/cloister/config.capnp`, which is the
 `gateway/config.capnp` that `task cluster:toml` renders from `cluster.toml`,
 so every run gives it the cluster directory's `gateway/` there, read-only
 ([ADR-0090 §4](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
-Without it, workerd stops at start. Its Durable Objects live at `/data`, here
+Without it, workerd stops at start. A `docker run` of your own serves the files
+that are there, so run `task cluster:toml` after an edit to `cluster.toml`. Its
+Durable Objects live at `/data`, here
 the named volume `cloister-do`, which takes the image's ownership of `/data`.
 Run alone like this, the gateway gives none of its connections an address, so
 each fails at its first dial; `task cluster:up` runs it with its bundles. A
@@ -1016,12 +1027,19 @@ Kubernetes from a `Secret`, whose name there a
 `[[bundles.placements.secrets]]` row gives
 ([ADR-0074 §4](docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md)).
 A row that writes the key as a literal is refused. On Cloudflare, give the
-Worker the secret: `wrangler secret put ANTHROPIC_API_KEY`.
+Worker the secret: `wrangler secret put ANTHROPIC_API_KEY`. Under `task dev`,
+and in a `cloister run`, give it in `.env.local`. A run itself gives the service
+its harness uses the key it was started with, or none in audit.
 
 The vault reads the binding at each call and stores nothing of it, so a key is
 changed where the deployment keeps it. A service that admits callers and whose
 key is not given refuses each call with a 404: the gateway's log names the
 binding, and `cloister cluster generate` names the service.
+
+A `/mcp` backend can use a service too, for an MCP server that asks for a token,
+and so can an input that brings one
+([§12](#12-reference--adding-a-new-mcp-fronted-service), step 3). The service
+needs its key then, whether it admits a caller or not.
 
 ### Vault KEK — never in committed config
 
@@ -1394,7 +1412,8 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
    HTTP that publishes no `server.json`:
    - **`durableObject`** — local DO-backed, like `bead_*`
    - **`mcpProxy`** — an MCP server over HTTP, reached through a URL
-     binding or a service binding. Two flavors via spec flags:
+     binding or a service binding or, where it asks for a token, through the
+     vault (step 3). Two flavors via spec flags:
      - `dynamicTools = true` (ADR-0006) derives the catalog from the
        upstream's `tools/list` and caches it. No hand-written schemas.
        Pair with `stripPrefix` to namespace bare upstream names (e.g.
@@ -1463,6 +1482,52 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
      is an http(s) URL.
    - **On Cloudflare**, the backend reaches its peer through the URL its
      `urlBinding` names, set in `wrangler.toml`'s `[vars]`.
+   - **Through the vault, on either path**, for an MCP server outside the
+     cluster that asks for a token. The backend names a vault service in place
+     of the two bindings, and the vault makes each of its requests with the
+     token in it, so the harness never holds the token
+     ([ADR-0092](docs/adr/0092-a-backends-credential-is-the-vaults.md)):
+
+     ```toml
+     [[gateway.vaultProxyServices]]
+     name               = "tickets"
+     upstreamBaseUrl    = "https://mcp.tickets.example/mcp"
+     credentialBinding  = "TICKETS_TOKEN"
+     injection          = "authorizationBearer"
+     rateLimitPerMinute = 60
+
+     [[routes.mcp.backends]]
+     name          = "tickets"
+     handlesPrefix = "tickets_"
+     kind          = "mcpProxy"
+
+     [routes.mcp.backends.mcpProxy]
+     vaultService = "tickets"
+     dynamicTools = true
+     stripPrefix  = "tickets_"
+     ```
+
+     Where the server publishes a `server.json`, declare its input in place of
+     the backend. The input names the service, and each backend it brings is
+     reached through it:
+
+     ```toml
+     [inputs.tickets]
+     ref          = "https://mcp.tickets.example/server.json"
+     vaultService = "tickets"
+     ```
+
+     - `upstreamBaseUrl` is the server's MCP URL. Each request is POSTed to it
+       as you write it, with nothing appended. The URL a `server.json` gives is
+       not read: where your token goes is yours to say.
+     - The token is the service's key: give it to the gateway, and the
+       gateway's bundle its way out, as [§10](#a-vault-services-key) says.
+     - Leave `defaultAllowedSubs` out. It lists the peers that may call the
+       server themselves, by `/vault/proxy/tickets`, and the tools need none.
+     - `rateLimitPerMinute` holds each peer's calls and, apart from them, the
+       gateway's own listing of the tools. That takes a few requests once a
+       minute, and one for each page the server lists its tools in. Keep it at 10
+       or more, and higher for a server whose tools fill many pages.
 
    A binding the code reads by a fixed name (`env.X`) is typed in `CoreEnv`
    or `Env` (`src/core-env.ts`, `src/types.ts`), and is declared on both

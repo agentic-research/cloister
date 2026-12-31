@@ -16,7 +16,7 @@ import { test } from "node:test";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
 import { addressNotes } from "../../lib/cluster/emit-k8s.mjs";
 import { mayCall } from "../../lib/cluster/k8s-policies.mjs";
-import { edgeNotes, holdCalls, holdPolicies } from "../../lib/cluster/manifest-policies.mjs";
+import { edgeNotes, holdCalls, holdCallers } from "../../lib/cluster/manifest-policies.mjs";
 import { ANY_HOST } from "../../lib/cluster/outside.mjs";
 import { CLUSTER, ENV, HTTP, KNATIVE_POD, OUTSIDE, applied, bundle, declared, entryOpens, goesThrough, guest, lowered, peerNames, selects, to, toService } from "../fixtures/kubernetes-cluster.mjs";
 import { editYaml, headerOf, named, objectIn, objectsIn } from "../fixtures/parsed.mjs";
@@ -41,7 +41,7 @@ const deployment = (name) => ({
 });
 /** Who is declared to reach web, and where: every pod of orders and of billing, and those of the Knative Service queue. */
 const DIALS = [["orders", {}, "admin"], ["billing", {}, "admin"], ["billing", {}, "side"], ["platform", { [KNATIVE_POD]: "queue" }, "admin"]];
-const held = (podSelector, rule, at) => holdPolicies(
+const held = (podSelector, rule, at) => holdCallers(
   [{ label: "web.yaml", objects: [deployment("web"), deployment("worker"), { ...policy("theirs"), spec: { podSelector, policyTypes: ["Ingress"], ingress: [rule] } }] }],
   {
     bundle: "web", env: ENV, selector: { app: "web" },
@@ -116,7 +116,7 @@ test("a rule is taken exactly when cluster.toml declares each call it admits, wh
 test("each peer and each port of a rule is read, each rule of a policy, and each policy", () => {
   const [orders, elsewhere] = [inNamespace("orders"), inNamespace("elsewhere")];
   const good = { from: [orders], ports: [{ port: 9090 }] };
-  const run = (...policies) => holdPolicies([{ label: "web.yaml", objects: [deployment("web")] }, ...policies.map((p) => ({ label: `${p.metadata.name}.yaml`, objects: [p] }))], {
+  const run = (...policies) => holdCallers([{ label: "web.yaml", objects: [deployment("web")] }, ...policies.map((p) => ({ label: `${p.metadata.name}.yaml`, objects: [p] }))], {
     bundle: "web", env: ENV, selector: { app: "web" }, callers: [{ source: { namespace: "orders", labels: {} }, port: 9090 }], open: [],
   });
   // One that isolates a pod and admits nobody adds nothing, whichever way that is written.
@@ -136,7 +136,7 @@ test("a port's name is each number a container gives it, in the pods a policy ma
     apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "d" },
     spec: { template: { metadata: { labels }, spec: { initContainers: [{ name: "i", ports: init }], containers: [{ name: "c", ports }] } } },
   });
-  const run = (at, entry, ...workloads) => holdPolicies([{ label: "web.yaml", objects: [...workloads, policy("p", { ports: [entry] })] }],
+  const run = (at, entry, ...workloads) => holdCallers([{ label: "web.yaml", objects: [...workloads, policy("p", { ports: [entry] })] }],
     { bundle: "web", env: ENV, selector: { app: "web", tier: "front" }, callers: [], open: [{ name: "http", at }] }).length;
   const front = { app: "web", tier: "front" };
   const http = { name: "http", containerPort: 8080 };

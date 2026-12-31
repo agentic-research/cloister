@@ -268,10 +268,9 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
 
   # ── placements (ADR-0070 §2; cloister-991e65) ───────────────────────────
   #
-  # Where this bundle runs, one row per environment. A bundle with no rows and
-  # executionMode "microvm" is implicitly placed "microvm" in every env (the
-  # pre-placement behaviour); any other bundle a connection names in an env
-  # must declare a row for it. Append-only ordinal per ADR-0004.
+  # Where this bundle runs, one row per environment. A bundle with no rows is
+  # placed alike in every env: "microvm" where that is its executionMode, and
+  # "compose" where it is not. Append-only ordinal per ADR-0004.
   placements @11 :List(PlacementSpec) $Traits.doc("Where the bundle runs, one row per environment.");
 }
 
@@ -289,11 +288,12 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # rendered plan by `cloister inspect` and never lowered: strength "none".
   # Any forwarded kind may be a connection end (ADR-0074 §6). compose is a
   # service in the compose file `cloister cluster generate` writes for env
-  # "compose"; its ports are lowered, and so is a connection between two
-  # compose bundles there. "workerd" is not a placement, and is refused by
+  # "compose", so a row of that kind names no other env; its ports are
+  # lowered, and so is a connection between two compose bundles there.
+  # "workerd" is not a placement, and is refused by
   # name: workerd is a program a placed process runs, so the bundle whose
   # image runs it is what is placed (ADR-0089 §1).
-  kind @1 :Text $Traits.doc("Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own.");
+  kind @1 :Text $Traits.doc("Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it, 'compose' for env 'compose' alone. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own.");
   # Path, relative to the cluster directory, to the operator's RENDERED
   # manifest. Forwarded kinds only, refused on constructed kinds. Cloister
   # parses it to check edges; a kubernetes manifest is also copied unchanged.
@@ -863,9 +863,10 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
   # `serviceBinding` (e.g. "LSP_MCP"), a service binding of the workerd config
   # `cloister cluster generate` renders (gateway/config.capnp), and
   # `urlBinding` (e.g. "LLO_MCP_URL"), the variable that holds its URL on
-  # Cloudflare. HttpForwardBackend, below, says which is asked first. A
-  # generated backend that has neither name is refused (ADR-0005, amended
-  # 2026-12-27).
+  # Cloudflare. HttpForwardBackend, below, says which is asked first. Or the
+  # vault makes its requests, with the credential the input's server asks for:
+  # `vaultService`, below. A generated backend that gives none of the three is
+  # refused (ADR-0005, amended 2026-12-27).
   #
   # A backend cluster.toml declares under a generated row's name gives way to
   # the generated one, with a warning.
@@ -928,6 +929,19 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
   #
   # Append-only ordinal per ADR-0004.
   mutableTagReason @12 :Text;
+
+  # Name of the vault service that asks this input's server for the gateway
+  # (ADR-0092 §6): a row of `[[gateway.vaultProxyServices]]`, which says where
+  # the server is, which secret goes to it and how it is presented. Each backend
+  # the input brings names the service, as one cluster.toml declares may.
+  #
+  # It stands in place of `serviceBinding` and `urlBinding`, and of a uds
+  # connection. The parser refuses an input that gives it and one of those, one
+  # that names a service the gateway does not declare, or that names no
+  # `credentialBinding`, and one that runs in a bundle of the cluster, which the
+  # gateway calls by a connection.
+  # Append-only ordinal per ADR-0004.
+  vaultService @13 :Text $Traits.doc("The name of the vault service that makes the requests to the input's server, with the credential it asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding.");
 }
 
 # ── Connection: how an input is reached (ADR-0051) ────────────────────────
@@ -960,7 +974,9 @@ struct Connection $Traits.doc("How cloister reaches an input: the transport, and
   # (ADR-0051 §5): the published cluster.toml schema leaves it out and the
   # parser refuses it, whatever its value (WITHHELD,
   # cli/lib/cluster/withheld-fields.mjs). The change that adds a transport
-  # carrying a credential reads it, and takes it out of that table.
+  # carrying a credential reads it, and takes it out of that table. An input
+  # whose server asks for a credential names the vault service that sends it
+  # (`InputSpec.vaultService`, ADR-0092 §6).
   vaultSlice @3 :Text $Traits.doc("Unread: a value is refused. No transport cloister dials carries a credential yet.");
 }
 
@@ -1271,6 +1287,10 @@ struct DoBackend {
   tools   @2 :List(McpTool);
 }
 
+# An MCP server the gateway is a client of. A backend says how its server is
+# reached in one of two ways: by the name each deployment path has for it
+# (`serviceBinding`, `urlBinding`), or by a vault service, whose credential the
+# server asks for (`vaultService`, ADR-0092).
 struct HttpForwardBackend {
   # Name of the text binding that holds the upstream's URL (e.g.
   # "LLO_MCP_URL"). Cloudflare reaches the upstream by it. A workerd config
@@ -1285,9 +1305,9 @@ struct HttpForwardBackend {
   tools      @1 :List(McpTool);
 
   # When true, cloister fetches `tools/list` from the upstream at request
-  # time and caches it for 60 seconds. Each upstream tool the backend claims
-  # is listed as `${stripPrefix}${upstream_name}`, the name a call of it is
-  # sent back by (ADR-0006, amended 2026-12-23).
+  # time, every page of it, and caches it for 60 seconds. Each upstream tool
+  # the backend claims is listed as `${stripPrefix}${upstream_name}`, the name a
+  # call of it is sent back by (ADR-0006, amended 2026-12-23 and 2026-12-31).
   dynamicTools @2 :Bool;
 
   # Prefix to remove from tool names before forwarding `tools/call`, and so
@@ -1343,6 +1363,22 @@ struct HttpForwardBackend {
   # default, `current`, capnp's first enumerant, and one that names a mode
   # `ProtocolMode` does not hold is refused where it is read.
   protocolMode @8 :ProtocolMode $Traits.doc("Which MCP revision the gateway speaks to the upstream: 'current' (2025-11-25), 'next' (2026-07-28, sessionless) or 'auto'.");
+
+  # Name of the vault service that asks the upstream for the backend
+  # (ADR-0092): a row of `[[gateway.vaultProxyServices]]`, which says where the
+  # upstream is, which secret goes to it, how it is presented and how often
+  # each caller may call. The vault makes each of the backend's requests, at
+  # the service's `upstreamBaseUrl` as it is declared, so neither the backend
+  # nor its caller ever holds the credential. Naming the service admits the
+  # backend to it, and no peer: `defaultAllowedSubs` says which peers may use it
+  # by the vault's own route.
+  #
+  # It stands in place of `serviceBinding` and `urlBinding`, on both deployment
+  # paths. A backend that gives it and either of them is refused, and so is one
+  # that names a service the gateway does not declare, or one that names no
+  # `credentialBinding`.
+  # Append-only ordinal per ADR-0004.
+  vaultService @9 :Text $Traits.doc("The name of the vault service that makes the backend's requests, with the credential its server asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding.");
 }
 
 enum ProtocolMode $Traits.doc("Which MCP revision the gateway speaks to an mcpProxy upstream.") {
@@ -1667,14 +1703,18 @@ struct VaultProxyService {
   # request may go is the gateway's way out (ADR-0082, amended 2026-12-20).
   upstreamBaseUrl @1 :Text $Traits.doc("The upstream's base URL, to which the request's path is appended: an https:// URL with no username, password, query or fragment, in the form a URL parser writes it.");
 
-  # Glob list of `peerFp` values authorized to use this service, matched by
-  # the vault's own matcher (`checkAccess`, vault/src/vault.ts). Empty list =
-  # deny-all, so an operator opts each caller in.
+  # Glob list of `peerFp` values authorized to use this service by the vault's
+  # own route, matched by the vault's own matcher (`checkAccess`,
+  # vault/src/vault.ts). Empty list = deny-all, so an operator opts each caller
+  # in. A backend that names the service (`vaultService`) is admitted by that,
+  # and opts no peer in (ADR-0092).
   defaultAllowedSubs @2 :List(Text);
 
   # Per-(peerFp, service) bucket capacity in calls/minute, applied by the
   # vault (`declaredRate`, vault/src/rate-bucket.ts). 0 = unlimited (NOT
-  # recommended).
+  # recommended). A request of a backend that names the service counts for the
+  # peer whose own request causes it, and a listing of the server's tools,
+  # which may take several, for the backend (ADR-0092 §4).
   rateLimitPerMinute @3 :UInt32;
 
   # The binding that holds the service's credential, a secret the deployment
@@ -1683,10 +1723,10 @@ struct VaultProxyService {
   # its placement sets from its own store (ADR-0074 §4). On Cloudflare it is
   # the secret `wrangler secret put` gives the Worker under this name.
   #
-  # The vault reads it at each call, for a caller `defaultAllowedSubs` names,
-  # and sends it to `upstreamBaseUrl` as `injection` says. So it is a binding
-  # of its own: the name of a secret the gateway reads for itself is refused
-  # (`SECRET_BINDINGS`, src/core-env.ts).
+  # The vault reads it at each call, for a caller `defaultAllowedSubs` names or
+  # a backend that names the service, and sends it to `upstreamBaseUrl` as
+  # `injection` says. So it is a binding of its own: the name of a secret the
+  # gateway reads for itself is refused (`SECRET_BINDINGS`, src/core-env.ts).
   # The value is never written here: `cloister cluster generate` refuses an
   # env row that writes one as a literal.
   #
@@ -1720,10 +1760,9 @@ struct VaultProxyService {
 
     # An audit passthrough (ADR-0040, amended 2026-07-07) is no member yet: it
     # sends on the caller's own credential and injects none, and records the
-    # call. A run in audit mode names the services it is for, in
-    # DEV_PASSTHROUGH_SERVICES, which only dev mode reads. A cluster that is to
-    # declare one waits on that ADR's follow-up, which adds it here at the next
-    # ordinal free.
+    # call. A run in audit names the service it is for, in DEV_RUN_SERVICE,
+    # which only dev mode reads. A cluster that is to declare one waits on that
+    # ADR's follow-up, which adds it here at the next ordinal free.
   }
 }
 
@@ -1914,13 +1953,16 @@ struct GeneratedBackend {
   claims          @8 :List(Text);
   # The backend the row is (ADR-0051 §3). An input whose connection is a
   # unix socket writes udsForward, with the socket; every other input's row
-  # writes none and is mcpProxy, reached by urlBinding or serviceBinding.
-  # Neither kind's row writes the other's fields (`lockProblems`,
-  # cli/lib/oci-artifact.mjs).
+  # writes none and is mcpProxy, reached by urlBinding or serviceBinding, or
+  # through vaultService. Neither kind's row writes the other's fields
+  # (`lockProblems`, cli/lib/oci-artifact.mjs).
   kind            @9 :GeneratedBackendKind;
   # A udsForward row's socket: the input's connection.socketPath, a
   # canonical absolute path (ADR-0051 §5, §6).
   socketPath      @10 :Text;
+  # The vault service that makes the backend's requests, which the input names
+  # (ADR-0092 §6). A row that has one writes neither binding.
+  vaultService    @11 :Text;
 }
 
 enum GeneratedBackendKind {

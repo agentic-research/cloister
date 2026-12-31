@@ -21,6 +21,7 @@ import { trustStoreStub } from "../../src/trust-store.ts";
 import type { Env, JsonRpcResponse } from "../../src/types.ts";
 import { hexEncode } from "../../src/wire/hex.ts";
 import { canonicalRequestBytes } from "../../src/wire/lease-envelope.ts";
+import { heldToTheEnd } from "../helpers/after-answer.ts";
 import { testAuthority, windowAt, type TestAuthority } from "../helpers/lease-cert.ts";
 import { receiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
 import { REFUSED, refuseRows, takeRows } from "../helpers/refuse-rows.ts";
@@ -334,12 +335,6 @@ describe("an attested call, a store that fails at each step (threat model §13.4
 });
 
 describe("an attested call's run ends, whether its caller waits or not", () => {
-  /** What a request's `waitUntil` was given: the work the runtime is to see to its end. */
-  function heldToTheEnd(): { afterAnswer: AfterAnswer; held: Promise<unknown>[] } {
-    const held: Promise<unknown>[] = [];
-    return { afterAnswer: { waitUntil: (promise) => { held.push(promise); } }, held };
-  }
-
   it("the runtime is given the run to hold while the tool works, and what it holds ends once the answer is recorded", async () => {
     const peer = newPeer();
     const { afterAnswer, held } = heldToTheEnd();

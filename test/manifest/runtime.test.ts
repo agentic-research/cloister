@@ -229,23 +229,60 @@ describe("manifest runtime: validation", () => {
   // A backend that reaches its peer by a name its declaration gives has one
   // for each deployment path (`boundUpstream`), and with neither each call of
   // its tools would be refused as it is made (ADR-0005, amended 2026-12-27).
-  it.each<[string, string, [string, string], (names: Record<string, string>) => Part<Backend["kind"]>]>([
-    ["mcpProxy", "upstream", ["serviceBinding", "urlBinding"],
+  // An mcpProxy may have the vault make its requests instead (ADR-0092).
+  it.each<[string, string, [string, string], string, (names: Record<string, string>) => Part<Backend["kind"]>]>([
+    ["mcpProxy", "upstream", ["serviceBinding", "urlBinding"], ", nor vaultService, the vault service that makes its requests (ADR-0092)",
       (names) => ({ mcpProxy: { protocolMode: "current", urlBinding: "", tools: [mkTool("a_one")], ...names } })],
-    ["udsForward", "companion", ["companionBinding", "companionUrlBinding"],
+    ["udsForward", "companion", ["companionBinding", "companionUrlBinding"], "",
       (names) => ({ udsForward: { socketPath: "/run/a.sock", tools: [mkTool("a_one")], companionBinding: "", companionUrlBinding: "", ...names } })],
-    ["leylineNet", "companion", ["companionBinding", "companionUrlBinding"],
+    ["leylineNet", "companion", ["companionBinding", "companionUrlBinding"], "",
       (names) => ({ leylineNet: { upstreamId: "a", tools: [mkTool("a_one")], companionBinding: "", companionUrlBinding: "", ...names } })],
-  ])("refuses a %s backend that gives no name its %s is reached by, and takes one that gives either", (_name, peer, fields, kind) => {
+  ])("refuses a %s backend that gives no name its %s is reached by, and takes one that gives either", (_name, peer, fields, nor, kind) => {
     const declaring = (names: Record<string, string>) => () => instantiate(mcpRoute({ name: "a", handlesPrefix: "a_", kind: kind(names) }));
     const [onWorkerd, onCloudflare] = fields;
     for (const none of [{}, { [onWorkerd]: "" }]) {
       expect(declaring(none)).toThrow(new TypeError(
         `manifest: backend "a" does not say how its ${peer} is reached: it gives neither ${onWorkerd}, ` +
-        `the service binding workerd reaches it through, nor ${onCloudflare}, the variable that holds its URL on Cloudflare`,
+        `the service binding workerd reaches it through, nor ${onCloudflare}, the variable that holds its URL on Cloudflare${nor}`,
       ));
     }
     for (const field of fields) expect(declaring({ [field]: "PEER" }), field).not.toThrow();
+  });
+
+  // ADR-0092: the vault makes such a backend's requests, so the service it
+  // names is there, and has the credential the vault makes them with.
+  describe("an mcpProxy backend that names a vault service", () => {
+    const service = (name: string, credentialBinding = "A_TOKEN") =>
+      ({ name, upstreamBaseUrl: "https://a.example/mcp", injection: { authorizationBearer: null }, credentialBinding });
+    const declaring = (vaultService: string, vaultProxyServices: Array<ReturnType<typeof service>>) => () => instantiate(declared({
+      vaultProxyServices,
+      routes: [{ path: "/mcp", kind: { mcp: { backends: [{ name: "a", handlesPrefix: "a_", kind: { mcpProxy: { vaultService, tools: [mkTool("a_one")] } } }] } } }],
+    }));
+
+    it("needs the gateway to declare the service, and no route of the vault's", () => {
+      expect(declaring("tickets", [service("tickets")])).not.toThrow();
+      const undeclared = 'manifest: backend "a" names the vault service "tickets", which the gateway does not declare: its vaultProxyServices are';
+      expect(declaring("tickets", [])).toThrow(new TypeError(`${undeclared} none (ADR-0092)`));
+      expect(declaring("tickets", [service("ticket"), service("tickets.v2")])).toThrow(new TypeError(`${undeclared} "ticket", "tickets.v2" (ADR-0092)`));
+    });
+
+    it("needs the service to name its credential's binding, whoever else the service has one stored for", () => {
+      expect(declaring("tickets", [service("tickets", ""), service("other")])).toThrow(new TypeError(
+        'manifest: backend "a" names the vault service "tickets", which names no credentialBinding, so the vault has no credential to make ' +
+          "its requests with: name the binding of the secret its server asks for (ADR-0092)",
+      ));
+      expect(declaring("other", [service("tickets", ""), service("other")])).not.toThrow();
+    });
+  });
+
+  it("refuses a second vault route, so a gateway has one vault, whoever asks it", () => {
+    const vaults = (...names: string[]) => () => instantiate(declared({
+      routes: names.map((bundleIdName) => ({ path: "/vault/proxy", kind: { vaultProxy: { bundleIdName } } })),
+    }));
+    expect(vaults("one")).not.toThrow();
+    expect(vaults("one", "two")).toThrow(new TypeError(
+      'manifest: route 2 (vaultProxy at "/vault/proxy") can answer no request to /vault/proxy/*: route 1 (vaultProxy at "/vault/proxy") answers each one first',
+    ));
   });
 
   it("rejects tool name not matching backend prefix (when prefix is non-empty)", () => {

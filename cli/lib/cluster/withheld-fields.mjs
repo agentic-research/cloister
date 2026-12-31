@@ -141,7 +141,8 @@ export const WITHHELD = Object.freeze({
     decision: "ADR-0051 §5",
     refusal: ({ table }) =>
       `[${table}] sets vaultSlice, which nothing reads: no transport cloister dials carries a credential yet, ` +
-      `and a uds connection needs none (ADR-0051 §5). Remove vaultSlice`,
+      "and a uds connection needs none (ADR-0051 §5). Remove vaultSlice. An input whose server asks for a credential " +
+      "names the vault service that sends it, as its vaultService (ADR-0092 §6)",
   },
 });
 

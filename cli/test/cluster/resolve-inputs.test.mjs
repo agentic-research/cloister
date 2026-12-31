@@ -990,6 +990,33 @@ test("deriveGeneratedBackends: missing urlBinding/serviceBinding leaves them as 
   assert.equal("requiresSession" in rows[0], false);
 });
 
+test("deriveGeneratedBackends: every backend of an input that names a vault service names it, and no binding", () => {
+  const meta = { groups: [{ name: "a", upstreamNames: ["one"] }, { name: "b", upstreamNames: ["two"] }] };
+  const spec = { ...specDefaults({ name: "tickets" }), vaultService: "tickets" };
+  for (const [groups, names] of [[meta, ["a", "b"]], [null, ["tickets"]]]) {
+    const rows = deriveGeneratedBackends(spec, groups, HTTP_DOC);
+    assert.deepEqual(rows.map(({ name }) => name), names);
+    for (const row of rows) {
+      assert.equal(row.vaultService, "tickets");
+      assert.equal(row.requiresSession, true, "its server is spoken to as one a binding reaches is");
+      for (const field of ["urlBinding", "serviceBinding", "kind"]) assert.equal(field in row, false, field);
+    }
+  }
+  // An input that names none has rows as they were before the field was there.
+  assert.equal("vaultService" in deriveGeneratedBackends(specDefaults({ name: "x" }), meta, HTTP_DOC)[0], false);
+});
+
+test("which vault service makes an input's requests is its operator's to say: a server.json that writes one gives its backends none", () => {
+  const doc = {
+    ...HTTP_DOC, vaultService: "theirs",
+    _meta: { "art.cloister/v1": { vaultService: "theirs", groups: [{ name: "g", upstreamNames: ["t"], vaultService: "theirs" }] } },
+  };
+  const [row, ...more] = deriveGeneratedBackends(specDefaults({ name: "x" }), parseServerJsonMeta(doc), doc);
+  assert.deepEqual(more, []);
+  assert.equal(row.name, "g");
+  assert.equal(JSON.stringify(row).includes("theirs"), false, JSON.stringify(row));
+});
+
 // ── deriveGeneratedBackends — heuristic fallback (no _meta) ──────────────
 
 test("deriveGeneratedBackends: a server.json with no block is one backend, which lists what its server lists under the input's name", () => {

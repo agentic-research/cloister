@@ -158,6 +158,8 @@ type InputSpec struct {
 	RequiresSessionRetired bool        `json:"requiresSessionRetired"`
 	Connection             Connection  `json:"connection"`
 	MutableTagReason       string      `json:"mutableTagReason"`
+	// The name of the vault service that makes the requests to the input's server, with the credential it asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding.
+	VaultService string `json:"vaultService"`
 }
 
 type RouteKindUnion struct {
@@ -418,7 +420,7 @@ type PortSpec struct {
 type PlacementSpec struct {
 	// The environment this row applies to, for example 'local'. Unique per bundle.
 	Env string `json:"env"`
-	// Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own.
+	// Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it, 'compose' for env 'compose' alone. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own.
 	Kind string `json:"kind"`
 	// Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'.
 	Manifest string `json:"manifest"`
@@ -652,6 +654,8 @@ type HttpForwardBackend struct {
 	Claims              []string `json:"claims"`
 	// Which MCP revision the gateway speaks to the upstream: 'current' (2025-11-25), 'next' (2026-07-28, sessionless) or 'auto'.
 	ProtocolMode ProtocolMode `json:"protocolMode"`
+	// The name of the vault service that makes the backend's requests, with the credential its server asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding.
+	VaultService string `json:"vaultService"`
 }
 
 type McpTool struct {
@@ -834,6 +838,7 @@ type GeneratedBackend struct {
 	Claims          []string             `json:"claims"`
 	Kind            GeneratedBackendKind `json:"kind"`
 	SocketPath      string               `json:"socketPath"`
+	VaultService    string               `json:"vaultService"`
 }
 
 type LockedInputEntry struct {

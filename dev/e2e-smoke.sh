@@ -11,7 +11,8 @@
 # dispatch, not authorization: no authority is set, so the lease gate is off,
 # and leyline asks its caller for no token.
 #
-# The gateway is the one of the checkout this script is in. leyline is the
+# The gateway is the one of the checkout this script is in, serving what its
+# cluster.toml declares now (ADR-0090 §4). leyline is the
 # program LEYLINE names, or else the debug build of a ley-line-open checkout
 # beside this one. mache is the one MACHE names, or else the one on PATH.
 #
@@ -53,14 +54,26 @@ if [[ ! -x "$MACHE" ]]; then
   exit 1
 fi
 
+# wrangler bundles the declaration `cloister cluster generate` wrote,
+# gateway/gateway.json, so one that is not what cluster.toml renders now would
+# have this test another gateway than the one declared.
+node --input-type=module -e '
+  const { declarationDrift } = await import(process.argv[1]);
+  const stale = await declarationDrift(process.argv[2]);
+  if (stale !== null) {
+    console.error("FAIL: " + stale);
+    process.exitCode = 1;
+  }
+' "$CLOISTER_DIR/cli/lib/cluster/generate.mjs" "$CLOISTER_DIR" || exit 1
+
 # ── Start backends ────────────────────────────────────────────────────────
 
 echo "→ starting leyline daemon on :$LLO_PORT"
 # --mcp-no-auth: the daemon defaults to an ADR-0022 shared-secret gate, reading
 # a 32-byte token from the platform data dir and rejecting anything without
-# `x-leyline-token`. Cloister has no way to send it: no backend sends its
-# upstream a credential, and workerd has no filesystem to read that token file
-# from (GETTING-STARTED.md §6c).
+# `x-leyline-token`. Nothing gives the gateway that token: the vault sends a
+# backend's over TLS alone, which the daemon does not speak
+# (GETTING-STARTED.md §6c).
 #
 # So in this dev-mode harness the gate is relaxed on the DAEMON side rather than
 # a credential being smuggled into a Worker — which is the flag's documented

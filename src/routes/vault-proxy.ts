@@ -1,7 +1,7 @@
 // src/routes/vault-proxy.ts — `cloister/credential-isolation/v1` route.
 //
 // What the route writes for a call through the vault: the wire's response
-// (`wireResponse`), each call's receipt and metric (`proxiedResponse`), the
+// (`wireResponse`), each call's receipt and metric (`recordedCall`), the
 // audit passthrough's request (`passthroughToUpstream`), and the path's
 // grammar (`parseVaultProxyPath`). Every request a credential is injected
 // into is made by the vault's Durable Object (src/vault-store.ts), which
@@ -54,6 +54,11 @@ export interface VaultProxyService extends Omit<VaultProxyServiceConfig, "inject
   injection: InjectionStrategy;
 }
 
+/** A service as the gateway declares it: the vault makes its calls, and injects a credential into each. */
+export interface CredentialedService extends VaultProxyService {
+  injection: Injection;
+}
+
 /**
  * How the audit passthrough reaches its upstream (`passthroughToUpstream`).
  * The route's composition root supplies the global `fetch`; tests supply a
@@ -67,11 +72,12 @@ export interface UpstreamFetcher {
 /**
  * What a call through the vault came to. Each path that makes a request to
  * an upstream returns one: the vault's Durable Object, the audit
- * passthrough, and the route's own gates. The route writes the wire's
- * response from it (`wireResponse`) and the call's receipt
- * (`proxiedResponse`), so the vault's own refusal and the upstream's answer
- * are told apart by what happened, never by a status, which both may give
- * (credential-isolation/v1, `wire/error-responses.md` "Upstream
+ * passthrough, and the route's own gates. The call's receipt is written from
+ * it (`recordedCall`), and so is what its caller is told: the wire's response
+ * by the route (`wireResponse`), and a tool's result by a backend that names a
+ * vault service (ADR-0092). So the vault's own refusal and the upstream's
+ * answer are told apart by what happened, never by a status, which both may
+ * give (credential-isolation/v1, `wire/error-responses.md` "Upstream
  * pass-through"; ADR-0082, amended 2026-12-21).
  *
  * - `refused`: the vault sent no request. A gate refused the call, or the
@@ -128,7 +134,7 @@ export async function requestUpstream(
 }
 
 /**
- * Audit receipts seam. `proxiedResponse` emits exactly one
+ * Audit receipts seam. `recordedCall` emits exactly one
  * `ProxyCallReceipt` per call that sent a request (success OR upstream
  * error), capturing only non-sensitive metadata: capability + peerFp +
  * service + upstreamStatus + sizes + wall-clock + tsMs + nonceHex. The
@@ -141,10 +147,11 @@ export interface ReceiptEmitter {
 }
 
 /**
- * Metric emitter seam. `proxiedResponse` emits exactly one
+ * Metric emitter seam. `recordedCall` emits exactly one
  * `(name, labels)` pair per call that sent a request. Labels are
  * bounded-cardinality non-secret metadata: `service`, `peer_fp` (cert
- * fingerprint, NOT credential), `status`, `injection_kind`. NEVER
+ * fingerprint, NOT credential; `backend:<name>` for a listing of a backend's
+ * tools, which is made for no peer, ADR-0092), `status`, `injection_kind`. NEVER
  * includes the credential value, request body, query string, or upstream
  * URL fragments: `refuseIfForbidden` checks the labels too.
  */
@@ -153,11 +160,13 @@ export interface MetricEmitter {
 }
 
 /**
- * The response the route writes for a call through the vault, and the
- * call's receipt and metric. The production paths, the vault's Durable
- * Object (`CredentialStore.forward`) and the audit passthrough, both come
- * through here. Closes X-1 from the 2026-05-18 adversarial cycle, where the
- * forward branch emitted no receipt (cloister-6e888b).
+ * What a call through the vault came to, and the call's receipt and metric.
+ * Every call comes through here: the route's, by the vault's Durable Object
+ * (`CredentialStore.forward`) and by the audit passthrough
+ * (`proxiedResponse`), and those of a backend that names a vault service
+ * (`vaultedWay`, src/manifest/backends/vaulted-upstream.ts; ADR-0092). Closes
+ * X-1 from the 2026-05-18 adversarial cycle, where the forward branch emitted
+ * no receipt (cloister-6e888b).
  *
  * A receipt records each call that sent the upstream a request, or may have
  * (`leyline-schema-spec/credential-isolation/v1/wire/receipt-commitment.md`:
@@ -174,20 +183,10 @@ export interface MetricEmitter {
  * (`buildDenialAuditEntry`).
  *
  * `request` throwing is a defect, never an outcome: it is logged by the
- * error's type and written as `unknown`, so the caller gets the wire's 502
- * and not the platform's own error page.
+ * error's type and is `unknown`, so the caller gets the wire's 502 and not
+ * the platform's own error page.
  */
-export async function proxiedResponse(
-  args: {
-    receipts?:         ReceiptEmitter;
-    metrics?:          MetricEmitter;
-    peerFp:            string;
-    cfg:               VaultProxyService;
-    upstreamPath:      string;
-    requestSizeBytes:  number;
-    request:           () => Promise<VaultOutcome>;
-  },
-): Promise<Response> {
+export async function recordedCall(args: VaultCall): Promise<VaultOutcome> {
   const startMs = Date.now();
   let outcome: VaultOutcome;
   try {
@@ -213,7 +212,23 @@ export async function proxiedResponse(
       responseSizeBytes: outcome.kind === "answered" ? peekResponseSize(outcome.response) : 0,
     });
   }
-  return wireResponse(outcome);
+  return outcome;
+}
+
+/** A call through the vault, as `recordedCall` makes and records it. */
+export interface VaultCall {
+  receipts?:         ReceiptEmitter;
+  metrics?:          MetricEmitter;
+  peerFp:            string;
+  cfg:               VaultProxyService;
+  upstreamPath:      string;
+  requestSizeBytes:  number;
+  request:           () => Promise<VaultOutcome>;
+}
+
+/** The response the route writes for a call through the vault (`wireResponse`), once the call is recorded. */
+export async function proxiedResponse(call: VaultCall): Promise<Response> {
+  return wireResponse(await recordedCall(call));
 }
 
 /** The status a receipt records for an outcome, or null when it gets none. */
@@ -287,9 +302,9 @@ function emitProxyCallTelemetry(
  * Gate one telemetry row before it leaves the process. Returns `true` when the
  * row was REFUSED and the caller must not emit it.
  *
- * Refuses rather than throws: `emitProxyCallTelemetry` runs in a `finally`
- * after the upstream response is already in hand, so throwing would convert a
- * successful proxied call into a 500 for what can only be a code change to the
+ * Refuses rather than throws: `emitProxyCallTelemetry` runs once the upstream
+ * response is already in hand, so throwing would convert a successful proxied
+ * call into a 500 for what can only be a code change to the
  * receipt shape. Per credential-isolation/v1's vector, the requirement is that
  * a leaky receipt "never reaches the signing key" — dropping it satisfies that;
  * failing the caller's request does not follow from it.

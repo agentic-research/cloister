@@ -165,7 +165,11 @@ reads them:
   (`WITHHELD`, `cli/lib/cluster/withheld-fields.mjs`), so the published
   schema leaves it out and the parser refuses it, whatever its value. The
   change that adds a transport carrying a credential reads it, and takes it
-  out of that table.
+  out of that table. *Amended 2026-12-31:* an input whose server asks for a
+  credential names the vault service that sends it (`vaultService`,
+  [ADR-0092](0092-a-backends-credential-is-the-vaults.md) §6). The service's row
+  says the transport, the endpoint and the credential, so the input has no
+  connection of its own.
 
 One function states the rule (`connectionProblem`,
 `cli/lib/cluster/input-connection.mjs`). The parser holds every input to it,

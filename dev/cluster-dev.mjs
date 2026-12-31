@@ -6,7 +6,7 @@
  *
  * Pipeline:
  *
- *   src/generated/cluster.ts   (validated)
+ *   cluster.toml   (read as every command reads it)
  *           │
  *           │  this script
  *           ▼
@@ -36,6 +36,10 @@
  *   this host's loopback, whatever that config says
  *   (cli/lib/dev/wrangler-listen.mjs). The mache, rosary and llo bundles are
  *   spawned as their native binaries with the cluster.toml-declared args.
+ * - **The gateway serves what cluster.toml declares now.** The Worker its
+ *   wrangler bundles holds gateway/gateway.json, which `cloister cluster
+ *   generate` writes, so a run where that file is not what cluster.toml
+ *   renders says so and starts nothing (`declarationDrift`, ADR-0090 §4).
  * - **A missing program is surfaced, not fatal** — if `mache` isn't on
  *   PATH, or no wrangler is installed for a Worker's directory, that bundle
  *   is skipped, and the plan says what to install. The router still boots;
@@ -129,10 +133,11 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { devNull, homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 
+import { readCluster } from "../cli/lib/cluster/cluster-directory.mjs";
 import { secretVariables } from "../cli/lib/cluster/compose-placement.mjs";
 import { MAX_UNIX_SOCKET_PATH, URL_SCHEMES, channelSocketPath, envSource, hostAddresses, hostTarget, isSocketPort, rowValue, startOf } from "../cli/lib/cluster/connections.mjs";
+import { declarationDrift } from "../cli/lib/cluster/generate.mjs";
 import { placedEnvRows, runsGateway } from "../cli/lib/cluster/hosts.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
 import { endWith, isRunning as childIsRunning, listenForStop, signalGroup as signalChildGroup } from "../cli/lib/child-processes.mjs";
@@ -161,15 +166,12 @@ const RESERVED_INSPECTOR_PORTS = new Set(
 
 // ── Load the cluster, as the parser reads cluster.toml ────────────────────
 
-const INPUT_PATH = resolve(REPO, "src/generated/cluster.ts");
-if (!existsSync(INPUT_PATH)) {
-  console.error(`cluster-dev: ${rel(INPUT_PATH)} doesn't exist`);
-  console.error("  run \`task cluster:ts\` first");
+const stale = await declarationDrift(REPO);
+if (stale !== null) {
+  console.error(`cluster-dev: ${stale}`);
   process.exit(1);
 }
-
-const mod = await import(pathToFileURL(INPUT_PATH).href);
-const cluster = mod.cluster;
+const cluster = await readCluster(REPO);
 
 /**
  * The address an env row bound to a connection holds when the bundles run on
@@ -686,10 +688,6 @@ function interlaceWranglerVarArgs(b) {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
-
-function rel(p) {
-  return p.startsWith(REPO + "/") ? p.slice(REPO.length + 1) : p;
-}
 
 /**
  * Where bundle `bundle` serves the unix socket its port `name` declares, in

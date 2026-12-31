@@ -56,7 +56,7 @@ mache, rosary, notme and ley-line-open.
 | `cloister cluster generate` | `cluster.toml`, `cluster.lock.toml` | `gateway/gateway.json`, `gateway/config.capnp` and `cluster.compose.yaml`. Refuses a lock that is not that `cluster.toml`'s. With `--check` it writes nothing and reports drift |
 | `cloister cluster resolve` | `[inputs.*]` in `cluster.toml` | Records each input's content digest, and each image's registry digest, in `cluster.lock.toml` |
 | `cloister cluster graph --env <env>` | `cluster.toml` | Each connection, what carries it, and its strength (`none`, `policy` or `capability`) with the reason, and which bundles can call a host outside the cluster |
-| `cloister cluster up` | `cluster.compose.yaml` | Starts it with Podman, or with Docker where there is no Podman. Refuses a compose file `cluster generate` would not write now. Each image runs by its digest, or by the ID of the copy the engine holds |
+| `cloister cluster up` | `cluster.compose.yaml` | Starts the bundles placed `compose`, with Podman, or with Docker where there is no Podman. Refuses a compose file, or a file of `gateway/`, that `cluster generate` would not write now. Each image runs by its digest, or by the ID of the copy the engine holds |
 | `cloister cluster up --env <env>` | `cluster.toml`, `cluster.lock.toml` | Starts each bundle placed `microvm`, each connection's target before its caller, from a root filesystem `cloister runtime import` made from its image. macOS on arm64 only |
 | `cloister cluster lower --env <env>` | `cluster.toml` | A Deployment and a Service (or a Job) for each bundle placed `kubernetes`, and a Knative Service for each bundle placed `knative`. Never overwrites a file |
 | `cloister cluster k8s --env <env> --out <dir>` | The manifests those placements name | Checks every address a container starts with against the connections, then writes a namespace per bundle, `NetworkPolicies` on who may call it and what it may call, `apply.sh`, `leftovers.sh` and `kind.conf`. Applies nothing |
@@ -435,7 +435,10 @@ and `Interlace-Receipt`. Its own refusals take one of two fixed shapes
 The vault can also keep a key for one caller, sealed with AES-GCM under a key
 it derives from `VAULT_KEK_SOURCE`. Nothing in the gateway stores one yet.
 This repository declares two services, `anthropic` and `openai`, which admit no
-caller until `defaultAllowedSubs` names one.
+caller until `defaultAllowedSubs` names one. A `/mcp` backend, or an input that
+brings one, can name a service too, for an MCP server that asks for a token: the
+vault then makes each of its requests
+([ADR-0092](docs/adr/0092-a-backends-credential-is-the-vaults.md)).
 
 **Receipts.** A successful response to a leased call carries an
 `Interlace-Receipt` header: a signature over the request and the response, made

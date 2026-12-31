@@ -28,7 +28,10 @@ operational shape.
 - **Tooling** — the harness's MCP tools (`bead_*`, `rsry_*`, `mache_*`,
   `lsp_*`, …) arrive over the same cloister host at `/mcp`, from the
   gateway's own store and the MCP servers it declares. One
-  endpoint, credentials + tools together.
+  endpoint, credentials + tools together. An MCP server that asks for a token
+  is one of those servers too: its backend, or the input that brings it, names
+  a vault service, and the harness never holds the token
+  ([GETTING-STARTED §12](../../GETTING-STARTED.md#12-reference--adding-a-new-mcp-fronted-service)).
 - **Adding a provider is a manifest entry, not code.** The five injection
   strategies in `vault/src/inject.ts` are exhaustiveness-checked;
   Gemini or a Bedrock/Vertex edge is another `[[gateway.vaultProxyServices]]`

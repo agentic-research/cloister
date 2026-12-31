@@ -131,7 +131,6 @@ function socketHeld({ dir, bound, callers, undeclared }) {
  */
 function composeConnection(c, nets, plan) {
   const edge = connectionEdgeOf(c.from, c.name, nets);
-  if (!edge) return { strength: "none", why: `the compose file is written for env "${nets.env}", and this connection has no target there` };
   if (edge.kind === "socket") {
     const over = `socket ${edge.path}`;
     const reach = connectionSocketExposure(edge.from, edge.connection, plan);
@@ -222,7 +221,6 @@ function processOutside(bundle, kind, whose, { env, nets, services }) {
   if (MANIFEST_KINDS.includes(kind)) return podsOutside(bundle, whose, env);
   if (kind !== "compose") return { strength: "none", why: `a workload placed ${kind} leaves for any address: nothing cloister writes says what one may call` };
   const containers = services.get(bundle.name);
-  if (containers === undefined) return { strength: "none", why: `nothing runs "${bundle.name}": the compose file is written for env "${nets.env}" alone` };
   const one = containers.length === 1;
   const open = wayOutOf(containers[0], nets);
   if (open === null) {
@@ -299,8 +297,8 @@ export function clusterGraph(cluster, env) {
   const bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, checkableBundle(b)]));
   // Edges of the compose cluster are read against what compose runs.
   const view = composeView(cluster);
-  const plan = socketPlan(view.cluster, view.env);
-  const nets = networkPlan(view.cluster, view.env);
+  const plan = socketPlan(view.cluster);
+  const nets = networkPlan(view.cluster);
   const edges = [];
   const elsewhere = [];
   const connections = normalizeConnections(cluster.connections ?? []);
@@ -404,7 +402,7 @@ export function clusterGraph(cluster, env) {
   }
 
   const counts = Object.fromEntries(STRENGTHS.map((s) => [s, edges.filter((e) => e.strength === s).length]));
-  const services = bundleServices(view.cluster, view.env);
+  const services = bundleServices(view.cluster);
   const outside = [...declared.values()].map((b) => outsideOf(b, { env, declared, nets, services })).filter((row) => row !== null);
   return { env, edges, elsewhere, counts, outside };
 }

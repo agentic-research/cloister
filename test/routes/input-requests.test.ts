@@ -16,6 +16,7 @@ import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import { ANONYMOUS_PEER } from "../../src/routes/roots-state.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
 import type { Env, JsonRpcResponse, McpTool } from "../../src/types.ts";
+import { ANONYMOUS_REQUEST } from "../helpers/after-answer.ts";
 import { storedBeads } from "../helpers/bead-store.ts";
 import { testAuthority, windowAt, type TestAuthority } from "../helpers/lease-cert.ts";
 import { receiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
@@ -359,10 +360,11 @@ describe("what a backend is told of a call", () => {
     await call(route, { name: "other_x", peer: "sha256:bob", sessionless: false });
     // With the gate off no lease is read, so a call is nobody's in particular.
     await call(route, { name: "other_x", sessionless: false }, poolEnv);
+    const ctx = expect.anything();
     expect(told).toEqual([
-      { peerFp: "sha256:alice", input: { capabilities: { roots: {} }, inputResponses: ANSWERS } },
-      { peerFp: "sha256:bob", input: undefined },
-      { peerFp: ANONYMOUS_PEER, input: undefined },
+      { peerFp: "sha256:alice", ctx, input: { capabilities: { roots: {} }, inputResponses: ANSWERS } },
+      { peerFp: "sha256:bob", ctx, input: undefined },
+      { peerFp: ANONYMOUS_PEER, ctx, input: undefined },
     ]);
   });
 });
@@ -418,7 +420,7 @@ describe("what an upstream is told of its client", () => {
         return Response.json({ jsonrpc: "2.0", id, result: { resultType: "complete", tools: [], ttlMs: 0, cacheScope: "private" } });
       },
     );
-    await listing.refreshTools(gateway);
+    await listing.refreshTools(gateway, ANONYMOUS_REQUEST);
     expect(asked.map(({ method }) => method)).toContain("tools/list");
     for (const { method, params } of asked) expect((params._meta as Record<string, unknown>)[CAPABILITIES], method).toEqual({});
   });

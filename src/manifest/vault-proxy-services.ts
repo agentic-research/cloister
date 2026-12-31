@@ -11,20 +11,21 @@
 // cloister-8f57f0 + the Copilot review on PR #36.
 
 import type { VaultProxyServiceConfig } from "./types.ts";
-import type { VaultProxyService as RouteVaultProxyService } from "../routes/vault-proxy.ts";
-import { bodyFieldPathRefusal, upstreamBaseRefusal } from "../../vault/src/inject.ts";
+import type { CredentialedService } from "../routes/vault-proxy.ts";
+import { bodyFieldPathRefusal, upstreamBaseRefusal, type Injection } from "../../vault/src/inject.ts";
 import { serviceNameRefusal } from "../../vault/src/vault.ts";
 import { SECRET_BINDINGS } from "../core-env.ts";
+
+/** The services a gateway declares, by name. */
+export type ServiceRegistry = ReadonlyMap<string, CredentialedService>;
 
 /**
  * Build a Map-backed service registry from the manifest's
  * `vaultProxyServices` list. Throws a TypeError that names the first
  * service that breaks a rule, and the rule.
  */
-export function buildServiceRegistry(
-  configs: readonly VaultProxyServiceConfig[],
-): Map<string, RouteVaultProxyService> {
-  const map = new Map<string, RouteVaultProxyService>();
+export function buildServiceRegistry(configs: readonly VaultProxyServiceConfig[]): ServiceRegistry {
+  const map = new Map<string, CredentialedService>();
   for (const cfg of configs) {
     const converted = toRouteVaultProxyService(cfg);
     if (map.has(converted.name)) {
@@ -59,7 +60,7 @@ export function buildServiceRegistry(
  */
 function toRouteVaultProxyService(
   cfg: VaultProxyServiceConfig,
-): RouteVaultProxyService {
+): CredentialedService {
   // ── name: what a service may be named ─────────────────────────────
   // One rule says it (`serviceNameRefusal`, vault/src/vault.ts), and the
   // route reads the service in a request's path by it (`parseVaultProxyPath`,
@@ -108,7 +109,7 @@ const HTTP_HEADER_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 function toRouteInjection(
   inj: VaultProxyServiceConfig["injection"],
   serviceName: string,
-): RouteVaultProxyService["injection"] {
+): Injection {
   if ("authorizationBearer" in inj) return { kind: "authorizationBearer" };
   if ("authorizationBasic" in inj)  return { kind: "authorizationBasic" };
   if ("headerNamed" in inj) {

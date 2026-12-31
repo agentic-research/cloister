@@ -55,12 +55,13 @@ import {
   stopGroup,
 } from "../child-processes.mjs";
 import { clusterFiles } from "../cluster/cluster-directory.mjs";
+import { makesRequestsOf, withNoCredential } from "../cluster/vault-services.mjs";
 import { assertConfigSourcesSafe, ConfigSourceError } from "../dev/config-sources.mjs";
 import { ROUTER_PORT, startLocalRouter } from "../dev/router.mjs";
 import { CAS_WASM, ensureWorkerArtifacts } from "../dev/worker-artifacts.mjs";
 import { wranglerBin } from "../dev/wrangler-bin.mjs";
 import { WRANGLER_CONFIG_NAMES, wranglerConfigIn } from "../dev/wrangler-config.mjs";
-import { EnvFileError, envFileText } from "../dev/wrangler-env-files.mjs";
+import { EnvFileError, envFileText, wranglerReads } from "../dev/wrangler-env-files.mjs";
 import { listenArgs } from "../dev/wrangler-listen.mjs";
 import { commandOnPath, isExecutableFile } from "../executable.mjs";
 import { resolveInstallLayout } from "../install-layout.mjs";
@@ -395,7 +396,7 @@ export async function resolvePlan(request, deps = {}) {
   // literals (lint:harness-target-literals enforces it). Cross-checked against
   // cluster.toml's vaultProxyServices before anything is minted, so a
   // disagreement is a named error here rather than a provider 401 later.
-  const { target, service, services, skills, certificateLifetimeSeconds } = await readDeclared(request, deps);
+  const { target, service, backendServices, skills, certificateLifetimeSeconds } = await readDeclared(request, deps);
 
   // The port the shim listens on, which the run's base URL and its manifest
   // name. Every run reads it, confined or not, as its dry run does.
@@ -414,7 +415,7 @@ export async function resolvePlan(request, deps = {}) {
   // signer's an origin and hex, which it carries as written.
   try {
     envFileText(runVariables(
-      { service, services, auth },
+      { service, auth },
       { masterPubB64Std: "", epoch: 0, issuedAtMs: 0, peerFp: "" },
       { origin: "", token: "" },
     ));
@@ -445,7 +446,7 @@ export async function resolvePlan(request, deps = {}) {
     root,
     target,
     service,
-    services,
+    backendServices,
     auth,
     sandbox,
     companions,
@@ -473,24 +474,41 @@ export async function resolvePlan(request, deps = {}) {
 }
 
 /**
+ * What the cluster.toml at `clusterTomlPath` declares of a run
+ * (`loadHarnessConfig`), where the gateway the run starts serves that
+ * declaration. It serves the one `cloister cluster generate` wrote beside it,
+ * gateway/gateway.json, so a run would give one gateway what another declares
+ * (ADR-0090 §4, amended 2026-12-31).
+ *
+ * @param {string} clusterTomlPath
+ */
+async function loadServedConfig(clusterTomlPath) {
+  const config = await loadHarnessConfig(clusterTomlPath);
+  const { declarationDrift } = await import("../cluster/generate.mjs");
+  const problem = await declarationDrift(dirname(clusterTomlPath));
+  if (problem !== null) throw new PreconditionError(problem, 1);
+  return config;
+}
+
+/**
  * What the declaration says of a run: the target it names, the vault service
- * that target authenticates through, the declared skills, and how long each
- * of the run's certificates is valid. A run and its dry run both read it
- * here, so a dry run refuses what a run refuses of the declaration, in the
- * same words.
+ * that target authenticates through, the ones that make a backend's requests,
+ * the declared skills, and how long each of the run's certificates is valid. A
+ * run and its dry run both read it here, so a dry run refuses what a run
+ * refuses of the declaration, in the same words.
  *
  * @param {Pick<import("./types.mjs").LaunchRequest, "root" | "targetName">} request
  * @param {LaunchDeps} deps
  */
 async function readDeclared(request, deps) {
-  const readHarnessConfig = deps.loadHarnessConfig ?? loadHarnessConfig;
+  const readHarnessConfig = deps.loadHarnessConfig ?? loadServedConfig;
   try {
     const cfg = await readHarnessConfig(clusterFiles(request.root).toml);
     const target = targetNamed(cfg.targets, request.targetName, deps.env ?? process.env);
     return {
       target,
       service: serviceFor(target, cfg.services),
-      services: cfg.services,
+      backendServices: cfg.backendServices,
       skills: cfg.skills ?? [],
       certificateLifetimeSeconds: runCertificateLifetime(cfg.policy.maxCertLifetimeSeconds),
     };
@@ -883,14 +901,20 @@ export const WRANGLER_REGISTRY = "registry";
 
 /**
  * What a run gives the gateway's Worker (ADR-0042): each name of dev mode the
- * gateway reads, and each binding the declaration names for a vault service's
- * credential, every one of them written, empty where this run uses none.
- * wrangler binds the run's file after `.env.local`, a later file's value over
- * an earlier one's, so no value `.env.local` holds for one of them reaches a
- * run. `cli/test/harness/run-variables.test.mjs` holds the names to the ones
- * the gateway's code reads and its declaration gives.
+ * gateway reads, and the binding the vault service its harness uses names for
+ * its credential, which is empty in audit. wrangler binds the run's file after
+ * `.env.local`, a later file's value over an earlier one's, so no value
+ * `.env.local` holds for one of them reaches a run.
  *
- * @param {Pick<import("./types.mjs").LaunchPlan, "service" | "services" | "auth">} plan
+ * Another service's credential is `.env.local`'s to give, as it is under `task
+ * dev`. The run's peer is admitted to its harness's service and to no other
+ * (`applyDevRun`), so the vault sends that credential for a backend that names
+ * the service (ADR-0092), or for a peer the declaration admits.
+ *
+ * `cli/test/harness/run-variables.test.mjs` holds the names to the ones the
+ * gateway's code reads and its declaration gives.
+ *
+ * @param {Pick<import("./types.mjs").LaunchPlan, "service" | "auth">} plan
  * @param {Pick<import("./dev-authority.mjs").DevAuthority, "masterPubB64Std" | "epoch" | "issuedAtMs" | "peerFp">} authority
  * @param {Pick<import("./receipt-signer.mjs").ReceiptSignerServer, "origin" | "token">} signer  the
  *   run's receipt signer
@@ -906,22 +930,75 @@ export function runVariables(plan, authority, signer) {
     // When the authority was made, which the gateway publishes as the issue
     // time of its one epoch, with the master as its actor (`runAuthority`).
     DEV_CA_ISSUED_AT_MS: String(authority.issuedAtMs),
-    // Merged into the service's allowed subjects (`applyDevAllowedSubs`),
-    // which reads a list as JSON or as names split at commas: one name is both.
-    DEV_ALLOWED_SUBS: authority.peerFp,
+    // The service the run's harness uses, which admits the run's peer, and in
+    // audit is passed through, so the vault reads no key for it.
+    DEV_RUN_SERVICE: plan.service.name,
+    DEV_RUN_PEER: authority.peerFp,
+    DEV_RUN_MODE: plan.auth.mode,
     // The run's receipt signer, which signs the gateway's receipts as the
     // authority the gateway trusts, and the token it knows the gateway by
     // (`runReceiptSigner`, src/routes/receipt-emitter.ts).
     DEV_RECEIPT_SIGNER: signer.origin,
     DEV_RECEIPT_SIGNER_TOKEN: signer.token,
-    // Audit: the service is passed through, and the vault reads no key.
-    DEV_PASSTHROUGH_SERVICES: plan.auth.mode === "audit" ? plan.service.name : "",
     // Custody: the key, under the name its service's declaration gives, where
-    // the vault reads it (ADR-0058, amended 2026-12-29). Each other service's
-    // is empty, since the run's peer is admitted to every service above.
-    ...Object.fromEntries(plan.services.map((s) => [s.credentialBinding, ""]).filter(([name]) => name !== "")),
-    ...(plan.auth.mode === "custody" ? { [plan.service.credentialBinding]: plan.auth.apiKey } : {}),
+    // the vault reads it (ADR-0058, amended 2026-12-29).
+    ...(plan.service.credentialBinding === "" ? {}
+      : { [plan.service.credentialBinding]: plan.auth.mode === "custody" ? plan.auth.apiKey : "" }),
   };
+}
+
+/**
+ * What the operator is told of each vault service that a backend has make its
+ * requests (ADR-0092) and that this run's gateway has no credential for: the
+ * harness is listed none of that backend's tools, and only the gateway's log
+ * would say why. The run gives its own service's (`runVariables`), and
+ * `.env.local` each other's, which is read only where a backend needs one.
+ *
+ * @param {import("./types.mjs").LaunchPlan} plan
+ * @param {LaunchDeps} deps
+ * @returns {Promise<string[]>}
+ */
+async function uncredentialedBackends({ root, service, backendServices, auth }, deps) {
+  const own = service.credentialBinding;
+  const given = backendServices.every((asked) => asked.service.credentialBinding === own)
+    ? new Set()
+    : await givenByLocalEnv(root, deps);
+  const lacks = (/** @type {string} */ binding) => {
+    if (binding === own) return auth.mode === "custody" ? null : `a run in audit leaves ${binding} empty, since its harness brings its own`;
+    return given.has(binding) ? null : `.env.local gives no ${binding}, the secret that holds its key`;
+  };
+  return backendServices.flatMap((asked) => withNoCredential(asked.service, [makesRequestsOf(asked)], lacks));
+}
+
+/**
+ * The names the checkout's `.env.local` gives a value that is not empty, as the
+ * vault asks of a credential, read as `wrangler dev` binds them. None where the
+ * checkout has no such file, which only a run that starts no gateway goes on
+ * without (`resolvePlan`).
+ *
+ * @param {string} root
+ * @param {LaunchDeps} deps
+ * @returns {Promise<Set<string>>}
+ */
+async function givenByLocalEnv(root, { spawn = nodeSpawn, stop }) {
+  const file = resolve(root, ".env.local");
+  const unread = (/** @type {unknown} */ why) =>
+    new PreconditionError(`${file} could not be read, and a run gives the gateway what it holds: ${String(why)}`);
+  let text;
+  try {
+    text = readFileSync(file);
+  } catch (error) {
+    const code = /** @type {{code?: unknown}} */ (error)?.code;
+    if (code === "ENOENT") return new Set();
+    throw unread(code ?? error);
+  }
+  try {
+    const values = await wranglerReads({ checkout: root, text, spawn, stop });
+    return new Set([...values].filter(([, value]) => value !== "").map(([name]) => name));
+  } catch (error) {
+    if (!(error instanceof EnvFileError)) throw error;
+    throw unread(error.message);
+  }
 }
 
 /**
@@ -1878,6 +1955,7 @@ export async function launch(request, deps = {}) {
           ? "AUDIT mode (forward harness auth + receipt; no key vaulted)"
           : "CUSTODY mode (API key vaulted + injected)"));
     warnIfAuditIsUnauthenticated(plan, log, deps);
+    for (const said of await uncredentialedBackends(plan, { ...deps, stop })) log(`cloister — ${said}`);
     // ADR-0061: verify declared skills BEFORE minting. Same ordering as every
     // other precondition — an operator who aborts on a failed pin has not caused
     // a credential to be written.

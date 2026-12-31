@@ -22,7 +22,9 @@ import { readCompose } from "../../lib/cluster/compose-file.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
 import { LOCK_SCHEMA } from "../../lib/cluster/lockfile.mjs";
 import { main } from "../../commands/cluster.mjs";
+import { FROM_TOML, staleConfig, staleDeclaration } from "../fixtures/cluster-copy.mjs";
 import { ADDED, ANOTHERS, DOCKER_COMPOSE, container, ended, engine } from "../fixtures/container-engine.mjs";
+import { headerOf } from "../fixtures/parsed.mjs";
 import { sendNoSignals } from "../fixtures/stand-ins.mjs";
 
 const hex = (c) => c.repeat(64);
@@ -194,18 +196,19 @@ const pinning = (ref, digest) => `schema = "cloister/lockfile/v2"\n\n[[images]]\
 async function upIn(root, env = {}) {
   const asked = [];
   let started = false;
+  const said = [];
   const errors = [];
   const code = await composeUp(
     { root, file: join(root, "cluster.compose.yaml"), compose: ["docker", "compose"], detach: true },
     {
       exec: (bin, args) => { asked.push([bin, ...args].join(" ")); return { status: 1, stdout: "", stderr: "" }; },
       spawn: () => { started = true; },
-      log: () => {},
+      log: (line) => said.push(line),
       errLog: (line) => errors.push(line),
       env,
     },
   );
-  return { code, asked, started, errors };
+  return { code, asked, started, said, errors };
 }
 
 /** A compose that exits `status`, keeping what it was started with and the override it read. */
@@ -607,6 +610,37 @@ test("`cloister cluster up` without --env goes through the resolution", async ()
   }
 });
 
+// ADR-0090 §4: the bundle that runs the gateway is given gateway/, so each file
+// of it must be what `cloister cluster generate` would write now.
+
+test("up refuses each file of gateway/ that cluster.toml does not render now, before the engine is asked anything, and starts one generated again", async (t) => {
+  const root = await clusterDir("cloister:0.1.0", { extra: READS_A_SECRET });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const up = async (deps) => {
+    const errors = [];
+    const code = await main(["up", "--dir", root, "-d"], { composeCmd: ["docker", "compose"], log: () => {}, errLog: (line) => errors.push(line), env: { SHOP_RECEIPT_KEY: "not-a-secret" }, ...deps });
+    return { code, errors };
+  };
+  const untouched = { exec: () => assert.fail("the engine is asked"), spawn: () => assert.fail("compose starts") };
+  const refused = (...problems) => ({ code: 1, errors: [...problems.map((problem) => `cloister cluster up: ${problem}`), "cloister cluster up: nothing was started"] });
+  const file = (name) => join(root, "gateway", name);
+  const config = readFileSync(file("config.capnp"), "utf8");
+
+  writeFileSync(file("gateway.json"), "{}");
+  assert.deepEqual(await up(untouched), refused(staleDeclaration(root, FROM_TOML)));
+  writeFileSync(file("config.capnp"), `${config}# by hand\n`);
+  assert.deepEqual(await up(untouched), refused(staleDeclaration(root, FROM_TOML), staleConfig(root, FROM_TOML)));
+  await generateClusterArtifacts({ root, env: {}, warn: () => {} });
+  rmSync(file("config.capnp"));
+  assert.deepEqual(await up(untouched), refused(staleConfig(root, FROM_TOML)));
+
+  await generateClusterArtifacts({ root, env: {}, warn: () => {} });
+  const { exec } = engine({ images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] } } });
+  const { spawn, seen } = fakeCompose(0);
+  assert.equal((await up({ exec, spawn })).code, 0);
+  assert.deepEqual(seen.args.slice(-2), ["up", "-d"]);
+});
+
 // ADR-0087: `up` starts the cluster cluster.toml declares, so the compose file
 // it starts must be what `cloister cluster generate` would write now. Each way
 // one stops being that is refused before the engine is asked anything.
@@ -625,7 +659,7 @@ test("up refuses a compose file cluster.toml no longer renders, and starts one g
     ]);
 
     await generateClusterArtifacts({ root, env: {}, warn: () => {} });
-    assert.equal(await composeDrift({ root, file: join(root, "cluster.compose.yaml"), env: {} }), null);
+    assert.equal((await composeDrift({ root, file: join(root, "cluster.compose.yaml"), env: {} })).stale, null);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -636,15 +670,15 @@ test("a pin cluster.lock.toml has moved since the compose file was written is re
   try {
     const file = join(root, "cluster.compose.yaml");
     assert.equal(parseYaml(readFileSync(file, "utf8")).services.router.image, `ghcr.io/acme/router:1@${ID_A}`);
-    assert.equal(await composeDrift({ root, file, env: {} }), null);
+    assert.equal((await composeDrift({ root, file, env: {} })).stale, null);
     writeFileSync(join(root, "cluster.lock.toml"), pinning("ghcr.io/acme/router:1", ID_B));
     assert.equal(
-      await composeDrift({ root, file, env: {} }),
+      (await composeDrift({ root, file, env: {} })).stale,
       `cluster.compose.yaml is not what cluster.toml and cluster.lock.toml render now. \`cloister cluster generate --dir ${root}\` writes it (ADR-0087)`,
     );
     // A lock that does not parse is named, never read as one with no pins.
     writeFileSync(join(root, "cluster.lock.toml"), "[[images]\n");
-    const unparsed = await composeDrift({ root, file, env: {} });
+    const { stale: unparsed } = await composeDrift({ root, file, env: {} });
     assert.ok(unparsed.startsWith(`${join(root, "cluster.lock.toml")} is not read: it is not TOML: `), unparsed);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -680,17 +714,17 @@ test("a declared state is kept where this machine's CLOISTER_DO_BIND says, so th
   try {
     const file = join(root, "cluster.compose.yaml");
     assert.deepEqual(parseYaml(readFileSync(file, "utf8")).services.router.volumes, ["cloister-do:/data"]);
-    assert.equal(await composeDrift({ root, file, env: {} }), null);
+    assert.equal((await composeDrift({ root, file, env: {} })).stale, null);
     assert.equal(
-      await composeDrift({ root, file, env: { CLOISTER_DO_BIND: "/srv/cloister" } }),
+      (await composeDrift({ root, file, env: { CLOISTER_DO_BIND: "/srv/cloister" } })).stale,
       `cluster.compose.yaml is not what cluster.toml renders now, with this machine's CLOISTER_DO_BIND. \`cloister cluster generate --dir ${root}\` writes it (ADR-0087)`,
     );
     // Generated under the bind root, the same file is refused on a machine that sets none.
     await generateClusterArtifacts({ root, env: { CLOISTER_DO_BIND: "/srv/cloister" }, warn: () => {} });
     assert.deepEqual(parseYaml(readFileSync(file, "utf8")).services.router.volumes, ["/srv/cloister/cloister-do:/data"]);
-    assert.equal(await composeDrift({ root, file, env: { CLOISTER_DO_BIND: "/srv/cloister" } }), null);
+    assert.equal((await composeDrift({ root, file, env: { CLOISTER_DO_BIND: "/srv/cloister" } })).stale, null);
     assert.equal(
-      await composeDrift({ root, file, env: {} }),
+      (await composeDrift({ root, file, env: {} })).stale,
       `cluster.compose.yaml is not what cluster.toml renders now, with CLOISTER_DO_BIND unset on this machine. \`cloister cluster generate --dir ${root}\` writes it (ADR-0087)`,
     );
   } finally {
@@ -699,9 +733,54 @@ test("a declared state is kept where this machine's CLOISTER_DO_BIND says, so th
   // With no state declared, the render does not read the setting, and the refusal does not name it.
   const stateless = await clusterDir();
   try {
-    assert.equal(await composeDrift({ root: stateless, file: join(stateless, "cluster.compose.yaml"), env: { CLOISTER_DO_BIND: "/srv/cloister" } }), null);
+    assert.equal((await composeDrift({ root: stateless, file: join(stateless, "cluster.compose.yaml"), env: { CLOISTER_DO_BIND: "/srv/cloister" } })).stale, null);
   } finally {
     rmSync(stateless, { recursive: true, force: true });
+  }
+});
+
+/** A bundle beside `router`: a microVM by its executionMode, in every environment, unless `rows` place it. */
+const guest = (name, rows = "") =>
+  `\n[[bundles]]\nname = "${name}"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\nimage = "example.com/${name}:1"\nexecutionMode = "microvm"\n${rows}`;
+const row = (env, kind) => `\n[[bundles.placements]]\nenv = "${env}"\nkind = "${kind}"\n`;
+
+test("up names each bundle compose does not run and why, then starts the others (ADR-0070 §2)", async () => {
+  const root = await clusterDir("cloister:0.1.0", { extra: guest("vm") + guest("near", row("local", "microvm")) + guest("both", row("local", "microvm") + row("compose", "compose")) });
+  try {
+    const e = engine({ images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] }, "example.com/both:1": { Id: ID_B, RepoDigests: [] } } });
+    const { spawn, seen } = fakeCompose(0);
+    const logs = [];
+    const file = join(root, "cluster.compose.yaml");
+    const code = await composeUp({ root, file, compose: ["docker", "compose"], detach: true }, { exec: e.exec, spawn, log: (l) => logs.push(l), errLog: (l) => logs.push(l), env: {} });
+    assert.equal(code, 0, logs.join("\n"));
+    const skipped = [
+      ["vm", 'it is placed "microvm" for env "compose" (implicitly, from its executionMode)'],
+      ["near", 'it has placements, and none is for env "compose"'],
+    ];
+    assert.deepEqual(logs.slice(0, 2), skipped.map(([name, reason]) => `cloister cluster up: skipping "${name}": ${reason}`));
+    assert.deepEqual(Object.keys(parseYaml(seen.overrideText).services), ["both", "router"]);
+    // The file's header says the same of each.
+    assert.deepEqual(headerOf(readFileSync(file, "utf8")).filter((line) => line.startsWith("Not run: ")), skipped.map(([name, reason]) => `Not run: ${name} — ${reason}.`));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("up refuses a cluster with no bundle for compose to run, before the engine is asked anything, and says what starts a microVM (ADR-0070 §2)", async () => {
+  const root = await clusterDir("cloister:0.1.0", { extra: 'executionMode = "microvm"\n' });
+  try {
+    const refused = await upIn(root);
+    assert.equal(refused.code, 1);
+    assert.equal(refused.started, false);
+    assert.deepEqual(refused.asked, []);
+    assert.deepEqual(refused.said, ['cloister cluster up: skipping "router": it is placed "microvm" for env "compose" (implicitly, from its executionMode)']);
+    assert.deepEqual(refused.errors, [
+      'cloister cluster up: no bundle is placed "compose" for env "compose", so compose has nothing to run. ' +
+        '`cloister cluster up --env <name>` starts the bundles placed "microvm" for that environment (ADR-0070 §2)',
+      "cloister cluster up: nothing was started",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -711,7 +790,7 @@ test("a lock that is another cluster.toml's is refused, naming the difference, b
     const lock = join(root, "cluster.lock.toml");
     writeFileSync(lock, `schema = "${LOCK_SCHEMA}"\n\n[inputs.gone]\nref = "github://acme/gone/server.json@v1"\n`);
     assert.equal(
-      await composeDrift({ root, file: join(root, "cluster.compose.yaml"), env: {} }),
+      (await composeDrift({ root, file: join(root, "cluster.compose.yaml"), env: {} })).stale,
       `${lock} is not the lock of its cluster.toml:\n  - input "gone": the lock has it, and cluster.toml does not declare it\n` +
         `\`cloister cluster resolve --dir ${root}\` writes the lock of cluster.toml as it is now (ADR-0026).`,
     );
@@ -726,7 +805,7 @@ test("a directory with no cluster.toml, or one that does not parse, is refused b
     const file = join(dir, "cluster.compose.yaml");
     writeFileSync(file, COMPOSE);
     assert.equal(
-      await composeDrift({ root: dir, file, env: {} }),
+      (await composeDrift({ root: dir, file, env: {} })).stale,
       `there is no cluster.toml in ${dir}. --dir names the cluster's directory`,
     );
     const refused = await upIn(dir);
@@ -736,7 +815,7 @@ test("a directory with no cluster.toml, or one that does not parse, is refused b
 
     // `image` outside the bundle's external table is a key the schema does not define.
     writeFileSync(join(dir, "cluster.toml"), "[metadata]\nname = \"shop\"\nversion = \"0.1.0\"\n\n[[bundles]]\nname = \"router\"\nkind = \"external\"\nimage = \"cloister:0.1.0\"\n");
-    const unparsed = await composeDrift({ root: dir, file, env: {} });
+    const { stale: unparsed } = await composeDrift({ root: dir, file, env: {} });
     assert.ok(unparsed.startsWith(`${join(dir, "cluster.toml")}: `), unparsed);
   } finally {
     rmSync(dir, { recursive: true, force: true });

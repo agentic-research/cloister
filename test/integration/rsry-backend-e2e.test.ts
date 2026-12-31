@@ -28,6 +28,7 @@ import { McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import type { Gateway, HttpForwardBackend } from "../../src/manifest/types.ts";
 import type { Env } from "../../src/types.ts";
+import { ANONYMOUS_REQUEST } from "../helpers/after-answer.ts";
 import { declared, declaredProxy } from "../helpers/declared.ts";
 
 // ── Fixtures ─────────────────────────────────────────────────────────────
@@ -107,7 +108,7 @@ describe("rsry_* mcpProxy: tools/list passthrough (cloister-c2bd47)", () => {
     const { fetcher, calls } = mockFetch(() => jsonRpcResult(RSRY_TOOLS_LIST));
     const b = new McpProxyToolBackend(spec, "rsry_", fetcher);
 
-    await b.refreshTools(envWith("http://stub/rsry/mcp"));
+    await b.refreshTools(envWith("http://stub/rsry/mcp"), ANONYMOUS_REQUEST);
     expect(calls.length).toBe(1);
     expect((calls[0]!.body as { method: string }).method).toBe("tools/list");
 
@@ -129,7 +130,7 @@ describe("rsry_* mcpProxy: tools/list passthrough (cloister-c2bd47)", () => {
     const spec = rsrySpec();
     const { fetcher } = mockFetch(() => jsonRpcResult(RSRY_TOOLS_LIST));
     const b = new McpProxyToolBackend(spec, "rsry_", fetcher);
-    await b.refreshTools(envWith("http://stub/rsry/mcp"));
+    await b.refreshTools(envWith("http://stub/rsry/mcp"), ANONYMOUS_REQUEST);
 
     const create = b.tools().find((t) => t.name === "rsry_bead_create")!;
     expect(create.description).toBe("create a new bead");

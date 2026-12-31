@@ -33,7 +33,8 @@ task cluster:dev   # spawns each bundle as a native process
 
 No container layer — same `cluster.toml`, read by
 [`dev/cluster-dev.mjs`](../../dev/cluster-dev.mjs) and
-spawned as subprocesses. An env row bound to a connection is set to the
+spawned as subprocesses. The task runs `task cluster:toml` first, which writes
+the declaration the gateway serves. An env row bound to a connection is set to the
 connection's target for env `compose`: a port served on a unix socket is
 that socket, moved under the run dir, and a port on a number is
 `http://127.0.0.1:<port>` (a protocol with no URL form is refused).

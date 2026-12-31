@@ -300,12 +300,17 @@ serviceBinding = "ROSARY_BUNDLE"     # under workerd: the service binding it is 
 urlBinding     = "ROSARY_MCP_URL"    # on Cloudflare: the variable that holds its URL
 ```
 
+A server outside the cluster that asks for a token is reached through the vault:
+the input names a vault service, `vaultService`, in place of the two bindings
+([GETTING-STARTED §12](../../GETTING-STARTED.md#12-reference--adding-a-new-mcp-fronted-service),
+step 3).
+
 Then `task cluster:resolve` writes those names into the lock's backends, and
 `task cluster:toml` (`cloister cluster generate`) writes the backends into the
 gateway's declaration, `gateway/gateway.json`
 ([ADR-0090](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
-`cloister cluster generate` refuses an input that brings tools and gives
-neither name.
+`cloister cluster generate` refuses an input that brings tools and gives none of
+the three.
 
 ### Dev-loop override: `from`
 
