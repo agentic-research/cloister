@@ -40,7 +40,7 @@ tier = "cluster"
 image = "dolt-grpc-demo/orders"
 entryPoint = "/usr/bin/orders"
 executionMode = "microvm"
-args = ["-db", "127.0.0.1:3306", "-listen", "${CLOISTER_ADDR_grpc}"]
+args = ["-db", "${CLOISTER_CONNECTION_ADDR_orders-db}", "-listen", "${CLOISTER_ADDR_grpc}"]
 
 [[bundles.ports]]
 name = "grpc"

@@ -37,7 +37,8 @@ spawned as subprocesses. The task runs `task cluster:toml` first, which writes
 the declaration the gateway serves. An env row bound to a connection is set to the
 connection's target for env `compose`: a port served on a unix socket is
 that socket, moved under the run dir, and a port on a number is
-`http://127.0.0.1:<port>` (a protocol with no URL form is refused).
+`http://127.0.0.1:<port>`. An argument or a value that names where a connection is
+dialled ([Connections](#connections)) is given the same address.
 DO state persists in `$HOME/.cache/cloister-dev/` across runs.
 
 **How a run ends.** Each bundle's process leads a process group of its own,
@@ -614,10 +615,26 @@ retired, and the parser refuses it, printing the connection to write
    `<B>.<port name>`, that presents the port on that network (ADR-0091).
    `docker compose ps` shows it.
 
-The parser refuses a connection whose ends or port are not declared.
-`emit-compose` refuses one whose address it cannot hand to A: a protocol
-with no URL form on a port on a number, or a per-tenant target it cannot
-address (see [the tenancy model](../reference/tenancy-model.md)).
+A program that takes a host and a port apart, or an address in an argument or
+inside a text, is given it there. A's `args` and its env rows' `value` name the
+connection, and every placement writes its own address in:
+
+| In `args` or a `value` | Becomes, under compose |
+|---|---|
+| `${CLOISTER_CONNECTION_URL_<name>}` | `http://<B>:<port>`, what a row with `connection` holds |
+| `${CLOISTER_CONNECTION_ADDR_<name>}` | `<B>:<port>` |
+| `${CLOISTER_CONNECTION_HOST_<name>}` | `<B>` |
+| `${CLOISTER_CONNECTION_PORT_<name>}` | `<port>` |
+
+So `value = "app@tcp(${CLOISTER_CONNECTION_ADDR_orders-db})/shop"` is right under
+compose, on Kubernetes and in a microVM alike
+([ADR-0078 §5](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
+
+The parser refuses a connection whose ends or port are not declared, and an env
+row with `connection` to one whose protocol has no URL form, `art.mysql` for
+instance: it says which of these to write in its place. `emit-compose` refuses a
+per-tenant target it cannot address (see
+[the tenancy model](../reference/tenancy-model.md)).
 
 A connection is directional. Two bundles that each call the other
 declare two.

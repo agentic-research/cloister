@@ -255,6 +255,10 @@ connection = "payments"     # an address: written per placement
 path = "/v1"
 
 [[bundles.external.env]]
+name = "DB_HOST"            # a part of one, in a text: written per placement too
+value = "${CLOISTER_CONNECTION_HOST_orders-db}"
+
+[[bundles.external.env]]
 name = "DB_PASSWORD"
 secret = "orders-db"        # a reference: the value is never in this file
 ```

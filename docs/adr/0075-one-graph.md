@@ -263,7 +263,10 @@ lowered, the way a wire over HTTP is (§6), because it is the same statement:
 - An env row bound to the connection is set to its address,
   `<scheme>://<target>:<port>` plus the row's `path`, for a protocol with a
   URL form. For one without (a database wire), the row is refused, saying
-  where the target is reached, and the network is still attached.
+  where the target is reached, and the network is still attached. *(Since
+  2026-12-31 the parser refuses it, and an argument or a row's `value` names
+  the host and the port:
+  [ADR-0078 §5](0078-needs-are-declared-once-every-placement-provides-them.md).)*
 - Its strength is read from the network plan: `capability` when only its two
   ends are on the network, `none` when a container shares the namespace of an
   end. A `minStrength` it does not meet fails the build, naming that

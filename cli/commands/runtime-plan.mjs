@@ -31,15 +31,17 @@ import { lazyGuestPlatform, queryPlatformAdmits } from "../lib/runtime/guest-pla
 import { placedEnvRows } from "../lib/cluster/hosts.mjs";
 import { hostStart } from "../lib/cluster/worker-connections.mjs";
 import {
+  LOOPBACK,
   checkableBundle,
-  URL_SCHEMES,
   connectionKey,
+  envSource,
   listenAddresses,
   lowerBridgedConnections,
   lowerChannels,
   perTenantRefusal,
   rowValue,
   startOf,
+  urlOf,
 } from "../lib/cluster/connections.mjs";
 import { workspaceAccess } from "../lib/cluster/workspace.mjs";
 import { STATE_PATH, stateName } from "../lib/cluster/state.mjs";
@@ -212,7 +214,7 @@ export function buildLaunchPlan(cluster, lock, options) {
   // addresses, which its requests name, and the name its network gives it,
   // which a guest has none of (ADR-0075 §18), and its configuration values,
   // which its config takes from its environment (ADR-0090 §5).
-  const addresses = listenAddresses(bundle, env);
+  const addresses = guestAddresses(bundle, env, dials);
   const { flags, environment: hostEnvironment } = hostStart(cluster, bundle, (r) => {
     const dial = dials.get(connectionKey(r.bundle, r.connection));
     if (!dial) {
@@ -222,7 +224,7 @@ export function buildLaunchPlan(cluster, lock, options) {
   }, "");
   const environment = [
     ...Object.entries(hostEnvironment).map(([name, value]) => ({ name, value })),
-    ...lowerEnvironment(bundle.name, placedEnvRows(bundle), dials, addresses),
+    ...lowerEnvironment(bundle.name, placedEnvRows(bundle), addresses),
   ];
   const limits = planLimits(bundle);
 
@@ -234,8 +236,8 @@ export function buildLaunchPlan(cluster, lock, options) {
       image: pin.image,
       digest,
       entrypoint: external.entryPoint,
-      // An address token in args is the guest's loopback, where the runner
-      // presents each port it grants (ADR-0078 §5).
+      // An address token in args is on the guest's loopback, where the runner
+      // presents each port it grants (`guestAddresses`, ADR-0078 §5).
       args: [...startOf(external, addresses).args, ...flags],
     },
     confinement,
@@ -289,55 +291,52 @@ export function planLimits(bundle) {
  * rows are a validated bundle's, so each name is declared once, and each name
  * and value is one a process can be given (`assertEnvBindings`).
  *
- * A row bound to a connection is given that connection's address IN THE
- * GUEST (ADR-0074 §7): `<scheme>://127.0.0.1:<guestPort>`, plus the row's
- * path. confinement/v1 §6 presents a dial grant on the guest's loopback at
- * the grant's `guestPort`, and says a workload learns that address from its
- * configuration. `dials` is built in the same pass as the grants
- * (`lowerChannels`), so the address names a port a grant presents, and a
- * connection with no grant has no address to write.
- *
  * A row bound to a secret is refused. The only credential path into a guest
  * is the vault (confinement/v1 §5); nothing puts a secret's value in a
  * launch plan, and starting the workload without the variable would be the
  * silent version of that.
  *
- * `addresses` is where the guest's ports listen (`listenAddresses`), for a
- * value that names one (`rowValue`).
+ * `addresses` is where the guest finds what a row names (`guestAddresses`).
  */
-export function lowerEnvironment(bundleName, env, dials = new Map(), addresses = undefined) {
-  if (env === undefined || env === null) return [];
-  const bundleText = JSON.stringify(bundleName);
-  return env.map((entry) => {
-    const { name } = entry ?? {};
-    let value;
-    if (typeof entry?.secret === "string" && entry.secret !== "") {
+export function lowerEnvironment(bundleName, env, addresses) {
+  return (env ?? []).map((row) => {
+    if (envSource(row) === "secret") {
       throw new Error(
-        `bundle ${bundleText} environment variable ${JSON.stringify(name)} is bound to secret ${JSON.stringify(entry.secret)}; ` +
+        `bundle ${JSON.stringify(bundleName)} environment variable ${JSON.stringify(row.name)} is bound to secret ${JSON.stringify(row.secret)}; ` +
           `a launch plan carries no secret, and the only credential path into a microVM is the vault ` +
           `(confinement/v1 §5), which gives a request its credential on the way out (ADR-0081 §2, ADR-0082). ` +
           `A value that is not a credential is a literal`,
       );
     }
-    if (typeof entry?.connection === "string" && entry.connection !== "") {
-      const where = `bundle ${bundleText} environment variable ${JSON.stringify(name)}`;
-      const dial = dials.get(connectionKey(bundleName, entry.connection));
-      if (!dial) {
-        throw new Error(`${where} is bound to connection ${JSON.stringify(entry.connection)}, which this bundle does not declare for this environment, so no grant presents it`);
-      }
-      const scheme = Object.hasOwn(URL_SCHEMES, dial.appProtocol) ? URL_SCHEMES[dial.appProtocol] : undefined;
-      if (!scheme) {
-        throw new Error(
-          `${where}: connection ${JSON.stringify(entry.connection)} speaks ${JSON.stringify(dial.appProtocol)}, which has no URL form here. ` +
-            `It is presented in the guest at 127.0.0.1:${dial.guestPort}; set the variable with a literal value in the form the workload reads`,
-        );
-      }
-      value = `${scheme}://127.0.0.1:${dial.guestPort}${typeof entry.path === "string" ? entry.path : ""}`;
-    } else {
-      value = rowValue(entry, addresses);
-    }
-    return { name, value };
+    return { name: row.name, value: rowValue(row, addresses) };
   });
+}
+
+/**
+ * Where a guest finds the addresses its bundle's args and env rows name
+ * (ADR-0078 §5): each port of its own, and each of its connections, on its
+ * loopback. confinement/v1 §6 presents a dial grant there at the grant's
+ * `guestPort`, and says a workload learns that address from its
+ * configuration. `dials` is built in the same pass as the grants
+ * (`lowerChannels`), so the address names a port a grant presents, and a
+ * connection with no grant has no address to give.
+ *
+ * @param {object} bundle a validated bundle (the zod shape)
+ * @param {string} env
+ * @param {Map<string, {guestPort: number, appProtocol: string}>} dials by `connectionKey`
+ * @returns {import("../lib/cluster/connections.mjs").Addresses}
+ */
+export function guestAddresses(bundle, env, dials) {
+  return {
+    ...listenAddresses(bundle, env),
+    dialled: (name, what) => {
+      const dial = dials.get(connectionKey(bundle.name, name));
+      if (!dial) {
+        throw new Error(`bundle ${JSON.stringify(bundle.name)} ${what} names connection ${JSON.stringify(name)}, which this bundle does not declare for this environment, so no grant presents it`);
+      }
+      return { host: LOOPBACK, number: dial.guestPort, bound: urlOf(dial.appProtocol, `${LOOPBACK}:${dial.guestPort}`) };
+    },
+  };
 }
 
 /**

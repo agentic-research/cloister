@@ -691,7 +691,9 @@ export const COMMANDS = [
       "manifest's header says which (ADR-0078 §11). Its pod holds a token for the cluster's API server only " +
       "where the bundle declares a connection to that server (ADR-0078 §14). An " +
       "env row bound to a connection is set to that connection's address in this " +
-      "placement, plus its path. An env row bound to a secret becomes a secretKeyRef, and " +
+      "placement, plus its path, and an argument or a value that names a connection " +
+      "(${CLOISTER_CONNECTION_ADDR_<connection>} is its host and port) is given its address " +
+      "there. An env row bound to a secret becomes a secretKeyRef, and " +
       "the manifest says which Secret to create. The Secret's name and key are the env row's, " +
       "unless the placement row names another for that variable ([[bundles.placements.secrets]]): " +
       "a secret may be called something else in each environment, and a variable that is text " +

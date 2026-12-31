@@ -698,7 +698,7 @@ appended fields; nothing existing changes meaning.
 
 | Field | Meaning | Same in every placement? |
 |---|---|---|
-| `value` | A literal. | Yes, but for the address of a port of the bundle's own that it names (ADR-0078 §5, amended 2026-12-27). |
+| `value` | A literal. | Yes, but for each address that it names: of a port of the bundle's own (ADR-0078 §5, amended 2026-12-27), or of one of its connections (amended 2026-12-31, below). |
 | `connection` (and `path`) | The address of one of this bundle's connections, with optional text appended. | No. A cluster DNS name on Kubernetes, a route on Knative, a socket in a microVM. The bundle holds the binding and each emitter writes the address. |
 | `secret` (and `secretKey`) | A reference to a named secret. | The reference, yes. The value is never in the file. |
 
@@ -968,6 +968,47 @@ is then part of what the secret holds, and the manifest's header gives it.
 
 A microVM is still given no secret (above), whatever the secret holds.
 
+#### An address inside a text (amendment 2026-12-31)
+
+A row bound to a connection holds one URL. A program may take the address in
+another form: a host and a port apart, in an argument, or inside a text of its
+own. An argument and a row's `value` name the connection there, and each
+placement writes its own address in ([ADR-0078
+§5](0078-needs-are-declared-once-every-placement-provides-them.md), amendment of
+2026-12-31):
+
+```toml
+[bundles.external]
+args = ["--upstream", "${CLOISTER_CONNECTION_ADDR_payments}"]
+
+[[bundles.external.env]]
+name = "DB_HOST"
+value = "${CLOISTER_CONNECTION_HOST_orders-db}"
+
+[[bundles.external.env]]
+name = "DB_DSN"
+value = "app@tcp(${CLOISTER_CONNECTION_ADDR_orders-db})/shop"
+```
+
+- **The bundle still holds a binding, and no address.** The text is the same in
+  every environment. The header of a lowered manifest says which arguments and
+  variables were given an address for that placement.
+- **`inspect` compares the text, and asks about each address in it.** The text
+  around an address is the bundle's, or the value is `contradicted`. The address
+  is held to the connection: `evidenced` where it is that of the workload or the
+  Service the connection reaches there, `contradicted` where it is another's,
+  and `unknown` where these inputs do not show whose it is. A number beside a
+  host, or by itself, that is not the one a peer dials there is `contradicted`
+  too, and a URL is held as a row bound to the connection is. Two addresses with
+  nothing between them that says where the first ends are `unknown` too.
+- **A text that holds a credential is a secret, whole.** Where a placement reads
+  the variable from one (§4), the manifest's header says which connection's
+  address its text is to name there.
+- **A draft writes no such text.** `inspect --draft` copies an argument as the
+  plan has it, and binds a variable whose whole value is a workload's address to
+  the connection. It leaves out one whose port speaks a protocol with no URL
+  form, and says what to write.
+
 #### What it does not do
 
 - **A secret binding is not lowered to a microVM.** `runtime plan` refuses a
@@ -982,7 +1023,9 @@ A microVM is still given no secret (above), whatever the secret holds.
   configuration. The launch plan already carries env. So the row is set to
   `<scheme>://127.0.0.1:<guestPort>` plus its path, with the port taken from
   the same pass that builds the grant. A protocol with no URL form is
-  refused, and the refusal says where the channel is presented.
+  refused, and the refusal says where the channel is presented. *(Since
+  2026-12-31 it is refused when cluster.toml is read, and the bundle's text
+  names the host and the port instead, above.)*
 - **An address into another network is refused.** `kubernetes` and `knative`
   share a cluster network, so a bundle on one may be bound to a connection
   into the other (a job is a Kubernetes Job wherever it runs, and may call a
@@ -1045,6 +1088,7 @@ A microVM is still given no secret (above), whatever the secret holds.
 | §7 Lower a bundle to a Knative Service | built; applied to a kind cluster with Knative in CI (`task smoke:lowered-knative`) |
 | §7 Lower a connection binding to a microVM | built (`runtime plan`): the address the grant presents in the guest, `127.0.0.1:<guestPort>`, as a variable, or for a Worker's binding on workerd's command line (ADR-0075 §15). Not run on a live microVM in CI |
 | §7 Lower a secret binding to a microVM | refused: a launch plan carries no secret, and the credential path into a guest is the vault |
+| §7 An address inside a text (`${CLOISTER_CONNECTION_ADDR_<connection>}` and its like in `args` and an env row's `value`, amendment of 2026-12-31) | built: written for compose, Kubernetes, Knative, a microVM and a run on this host by one function (`rowValue`), and read back by `inspect --env` |
 | §4 A bundle's name per environment (`[[bundles.placements]] name`) | built: used by `inspect --env`, which reports a bundle placed there under a name no resource has, and an environment `cluster.toml` places nothing in (amendment 2026-12-01). Where a bundle goes by another name, a resource of its own name is not it (amendment 2026-12-04) |
 | §4 A workload drafted under the bundle name the operator gives, with its own name on the `--env` row (`inspect --draft --bundle`, amendment of 2026-12-04) | built; run in CI (`task smoke:lowered-drafted`), where GCP's names differ from kind's |
 | §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | built (`inspect --env`): placement, runs, container, image, command, env and ports, and a host's addresses on workerd's command line (ADR-0075 §15), each found `evidenced`, `contradicted`, `undeclared` or `unknown` by name, never by value; the draft reads env as the check does. Run in CI (`task smoke:lowered-drafted`) |

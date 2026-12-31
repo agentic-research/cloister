@@ -32,7 +32,8 @@
 #
 #   kubernetes (default)   test/e2e/lowered-kind/cluster.toml
 #       - the declared caller reaches the server at the address lowering wrote
-#       - the declared Job runs to completion
+#       - the declared Job runs to completion: it connects to the address
+#         lowering wrote in its argument (ADR-0078 §5)
 #       - a pod that a bundle's Service does not select is the bundle's too
 #         (ADR-0070 §4): the server's reaches the server, which no connection
 #         can declare, and the caller's reaches it by the caller's connection
@@ -101,7 +102,9 @@
 #         DomainMapping gives it (ADR-0070 §2)
 #       - one whose port has not is ready too, and that host finds nothing at its
 #         name
-#       - a kubernetes pod reaches that one over HTTP, through Knative's ingress
+#       - a kubernetes pod reaches that one over HTTP, through Knative's ingress, at
+#         the URL it is given, and at the host and the port it is given apart
+#         (ADR-0078 §5)
 #       - and, as `cluster graph` says ("none"), a pod that is no bundle's
 #         reaches it too. An undeclared bundle does not: its own policy admits
 #         no pod of Knative's ingress
@@ -874,24 +877,26 @@ else
   for name in web.web.example.com web.web.svc.cluster.local; do must_have_no_name web "$name"; done
 
   say "a kubernetes pod reaches the Knative Service, over HTTP"
-  # The request is made from inside the client's pod, to the URL in the env var
-  # lowering wrote, read by the shell there and not by this script. Knative's
+  # Each request is made from inside the client's pod, to what the env vars
+  # lowering wrote hold, read by the shell there and not by this script. Knative's
   # ingress routes on the Host header, so it must be a request to the NAME: a
   # request to the Service's IP reaches the ingress and matches nothing. The
   # answer is the hostname of the pod that served it, so it is a real response
   # from the Knative Service and not just an open port.
   given_hostport client deployment/client WEB_URL .spec.template.spec >/dev/null
-  served=""
-  for _ in $(seq 1 30); do
-    # shellcheck disable=SC2016 # $WEB_URL is the container's, for its own shell
-    served="$(k exec -n client deployment/client -- sh -c 'curl -fsS --max-time 20 "$WEB_URL/hostname"' 2>/dev/null || true)"
-    case "$served" in web-*) break ;; esac
-    sleep 2
+  # shellcheck disable=SC2016 # each variable is the container's, for its own shell
+  for at in '$WEB_URL' 'http://$WEB_HOST:$WEB_PORT'; do
+    served=""
+    for _ in $(seq 1 30); do
+      served="$(k exec -n client deployment/client -- sh -c "curl -fsS --max-time 20 \"$at/hostname\"" 2>/dev/null || true)"
+      case "$served" in web-*) break ;; esac
+      sleep 2
+    done
+    case "$served" in
+      web-*) echo "ok: client → web at $at, answered by $served" ;;
+      *) fail "client could not get an answer from web at $at through Knative's ingress: ${served:-no response}" ;;
+    esac
   done
-  case "$served" in
-    web-*) echo "ok: client → web, answered by $served" ;;
-    *) fail "client could not get an answer from web through Knative's ingress: ${served:-no response}" ;;
-  esac
 
   say "the Knative Service's pod reaches the kubernetes Service"
   api_hostport="$(given_hostport web ksvc/web API_URL .spec.template.spec)"

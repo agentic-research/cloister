@@ -41,6 +41,7 @@ import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { wranglerBin } from "../../cli/lib/dev/wrangler-bin.mjs";
 import { STOP_SIGNALS } from "../../cli/lib/stop-signals.mjs";
 import { FROM_TOML, staleDeclaration } from "../../cli/test/fixtures/cluster-copy.mjs";
+import { editToml } from "../../cli/test/fixtures/parsed.mjs";
 import { eventually, stillRuns } from "../../cli/test/fixtures/stand-ins.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -694,6 +695,45 @@ port = "p1"
     assert.deepEqual(printedBy(r.stdout, name), [`argv --listen ${here(name)} ${declared(name)}.log`, "STORE_SOCK=<unset>", "INDEX_SOCK=<unset>"]);
   }
   assert.deepEqual(printedBy(r.stdout, "tool"), ["argv --flag", `STORE_SOCK=${here("store")}`, `INDEX_SOCK=${here("index")}`]);
+});
+
+test("a program is given, where its arguments and its rows name a connection, the address its target listens at on this host, and the run stops where it has none here (ADR-0078 §5)", async (t) => {
+  const at = (form) => `\${CLOISTER_CONNECTION_${form}_store}`;
+  const ports = [9100, "/run/cloister-uds/store/server.sock"];
+  const cluster = (more, target = 'bundle = "store"\nport = "p0"') => `${clusterToml({ others: [{ name: "store", args: ["--listen", "${CLOISTER_ADDR_p0}"], ports }], ...more })}
+[[connections]]
+from = "tool"
+name = "store"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+${target}
+`;
+  const { dir, standIn } = await checkout(t, cluster({
+    toolArgs: ["--store", at("URL"), `--peers=${at("ADDR")},${at("ADDR")}`],
+    toolRows: [["STORE_HOST", `value = "${at("HOST")}"`], ["STORE_PORT", `value = "${at("PORT")}"`], ["STORE_URL", 'connection = "store"\npath = "/v1"']],
+  }), ["STORE_HOST", "STORE_PORT", "STORE_URL"]);
+  const r = launch(dir, runsStandIn(dir, standIn, ["tool", "store"]));
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(printedBy(r.stdout, "tool"), [
+    "argv --store http://127.0.0.1:9100 --peers=127.0.0.1:9100,127.0.0.1:9100",
+    "STORE_HOST=127.0.0.1",
+    "STORE_PORT=9100",
+    "STORE_URL=http://127.0.0.1:9100/v1",
+  ]);
+  assert.equal(printedBy(r.stdout, "store")[0], "argv --listen 127.0.0.1:9100");
+
+  // The connection reaches a Service in another environment, and nothing in this one.
+  for (const [more, what] of [[{ toolArgs: [at("HOST")] }, "args[0]"], [{ toolRows: [["STORE_HOST", `value = "${at("HOST")}"`]] }, 'env "STORE_HOST"']]) {
+    const elsewhere = await checkout(t, editToml(cluster(more), (doc) => {
+      doc.bundles.find((b) => b.name === "tool").placements = [{ env: "compose", kind: "compose" }, { env: "prod", kind: "kubernetes", manifest: "tool.yaml" }];
+      doc.connections[0].targets = [{ env: "prod", kubernetesService: { name: "store", namespace: "platform", port: 80 } }];
+    }));
+    const stopped = launch(elsewhere.dir, runsStandIn(elsewhere.dir, elsewhere.standIn, ["tool", "store"]));
+    assert.deepEqual([stopped.status, stopped.stderr, stopped.stdout], [1, `cluster-dev: bundle "tool" ${what} names connection "store", which has no target for env "compose", the one a run on this host runs
+`, ""]);
+  }
 });
 
 test("a run directory that leaves a socket's path over the limit stops the run before anything starts, by the path", async (t) => {

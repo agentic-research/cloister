@@ -14,10 +14,11 @@ and readiness are all derived from [`cluster.toml`](cluster.toml):
 `127.0.0.1` (loopback only), relayed to the bundle's socket. So the stock
 `mysql` and `grpcurl` clients reach the VMs over TCP (ADR-0069 §2).
 
-Neither bundle writes where it listens. Its args name the address by its port,
+Neither bundle writes an address. Its args name where it listens by the port,
 `-listen ${CLOISTER_ADDR_grpc}` and `--host ${CLOISTER_HOST_mysql} --port
-${CLOISTER_PORT_mysql}`, and the microVM placement writes in the guest's
-loopback, where the runner presents each port it grants (ADR-0078 §5).
+${CLOISTER_PORT_mysql}`, and where it dials by the connection,
+`-db ${CLOISTER_CONNECTION_ADDR_orders-db}`. The microVM placement writes in the
+guest's loopback, where the runner presents each port it grants (ADR-0078 §5).
 
 ## Requirements
 
@@ -154,9 +155,17 @@ When the VMs are, and are not, cleaned up:
 
 Copy `cluster.toml` and `cluster.lock.toml` to a scratch
 directory. Delete the `[[connections]]` block (and its `[[connections.targets]]`
-row) from the copy, and run `cluster up --env local --dir <scratch>`. `orders`
-then has no channel to Dolt: `127.0.0.1:3306` in its guest answers nothing,
-even though `dolt.mysql` is published on the HOST's `127.0.0.1:3306`. It gives
+row) from the copy, and run `cluster up --env local --dir <scratch>`. It starts
+nothing, since `orders`' args still name the connection:
+
+```
+cloister cluster up: <scratch>/cluster.toml: bundle "orders" args[1] names ${CLOISTER_CONNECTION_ADDR_orders-db}, but bundle "orders" declares no connection "orders-db" (it declares none). Declare it in [[connections]] (ADR-0078 §5)
+```
+
+To see what the guest gets, write `127.0.0.1:3306` there in the copy, and run it
+again. `orders` then has no channel to Dolt: that address in its guest answers
+nothing, even though `dolt.mysql` is published on the HOST's `127.0.0.1:3306`. It
+gives
 up after its 30 s retry window and exits 2, and `up` reports (seen live with
 `expose = "edge"`):
 

@@ -1208,8 +1208,10 @@ test("emitCompose: a connection with no env row still gets its network", () => {
   assert.deepEqual(networksOf(emitCompose(connectionCluster()), "db"), ["inside.api.db"]);
 });
 
-test("emitCompose: a connection in a protocol with no URL form refuses an address row, and says where it is reached", () => {
-  assert.throws(() => emitCompose(connectionCluster({ protocol: "art.mysql", env: [bound("DB")] })), /bundle "api" env "DB": connection "store" speaks "art\.mysql", which has no URL form here\. Set the variable with a literal value for this placement \(it is reached at db:5000\)/);
+test("emitCompose: a connection in a protocol with no URL form refuses an address row, for a cluster no parser checked, and says where it is dialled", () => {
+  assert.throws(() => emitCompose(connectionCluster({ protocol: "art.mysql", env: [bound("DB")] })), new Error(
+    'bundle "api" in env "compose": env "DB" is bound to connection "store", which is dialled at db:5000 there in a protocol with no URL form for a variable to hold (ADR-0078 §5)',
+  ));
   assert.deepEqual(networksOf(emitCompose(connectionCluster({ protocol: "art.mysql" })), "db"), ["inside.api.db"], "without the row, the network is still there");
 });
 

@@ -296,12 +296,6 @@ test("a perTenant bundle binds one socket: each tenant's container is handed one
   assert.throws(() => socketPlan(c), /bundle "store" runs one container per tenant and binds 2 sockets \(port "rpc" socket, port "own" socket\)\. Each tenant's container is handed one path to bind, TENANT_SOCKET/);
 });
 
-test("the emitter refuses a path on a socket's env row even when handed a cluster no parser checked", async () => {
-  const c = await parseTomlToCluster(fixture());
-  c.bundles.find((b) => b.name === "api").kind.external.env[0].path = "/v1";
-  assert.throws(() => emitCompose(c), /bundle "api" env "STORE_SOCK" appends path "\/v1" to connection "store", whose target is the unix socket \/run\/t\/store\/s\.sock/);
-});
-
 // ── What the graph says holds it ─────────────────────────────────────────
 
 test("the graph holds a connection to a socket port by who mounts its directory", async () => {

@@ -25,7 +25,8 @@
 //     socket or reach its port, and a connection reaches the one tenant its
 //     env row names (§12, §20)
 //   - the env row bound to each connection holds an address that answers:
-//     a URL, or the path of a port served on a unix socket (ADR-0075 §11)
+//     a URL, or the path of a port served on a unix socket (ADR-0075 §11).
+//     So does a row whose text names where one is dialled (ADR-0078 §5)
 //   - a target reached over HTTP answers its declared callers, and no one
 //     else has a route: by its name, at its addresses, or through the host
 //     at the published port (ADR-0075 §6). What it dials itself reaches it,
@@ -72,7 +73,7 @@ import { clusterGraph, renderGraph } from "../cli/lib/cluster/graph.mjs";
 import { composeView } from "../cli/lib/cluster/compose-placement.mjs";
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkPlan } from "../cli/lib/cluster/http-networks.mjs";
 import { bundleServices, connectionSocketExposure, socketPlan } from "../cli/lib/cluster/socket-dirs.mjs";
-import { COMPOSE_ENV, normalizeConnections } from "../cli/lib/cluster/connections.mjs";
+import { COMPOSE_ENV, connectionsNamedIn, normalizeConnections } from "../cli/lib/cluster/connections.mjs";
 import { placedEnvRows } from "../cli/lib/cluster/hosts.mjs";
 import { needsRoot, rightsOf } from "../cli/lib/cluster/privileges.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
@@ -418,6 +419,7 @@ try {
   // A connection's env row is the address: read the variable INSIDE the
   // container and fetch what it holds.
   let bound = 0;
+  let named = 0;
   for (const b of cluster.bundles) {
     // A container's variables: a Worker inside another bundle's workerd has
     // no container, and a bundle that names a Worker has no variable for a
@@ -425,9 +427,17 @@ try {
     // workerd config (ADR-0075 §14).
     if (!b.kind.external) continue;
     for (const [service, row] of serviceMap.get(b.name).flatMap((name) => placedEnvRows(b).map((r) => [name, r]))) {
+      const held = () => inside(service, `import os\nprint(os.environ.get(${JSON.stringify(row.name)}, ""))`);
+      // A text that names a host and a port: this fixture's is a page's URL.
+      if (connectionsNamedIn(row.value).length > 0) {
+        named += 1;
+        const got = fetchFrom(service, held());
+        if (got === "http:200") say(`ok    address in a text  ${service} ${row.name} = ${held()}: ${got}`);
+        else fail(`${service} tried the page its ${row.name} names (${held()}) and got "${got}"`);
+      }
       if (!row.connection) continue;
       bound += 1;
-      const value = inside(service, `import os\nprint(os.environ.get(${JSON.stringify(row.name)}, ""))`);
+      const value = held();
       const edge = connectionEdgeOf(b.name, row.connection, nets);
       const want = edge.address + (row.path ?? "");
       if (value !== want) { fail(`${service}'s ${row.name} is "${value}", and the connection's address is "${want}"`); continue; }
@@ -438,6 +448,7 @@ try {
     }
   }
   if (bound === 0) fail("the fixture has no env row bound to a connection, so an address was not tried");
+  if (named === 0) fail("the fixture has no env row whose text names where a connection is dialled, so one was not tried");
   if (socketEdges.length === 0) fail("the fixture has no connection to a port served on a unix socket, so one was not tried");
   if (carried.length === 0) fail("the fixture has no connection carried over a network, so HTTP was not tried");
   if (published === 0) fail("the fixture has no HTTP target with an edge port, so publishing was not tried");

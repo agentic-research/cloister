@@ -83,6 +83,9 @@ right to run a pod in its namespace, where nothing would hold it.
 Amended an eighth time 2026-12-31 (§12): a pod's volume is its namespace's, a
 claim or an image, and none that its node gets from elsewhere for it.
 
+Amended a ninth time 2026-12-31 (§5): a bundle's `args` and an env row's value
+name where a connection is dialled, as they name where a port listens.
+
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -311,13 +314,14 @@ takes them (`startOf`): the compose file, the kubernetes and knative
 workloads, a microVM's launch plan, the dev launcher, and `inspect`, which
 holds what a workload is started with to them.
 
-The tokens are read in `args` only (since 2026-12-27 in an env row's value
-too, below). There `${CLOISTER_` begins one of them and nothing else: the parser refuses an argument where it begins any other
-text, and a token that names no port of the bundle, or a port served on a
-unix socket, which has no host or number. It refuses `${CLOISTER_` in
-`entryPoint`, and in an env row's name, value and path, where nothing reads
-it. So a token cloister gives later changes the meaning of no declaration
-that parses today. Any other `$` in `args` is passed as written.
+The tokens are read in `args` only (since 2026-12-27 in an env row's value too,
+and since 2026-12-31 four more name a connection, below). There `${CLOISTER_`
+begins one of them and nothing else: the parser refuses an argument where it
+begins any other text, and a token that names no port of the bundle, or a port
+served on a unix socket, which has no host or number. It refuses `${CLOISTER_`
+in `entryPoint`, and in an env row's name, value and path, where nothing reads
+it. So a token cloister gives later changes the meaning of no declaration that
+parses today. Any other `$` in `args` is passed as written.
 
 The names and the interpolation are Nomad's: a task names its port's
 address `${NOMAD_ADDR_<label>}`, `${NOMAD_IP_<label>}` and
@@ -451,6 +455,82 @@ listens at the port's number on every address and hands each request to the
 program on loopback. The relay has the port's number, so the program is given
 another, and `<number>` is the port's own in every placement but that one. A
 placement that presents no such port refuses it.
+
+**Amended 2026-12-31: a text names where a connection is dialled too.** A row
+bound to a connection gives a program one variable that holds one URL (ADR-0074
+§7). Some programs take an address in another form: a host and a port in two
+variables, an argument, or an address inside a text of their own, as a
+database's `app@tcp(<host>:<port>)/shop`. A declaration could only write the
+address itself there, which is right in one placement. In
+`tools/dolt-grpc-demo/`, `orders` was given `-db 127.0.0.1:3306` by a microVM's
+`cluster.toml`, and `-db dolt.dolt.svc.cluster.local:3306` by a manifest written
+by hand for a pod. A row bound to a connection whose protocol has no URL form
+was refused, with the advice to write a literal value for that placement.
+
+So an argument and a row's value take four more tokens, each with the name of
+one of the bundle's connections:
+
+| In `args` or a row's `value` | Becomes |
+|---|---|
+| `${CLOISTER_CONNECTION_URL_<connection>}` | `<scheme>://<host>:<number>`, what a row bound to the connection holds. On Kubernetes and Knative `:<number>` is left out where the scheme implies it |
+| `${CLOISTER_CONNECTION_ADDR_<connection>}` | `<host>:<number>` |
+| `${CLOISTER_CONNECTION_HOST_<connection>}` | `<host>` |
+| `${CLOISTER_CONNECTION_PORT_<connection>}` | `<number>` |
+
+`<host>` and `<number>` are where the bundle dials the connection's target in
+that placement:
+
+| Placement | `<host>` | `<number>` |
+|---|---|---|
+| compose | the name the target has on the network the two share | the target port's own |
+| kubernetes, knative | the cluster DNS name of the target's Service | the one the target's placement row gives the port, else the port's own |
+| microvm | the guest's `127.0.0.1` | the one the runner presents the grant at (`guestPort`) |
+| the dev launcher (`task cluster:dev`) | this host's `127.0.0.1` | the target port's own |
+
+The text around a token is the declaration's, and is the same in every
+placement. The address differs, and the declaration holds its name alone.
+
+The parser refuses what no placement could give:
+
+- a connection that the bundle does not declare;
+- one that reaches a port served on a unix socket in some environment, which has
+  no host or number. A row with `connection` holds the socket's path;
+- the URL of a protocol that has none;
+- a connection in the text of a bundle that names a Worker, whose connections
+  are bindings (ADR-0075 §14).
+
+It refuses a row bound to a connection whose protocol has no URL form too, and
+says which text to write in its place. A row that every environment reads from a
+secret holds what its operator wrote, so it stays. So does one whose connection
+reaches a socket in some environment. No declaration changes meaning: until now
+the parser refused `${CLOISTER_` where it began no port's token, and no
+placement could give such a row an address.
+
+A row bound to a connection and a token are written by one function
+(`rowValue`), from one account of where things are in a placement (`Addresses`).
+So a value that is a connection's URL and a path is what a row bound to that
+connection holds, in every placement. `inspect` reads such a text back in its
+pieces (ADR-0074 §7).
+
+Rejected:
+
+- **kubelet's `$(NAME)`**, with the host and the port set as variables for the
+  arguments to read. Kubernetes alone expands it.
+- **A shell in the image** that takes the URL apart. An image may hold none, and
+  what the program is started with would be a script's to say.
+- **One token for ports and connections alike.** A port and a connection of one
+  bundle may have one name.
+- **A binding in place of a whole argument.** An address inside a text would
+  still have no place.
+
+Held by `cli/test/cluster/dialled-addresses.test.mjs`, which starts one bundle
+through compose, Kubernetes, Knative and a microVM at once, by
+`cli/test/cluster/bundle-start.test.mjs`, which reads back what a placement
+writes for any text, and by the tests of `inspect` and of the dev launcher. In
+CI, on real engines: a Job in `test/e2e/lowered-kind` connects to the address in
+its argument, a pod in `test/e2e/lowered-knative` asks for a page at a host and
+a port given apart, and a container in `test/e2e/compose-hold` asks for one at
+both inside a text.
 
 ### 6. Amendment (2026-12-21): an instance per tenant is a need
 

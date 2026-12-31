@@ -118,6 +118,30 @@ test("the variable is held to the Service by its whole URL, and what it cannot s
   }
 });
 
+test("a text that names the connection's address holds the Service's cluster DNS name and its port, and what it cannot show is unknown (ADR-0078 §5)", async () => {
+  const at = (form) => `\${CLOISTER_CONNECTION_${form}_ledger}`;
+  const reaches = `for connection "ledger", which reaches`;
+  for (const [declares, text, kind, words] of [
+    [at("HOST"), "ledger.ops.svc", "evidenced", `the same text, and the host of ${SERVICE_LABEL} for connection "ledger"`],
+    [at("PORT"), "8080", "evidenced", `the same text, and port 8080 of ${SERVICE_LABEL} for connection "ledger"`],
+    [`tcp(${at("ADDR")})/`, "tcp(ledger.ops.svc.cluster.local:8080)/", "evidenced", `the same text, and the address of ${SERVICE_LABEL} for connection "ledger"`],
+    [`${at("URL")}/v2`, "http://ledger.ops.svc:8080/v2", "evidenced", `the same text, and the address of ${SERVICE_LABEL} for connection "ledger"`],
+    [at("HOST"), "other.ops.svc", "contradicted", `it is given the address of Service "other" in namespace "ops" ${reaches} ${SERVICE_LABEL} in "prod"`],
+    [at("HOST"), "ledger.other.svc", "contradicted", `it is given the address of Service "ledger" in namespace "other" ${reaches} ${SERVICE_LABEL} in "prod"`],
+    [at("PORT"), "80", "contradicted", `it is given port 80 ${reaches} port 8080 of ${SERVICE_LABEL} in "prod"`],
+    [`tcp(${at("ADDR")})/`, "tcp(ledger.ops.svc:9090)/", "contradicted", `it is given port 9090 ${reaches} port 8080 of ${SERVICE_LABEL} in "prod"`],
+    [`${at("URL")}/v2`, "http://ledger.ops.svc/v2", "contradicted", `it reaches port 80 of ${SERVICE_LABEL}, and connection "ledger" reaches port 8080`],
+    [`${at("URL")}/v2`, "http://ledger.ops.svc:8080", "contradicted", "its text differs"],
+    [at("HOST"), "ledger", "unknown", `what it is given for connection "ledger" is not the name of a Service, so whether it reaches ${SERVICE_LABEL}, which connection "ledger" reaches in "prod", is not shown`],
+  ]) {
+    const cluster = structuredClone(await declared());
+    const row = cluster.bundles.find((b) => b.name === "caller").kind.external.env.find((e) => e.name === "LEDGER_URL");
+    Object.assign(row, { connection: "", value: declares });
+    const finding = (await reportOf(callerWith(text), cluster)).findings.find((f) => f.value?.name === "LEDGER_URL");
+    assert.deepEqual([finding.kind, finding.reason ?? finding.matched], [kind, words], `${declares} ${text}`);
+  }
+});
+
 // kubelet expands a reference in an env value from the rows before it
 // (ADR-0074 §4, amendment of 2026-12-09). So an address whose port an earlier
 // row gives is read at that port. One whose port no row these inputs show

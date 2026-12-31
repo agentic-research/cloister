@@ -30,7 +30,7 @@ import { buildLockfile } from "../../lib/cluster/resolve-inputs.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
-import { GOOGLE_MAPPING, GOOGLE_SPEC } from "../../lib/facts/cloudflare.mjs";
+import { GOOGLE_MAPPING, GOOGLE_SPEC, makeRegistry } from "../../lib/facts/cloudflare.mjs";
 import { validateMapping } from "../../lib/facts/validate.mjs";
 import { buildReport, renderReport } from "../../lib/facts/report.mjs";
 import { declaredReport } from "../../lib/facts/report-json.mjs";
@@ -677,6 +677,118 @@ test("a variable bound to a connection holds the whole address of the workload i
   assert.deepEqual(matched(check(doc, elsewhere)), ["unknown", `connection "server" has no target in "prod", so the bundle holds no address for it there`]);
 });
 
+// ── an address inside a text (ADR-0078 §5) ─────────────────────────────────
+//
+// A bundle's argument or value may name the address of one of its connections,
+// and each placement writes its own there. So the text around it is compared,
+// and what stands in its place is held to the connection.
+
+/** The token that gives `form` of where caller dials its connection to server. */
+const SERVER_AT = (form) => `\${CLOISTER_CONNECTION_${form}_server}`;
+const CALLED = '"server-prod" (what "server" is called in "prod")';
+const HOST_OF = (name) => new URL(URL_OF(name)).hostname;
+/** The twin's plan with caller's SERVER_URL known, as \`value\`, and both addresses it may be. */
+function planWith(value) {
+  const doc = plan();
+  knowUrl(doc, SERVER, "server-prod");
+  knowUrl(doc, STRANGER, "stranger");
+  callerServerUrl(doc, value);
+  return doc;
+}
+const NOT_SERVER = 'it is given the address of "stranger" (the bundle "stranger") for connection "server", which reaches "server" in "prod"';
+const NO_WORKLOAD = 'what it is given for connection "server" is not the address of one workload in these inputs, so whether it reaches "server" is not shown';
+
+test("a text that names a connection's address holds the address of the workload its target is there, and the text around it", async () => {
+  // Cloud Run serves a workload's port on 443, where a peer dials it: its
+  // placement's row says so.
+  const on443 = (file) => { prodRowIn(file, "server").ports = [{ name: "http1", port: 443 }]; };
+  for (const [declared, theirs, expected, edit] of [
+    [SERVER_AT("URL"), URL_OF("server-prod"), ["evidenced", `the same text, and the address of ${CALLED} for connection "server"`]],
+    [`${SERVER_AT("URL")}/v1`, `${URL_OF("server-prod")}/v1`, ["evidenced", `the same text, and the address of ${CALLED} for connection "server"`]],
+    [`${SERVER_AT("URL")}/v1`, `${URL_OF("server-prod")}/v2`, ["contradicted", "its text differs"]],
+    [`${SERVER_AT("URL")}/v1`, `${URL_OF("stranger")}/v1`, ["contradicted", NOT_SERVER]],
+    [`${SERVER_AT("URL")}/v1`, "https://elsewhere.example/v1", ["unknown", NO_WORKLOAD]],
+    [SERVER_AT("HOST"), HOST_OF("server-prod"), ["evidenced", `the same text, and the host of ${CALLED} for connection "server"`]],
+    [SERVER_AT("HOST"), HOST_OF("stranger"), ["contradicted", NOT_SERVER]],
+    [SERVER_AT("HOST"), "elsewhere.example", ["unknown", NO_WORKLOAD]],
+    [SERVER_AT("HOST"), URL_OF("server-prod"), ["contradicted", "its text differs"]],
+    // The number is the one cluster.toml says a peer dials in this environment.
+    [SERVER_AT("PORT"), "8080", ["evidenced", `the same text, and port 8080 of ${CALLED} for connection "server"`]],
+    [SERVER_AT("PORT"), "443", ["contradicted", `it is given port 443 for connection "server", which reaches port 8080 of ${CALLED} in "prod"`]],
+    [`tcp(${SERVER_AT("ADDR")})`, `tcp(${HOST_OF("server-prod")}:443)`, ["contradicted", `it is given port 443 for connection "server", which reaches port 8080 of ${CALLED} in "prod"`]],
+    [SERVER_AT("PORT"), "443", ["evidenced", `the same text, and port 443 of ${CALLED} for connection "server"`], on443],
+    [`tcp(${SERVER_AT("ADDR")})`, `tcp(${HOST_OF("server-prod")}:443)`, ["evidenced", `the same text, and the address of ${CALLED} for connection "server"`], on443],
+    [`tcp(${SERVER_AT("ADDR")})`, `tcp(${HOST_OF("stranger")}:443)`, ["contradicted", NOT_SERVER], on443],
+    // Of two addresses in one text, the one that is another's decides, and then the one not known.
+    [`${SERVER_AT("HOST")},${SERVER_AT("HOST")}`, `elsewhere.example,${HOST_OF("stranger")}`, ["contradicted", NOT_SERVER]],
+    [`${SERVER_AT("HOST")},${SERVER_AT("HOST")}`, `${HOST_OF("server-prod")},elsewhere.example`, ["unknown", NO_WORKLOAD]],
+  ]) {
+    const cluster = await clusterOf(plan(), (file) => {
+      setEnv(file, "caller", "SERVER_URL", { value: declared });
+      edit?.(file);
+    });
+    assert.deepEqual(one(check(planWith(theirs), cluster), "caller", "env", "SERVER_URL"), expected, `${declared} ${theirs}`);
+  }
+
+  // The connection reaches server in staging only: in prod it has no target.
+  const elsewhere = await clusterOf(plan(), (file) => {
+    setEnv(file, "caller", "SERVER_URL", { value: SERVER_AT("URL") });
+    bundleIn(file, "caller").placements.push({ env: "staging", kind: "cloudRun", name: "caller-staging" });
+    bundleIn(file, "server").placements.push({ env: "staging", kind: "cloudRun", name: "server-staging" });
+    file.connections.find((c) => c.from === "caller").targets = [{ env: "staging", bundle: "server", port: "http1" }];
+  });
+  assert.deepEqual(one(check(planWith(URL_OF("server-prod")), elsewhere), "caller", "env", "SERVER_URL"), ["unknown", `connection "server" has no target in "prod", so the bundle holds no address for it there`]);
+});
+
+test("a start that names a connection's address is the workload's where the address is the connection's, and another's address makes it another start whatever the image adds", async () => {
+  const its = URL_OF("server-prod");
+  const another = URL_OF("stranger");
+  const at = SERVER_AT("URL");
+  const imageArguments = "the workload sets its command and no arguments, and these inputs do not show whether the image's own arguments follow it";
+  const imageEntrypoint = (command, image) => `the ${command} sets its command, and the ${image} runs the image's entrypoint, which these inputs do not show`;
+  // [bundle entryPoint, bundle args, workload command, workload args, finding]
+  for (const [entryPoint, args, command, theirArgs, expected] of [
+    ["/agnhost", ["connect", at], ["/agnhost"], ["connect", its], ["evidenced", `the same command and arguments, and the address of ${CALLED} for connection "server"`]],
+    ["/agnhost", ["connect", at], ["/agnhost"], ["connect", another], ["contradicted", NOT_SERVER]],
+    ["/agnhost", ["connect", at], ["/agnhost"], ["connect", "https://elsewhere.example"], ["unknown", NO_WORKLOAD]],
+    ["/agnhost", ["connect", at], ["/agnhost"], ["again", its], ["contradicted", "its command and arguments differ"]],
+    // The same start, split elsewhere.
+    ["/agnhost", ["connect", `--to=${at}`], ["/agnhost", "connect"], [`--to=${its}`], ["evidenced", `the same command and arguments, and the address of ${CALLED} for connection "server"`]],
+    ["/agnhost", ["connect", at], ["/agnhost", "connect"], [another], ["contradicted", NOT_SERVER]],
+    // One side leaves a part to the image.
+    ["/agnhost", ["connect", at], ["/agnhost", "connect", its], null, ["unknown", imageArguments]],
+    ["/agnhost", ["connect", at], ["/agnhost", "connect", another], null, ["contradicted", NOT_SERVER]],
+    ["/agnhost", ["connect", at], null, ["connect", its], ["unknown", imageEntrypoint("bundle", "workload")]],
+    ["/agnhost", ["connect", at], null, ["connect", another], ["contradicted", NOT_SERVER]],
+    [null, ["connect", at], ["/agnhost"], ["connect", its], ["unknown", imageEntrypoint("workload", "bundle")]],
+    [null, ["connect", at], ["/agnhost"], ["connect", another], ["contradicted", NOT_SERVER]],
+    // Both run the image's entrypoint.
+    [null, ["connect", at], null, ["connect", its], ["evidenced", `both run the image's entrypoint, with the same arguments, and the address of ${CALLED} for connection "server"`]],
+    [null, ["connect", at], null, ["connect", another], ["contradicted", NOT_SERVER]],
+    [null, ["connect", at], null, ["connect", "server"], ["contradicted", "its arguments differ"]],
+  ]) {
+    const doc = planWith(its);
+    Object.assign(container(doc, CALLER).planned, { command, args: theirArgs });
+    assert.deepEqual(one(check(doc, await callerStart(entryPoint, args)), "caller", "command"), expected, JSON.stringify([entryPoint, args, command, theirArgs]));
+  }
+});
+
+test("a variable that holds the address of a port whose protocol has no URL form is not drafted, and the draft says what to write", async () => {
+  // A checkout's own mapping may sort a port into such a protocol.
+  const mapping = structuredClone(GOOGLE_MAPPING);
+  mapping.types.google_cloud_run_v2_service.report.bundle.wires.http1 = "art.mysql";
+  const draft = draftCluster(importFacts(plan(), makeRegistry([mapping])), { env: "prod", containers: new Map([["batch-prod", "main"]]), bundles: BUNDLES });
+  assert.ok(draft.notes.includes('"caller": env SERVER_URL is not drafted: it is the address of "server", and connection "server" speaks "art.mysql", which has no URL form. ' +
+    "In place of `connection`, write the text its program takes as the row's `value`, with ${CLOISTER_CONNECTION_ADDR_server} where its host and port stand, or " +
+    "${CLOISTER_CONNECTION_HOST_server} and ${CLOISTER_CONNECTION_PORT_server} (ADR-0078 §5)"), draft.notes.join("\n"));
+  // The draft is one cloister reads, and so it is with what the note says to write.
+  for (const rows of [[], [{ name: "SERVER_URL", value: `tcp(${SERVER_AT("ADDR")})` }], [{ name: "HOST", value: SERVER_AT("HOST") }, { name: "PORT", value: SERVER_AT("PORT") }]]) {
+    const cluster = await edited(draft.toml, (file) => addEnv(file, "caller", ...rows));
+    assert.deepEqual(rows.map(({ name }) => envRow(cluster, "caller", name).value), rows.map(({ value }) => value));
+    assert.equal(envRow(cluster, "caller", "SERVER_URL")?.connection ?? "", "");
+  }
+});
+
 // ── a reference kubelet expands (ADR-0074 §4, amendment of 2026-12-09) ─────
 //
 // kubelet expands `$(NAME)` in a container's command, its args and each env
@@ -755,6 +867,21 @@ test("an address an env value builds from another variable is that workload's ad
   assert.ok(draft.notes.includes('"caller": env NOTE is not drafted: it holds $(SERVER_URL), which kubelet expands to text that may differ by environment'), draft.notes.join("\n"));
   const declared = await edited(draft.toml, (file) => addEnv(file, "caller", { name: "NOTE", value: "calls http://server.shop.svc.cluster.local:8080" }));
   assert.deepEqual(one(check(doc, declared), "caller", "env", "NOTE"), ["evidenced", "the same text"]);
+});
+
+test("on Kubernetes an address inside a text is read in what kubelet starts the container with, by any name of the workload's Service", async () => {
+  const at = (form) => `\${CLOISTER_CONNECTION_${form}_server}`;
+  const doc = kubeletPlan([["DB_HOST", "server.shop.svc"], ["DSN", "app@tcp($(DB_HOST):8080)/shop"]], ["--to=$(DB_HOST)"]);
+  const cluster = await edited(kubeletDraft(plan(KUBERNETES)).toml, (file) => {
+    addEnv(file, "caller", { name: "DB_HOST", value: at("HOST") }, { name: "DSN", value: `app@tcp(${at("ADDR")})/shop` });
+    Object.assign(bundleIn(file, "caller").external, { args: [`--to=${at("HOST")}`] });
+    delete bundleIn(file, "caller").external.entryPoint;
+  });
+  kubeletContainer(doc).planned.command = null;
+  const report = check(doc, cluster);
+  assert.deepEqual(one(report, "caller", "env", "DB_HOST"), ["evidenced", 'the same text, and the host of "server" for connection "server"']);
+  assert.deepEqual(one(report, "caller", "env", "DSN"), ["evidenced", 'the same text, and the address of "server" for connection "server"']);
+  assert.deepEqual(one(report, "caller", "command"), ["evidenced", 'both run the image\'s entrypoint, with the same arguments, and the host of "server" for connection "server"']);
 });
 
 test("on Kubernetes the arguments are expanded from every row, and one kubelet expands from what these inputs do not show leaves the start unknown", async () => {
