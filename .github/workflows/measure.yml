@@ -106,5 +106,6 @@ jobs:
           SECONDS=0
           task smoke:compose-hold
           echo "took $SECONDS s"
+          systemctl --user start podman.socket
           task smoke:compose-hold -- podman
           echo "took $SECONDS s"
