@@ -14,7 +14,7 @@ import { trackedScripts } from "../../../lint/lib/scripts.mjs";
 import { manifestObjects } from "../../lib/cluster/manifest-objects.mjs";
 import { generated } from "../fixtures/generated-manifests.mjs";
 import { READS, probesOf } from "../fixtures/kubectl-reads.mjs";
-import { bundle, declared, lowered, to } from "../fixtures/kubernetes-cluster.mjs";
+import { bundle, declared, held, lowered, to } from "../fixtures/kubernetes-cluster.mjs";
 
 /** Read `text` as the manifest a refusal calls "m". */
 const read = (text) => manifestObjects(text, "m");
@@ -207,11 +207,11 @@ test("cluster k8s checks what is read so: what a list holds, what a merge gives,
   const policies = (spec) => withList("apiVersion: networking.k8s.io/v1\nkind: NetworkPolicyList", spec);
   const pods = (spec) => withList("apiVersion: apps/v1\nkind: DeploymentList", `{template: {spec: ${spec}}}`);
   assert.throws(() => policies("{podSelector: {}, ingress: [{}]}"), /^Error: bundle "web" manifest web\.yaml: NetworkPolicy "beside" admits every source at every port, and cluster\.toml says who calls "web"/);
-  assert.throws(() => pods("{hostNetwork: yes}"), /^Error: bundle "web" manifest web\.yaml: Deployment "beside" [^.]*hostNetwork/);
+  assert.throws(() => pods("{hostNetwork: yes}"), /\n  bundle "web" manifest web\.yaml: Deployment "beside" asks for its node's network \(hostNetwork true\)\n/);
   assert.throws(
     () => pods('{containers: [{<<: {env: [{name: SHOP_URL, value: "http://shop.shop:8080"}]}, name: app}]}'),
     /^Error: bundle "web" manifest web\.yaml: container "app" env SHOP_URL names shop\.shop:8080 \(bundle "shop"\), but cluster\.toml declares no connection from "web" to "shop"/,
   );
-  const { images } = pods("{hostNetwork: no, containers: [{name: app, image: example.com/beside:1}]}");
+  const { images } = pods(`{hostNetwork: no, containers: [{name: app, image: example.com/beside:1, securityContext: ${JSON.stringify(held())}}]}`);
   assert.deepEqual(images.find((of) => of.bundle === "web").images.at(-1), { workload: 'Deployment "beside"', container: "app", image: "example.com/beside:1" });
 });

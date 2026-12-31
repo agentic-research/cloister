@@ -138,16 +138,41 @@ Service whose endpoints are no pods of its namespace, such as one of type
 kind's does from 0.32
 ([ADR-0070](../adr/0070-placements-and-channel-strength.md) §4).
 
-A container that `cluster lower` writes keeps none of root's rights, whatever
-user its image starts it as. A bundle whose program needs them says so,
-`needsRoot = true` under its `[bundles.external]`: an official database image's
-does, which gives its data to a user of its own and goes on as that user. It
-keeps root's rights over its container's files and users. A program at a port
-below 1024 keeps the right to listen there. A namespace held to Kubernetes'
-`baseline` Pod Security Standard takes a pod of either kind. A manifest you
-wrote yourself says it for itself, in its `securityContext`
+A container keeps none of root's rights, whatever user its image starts it as. A
+bundle whose program needs them says so, `needsRoot = true` under its
+`[bundles.external]`: an official database image's does, which gives its data to
+a user of its own and goes on as that user. It keeps root's rights over its
+container's files and users. A program at a port below 1024 keeps the right to
+listen there. `cluster lower` writes each container so, and `cluster k8s` holds
+a manifest you wrote yourself to the same. One that keeps nothing says these
+three things, and a container that does not is refused with the lines it needs:
+
+```yaml
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+  seccompProfile:
+    type: RuntimeDefault
+```
+
+A pod is a guest of its node, so `cluster k8s` refuses one that asks for its
+node's network, processes or files, or for a privileged container. To give a
+bundle a directory of a node's, apply a PersistentVolume for it apart from these
+manifests, and claim it in the bundle's own (`persistentVolumeClaim`). What runs
+the node itself, such as a network plugin or a storage driver, is no bundle:
+apply it apart, and declare a connection to its Service where a bundle calls it.
+The namespace `cluster k8s` writes for a bundle placed `kubernetes` is held to
+Kubernetes' `baseline` level, so the cluster refuses such a pod whoever makes it
 ([ADR-0078](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)
-§11).
+§11, §12).
+
+If your cluster adds a container to each pod that changes the pod's network, as
+a mesh's may, that level refuses the pod. Declare the bundle's Namespace in its
+manifest then, or in a file the placement row lists in `extraManifests`, with
+the label `pod-security.kubernetes.io/enforce: privileged`. `cluster k8s` copies
+it in place of its own. A Namespace of yours with no such label is printed as
+`unknown`, and a strict run (`--fail-on unknown`) refuses it.
 
 If your cluster adds a sidecar to each pod, the policy holds that too, so
 declare what the sidecar calls. A mesh's control plane is a Service cloister

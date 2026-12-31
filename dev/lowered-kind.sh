@@ -455,6 +455,13 @@ if [ "$SCENARIO" != "knative" ]; then
   if [ "$SCENARIO" = "kubernetes" ]; then
     must_keep front deployment/front "$NO_RIGHTS" refused
     must_keep published deployment/published "$ROOTS_RIGHTS" allowed
+
+    say "the cluster refuses a pod that asks for what is its node's, in a namespace that cluster k8s wrote"
+    # `cluster k8s` holds what a manifest shows. A pod may be made there by
+    # something else, and the level its Namespace asks for holds that one
+    # (ADR-0078 §12). The API server is asked of each kind of pod that cluster
+    # k8s is tested with, so what it refuses by takes in what the level does.
+    node "$ROOT/dev/pod-levels.mjs" "$CONTEXT" server
   fi
 
   if [ "$SCENARIO" = "drafted" ]; then

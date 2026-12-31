@@ -25,6 +25,7 @@ import { addressNotes, KUBECTL_READS, lockedManifestProblems, lowerK8s, nodePort
 import { manifestFiles, placementManifests } from "../../lib/cluster/connections.mjs";
 import { emitK8sDir, lowerDir, main as clusterMain } from "../../commands/cluster.mjs";
 import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
+import { held } from "../fixtures/kubernetes-cluster.mjs";
 import { admittedFrom, named, objectIn, objectsIn } from "../fixtures/parsed.mjs";
 
 // ── the cluster: `web` calls `api`, both placed kubernetes ────────────────
@@ -86,7 +87,7 @@ const deployment = (name, { env = [], image = `example.com/${name}:1`, namespace
   metadata: { name, ...(namespace ? { namespace } : {}) },
   spec: {
     selector: { matchLabels: { app: name } },
-    template: { metadata: { labels: { app: name } }, spec: { containers: [{ name, image, ...(env.length ? { env } : {}) }] } },
+    template: { metadata: { labels: { app: name } }, spec: { containers: [{ name, image, securityContext: held(), ...(env.length ? { env } : {}) }] } },
   },
 });
 const service = (name, { port = 8080, appProtocol = "art.http", spec = {} } = {}) => ({
@@ -185,7 +186,7 @@ test("an address in an extra file that names a bundle with no declared connectio
 });
 
 test("a workload in an extra file is read too, and a message about it names that file", async () => {
-  const job = { apiVersion: "batch/v1", kind: "Job", metadata: { name: "migrate" }, spec: { template: { spec: { restartPolicy: "Never", containers: [{ name: "migrate", image: "example.com/migrate:1", args: ["--api=api.api.svc:8080"] }] } } } };
+  const job = { apiVersion: "batch/v1", kind: "Job", metadata: { name: "migrate" }, spec: { template: { spec: { restartPolicy: "Never", containers: [{ name: "migrate", image: "example.com/migrate:1", args: ["--api=api.api.svc:8080"], securityContext: held() }] } } } };
   const row = { web: { extra: ["web-config.yaml", "web-migrate.yaml"] } };
   const good = await lower(toml(row), { ...FILES, "web-migrate.yaml": yamlOf(job) });
   // In the order the files are applied in, which is the order they are read in.
@@ -353,7 +354,7 @@ test("every copy has a name kubectl reads in a directory, whatever the operator'
 // ── the other readers of a manifest ───────────────────────────────────────
 
 test("--locked reads the images of every file, and names the file a container is in", async () => {
-  const job = { apiVersion: "batch/v1", kind: "Job", metadata: { name: "migrate" }, spec: { template: { spec: { restartPolicy: "Never", containers: [{ name: "migrate", image: "example.com/migrate:1" }] } } } };
+  const job = { apiVersion: "batch/v1", kind: "Job", metadata: { name: "migrate" }, spec: { template: { spec: { restartPolicy: "Never", containers: [{ name: "migrate", image: "example.com/migrate:1", securityContext: held() }] } } } };
   const lowered = await lower(toml({ web: { extra: ["web-config.yaml", "web-migrate.yaml"] } }), { ...FILES, "web-migrate.yaml": yamlOf(job) });
   assert.deepEqual(lowered.images.map((m) => [m.bundle, m.path, m.images.map((i) => i.image)]), [
     ["api", "api.yaml", ["example.com/api:1"]],
@@ -388,7 +389,7 @@ test("a knative placement's extra files are read and copied the same way", async
     apiVersion: "serving.knative.dev/v1",
     kind: "Service",
     metadata: { name, namespace: "platform", labels: { "networking.knative.dev/visibility": "cluster-local" } },
-    spec: { template: { spec: { containers: [{ name: "app", image: `example.com/${name}:1`, ...(env.length ? { env } : {}), ports: [{ containerPort: 8080 }] }] } } },
+    spec: { template: { spec: { containers: [{ name: "app", image: `example.com/${name}:1`, securityContext: held(), ...(env.length ? { env } : {}), ports: [{ containerPort: 8080 }] }] } } },
   });
   const clusterToml = HEAD + bundle("api", { kind: "knative", port: 80 }) + bundle("web", { kind: "knative", extra: ["web-config.yaml", "platform.yaml"] }) + CONNECTION;
   const files = {

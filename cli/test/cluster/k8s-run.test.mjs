@@ -40,6 +40,7 @@ import { KUBECTL_READS } from "../../lib/cluster/emit-k8s.mjs";
 import { emitK8sDir, main as clusterMain, writeUnder } from "../../commands/cluster.mjs";
 import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
 import { labelValueProblem } from "../../lib/cluster/k8s-policies.mjs";
+import { held } from "../fixtures/kubernetes-cluster.mjs";
 import { bundleIn, editToml, editYaml, named, objectIn, objectsIn } from "../fixtures/parsed.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -550,6 +551,7 @@ spec:
       containers:
         - name: published
           image: example.com/published:1
+          securityContext: ${JSON.stringify(held())}
           ports:
             - containerPort: 8080
 ---

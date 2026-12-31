@@ -26,6 +26,13 @@ spec:
             - dolt.dolt.svc.cluster.local:3306
             - -listen
             - 0.0.0.0:50051
+          # As dolt.yaml says of its own.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
           ports:
             - name: grpc
               containerPort: 50051

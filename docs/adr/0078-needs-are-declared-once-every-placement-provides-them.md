@@ -60,6 +60,9 @@ hold it to that.
 Amended 2026-12-31 (§1, §11): a bundle whose program needs root says so, and
 every other has none of root's rights in its container.
 
+Amended again 2026-12-31 (§3, §11, §12): a manifest asks for no more than its
+bundle declares, and its pods are guests of the node they run on.
+
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -129,7 +132,7 @@ the same path, so a bundle's arguments do not change with its placement.
 |---|---|
 | compose | a bind mount at `/work`, from `${CLOISTER_WORKSPACE:-.}`, read-only for `"read"`. The default is the directory holding the compose file. The bundle runs as the workspace's owner (below). |
 | microvm | ley-line-open's workspace share, opened only for a run started with a RunSpec and RunGrant naming the tree's store root (ADR-0063). Cloister does not issue those yet (cloister-dc4a53), so the plan carries `workspaceAccess`, and the host runtime's `validate` and `run` refuse it by name until it does. |
-| kubernetes, knative, cloudRun | not lowered: a volume is a decision for the operator's manifest. Checked placements are not changed by this. |
+| kubernetes, knative, cloudRun | not lowered: a volume is a decision for the operator's manifest, which reaches a node's directory by a claim (§12). Checked placements are not changed by this. |
 
 A write is a write in compose. In a microVM it is a proposal against the
 store, validated on commit (ADR-0050).
@@ -825,11 +828,10 @@ MariaDB 11, RabbitMQ 4 and nginx each end where `needsRoot` is not declared, and
 each serve where it is. memcached's names a user of its own and serves without
 it.
 
-**What is not held yet.** A manifest that an operator wrote, or that was lowered
-before this amendment, says for itself what its containers keep. `cluster k8s`
-copies it unchanged and does not read that. Reading it, and holding it to what
-the bundle declares, is the work that is left. `inspect` does not compare what a
-plan says of it either.
+A manifest that an operator wrote, or that was lowered before this amendment, is
+held to the same (§12).
+
+**What is not held yet.** `inspect` does not compare what a plan says of it.
 
 Prior art: Cloud Run gives a container none of root's rights over its instance,
 turns escalation off, and has a program that must change its user start as root
@@ -866,6 +868,145 @@ seventeen containers may do as root, on Docker and on podman, and has a program
 in each try to open a raw socket, change a file's owner and go on as another
 user (`dev/compose-hold.mjs`). Its lowered-kind and lowered-knative jobs ask the
 kernel the same of pods on a kind cluster (`dev/lowered-kind.sh`).
+
+### 12. Amendment (2026-12-31): a manifest asks for no more than its bundle declares
+
+§11 holds each container that cloister writes. A manifest that an operator wrote
+said for itself which of root's rights its containers keep and what of their
+node its pods reach, and `cluster k8s` copied it unread. So a bundle could have
+on Kubernetes what `cluster.toml` does not say it needs, and lose it where it is
+placed next. `cluster k8s` now reads both. It refuses a manifest that asks for
+more than its bundle declares, and copies any other unchanged, as before.
+
+**A container keeps what its bundle declares, and its manifest says so.** kind
+0.33.0 gives a container whose manifest says nothing fourteen of root's rights,
+a way to gain others, and no filter on its system calls. So each container of a
+bundle placed `kubernetes` or `knative`, an init container too, says three
+things in its `securityContext`, as one that `cluster lower` writes does:
+
+- it drops every right that its bundle does not declare, and adds none of them
+  (`capabilities`);
+- it can gain none (`allowPrivilegeEscalation: false`);
+- its system calls are filtered, by its runtime's own profile or by one that its
+  node keeps (`seccompProfile`, which its pod may say for it).
+
+What a bundle declares is the most that each of its containers may keep, and one
+may keep less. A container may be root in name (`runAsUser: 0`). The right to
+listen below 1024 is for a bundle that answers a declared port there, in its
+pods: the number its Service is dialled at gives it nothing.
+
+**A pod is a guest of its node.** The node is the platform's, and every bundle
+is a guest there
+([ADR-0080](0080-the-host-runs-the-platform-every-bundle-is-a-guest.md)). No
+field asks for what is a node's (§11), so a manifest does not either. One is
+refused whose pods ask for:
+
+| What | By |
+|---|---|
+| their node's network, processes or shared memory | `hostNetwork`, `hostPID`, `hostIPC`, and a Windows pod's `hostProcess` |
+| a directory of their node's | a `hostPath` volume, or a PersistentVolume in the manifest that names one (`hostPath`, `local`) |
+| every right of root's over their node | `privileged` |
+| less to hold them there | a seccomp or AppArmor profile that is `Unconfined`, an unmasked `/proc` (`procMount`), an SELinux user or role of their own, and an SELinux type or a kernel setting (`sysctls`) that the level below admits for no pod |
+| a call that their node makes | a `host` in a probe or a lifecycle hook, which no policy on the bundle's calls holds (§10) |
+
+A port opened on the node (`hostPort`) is refused as before, unless
+`cluster.toml` declares who reaches it from outside
+([ADR-0070](0070-placements-and-channel-strength.md) §3).
+
+Each has another way:
+
+- A pod claims its node's directory (`persistentVolumeClaim`), from a
+  PersistentVolume that whoever runs the node applies.
+- A probe that names no `host` asks the pod itself, and its `httpHeaders` may
+  name a `Host`.
+- What runs a node, such as a network plugin or a storage driver, is no bundle.
+  It is applied apart from these manifests, and a bundle that calls it names its
+  Service ([ADR-0069](0069-declared-connections.md) §1).
+- A program that asks something else of a kernel belongs in a microVM (§11).
+
+**The cluster holds the pods that no manifest shows.** A bundle's pods may come
+from something else than its manifest: a controller makes them, from an object
+of a kind cloister does not know, or the bundle's own program does, through the
+cluster's API. So the Namespace that `cluster k8s` writes for a bundle placed
+`kubernetes` has the API server refuse each pod there that asks for what is its
+node's, by a level of Kubernetes' own, `baseline`
+(`pod-security.kubernetes.io/enforce`).
+
+The level's rules change as Kubernetes does. The API server of kind 0.33.0,
+which is release 1.37.0, keeps those of the releases before it. Asked for each
+since 1.24, it refuses a probe's `host` since 1.34, and takes one SELinux type
+more since 1.31. So the Namespace names the release whose rules cloister reads
+(`enforce-version: v1.37`), and a later server is asked for those. A server that
+does not know the release goes by the newest it has (tried with `v1.99` on
+1.37.0).
+
+What that level refuses, `cluster k8s` refuses first, by name, of each pod it
+reads. It has to: the API server takes a Deployment whose pods the level
+refuses, with a warning, and then makes none of them, which only events say. The
+level says nothing of what a container keeps where its manifest says nothing, so
+there `cluster k8s` alone asks.
+
+Three Namespaces do not ask for the level, and `cluster k8s` says so of the
+first two:
+
+- **One that the bundle's manifest declares** is its operator's, and is copied
+  as it is. One with no level is an `unknown` note, which `--fail-on unknown`
+  refuses. One at `privileged` says that it is meant.
+- **That of a bundle whose pod opens a port on its node**, as `cluster.toml`
+  declares. The level refuses every such port, so this is an `unknown` note too,
+  until the manifest declares the Namespace at `privileged`.
+- **A Knative bundle's** may hold what is no bundle's (ADR-0070 §4), which the
+  level would hold as well.
+
+A mesh that adds a container to each pod may have it change the pod's network,
+which takes a right the level refuses. The bundle's operator then declares the
+Namespace in its manifest, at `privileged`.
+
+**What is not held yet:**
+
+- a pod that no manifest shows: which of its runtime's rights it keeps, and in a
+  Knative bundle's namespace, what it asks for of its node. An admission policy
+  that `cluster k8s` writes for each bundle's pods would hold both;
+- a volume that a pod's node mounts over a network (`nfs`, for one), which is a
+  call of the node's to a host that `outside` (§10) says nothing of;
+- a device that a manifest asks for by a resource's name, which whoever runs the
+  cluster has put there;
+- what a pod may do through the cluster's API, by its service account;
+- a cluster whose API server is older than 1.37, which goes by its own rules;
+- what a plan says of any of this, which `inspect` does not compare.
+
+Prior art: the levels are
+[Kubernetes' own](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/podsecurityadmission),
+as GKE documents them: `baseline` is "minimally restrictive", and `restricted`
+"follows Pod hardening best practices". GKE Autopilot blocks a node's
+namespaces, its ports and a privileged container by default, and lets a pod read
+a node's directory only beneath `/var/log`
+([its security page](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/autopilot-security);
+each read on 2026-12-31).
+
+Rejected:
+
+- **The level `restricted`.** It has each container say that it does not run as
+  root. kubelet starts none that says so where its image names its user by a
+  word (tried on kind 0.33.0 with memcached's), as mache's image does, and a
+  bundle that needs root could not run.
+- **The level alone, with no manifest read.** A bundle whose pods it refuses is
+  applied and does not run, and it takes a container that keeps every right its
+  runtime gives.
+- **Write the three lines into the manifest.** It is its operator's, and copied
+  unchanged (ADR-0070 §2).
+- **A note in place of a refusal.** A need nobody declared would be met on one
+  placement alone.
+- **A field that gives a bundle its node.** Every bundle is a guest (ADR-0080).
+- **The newest release's rules** (`latest`). Once a cluster is upgraded, it
+  could stop taking what `cluster k8s` takes.
+
+Held by `cli/test/cluster/k8s-privileges.test.mjs`: what each container has to
+say, by what its bundle declares, that `cluster lower` says it, and that each
+pod the level refuses is refused. The pods, and what the API server of kind
+0.33.0 answered of each, are in `cli/test/fixtures/pod-levels.mjs`. CI's
+lowered-kind job asks the API server it runs about each of them again, in a
+namespace that `cluster k8s` wrote (`dev/pod-levels.mjs`).
 
 ## Consequences
 

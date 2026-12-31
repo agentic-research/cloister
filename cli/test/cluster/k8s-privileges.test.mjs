@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// What a manifest may ask for on Kubernetes (ADR-0078 §12): its containers keep
+// what their bundle declares of root's rights and no more, its pods ask for
+// nothing of the node they run on, and the Namespace `cluster k8s` writes has the
+// cluster refuse such a pod too, whoever makes it.
+//
+//   node --test cli/test/cluster/k8s-privileges.test.mjs
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { stringify } from "smol-toml";
+
+import { main as clusterMain } from "../../commands/cluster.mjs";
+import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
+import { HTTP, bundle, declared, guest, held, lowered, nodePort, to } from "../fixtures/kubernetes-cluster.mjs";
+import { editYaml, objectIn, objectsIn } from "../fixtures/parsed.mjs";
+import { PODS } from "../fixtures/pod-levels.mjs";
+
+/** What `cluster k8s` makes of `bundles`, from the manifests `cluster lower` writes, each changed by its `edit`. */
+async function k8s(bundles, edit = {}, connections = []) {
+  const { cluster, manifests } = await declared(bundles, connections);
+  for (const [name, change] of Object.entries(edit)) manifests[name] = editYaml(manifests[name], change);
+  return lowered({ cluster, manifests });
+}
+
+/** What it says of their pods, a line each, and nothing where it takes them. */
+async function saidOf(...given) {
+  try {
+    await k8s(...given);
+    return [];
+  } catch (error) {
+    assert.match(error.message, /\(ADR-0078 §12\)/, "another check refuses it");
+    return error.message.split("\n").filter((line) => line.startsWith('  bundle "')).map((line) => line.trimStart());
+  }
+}
+
+/** The template of a workload, of a Deployment unless told otherwise. */
+const template = (docs, name = "app", kind = "Deployment") => objectIn(docs, kind, name).spec.template;
+/** Give the one container of bundle `app` this securityContext. */
+const saying = (context) => (docs) => { template(docs).spec.containers[0].securityContext = context; };
+/** Give its pods these fields. */
+const pods = (fields) => (docs) => { Object.assign(template(docs).spec, fields); };
+const APP = 'bundle "app" manifest app.yaml: Deployment "app"';
+const CONTAINER = `${APP} container "app"`;
+
+const RUNTIME_RIGHTS = [
+  "AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "MKNOD", "NET_BIND_SERVICE", "NET_RAW", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT",
+];
+
+// ── what a container keeps ────────────────────────────────────────────────
+
+test("a container's manifest says that it keeps none of root's rights, can gain none, and has its system calls filtered", async () => {
+  const [KEEPS, GAINS, UNFILTERED] = [
+    "drops none of the rights its runtime gives (capabilities.drop)", "may gain rights (allowPrivilegeEscalation)", "has no filter on its system calls (seccompProfile)",
+  ];
+  const NOTHING_SAID = `${KEEPS}, ${GAINS} and ${UNFILTERED}`;
+  const but = (more) => ({ ...held(), ...more });
+  const rights = (capabilities) => but({ capabilities });
+  const rows = /** @type {const} */ ([
+    [undefined, NOTHING_SAID],
+    [null, NOTHING_SAID],
+    [{ runAsNonRoot: true, readOnlyRootFilesystem: true }, NOTHING_SAID],
+    [but({ capabilities: undefined }), KEEPS],
+    [rights({ drop: [] }), KEEPS],
+    [rights({ drop: ["NET_RAW", "SYS_CHROOT"] }), `does not drop ${RUNTIME_RIGHTS.filter((right) => !["NET_RAW", "SYS_CHROOT"].includes(right)).join(", ")} (capabilities.drop)`],
+    // The API writes it ALL. A runtime may take the first of these too, and passes over the second.
+    [rights({ drop: ["all"] }), `does not drop ${RUNTIME_RIGHTS.join(", ")} (capabilities.drop)`],
+    [rights({ drop: ["CAP_ALL"] }), `does not drop ${RUNTIME_RIGHTS.join(", ")} (capabilities.drop)`],
+    // Kubernetes' own level reads the list of what is added alone, and refuses this one.
+    [rights({ add: ["NET_ADMIN"], drop: ["ALL", "NET_ADMIN"] }), "adds NET_ADMIN (capabilities.add)"],
+    [but({ allowPrivilegeEscalation: undefined }), GAINS],
+    [but({ allowPrivilegeEscalation: null }), GAINS],
+    [but({ allowPrivilegeEscalation: true }), GAINS],
+    [but({ seccompProfile: undefined }), UNFILTERED],
+    [but({ seccompProfile: {} }), UNFILTERED],
+    // Each of these is taken.
+    [held(), null],
+    [rights({ drop: RUNTIME_RIGHTS }), null],
+    [but({ seccompProfile: { type: "Localhost", localhostProfile: "mine.json" } }), null],
+    [but({ runAsUser: 0 }), null],
+  ]);
+  for (const [context, said] of rows) {
+    assert.deepEqual(await saidOf([bundle("app")], { app: saying(context) }), said === null ? [] : [`${CONTAINER} ${said}`], JSON.stringify(context) ?? "nothing");
+  }
+});
+
+test("a pod says it for its containers where Kubernetes takes it from the pod, and an init container is held as any other", async () => {
+  const filter = { seccompProfile: { type: "RuntimeDefault" } };
+  const { seccompProfile: _, ...rest } = held();
+  const both = (docs) => {
+    saying(rest)(docs);
+    pods({ securityContext: filter, initContainers: [{ name: "init", image: "example.com/init:1", securityContext: rest }] })(docs);
+  };
+  assert.deepEqual(await saidOf([bundle("app")], { app: both }), []);
+  // Only the filter is a pod's to say: the API has no such field there for the other two.
+  assert.deepEqual(await saidOf([bundle("app")], { app: (docs) => { saying(filter)(docs); pods({ securityContext: held() })(docs); } }), [
+    `${CONTAINER} drops none of the rights its runtime gives (capabilities.drop) and may gain rights (allowPrivilegeEscalation)`,
+  ]);
+  assert.deepEqual(await saidOf([bundle("app")], { app: pods({ initContainers: [{ name: "init", image: "example.com/init:1" }] }) }), [
+    `${APP} container "init" drops none of the rights its runtime gives (capabilities.drop), may gain rights (allowPrivilegeEscalation) and has no filter on its system calls (seccompProfile)`,
+  ]);
+});
+
+test("what cluster lower writes of a bundle is what cluster k8s asks of it, whatever the bundle declares", async () => {
+  for (const kind of ["kubernetes", "knative"]) {
+    for (const needsRoot of [false, true]) {
+      for (const port of [80, 8080]) {
+        const app = { ...bundle("app", kind, { needsRoot }), ports: [{ ...HTTP, port }] };
+        assert.deepEqual(await saidOf([app]), [], JSON.stringify({ kind, needsRoot, port }));
+      }
+    }
+  }
+});
+
+test("a bundle's declaration is the most its containers may keep, and one may keep less", async () => {
+  const root = bundle("app", "kubernetes", { needsRoot: true });
+  const adding = (...add) => saying({ ...held(), capabilities: { add, drop: ["ALL"] } });
+  const FILES_AND_USERS = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID"];
+  assert.deepEqual(await saidOf([root], { app: saying(held()) }), []);
+  assert.deepEqual(await saidOf([root], { app: adding(...FILES_AND_USERS) }), []);
+  assert.deepEqual(await saidOf([root], { app: adding(...FILES_AND_USERS, "SYS_CHROOT", "NET_BIND_SERVICE") }), [`${CONTAINER} adds SYS_CHROOT, NET_BIND_SERVICE (capabilities.add)`]);
+  assert.deepEqual(await saidOf([root], { app: saying({ ...held(), capabilities: undefined }) }), [`${CONTAINER} drops none of the rights its runtime gives (capabilities.drop)`]);
+  assert.deepEqual(await saidOf([root], { app: saying({ ...held(), capabilities: { drop: ["NET_RAW"] } }) }), [
+    `${CONTAINER} does not drop AUDIT_WRITE, MKNOD, NET_BIND_SERVICE, SETFCAP, SETPCAP, SYS_CHROOT (capabilities.drop)`,
+  ]);
+  assert.deepEqual(await saidOf([bundle("app")], { app: adding("CHOWN") }), [`${CONTAINER} adds CHOWN (capabilities.add)`]);
+});
+
+test("a container may listen below 1024 where it answers a declared port there, whatever port its Service is dialled at", async () => {
+  const LOW = "NET_BIND_SERVICE";
+  const REFUSED = [`${CONTAINER} adds ${LOW} (capabilities.add)`];
+  const at = (port, ...more) => [{ ...bundle("app"), ports: [{ ...HTTP, port }, ...more] }];
+  const listening = (targetPort) => (docs) => {
+    saying({ ...held(), capabilities: { add: [LOW], drop: ["ALL"] } })(docs);
+    objectIn(docs, "Service", "app").spec.ports[0].targetPort = targetPort;
+  };
+  const named = (docs) => { listening("http")(docs); template(docs).spec.containers[0].ports = [{ name: "http", containerPort: 80 }]; };
+  assert.deepEqual(await saidOf(at(8080), { app: listening(80) }), []);
+  assert.deepEqual(await saidOf(at(8080), { app: named }), []);
+  assert.deepEqual(await saidOf(at(8080), { app: listening(1023) }), []);
+  assert.deepEqual(await saidOf(at(8080), { app: listening(1024) }), REFUSED);
+  assert.deepEqual(await saidOf(at(80), { app: listening(8080) }), REFUSED);
+  // One that no peer may dial is declared too. A unix socket has no number.
+  assert.deepEqual(await saidOf(at(8080, { name: "metrics", port: 90, appProtocol: "art.http", expose: "none" }), { app: listening(8080) }), []);
+  assert.deepEqual(await saidOf(at(8080, { name: "control", socket: "/run/control/control.sock", appProtocol: "art.http", expose: "none" }), { app: listening(8080) }), REFUSED);
+  await assert.rejects(k8s(at(8080), { app: listening(8080) }), /\nNET_BIND_SERVICE is for a container that answers a port below 1024, and its bundle declares that port \(\[\[bundles\.ports\]\]\)\.$/);
+});
+
+// ── what a pod asks for ───────────────────────────────────────────────────
+
+test("cluster k8s refuses each pod that Kubernetes' level baseline refuses, and says what it asks for", async () => {
+  for (const { what, pod, refused, said } of PODS) {
+    const asked = (docs) => {
+      const given = template(docs);
+      Object.assign(given.metadata, structuredClone(pod.metadata));
+      given.spec = structuredClone(pod.spec);
+    };
+    if (said === null) {
+      await assert.rejects(k8s([bundle("app")], { app: asked }), /^Error: bundle "app" manifest app\.yaml: Deployment "app" container "app" sets hostPort 8080, /, what);
+      continue;
+    }
+    assert.ok(said.length > 0 || !refused, `${what}: the level refuses it`);
+    assert.deepEqual(await saidOf([bundle("app")], { app: asked }), said.map((line) => `${APP} ${line}`), what);
+  }
+});
+
+test("a field that is left out, null or at its default asks for nothing", async () => {
+  const nothing = (value) => ({
+    hostNetwork: value, hostPID: value, hostIPC: value, securityContext: { sysctls: value === null ? null : [], seLinuxOptions: value === null ? null : {} }, volumes: [{ name: "data", emptyDir: {}, hostPath: null }],
+  });
+  for (const value of [false, null]) {
+    const context = { ...held(), privileged: value, procMount: value === null ? null : "Default", seLinuxOptions: { type: "", user: "", role: "" }, appArmorProfile: { type: "RuntimeDefault" } };
+    const asked = (docs) => { pods(nothing(value))(docs); saying(context)(docs); template(docs).spec.containers[0].livenessProbe = { httpGet: { port: 8080, host: value === null ? null : "" } }; };
+    assert.deepEqual(await saidOf([bundle("app")], { app: asked }), [], String(value));
+  }
+});
+
+test("a node's own directory comes to a pod by a claim, and the volume that gives it is not the bundle's", async () => {
+  const volume = (source) => (docs) => {
+    pods({ volumes: [{ name: "data", persistentVolumeClaim: { claimName: "data" } }] })(docs);
+    docs.push(
+      { apiVersion: "v1", kind: "PersistentVolumeClaim", metadata: { name: "data" }, spec: { volumeName: "data" } },
+      { apiVersion: "v1", kind: "PersistentVolume", metadata: { name: "data" }, spec: { capacity: { storage: "1Gi" }, ...source } },
+    );
+  };
+  const asks = (source) => [`bundle "app" manifest app.yaml: PersistentVolume "data" asks for its node's files (${source} "/srv")`];
+  assert.deepEqual(await saidOf([bundle("app")], { app: volume({ hostPath: { path: "/srv" } }) }), asks("hostPath"));
+  assert.deepEqual(await saidOf([bundle("app")], { app: volume({ local: { path: "/srv" } }) }), asks("local"));
+  assert.deepEqual(await saidOf([bundle("app")], { app: volume({ csi: { driver: "disk.example.com", volumeHandle: "data" } }) }), []);
+});
+
+test("a pod is held so in each kind of bundle: one a microVM dials, one that serves nothing, and a Knative one", async () => {
+  const ON_NODE = "asks for its node's network (hostNetwork true)";
+  const onNode = pods({ hostNetwork: true });
+  const dialled = (docs) => { onNode(docs); nodePort("app")(docs); };
+  assert.deepEqual(await saidOf([guest("vm"), bundle("app")], { app: dialled }, [to("vm", "app")]), [`${APP} ${ON_NODE}`]);
+  assert.deepEqual(await saidOf([{ ...bundle("app"), ports: [] }], { app: onNode }), [`${APP} ${ON_NODE}`]);
+  const [service, bare] = [
+    (docs) => { template(docs, "app", "Service").spec.hostNetwork = true; },
+    (docs) => { delete template(docs, "app", "Service").spec.containers[0].securityContext; },
+  ];
+  assert.deepEqual(await saidOf([bundle("app", "knative")], { app: service }), [`bundle "app" manifest app.yaml: Service "app" ${ON_NODE}`]);
+  assert.deepEqual(await saidOf([bundle("app", "knative")], { app: bare }), [
+    'bundle "app" manifest app.yaml: Service "app" container "app" drops none of the rights its runtime gives (capabilities.drop), may gain rights (allowPrivilegeEscalation) and has no filter on its system calls (seccompProfile)',
+  ]);
+});
+
+// ── the refusal, whole ────────────────────────────────────────────────────
+
+test("one refusal names each pod and container of every bundle, with what to write in each", async () => {
+  const bare = (name) => (docs) => { delete template(docs, name).spec.containers[0].securityContext; };
+  const bundles = [bundle("app"), bundle("db", "kubernetes", { needsRoot: true }), bundle("web"), bundle("fine")];
+  const NOTHING_SAID = "drops none of the rights its runtime gives (capabilities.drop), may gain rights (allowPrivilegeEscalation) and has no filter on its system calls (seccompProfile)";
+  await assert.rejects(k8s(bundles, { app: (docs) => { bare("app")(docs); pods({ hostPID: true, volumes: [{ name: "data", hostPath: { path: "/srv" } }] })(docs); }, db: bare("db"), web: bare("web") }), new Error(`\
+a bundle is a guest of the node its pods run on (ADR-0078 §12), and these ask for what is the node's, or for less to hold them there:
+  bundle "app" manifest app.yaml: Deployment "app" asks for its node's processes (hostPID true)
+  bundle "app" manifest app.yaml: Deployment "app" asks for its node's files (volume "data", hostPath "/srv")
+Take each out of its manifest: cluster.toml has no field for such a need. What runs a node, such as a network plugin or a storage driver, is the platform's: \
+apply that apart from these manifests, and name its Service where a bundle calls it (kubernetesService, ADR-0069 §1).
+A directory of a node's reaches a pod by a claim (persistentVolumeClaim), from a PersistentVolume that whoever runs the node applies.
+each container's manifest says that it keeps none of root's rights but what its bundle declares, can gain none, and has its system calls filtered (ADR-0078 §12). These do not:
+  bundle "app" manifest app.yaml: Deployment "app" container "app" ${NOTHING_SAID}
+  bundle "db" manifest db.yaml: Deployment "db" container "db" ${NOTHING_SAID}
+  bundle "web" manifest web.yaml: Deployment "web" container "web" ${NOTHING_SAID}
+Write this in each of those containers of "app" and "web":
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+    seccompProfile:
+      type: RuntimeDefault
+Write this in each of those containers of "db":
+  securityContext:
+    runAsUser: 0
+    allowPrivilegeEscalation: false
+    capabilities:
+      add:
+        - CHOWN
+        - DAC_OVERRIDE
+        - FOWNER
+        - FSETID
+        - KILL
+        - SETGID
+        - SETUID
+      drop:
+        - ALL
+    seccompProfile:
+      type: RuntimeDefault
+Where a program needs root in its own container, declare that: needsRoot = true, in its bundle's [bundles.external] (ADR-0078 §11).`));
+  // Only what has a way out of its own names one, and a bundle that needs root has said so.
+  await assert.rejects(k8s(bundles, { db: bare("db") }), (error) => !error.message.includes("Where a program needs root") && !error.message.includes("a guest of the node"));
+  await assert.rejects(k8s(bundles, { app: pods({ hostPID: true }) }), (error) => !error.message.includes("persistentVolumeClaim") && !error.message.includes("each container's manifest"));
+  const probed = (docs) => { template(docs).spec.containers[0].livenessProbe = { httpGet: { port: 8080, host: "192.0.2.1" } }; };
+  await assert.rejects(k8s(bundles, { app: probed }), /\nA probe or hook with no host asks the pod itself, and its httpHeaders may name a Host\.$/);
+});
+
+test("what is written there is taken once it is in the manifest", async () => {
+  for (const kind of ["kubernetes", "knative"]) {
+    for (const needsRoot of [false, true]) {
+      const app = { ...bundle("app", kind, { needsRoot }), ports: [{ ...HTTP, port: 80 }] };
+      const container = (docs) => template(docs, "app", kind === "knative" ? "Service" : "Deployment").spec.containers[0];
+      const { message } = await k8s([app], { app: (docs) => { delete container(docs).securityContext; } }).then(() => assert.fail("it is refused"), (error) => error);
+      const [block] = /^ {2}securityContext:(?:\n {4}.*)+/m.exec(message);
+      const [{ securityContext }] = objectsIn(block);
+      assert.deepEqual(await saidOf([app], { app: (docs) => { container(docs).securityContext = securityContext; } }), [], JSON.stringify({ kind, needsRoot }));
+    }
+  }
+});
+
+// ── the pods that no manifest shows ───────────────────────────────────────
+
+const LEVEL = "pod-security.kubernetes.io/enforce";
+const HELD_BY_THE_CLUSTER = { "app.kubernetes.io/managed-by": "cloister", [LEVEL]: "baseline", [`${LEVEL}-version`]: "v1.37" };
+/** The labels of the Namespace that is written for bundle `app`, or null where none is. */
+const labelsOf = ({ files }) => {
+  const file = files.find(({ path }) => path === "app/00-namespace.yaml");
+  return file === undefined ? null : objectIn(objectsIn(file.content), "Namespace", "app").metadata.labels;
+};
+const declaring = (labels) => (docs) => { docs.unshift({ apiVersion: "v1", kind: "Namespace", metadata: { name: "app", ...(labels === undefined ? {} : { labels }) } }); };
+
+test("the Namespace that cluster k8s writes has the cluster refuse a pod that asks for what is its node's, by the rules of a named release", async () => {
+  const plain = await k8s([bundle("app")]);
+  assert.deepEqual([labelsOf(plain), plain.levels], [HELD_BY_THE_CLUSTER, [{ bundle: "app", level: "baseline", declared: false }]]);
+  // The level refuses every port on the node, one that cluster.toml declares too, so that bundle's Namespace names none.
+  const port = { ...HTTP, expose: "edge" };
+  const opened = await k8s([{ ...bundle("app"), ports: [port] }], { app: (docs) => { template(docs).spec.containers[0].ports[0].hostPort = 8080; } });
+  assert.deepEqual([labelsOf(opened), opened.levels], [{ "app.kubernetes.io/managed-by": "cloister" }, [{ bundle: "app", level: null, declared: false }]]);
+  // One that the manifest declares is its operator's to write, and nothing is written beside it.
+  for (const [labels, level] of [[undefined, null], [{ team: "shop" }, null], [{ [LEVEL]: "baseline" }, "baseline"], [{ [LEVEL]: "restricted" }, "restricted"], [{ [LEVEL]: "privileged" }, "privileged"]]) {
+    const theirs = await k8s([bundle("app")], { app: declaring(labels) });
+    assert.deepEqual([labelsOf(theirs), theirs.levels], [null, [{ bundle: "app", level, declared: true }]], JSON.stringify(labels));
+  }
+  // Of two in one manifest, the later is what kubectl leaves.
+  const two = await k8s([bundle("app")], { app: (docs) => { declaring({ [LEVEL]: "privileged" })(docs); declaring({ [LEVEL]: "baseline" })(docs); } });
+  assert.deepEqual(two.levels.map(({ level }) => level), ["privileged"]);
+  // A Knative bundle's namespace may hold what is no bundle's, so it is written without the level, and nothing is said of it.
+  const knative = await k8s([bundle("app", "knative")]);
+  assert.deepEqual([labelsOf(knative), knative.levels], [{ "app.kubernetes.io/managed-by": "cloister" }, []]);
+});
+
+test("a Namespace that does not have its pods held so is said, and --fail-on unknown refuses one whose operator does not say it is meant", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "cloister-k8s-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let runs = 0;
+  const run = async (app, edit, ...flags) => {
+    const { manifests } = await declared([app]);
+    writeFileSync(join(dir, "cluster.toml"), stringify({ metadata: { name: "pod-calls", version: "0.0.1" }, bundles: [app] }));
+    writeFileSync(join(dir, "app.yaml"), editYaml(manifests.app, edit));
+    const said = [];
+    const code = await clusterMain(["k8s", "--dir", dir, "--env", "prod", "--out", join(dir, `out-${++runs}`), ...flags], { log: (line) => said.push(line), errLog: (line) => said.push(line) });
+    const at = said.findIndex((line) => line.includes(" Namespace asks for "));
+    return { code, said: at < 0 ? [] : said.slice(at, at + (said[at + 1]?.startsWith("  ") ? 2 : 1)) };
+  };
+  const HELD = "a pod there that no manifest shows may ask for what is its node's (ADR-0078 §12)";
+  const label = 'label it "baseline", as the Namespace of a bundle whose manifest declares none is, or "privileged" to say that this is meant';
+  const unknown = (what, next) => [`cloister cluster k8s: unknown: "app" Namespace asks for ${what}: ${HELD}`, `  ${next}`];
+  const app = bundle("app");
+  const edge = { ...app, ports: [{ ...HTTP, expose: "edge" }] };
+  const onNode = (docs) => { template(docs).spec.containers[0].ports[0].hostPort = 8080; };
+  const rows = /** @type {const} */ ([
+    [app, () => {}, 0, []],
+    [app, declaring({ [LEVEL]: "baseline" }), 0, []],
+    [app, declaring({ [LEVEL]: "restricted" }), 0, []],
+    [app, declaring({ [LEVEL]: "privileged" }), 0, [`cloister cluster k8s: evidenced: "app" Namespace asks for the level "privileged" (${LEVEL}): ${HELD}`]],
+    [app, declaring(undefined), EXIT_FINDINGS, unknown(`no level (${LEVEL})`, label)],
+    // The API server takes no such level.
+    [app, declaring({ [LEVEL]: "strict" }), EXIT_FINDINGS, unknown(`the level "strict" (${LEVEL})`, label)],
+    [edge, onNode, EXIT_FINDINGS, unknown(`no level (${LEVEL}), since "baseline" refuses a pod with a hostPort`, 'declare the Namespace in its manifest, labelled "privileged", to say that this is meant')],
+    [edge, (docs) => { onNode(docs); declaring({ [LEVEL]: "privileged" })(docs); }, 0, [`cloister cluster k8s: evidenced: "app" Namespace asks for the level "privileged" (${LEVEL}): ${HELD}`]],
+  ]);
+  for (const [given, edit, strict, said] of rows) {
+    assert.deepEqual(await run(given, edit), { code: 0, said });
+    assert.deepEqual(await run(given, edit, "--fail-on", "unknown"), { code: strict, said });
+  }
+});

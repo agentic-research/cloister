@@ -115,13 +115,15 @@ Stated here because a reader would otherwise find them one at a time
   holds it in yet
   ([ADR-0078](adr/0078-needs-are-declared-once-every-placement-provides-them.md)
   §10). `cluster graph` says which it is for each bundle.
-- **What a container keeps of root's rights is cloister's to say only where it
-  writes the container.** One whose program needs root says `needsRoot = true`,
-  and any other keeps none, under compose and in a manifest `cluster lower`
-  writes. A manifest of the operator's own says it for itself, and nothing reads
-  that yet
+- **What a pod keeps and reaches is read only of the pods a manifest shows.** A
+  bundle whose program needs root says `needsRoot = true`, and any other keeps
+  none of root's rights, under compose and on Kubernetes, where `cluster k8s`
+  refuses a manifest that asks for more. A pod that something else makes in the
+  bundle's namespace is refused what is its node's by the cluster, and may keep
+  the rights its runtime gives. In a Knative bundle's namespace nothing holds it
+  yet
   ([ADR-0078](adr/0078-needs-are-declared-once-every-placement-provides-them.md)
-  §11).
+  §11, §12).
 
 This document covers the system as it is implemented today. The decisions
 behind it are in the ADRs. Every one, with its **current** design status, is

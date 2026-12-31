@@ -163,10 +163,14 @@ See [`tenancy-model.md`](tenancy-model.md) and
   does. No field says which hosts (`cloister-1569a0`).
 - **Root is a need too** (ADR-0078 §11) — a bundle whose program needs root says
   `needsRoot = true`, and keeps root's rights over its own container's files and
-  users. Under compose, and in the manifests `cloister cluster lower` writes for
-  Kubernetes and Knative, any other keeps none of root's rights and can gain
-  none, whatever user its image starts it as. In a microVM a program is root of
-  a kernel of its own.
+  users. Under compose, and on Kubernetes and Knative, any other keeps none of
+  root's rights and can gain none, whatever user its image starts it as. In a
+  microVM a program is root of a kernel of its own.
+- **A pod is a guest of its node** (ADR-0078 §12) — no field asks for a node's
+  own network, processes or files, so `cloister cluster k8s` refuses a manifest
+  whose pods do, and the namespace it writes for a bundle placed `kubernetes`
+  has the cluster refuse any other such pod. A node's directory reaches a pod by
+  a claim, from a volume that whoever runs the node applies.
 
 ### What's forthcoming
 
