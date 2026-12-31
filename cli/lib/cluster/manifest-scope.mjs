@@ -51,8 +51,9 @@ export const OF_THE_CLUSTER = Object.freeze(Object.entries({
 }).flatMap(([group, kinds]) => kinds.map((kind) => Object.freeze({ group, kind }))));
 
 const APART = "An object that is in no namespace is for whoever runs the cluster to apply, before these manifests and apart from them.";
-const ADDRESSES = "The cluster gives a Service its addresses. Where callers outside it reach a port (expose = \"edge\"), give that port's Service type LoadBalancer, " +
-  "or NodePort for a port of each node. Whoever runs the cluster may apply one that lists an address, apart from these manifests.";
+const ADDRESSES = "The cluster gives a Service its addresses. Where callers outside it reach a port (expose = \"edge\") of a bundle placed kubernetes, give that port's Service " +
+  "type LoadBalancer, or NodePort for a port of each node. One placed knative needs none for it, since Knative gives it a route. Whoever runs the cluster may apply a Service that lists " +
+  "an address, apart from these manifests.";
 const ENDS = "The cluster writes by itself which pods answer for a Service, from its selector. A program that calls a host outside the cluster is given that host's address, and needs no Service for it.";
 const RIGHTS = "What a bundle's account may do in the bundle's own namespace is for a Role and a RoleBinding, which its manifest may hold.";
 const CONTROLLER = "What answers for the whole cluster, such as a controller with kinds of its own, is no bundle: apply all of it apart, and name " +

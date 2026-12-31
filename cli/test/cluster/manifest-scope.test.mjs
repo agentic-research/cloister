@@ -159,8 +159,9 @@ What answers for the whole cluster, such as a controller with kinds of its own, 
 (kubernetesService, ADR-0069 §1).
 What a bundle's account may do in the bundle's own namespace is for a Role and a RoleBinding, which its manifest may hold.
 A pod takes a PersistentVolume by a claim (persistentVolumeClaim), which its manifest may hold. The volume is to name that claim (claimRef), since the first that fits takes one that names none, another bundle's too.
-The cluster gives a Service its addresses. Where callers outside it reach a port (expose = "edge"), give that port's Service type LoadBalancer, or NodePort for a port \
-of each node. Whoever runs the cluster may apply one that lists an address, apart from these manifests.
+The cluster gives a Service its addresses. Where callers outside it reach a port (expose = "edge") of a bundle placed kubernetes, give that port's Service \
+type LoadBalancer, or NodePort for a port of each node. One placed knative needs none for it, since Knative gives it a route. Whoever runs the cluster may apply a Service that lists \
+an address, apart from these manifests.
 The cluster writes by itself which pods answer for a Service, from its selector. A program that calls a host outside the cluster is given that host's address, and needs no Service for it.
 A bundle's manifest asks for a name outside the cluster by a DomainMapping. Whoever runs the cluster gives the bundle's namespace that name, or lets each namespace take one \
 (autocreate-cluster-domain-claims, in Knative's config-network).

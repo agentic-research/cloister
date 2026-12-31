@@ -25,8 +25,7 @@ jobs:
         version: 3.55.0
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
-      run: |-
-        task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
     - name: smoke:lowered-knative
       run: |
         SECONDS=0
@@ -51,8 +50,7 @@ jobs:
         version: 3.55.0
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
-      run: |-
-        task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
     - name: smoke:lowered-kind
       run: |
         SECONDS=0
@@ -77,103 +75,9 @@ jobs:
         version: 3.55.0
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
-      run: |-
-        task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
     - name: smoke:lowered-drafted
       run: |
         SECONDS=0
         task smoke:lowered-drafted
         echo "took $SECONDS s"
-  pods:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - name: file
-      run: |
-        cat > /tmp/pods.sh <<'END_OF_FILE'
-        # What a Knative bundle's program makes or changes beside its Service, by each right alone, under the policy that `cluster k8s` writes for that bundle.
-        set +e
-        say() { echo "== $*"; }
-        V=knative-v1.24.0
-        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
-        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-        K="kubectl --context kind-known"
-        for url in https://github.com/knative/serving/releases/download/$V/serving-crds.yaml https://github.com/knative/serving/releases/download/$V/serving-core.yaml https://github.com/knative-extensions/net-kourier/releases/download/$V/kourier.yaml; do
-          curl -fsSL --retry 2 -m 60 -o /tmp/part.yaml "$url" || echo "not fetched: $url"
-          $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1 || { sleep 5; $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1; echo "applied again: $?"; }
-        done
-        $K wait --for=condition=Available deployment --all -n knative-serving --timeout=300s | tail -1
-        $K wait --for=condition=Available deployment --all -n kourier-system --timeout=300s | tail -1
-        $K patch configmap/config-network -n knative-serving --type merge --patch '{"data":{"ingress-class":"kourier.ingress.networking.knative.dev"}}'
-        for ns in web other free; do $K create namespace $ns > /dev/null; done; sleep 4
-        $K -n web create serviceaccount a > /dev/null
-        say "the server is $($K version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])'), and Knative Serving $V"
-        for i in 1 2 3; do
-          printf '{apiVersion: serving.knative.dev/v1, kind: Service, metadata: {name: mine, namespace: web, labels: {networking.knative.dev/visibility: cluster-local}}, spec: {template: {metadata: {annotations: {autoscaling.knative.dev/min-scale: "1"}}, spec: {containers: [{image: "%s", args: [netexec, --http-port=8080], ports: [{containerPort: 8080}]}]}}}}' "$IMAGE" | $K apply -f - > /tmp/part.log 2>&1 && break; sleep 8; done
-        printf '{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: cloister-calls-mine, namespace: web}, spec: {podSelector: {matchLabels: {serving.knative.dev/service: mine}}, policyTypes: [Egress], egress: [{ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]}]}}' | $K apply -f -
-        for one in "target other" "caller free"; do set -- $one
-          printf '{apiVersion: v1, kind: Pod, metadata: {name: %s, namespace: %s}, spec: {containers: [{name: main, image: "%s", args: [netexec, --http-port=8080]}]}}' "$1" "$2" "$IMAGE" | $K apply -f - > /dev/null; done
-        $K -n other wait --for=condition=Ready pod/target --timeout=60s; $K -n free wait --for=condition=Ready pod/caller --timeout=60s
-        $K -n web wait ksvc/mine --for=condition=Ready --timeout=240s
-        T=$($K -n other get pod target -o jsonpath='{.status.podIP}')
-        calls() { # <ip>: what the pod there is answered by the target, which the policy does not admit
-          $K -n free exec caller -- curl -s -m 12 "http://$1:8080/dial?host=$T&port=8080&request=hostname&protocol=http&tries=1" 2> /dev/null | tr -d '\n' | cut -c1-160; }
-        as_a() { $K --as=system:serviceaccount:web:a "$@" 2>&1 | grep -v "^Warning"; }
-        give() { # <rules, as YAML flow>: what the account may do, and nothing else
-          $K -n web delete role/r rolebinding/r --ignore-not-found > /dev/null 2>&1
-          printf '{apiVersion: rbac.authorization.k8s.io/v1, kind: Role, metadata: {name: r, namespace: web}, rules: [%s]}\n---\n{apiVersion: rbac.authorization.k8s.io/v1, kind: RoleBinding, metadata: {name: r, namespace: web}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: r}, subjects: [{kind: ServiceAccount, name: a, namespace: web}]}\n' "$1" | $K apply -f - > /dev/null; sleep 1; }
-        own() { $K -n web get pods -l serving.knative.dev/service=mine --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}'; }
-        address() { $K -n web get pod "$1" -o jsonpath='{.status.podIP}'; }
-        SPEC=$(printf 'containers: [{name: main, image: "%s", args: [netexec, --http-port=8080], ports: [{containerPort: 8080}]}]' "$IMAGE")
-        TEMPLATE="template: {metadata: {labels: {app: made}}, spec: {$SPEC}}"
-        answered() { # <seconds to wait for a pod>: what the pod that was made is answered
-          local name n; for n in $(seq 1 "$1"); do name=$($K -n web get pods -l "$MADE" --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}' 2> /dev/null); [ -n "$name" ] && break; sleep 1; done
-          [ -z "$name" ] && { echo "no pod"; return; }; sleep 6; echo "$(calls "$(address "$name")") | labels: $($K -n web get pod "$name" -o jsonpath='{.metadata.labels}' | cut -c1-420)"; }
-
-        say "with none of these rights: the Service's own pod, and one of a namespace with no policy"
-        echo "  its own: $(calls "$(address "$(own)")")"; echo "  another: $($K -n free exec caller -- curl -s -m 8 "http://$T:8080/hostname")"
-        echo "  the account makes a pod: $(printf '{apiVersion: v1, kind: Pod, metadata: {name: made, namespace: web}, spec: {%s}}' "$SPEC" | as_a create -f - | cut -c1-200)"
-
-        say "each workload that it may make, by create alone"
-        MADE=app=made
-        CRON=$(printf '{apiVersion: batch/v1, kind: CronJob, metadata: {name: cron, namespace: web}, spec: {schedule: "* * * * *", jobTemplate: {spec: {template: {metadata: {labels: {app: cron}}, spec: {restartPolicy: Never, %s}}}}}}' "$SPEC")
-        give '{apiGroups: [batch], resources: [cronjobs], verbs: [create]}'; echo "$CRON" | as_a create -f - | cut -c1-160
-        one() { # <group> <resource> <manifest>: made by the account, asked, and deleted
-          give "{apiGroups: [\"$1\"], resources: [$2], verbs: [create]}"; echo "$3" | as_a create -f - > /tmp/part.log; echo "  $2: $(head -1 /tmp/part.log | cut -c1-140) | $(answered 40)"
-          echo "$3" | $K delete --wait=true -f - > /dev/null 2>&1; $K -n web wait --for=delete pod -l "$MADE" --timeout=60s > /dev/null 2>&1; }
-        one "" pods "{apiVersion: v1, kind: Pod, metadata: {name: made, namespace: web, labels: {app: made}}, spec: {$SPEC}}"
-        one "" replicationcontrollers "{apiVersion: v1, kind: ReplicationController, metadata: {name: made, namespace: web}, spec: {replicas: 1, selector: {app: made}, $TEMPLATE}}"
-        for kind in Deployment ReplicaSet; do one apps "$(echo "${kind}s" | tr 'A-Z' 'a-z')" "{apiVersion: apps/v1, kind: $kind, metadata: {name: made, namespace: web}, spec: {replicas: 1, selector: {matchLabels: {app: made}}, $TEMPLATE}}"; done
-        one apps statefulsets "{apiVersion: apps/v1, kind: StatefulSet, metadata: {name: made, namespace: web}, spec: {serviceName: made, replicas: 1, selector: {matchLabels: {app: made}}, $TEMPLATE}}"
-        one apps daemonsets "{apiVersion: apps/v1, kind: DaemonSet, metadata: {name: made, namespace: web}, spec: {selector: {matchLabels: {app: made}}, $TEMPLATE}}"
-        one batch jobs "{apiVersion: batch/v1, kind: Job, metadata: {name: made, namespace: web}, spec: {template: {metadata: {labels: {app: made}}, spec: {restartPolicy: Never, $SPEC}}}}"
-        MADE=app=cron; echo "  cronjobs: $(answered 60)"; echo "$CRON" | $K delete -f - > /dev/null
-        MADE=serving.knative.dev/configuration=made
-        one serving.knative.dev configurations "{apiVersion: serving.knative.dev/v1, kind: Configuration, metadata: {name: made, namespace: web}, spec: {template: {metadata: {annotations: {autoscaling.knative.dev/min-scale: \"1\"}}, spec: {containers: [{image: \"$IMAGE\", args: [netexec, --http-port=8080], ports: [{containerPort: 8080}]}]}}}}"
-        MADE=serving.knative.dev/revision=made
-        one serving.knative.dev revisions "{apiVersion: serving.knative.dev/v1, kind: Revision, metadata: {name: made, namespace: web, annotations: {autoscaling.knative.dev/min-scale: \"1\"}}, spec: {containers: [{image: \"$IMAGE\", args: [netexec, --http-port=8080], ports: [{containerPort: 8080}]}]}}"
-
-        say "a pod that asks for what is its node's, by create on pods"
-        devices() { $K -n web exec "$1" -c "$2" -- sh -c 'ls /dev | wc -l' 2>&1 | cut -c1-120; }
-        give '{apiGroups: [""], resources: [pods], verbs: [create]}'
-        printf '{apiVersion: v1, kind: Pod, metadata: {name: node, namespace: web}, spec: {hostPID: true, containers: [{name: main, image: "%s", args: [pause], securityContext: {privileged: true}}]}}' "$IMAGE" | as_a create -f - | cut -c1-200
-        $K -n web wait --for=condition=Ready pod/node --timeout=60s | cut -c1-120; echo "  devices it sees: $(devices node main), the Service's own pod: $(devices "$(own)" user-container)"; $K -n web delete pod node --wait=false > /dev/null
-
-        say "a container added to its own pod, by patch on pods/ephemeralcontainers"
-        give '{apiGroups: [""], resources: [pods], verbs: [get]}, {apiGroups: [""], resources: [pods/ephemeralcontainers], verbs: [patch]}'; P=$(own)
-        as_a -n web patch pod "$P" --subresource=ephemeralcontainers --type=strategic --patch "{\"spec\":{\"ephemeralContainers\":[{\"name\":\"added\",\"image\":\"$IMAGE\",\"args\":[\"pause\"],\"securityContext\":{\"privileged\":true}}]}}" | cut -c1-240
-        sleep 8; echo "  it is $($K -n web get pod "$P" -o jsonpath='{.status.ephemeralContainerStatuses[*].state}' | cut -c1-160) | devices it sees: $(devices "$P" added)"
-
-        say "Knative's own Deployment of the Service, whose template loses the label, by patch on deployments"
-        give '{apiGroups: [apps], resources: [deployments], verbs: [get, patch]}'; D=$($K -n web get deployments -o jsonpath='{.items[0].metadata.name}')
-        as_a -n web patch deployment "$D" --type=json --patch '[{"op":"remove","path":"/spec/template/metadata/labels/serving.knative.dev~1service"},{"op":"add","path":"/spec/template/metadata/labels/app","value":"changed"}]' | cut -c1-240
-        MADE=app=changed; echo "  the new pod: $(answered 60)"; sleep 25; echo "  half a minute on: $($K -n web get pods --show-labels --no-headers | awk '{printf "%s %s %s %s; ", $1, $2, $3, $6}' | cut -c1-900)"
-
-        say "its own pod, whose label is taken off, by patch on pods"
-        give '{apiGroups: [""], resources: [pods], verbs: [get, patch]}'; P=$(own); IP=$(address "$P"); echo "  before: $P $(calls "$IP")"
-        as_a -n web label pod "$P" serving.knative.dev/service- | cut -c1-200; sleep 6; echo "  after: $(calls "$IP")"
-        true
-        END_OF_FILE
-    - name: ask
-      run: |
-        bash /tmp/pods.sh

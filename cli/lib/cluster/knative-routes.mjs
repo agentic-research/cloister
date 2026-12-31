@@ -8,8 +8,9 @@
 // says which is meant, and `cloister cluster k8s` holds the label to it
 // (`inspectKnative`, emit-k8s.mjs). No NetworkPolicy says who may call a Knative
 // bundle, as one does for a kubernetes bundle. So any other object that leads callers
-// to its Service or its pods lets them in, whatever the port says, and a Knative
-// bundle's manifest holds none (`holdManifests`, k8s-privileges.mjs).
+// to its Service or its pods lets them in, whatever the port says. A Knative bundle's
+// manifest holds none but a route of Knative's to a Service whose port says so
+// (`holdManifests`, k8s-privileges.mjs).
 //
 // What each of them does was tried on kind 0.33.0 with Knative Serving 1.24.0. Of the
 // Gateway API that was an HTTPRoute and a ReferenceGrant, with Envoy Gateway 1.10.1.
