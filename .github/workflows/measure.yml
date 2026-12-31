@@ -6,55 +6,139 @@ name: measure
 permissions:
   contents: read
 jobs:
-  words:
+  versions:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-    - name: files
+    - name: file versions.mjs
       run: |
-        cat > /tmp/words.sh <<'END_OF_FILE'
+        cat > /tmp/versions.mjs <<'END_OF_FILE'
+        // Which release's rules of the level "baseline" refuse each of these pods, and what a release the server does not know is read as.
+        import { spawnSync } from "node:child_process";
+        const kubectl = (args, input) => spawnSync("kubectl", args, { input, encoding: "utf8", timeout: 60000, maxBuffer: 1 << 26 });
+        console.log(kubectl(["version"]).stdout.trim().replace(/\n/g, " | "));
+        const HELD = { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] }, seccompProfile: { type: "RuntimeDefault" } };
+        const app = (securityContext, more = {}) => ({ name: "c", image: "x.invalid/y:1", securityContext, ...more });
+        const c = (securityContext, more = {}) => ({ spec: { containers: [app(securityContext, more)] } });
+        const held = (more, container = {}) => c({ ...HELD, ...more }, container);
+        const p = (spec, metadata = {}) => ({ metadata, spec: { containers: [app(HELD)], ...spec } });
+        const sysctl = (name) => p({ securityContext: { sysctls: [{ name, value: "1" }] } });
+        const probe = (host, over = "httpGet") => ({ [over]: { port: 80, host } });
+        const cases = {
+          "says nothing": c(undefined), held: c(HELD),
+          privileged: held({ privileged: true, allowPrivilegeEscalation: undefined }),
+          hostPID: p({ hostPID: true }), hostIPC: p({ hostIPC: true }), hostNetwork: p({ hostNetwork: true }),
+          hostPort: held({}, { ports: [{ containerPort: 80, hostPort: 8080 }] }),
+          hostPath: p({ volumes: [{ name: "v", hostPath: { path: "/" } }] }), nfs: p({ volumes: [{ name: "v", nfs: { server: "10.0.0.1", path: "/" } }] }),
+          image: p({ volumes: [{ name: "v", image: { reference: "x.invalid/y:1" } }] }), claim: p({ volumes: [{ name: "v", persistentVolumeClaim: { claimName: "a" } }] }),
+          ...Object.fromEntries(["NET_RAW", "SYS_PTRACE", "NET_ADMIN", "NET_BIND_SERVICE", "SYS_CHROOT", "MKNOD", "AUDIT_WRITE", "SETFCAP", "SETPCAP", "CHOWN", "net_bind_service", "CAP_CHOWN", "ALL"].map((name) => [`+${name}`, held({ capabilities: { drop: ["ALL"], add: [name] } })])),
+          "pod seccomp Unconfined": p({ securityContext: { seccompProfile: { type: "Unconfined" } } }), "container seccomp Unconfined": held({ seccompProfile: { type: "Unconfined" } }),
+          "procMount Unmasked in a user namespace": { spec: { hostUsers: false, containers: [app({ ...HELD, procMount: "Unmasked" })] } },
+          "AppArmor Unconfined": held({ appArmorProfile: { type: "Unconfined" } }), "pod AppArmor Unconfined": p({ securityContext: { appArmorProfile: { type: "Unconfined" } } }),
+          "AppArmor annotation unconfined": p({}, { annotations: { "container.apparmor.security.beta.kubernetes.io/c": "unconfined" } }),
+          "AppArmor annotation localhost": p({}, { annotations: { "container.apparmor.security.beta.kubernetes.io/c": "localhost/mine" } }),
+          "AppArmor annotation of no container": p({}, { annotations: { "container.apparmor.security.beta.kubernetes.io/other": "unconfined" } }),
+          ...Object.fromEntries(["container_t", "container_init_t", "container_kvm_t", "container_engine_t", "spc_t", "container_logreader_t"].map((type) => [`SELinux type ${type}`, held({ seLinuxOptions: { type } })])),
+          "SELinux user": held({ seLinuxOptions: { user: "system_u" } }), "SELinux role": held({ seLinuxOptions: { role: "system_r" } }), "SELinux level": held({ seLinuxOptions: { level: "s0:c1,c2" } }),
+          "pod SELinux type spc_t": p({ securityContext: { seLinuxOptions: { type: "spc_t" } } }),
+          ...Object.fromEntries(["kernel.shm_rmid_forced", "net.ipv4.ip_local_port_range", "net.ipv4.tcp_syncookies", "net.ipv4.ping_group_range", "net.ipv4.ip_unprivileged_port_start", "net.ipv4.ip_local_reserved_ports", "net.ipv4.tcp_keepalive_time", "net.ipv4.tcp_fin_timeout", "net.ipv4.tcp_keepalive_intvl", "net.ipv4.tcp_keepalive_probes", "net.ipv4.tcp_rmem", "net.ipv4.tcp_wmem", "net.ipv4.tcp_slow_start_after_idle", "net.ipv4.tcp_notsent_lowat", "net.ipv4/tcp_syncookies", "net/ipv4/tcp_syncookies", "net.core.somaxconn", "kernel.msgmax", "net.ipv4.tcp_congestion_control", "vm.overcommit_memory"].map((name) => [`sysctl ${name}`, sysctl(name)])),
+          hostProcess: { spec: { hostNetwork: true, securityContext: { windowsOptions: { hostProcess: true, runAsUserName: "NT AUTHORITY\\SYSTEM" } }, containers: [app(undefined)] } },
+          "probe httpGet host": held({}, { livenessProbe: probe("10.0.0.1") }), "probe tcpSocket host": held({}, { readinessProbe: probe("10.0.0.1", "tcpSocket") }), "probe host 127.0.0.1": held({}, { startupProbe: probe("127.0.0.1") }),
+          "probe host ::1": held({}, { startupProbe: probe("::1") }), "probe host localhost": held({}, { startupProbe: probe("localhost") }), "probe host empty": held({}, { startupProbe: probe("") }),
+          "hook httpGet host": held({}, { lifecycle: { postStart: probe("10.0.0.1") } }), "hook tcpSocket host": held({}, { lifecycle: { preStop: probe("10.0.0.1", "tcpSocket") } }), "hook httpGet no host": held({}, { lifecycle: { postStart: { httpGet: { port: 80 } } } }),
+          "init privileged": p({ initContainers: [{ name: "i", image: "x.invalid/y:1", securityContext: { privileged: true } }] }),
+          "windows os, says nothing": { spec: { os: { name: "windows" }, containers: [app(undefined)] } },
+        };
+        const names = Object.keys(cases);
+        const ask = (label) => {
+          const ns = `at-${label.toLowerCase().replaceAll(".", "-")}`;
+          kubectl(["create", "namespace", ns]);
+          const said = kubectl(["label", "namespace", ns, "pod-security.kubernetes.io/enforce=baseline", `pod-security.kubernetes.io/enforce-version=${label}`]);
+          if (said.status !== 0 || said.stderr.trim()) console.log(`LABEL ${label}: status ${said.status}: ${said.stderr.trim().slice(0, 300)}`);
+          const items = names.map((name, i) => ({ apiVersion: "v1", kind: "Pod", ...cases[name], metadata: { ...cases[name].metadata, name: `c${i}x`, namespace: ns } }));
+          const r = kubectl(["create", "--dry-run=server", "-o", "name", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "List", items }));
+          const answers = names.map((name, i) => {
+            if (r.stdout.split("\n").includes(`pod/c${i}x`)) return "taken";
+            const line = r.stderr.split("\n").find((l) => l.includes(`pods "c${i}x"`) || l.includes(`Pod "c${i}x"`));
+            if (line === undefined) return "NO ANSWER";
+            return line.includes("violates PodSecurity") ? `refused: ${line.replace(/^.*violates PodSecurity /, "").slice(0, 200)}` : `REFUSED OTHERWISE: ${line.slice(0, 260)}`;
+          });
+          return { label, answers, warnings: [...new Set(r.stderr.split("\n").filter((l) => l.startsWith("Warning")))].length };
+        };
+        const versions = [...Array.from({ length: 16 }, (_, i) => `v1.${24 + i}`), "v1.99", "latest"];
+        const all = versions.map(ask);
+        for (const [i, name] of names.entries()) {
+          const words = all.map(({ answers }) => answers[i].split(":")[0]);
+          const runs = [];
+          for (const [n, word] of words.entries()) {
+            if (runs.length && runs.at(-1).word === word) runs.at(-1).to = versions[n];
+            else runs.push({ word, from: versions[n], to: versions[n] });
+          }
+          console.log(`CASE ${name}: ${runs.map((x) => `${x.word} ${x.from === x.to ? x.from : `${x.from}..${x.to}`}`).join(", ")} | at v1.37: ${all.find((a) => a.label === "v1.37").answers[i]}`);
+        }
+        console.log(`ASKED ${names.length} pods of ${versions.length} versions`);
+        END_OF_FILE
+    - name: cluster
+      run: |
+        kind create cluster --name versions --wait 120s
+    - name: ask
+      run: |
+        node /tmp/versions.mjs
+  more:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - name: file more.sh
+      run: |
+        cat > /tmp/more.sh <<'END_OF_FILE'
         set +e
-        for f in pod.spec.hostPID pod.spec.hostIPC pod.spec.hostNetwork pod.spec.hostUsers pod.spec.shareProcessNamespace pod.spec.ephemeralContainers pod.spec.volumes.hostPath pod.spec.volumes.hostPath.path pod.spec.volumes.nfs pod.spec.volumes.image pod.spec.volumes.csi pod.spec.securityContext.sysctls pod.spec.securityContext.windowsOptions.hostProcess pod.spec.securityContext.seccompProfile pod.spec.securityContext.appArmorProfile pod.spec.containers.securityContext.privileged pod.spec.containers.securityContext.allowPrivilegeEscalation pod.spec.containers.securityContext.capabilities pod.spec.containers.securityContext.capabilities.add pod.spec.containers.securityContext.capabilities.drop pod.spec.containers.securityContext.procMount pod.spec.containers.securityContext.seccompProfile pod.spec.containers.securityContext.seccompProfile.type pod.spec.containers.securityContext.appArmorProfile pod.spec.containers.securityContext.appArmorProfile.type pod.spec.containers.securityContext.seLinuxOptions pod.spec.containers.securityContext.runAsNonRoot pod.spec.containers.securityContext.runAsUser pod.spec.containers.livenessProbe.httpGet.host pod.spec.containers.livenessProbe.tcpSocket.host pod.spec.containers.lifecycle.postStart.httpGet.host pod.spec.containers.lifecycle.postStart.tcpSocket pod.spec.automountServiceAccountToken persistentvolume.spec.hostPath persistentvolume.spec.local namespace.metadata.labels; do
-          echo "EXPLAIN $f"; kubectl explain "$f" 2>&1 | sed -n '/^DESCRIPTION/,/^FIELDS/p' | sed '/^FIELDS/d' | sed 's/^/  | /'
+        say() { echo "== $*"; }
+        ns() { kubectl create namespace "$1"; kubectl label namespace "$1" pod-security.kubernetes.io/enforce=baseline pod-security.kubernetes.io/enforce-version=v1.37; }
+        HELD='{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}'
+        say "a directory of the node, made a PersistentVolume by whoever runs it, and claimed by a pod"
+        ns claims
+        docker exec more-control-plane sh -c 'mkdir -p /srv/work && echo from-the-node > /srv/work/seen && chmod 0777 /srv/work'
+        kubectl apply -f - <<Y
+        {"apiVersion":"v1","kind":"List","items":[
+         {"apiVersion":"v1","kind":"PersistentVolume","metadata":{"name":"work"},"spec":{"capacity":{"storage":"1Gi"},"accessModes":["ReadWriteOnce"],"storageClassName":"","persistentVolumeReclaimPolicy":"Retain","hostPath":{"path":"/srv/work"},"claimRef":{"namespace":"claims","name":"work"}}},
+         {"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"name":"work","namespace":"claims"},"spec":{"accessModes":["ReadWriteOnce"],"storageClassName":"","volumeName":"work","resources":{"requests":{"storage":"1Gi"}}}},
+         {"apiVersion":"v1","kind":"Pod","metadata":{"name":"reader","namespace":"claims"},"spec":{"restartPolicy":"Never","containers":[{"name":"c","image":"busybox:1.36.1","command":["sh","-c","cat /work/seen; echo written > /work/back; ls -l /work; id"],"securityContext":$HELD,"volumeMounts":[{"name":"w","mountPath":"/work"}]}],"volumes":[{"name":"w","persistentVolumeClaim":{"claimName":"work"}}]}}
+        ]}
+        Y
+        kubectl -n claims wait --for=jsonpath='{.status.phase}'=Succeeded pod/reader --timeout=90s; kubectl -n claims logs reader; docker exec more-control-plane cat /srv/work/back
+        say "dolt with every right dropped, as its image starts it, and orders over it"
+        grep -n "^" tools/dolt-grpc-demo/k8s/dolt.yaml | head -2
+        docker image pull -q dolthub/dolt-sql-server:1.86.1@sha256:d492a79d22bc4bca51aa054293af95734a93ae005c22c80751148814379c8242 && docker image inspect dolthub/dolt-sql-server@sha256:d492a79d22bc4bca51aa054293af95734a93ae005c22c80751148814379c8242 --format 'dolt image user: {{json .Config.User}} entrypoint {{json .Config.Entrypoint}}'
+        docker build -q -t dolt-grpc-demo:dev tools/dolt-grpc-demo && kind load docker-image dolt-grpc-demo:dev --name more
+        for b in dolt orders; do
+          ns $b
+          node -e '
+            const yaml = require("/tmp/y/node_modules/yaml"), fs = require("fs"); const [b, held] = process.argv.slice(1);
+            const docs = yaml.parseAllDocuments(fs.readFileSync(`tools/dolt-grpc-demo/k8s/${b}.yaml`, "utf8")).map((d) => d.toJS());
+            for (const d of docs) if (d.kind === "Deployment") for (const c of d.spec.template.spec.containers) c.securityContext = JSON.parse(held);
+            process.stdout.write(docs.map((d) => yaml.stringify(d)).join("---\n"));' $b "$HELD" | kubectl apply -n $b -f -
         done
-        kubectl get --raw /openapi/v3/api/v1 > /tmp/core.json
-        node - <<'JS'
-        const { components: { schemas } } = JSON.parse(require("fs").readFileSync("/tmp/core.json", "utf8"));
-        for (const n of ["PodSpec", "Container", "EphemeralContainer", "SecurityContext", "PodSecurityContext", "Volume", "PersistentVolumeSpec", "Probe", "Lifecycle", "LifecycleHandler", "HTTPGetAction", "TCPSocketAction", "GRPCAction", "ExecAction", "ResourceRequirements", "VolumeMount", "VolumeDevice", "SELinuxOptions", "SeccompProfile", "AppArmorProfile", "WindowsSecurityContextOptions", "ContainerPort", "ObjectMeta"]) {
-          const s = schemas[`io.k8s.api.core.v1.${n}`] ?? schemas[`io.k8s.apimachinery.pkg.apis.meta.v1.${n}`];
-          console.log(`FIELDS ${n}: ${Object.keys(s?.properties ?? {}).join(" ")}`);
-        }
-        JS
-        kubectl create namespace held; kubectl label namespace held pod-security.kubernetes.io/enforce=baseline
-        ask() { # <name> <json of a container's more fields> [<json of the pod's more fields>]
-          local answer
-          answer=$(printf '{"apiVersion":"v1","kind":"Pod","metadata":{"name":"t","namespace":"held"},"spec":%s}' "$(node -e 'const [c, p] = process.argv.slice(1); console.log(JSON.stringify({ containers: [{ name: "c", image: "x.invalid/y:1", ...JSON.parse(c) }], ...JSON.parse(p || "{}") }))' "$2" "${3:-}")" | kubectl create --dry-run=server -o name -f - 2>&1 | tr '\n' ' ' | cut -c1-330)
-          echo "ASK $1: $answer"
-        }
-        ask "a TCP probe of another host" '{"readinessProbe":{"tcpSocket":{"port":80,"host":"10.0.0.1"}}}'
-        ask "a start probe of another host" '{"startupProbe":{"httpGet":{"port":80,"host":"10.0.0.1"}}}'
-        ask "a probe of its own address by name" '{"startupProbe":{"httpGet":{"port":80,"host":"127.0.0.1"}}}'
-        ask "a probe of an empty host" '{"startupProbe":{"httpGet":{"port":80,"host":""}}}'
-        ask "a stop hook of another host" '{"lifecycle":{"preStop":{"httpGet":{"port":80,"host":"10.0.0.1"}}}}'
-        ask "a stop hook over TCP" '{"lifecycle":{"preStop":{"tcpSocket":{"port":80,"host":"10.0.0.1"}}}}'
-        ask "a probe with a Host header" '{"startupProbe":{"httpGet":{"port":80,"httpHeaders":[{"name":"Host","value":"x"}]}}}'
-        ask "an init container's probe" '{}' '{"initContainers":[{"name":"i","image":"x.invalid/y:1","restartPolicy":"Always","startupProbe":{"httpGet":{"port":80,"host":"10.0.0.1"}}}]}'
-        for t in container_init_t container_kvm_t container_engine_t "" ; do ask "SELinux type $t" "{\"securityContext\":{\"seLinuxOptions\":{\"type\":\"$t\"}}}"; done
-        for s in kernel.shm_rmid_forced net.ipv4.ip_local_port_range net.ipv4.tcp_syncookies net.ipv4.ping_group_range net.ipv4.ip_unprivileged_port_start net.ipv4.ip_local_reserved_ports net.ipv4.tcp_keepalive_time net.ipv4.tcp_fin_timeout net.ipv4.tcp_keepalive_intvl net.ipv4.tcp_keepalive_probes net.ipv4.tcp_rmem net.ipv4.tcp_wmem net.ipv4.tcp_slow_start_after_idle net.ipv4.tcp_notsent_lowat net.ipv4.ip_forward fs.mqueue.msg_max; do ask "sysctl $s" '{}' "{\"securityContext\":{\"sysctls\":[{\"name\":\"$s\",\"value\":\"1\"}]}}"; done
-        ask "hostPort 0" '{"ports":[{"containerPort":80,"hostPort":0}]}'
-        ask "a hostPath that is null" '{}' '{"volumes":[{"name":"v","hostPath":null,"emptyDir":{}}]}'
-        ask "two sources" '{}' '{"volumes":[{"name":"v","hostPath":{"path":"/"},"emptyDir":{}}]}'
-        ask "a volume of no source" '{}' '{"volumes":[{"name":"v"}]}'
-        printf '%s' '{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"d","namespace":"held"},"spec":{"selector":{"matchLabels":{"a":"b"}},"template":{"metadata":{"labels":{"a":"b"}},"spec":{"hostPID":true,"containers":[{"name":"c","image":"x.invalid/y:1"}],"ephemeralContainers":[{"name":"e","image":"x.invalid/y:1"}]}}}}' | kubectl create --dry-run=server -o name -f - 2>&1 | sed 's/^/ASK a Deployment with an ephemeral container: /'
-        printf '%s' '{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"d","namespace":"held"},"spec":{"selector":{"matchLabels":{"a":"b"}},"template":{"metadata":{"labels":{"a":"b"}},"spec":{"hostPID":true,"containers":[{"name":"c","image":"x.invalid/y:1"}]}}}}' | kubectl create --dry-run=server -o name -f - 2>&1 | sed 's/^/ASK a Deployment with hostPID: /'
-        for level in "" none Baseline baselin; do kubectl label --overwrite namespace held "pod-security.kubernetes.io/enforce=$level" 2>&1 | sed "s/^/ASK the label '$level': /"; done
-        kubectl label --overwrite namespace held pod-security.kubernetes.io/enforce-version=v1.24 pod-security.kubernetes.io/enforce=baseline 2>&1 | sed 's/^/ASK a version: /'
-        ask "a probe of another host, by the rules of 1.24" '{"startupProbe":{"httpGet":{"port":80,"host":"10.0.0.1"}}}'
+        kubectl -n dolt rollout status deploy/dolt --timeout=150s; kubectl -n orders rollout status deploy/orders --timeout=60s
+        kubectl -n dolt get pods; kubectl -n dolt logs deploy/dolt --tail=30; kubectl -n orders get pods; kubectl -n orders logs deploy/orders --tail=20
+        kubectl -n dolt exec deploy/dolt -- sh -c 'id; grep -E "Cap|NoNew|Seccomp:" /proc/1/status'
+        say "the same pods where nothing is said"
+        kubectl create namespace plain; kubectl apply -n plain -f tools/dolt-grpc-demo/k8s/dolt.yaml; kubectl -n plain rollout status deploy/dolt --timeout=90s; kubectl -n plain exec deploy/dolt -- sh -c 'id; grep -E "Cap|NoNew|Seccomp:" /proc/1/status'
+        say "a Namespace applied without the label, then with it, then without it again"
+        printf '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"turns","labels":{"app.kubernetes.io/managed-by":"cloister"}}}' > /tmp/bare.json
+        printf '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"turns","labels":{"app.kubernetes.io/managed-by":"cloister","pod-security.kubernetes.io/enforce":"baseline","pod-security.kubernetes.io/enforce-version":"v1.37"}}}' > /tmp/held.json
+        kubectl apply -f /tmp/bare.json; kubectl label namespace turns by-hand=kept pod-security.kubernetes.io/enforce=privileged
+        kubectl -n turns run reaches --image=busybox:1.36.1 --restart=Never --overrides='{"spec":{"hostPID":true}}' -- sleep 300
+        kubectl apply -f /tmp/held.json; kubectl get namespace turns -o jsonpath='{.metadata.labels}'; echo
+        kubectl -n turns run again --image=busybox:1.36.1 --restart=Never --overrides='{"spec":{"hostPID":true}}' -- sleep 300
+        kubectl -n turns get pods
+        kubectl apply -f /tmp/bare.json; kubectl get namespace turns -o jsonpath='{.metadata.labels}'; echo
         true
         END_OF_FILE
     - name: cluster
       run: |
-        kind create cluster --name words --wait 120s
+        npm install --silent --prefix /tmp/y yaml@2.9.1
+        kind create cluster --name more --wait 120s
     - name: ask
       run: |
-        bash /tmp/words.sh
+        bash /tmp/more.sh

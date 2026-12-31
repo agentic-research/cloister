@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// dev/compose-serves.mjs [recipe] — start a cluster this repository ships from
-// the images it pins, and have its gateway serve what it declares (ADR-0075
-// §19).
+// dev/compose-serves.mjs [docker|podman] [recipe] — start a cluster this
+// repository ships from the images it pins, and have its gateway serve what it
+// declares (ADR-0075 §19).
 //
 // Every other test of a gateway's tools puts a stand-in in each upstream's
 // place, and a stand-in serves what its author took the upstream to serve.
@@ -32,16 +32,20 @@
 //   7. an address of each edge the graph says is held (`cloister cluster
 //      graph`) answers its caller, and answers in no other bundle's network
 //      namespace
-//   8. each container, killed, is made anew by `cloister cluster up`, and its
-//      bundle serves as it did. The gateway is killed last, so what it lists
-//      at the end it has asked of every upstream as that now runs
+//   8. `cloister cluster up` makes anew what is no longer as it was and what
+//      keeps something of that from when it was started, its network namespace
+//      or its address, and nothing else (ADR-0091 §3, ADR-0075 §23): nothing,
+//      where nothing has changed; each bundle the gateway dials, once
+//      cluster.toml changes it; and each container, once it is killed, the
+//      gateway last. Each bundle serves through the gateway as it did
 //
 // A recipe whose gateway reaches no notme admits no call whatever key it is
 // given (ADR-0053), so it is checked as far as 4.
 //
-// Needs docker with the compose plugin, and the gateway's image, which no
-// registry holds: `task image:load` first. Run from the repository root:
-// `task smoke:compose-serves`. KEEP_CLUSTER=1 leaves the containers up.
+// Needs docker with the compose plugin, or podman with a compose it runs, and
+// the gateway's image, which no registry holds: `task image:load` first (with
+// ENGINE=podman, for podman). Run from the repository root: `task
+// smoke:compose-serves`. KEEP_CLUSTER=1 leaves the containers up.
 
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -52,6 +56,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
+import { COMPOSE_RUNTIMES } from "../cli/commands/cluster.mjs";
 import { readCompose } from "../cli/lib/cluster/compose-file.mjs";
 import { composeView } from "../cli/lib/cluster/compose-placement.mjs";
 import { COMPOSE_ENV } from "../cli/lib/cluster/connections.mjs";
@@ -63,6 +68,7 @@ import { readCluster } from "../cli/lib/cluster/cluster-directory.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { testAuthority, windowAt } from "../test/helpers/lease-cert.ts";
 import { signedMcpRequest } from "../test/helpers/signed-request.ts";
+import { engineAsked } from "./container-engine.mjs";
 import { answersWithNoLease } from "./gateway-answers.mjs";
 import { pythonImage } from "./python-image.mjs";
 
@@ -164,8 +170,31 @@ export function heldEdges(declared) {
   });
 }
 
+/**
+ * `names` and each service of a compose file that keeps something of theirs
+ * from when it was started: one in the network namespace of another, and one
+ * started after another, whose address it looked up.
+ */
+export function madeAnewWith(names, services) {
+  const found = new Set(names);
+  // A Set is walked through what is added to it on the way.
+  for (const name of found) {
+    for (const [service, { network_mode: joins, depends_on: after = [] }] of Object.entries(services)) {
+      if (joins === `service:${name}` || after.includes(name)) found.add(service);
+    }
+  }
+  return [...found].sort();
+}
+
+/** What the script is asked to run: a recipe, or none, on the engine named before it, or on docker. */
+export function askedOf(argv) {
+  const named = COMPOSE_RUNTIMES.some(({ bin }) => bin === argv[0]) ? 1 : 0;
+  return { engine: engineAsked(argv.slice(0, named)), recipe: argv[named] };
+}
+
 /** Start the cluster, hold it to what it declares, and give the exit status. */
-async function main([recipe]) {
+async function main(argv) {
+  const { engine: { bin: ENGINE, args: COMPOSE }, recipe } = askedOf(argv);
   const say = (line) => console.log(`compose-serves: ${line}`);
   const failures = [];
   const check = (ok, line) => {
@@ -173,7 +202,7 @@ async function main([recipe]) {
     console.error(`compose-serves: FAIL: ${line}`);
     failures.push(line);
   };
-  const docker = (...args) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 * 1024 * 1024 }).trim();
+  const engine = (...args) => execFileSync(ENGINE, args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 * 1024 * 1024 }).trim();
   const after = (ms) => new Promise((done) => setTimeout(done, ms));
 
   /** What `ask` answers once `enough` holds of it, or its last answer when `ms` have passed. */
@@ -187,7 +216,7 @@ async function main([recipe]) {
   const work = mkdtempSync(join(tmpdir(), "cloister-serves-"));
   const dir = join(work, "cluster");
   const workspace = join(work, "workspace");
-  const env = { ...process.env, COMPOSE_CMD: "docker compose", CLOISTER_WORKSPACE: workspace };
+  const env = { ...process.env, COMPOSE_CMD: [ENGINE, ...COMPOSE].join(" "), CLOISTER_WORKSPACE: workspace };
 
   /** Run the CLI on the cluster's directory, show what it says, and stop here if it fails. */
   function cloister(...args) {
@@ -203,22 +232,33 @@ async function main([recipe]) {
   /** Each service's containers, as the engine has them, by service. */
   function containers() {
     const { name } = compose();
-    const ids = docker("ps", "--all", "--quiet", "--no-trunc", "--filter", `label=com.docker.compose.project=${name}`).split("\n").filter(Boolean);
-    const rows = ids.length === 0 ? [] : JSON.parse(docker("container", "inspect", ...ids));
+    const ids = engine("ps", "--all", "--quiet", "--no-trunc", "--filter", `label=com.docker.compose.project=${name}`).split("\n").filter(Boolean);
+    const rows = ids.length === 0 ? [] : JSON.parse(engine("container", "inspect", ...ids));
     return Map.groupBy(rows, (row) => row.Config.Labels["com.docker.compose.service"]);
   }
 
-  /** Hold every service the file writes to one container that runs, and give the containers' IDs. */
+  /** Hold every service the file writes to one container that runs. */
   function allRun(when) {
     const found = containers();
-    const ids = {};
     for (const service of Object.keys(compose().services)) {
       const [row, ...more] = found.get(service) ?? [];
       const state = row === undefined ? "has no container" : row.State.Running ? `runs, started ${row.State.StartedAt}` : `ended with ${row.State.ExitCode}`;
       check(row?.State.Running === true && row.RestartCount === 0 && more.length === 0, `${service} ${state} (${when})`);
-      ids[service] = row && `${row.Id} ${row.State.StartedAt}`;
     }
-    return ids;
+  }
+
+  /**
+   * Hold what has been made anew, or started again, since the engine said
+   * `before` to the services of `names` and what keeps something of theirs.
+   */
+  function madeAnew(before, names, when) {
+    const now = containers();
+    const { services } = compose();
+    const of = (rows, service) => JSON.stringify((rows.get(service) ?? []).map(({ Id, State }) => [Id, State.StartedAt]));
+    const made = Object.keys(services).filter((service) => of(now, service) !== of(before, service)).sort();
+    const expected = madeAnewWith(names, services);
+    const ok = JSON.stringify(made) === JSON.stringify(expected);
+    check(ok, `${when}: ${made.join(", ") || "nothing"} made anew${ok ? "" : `, and not ${expected.join(", ") || "nothing"}`}`);
   }
 
   /** GET a page of the gateway's: its status and its text, or why there is none. */
@@ -242,7 +282,7 @@ async function main([recipe]) {
   function logs() {
     for (const [service, rows] of containers()) {
       for (const { Id } of rows) {
-        const { stdout, stderr } = spawnSync("docker", ["logs", "--tail", "60", Id], { encoding: "utf8" });
+        const { stdout, stderr } = spawnSync(ENGINE, ["logs", "--tail", "60", Id], { encoding: "utf8" });
         console.error(`--- ${service}\n${`${stdout}${stderr}`.trim().replace(/^/gm, "    | ")}`);
       }
     }
@@ -260,9 +300,9 @@ async function main([recipe]) {
       cloister("cluster", "generate", "--dir", dir);
     }
     cloister("artifacts", "pull", "--dir", dir, "--yes");
-    docker("pull", "--quiet", PYTHON);
+    engine("pull", "--quiet", PYTHON);
 
-    say(`${recipe ? `recipe ${recipe}` : "this checkout's cluster"}, as it is declared`);
+    say(`${recipe ? `recipe ${recipe}` : "this checkout's cluster"}, as it is declared, by ${ENGINE}`);
     await up();
     const declaration = JSON.parse(readFileSync(join(dir, "gateway/gateway.json"), "utf8"));
     const relay = declaration.routes.find(({ kind }) => kind.serviceBindingProxy?.binding === "NOTME");
@@ -286,7 +326,8 @@ async function main([recipe]) {
     writeFileSync(join(dir, "cluster.toml"), stringifyToml(withAuthority(document, hostName, pinned)));
     cloister("cluster", "generate", "--dir", dir);
     await up();
-    const started = allRun("once the gateway answers");
+    allRun("once the gateway answers");
+    const started = containers();
 
     /** One request of a caller the authority's lease admits, and the message that answers it. */
     const ask = async (method, params) => {
@@ -345,7 +386,7 @@ async function main([recipe]) {
     const targets = [...new Set(dialled.flatMap(addressesOf))];
     const namespaces = Object.keys(services).filter((service) => services[service].network_mode === undefined);
     const heard = await Promise.all(namespaces.map(async (service) => {
-      const { stdout } = await promisify(execFile)("docker", ["run", "--rm", "--network", `container:${rows.get(service)[0].Id}`, PYTHON, "python3", "-c", DIAL, ...targets]);
+      const { stdout } = await promisify(execFile)(ENGINE, ["run", "--rm", "--network", `container:${rows.get(service)[0].Id}`, PYTHON, "python3", "-c", DIAL, ...targets]);
       return [service, JSON.parse(stdout)];
     }));
     for (const edge of dialled) {
@@ -357,25 +398,44 @@ async function main([recipe]) {
         else check(!connected.includes(true), `${edge.name}: ${service} dials ${answers}`);
       }
     }
-    check(JSON.stringify(allRun("when the rest is done")) === JSON.stringify(started), "and each is the container that was started");
+    allRun("when the rest is done");
+    madeAnew(started, [], "since the cluster was started");
+    await up();
+    madeAnew(started, [], "`cloister cluster up` with nothing changed");
+
+    const bound = envRowsOf(cluster.bundles.find(({ name }) => name === hostName));
+    /** Hold the bundle `name` to what the last of its tools does through the gateway, once it has started. */
+    const serves = async (name, when) => {
+      const edge = edges.find(({ to }) => to === name);
+      const binding = bound.find(({ connection }) => edge !== undefined && connection === edge.connection)?.name;
+      if (!(binding in WORK)) return;
+      const { ok, line } = await until(30_000, () => does(WORK[binding].at(-1)), (answer) => answer.ok);
+      check(ok, `${when}: ${line}`);
+    };
+
+    // What cluster.toml changes is made anew while the gateway runs. On podman
+    // its name has another address then.
+    const dials = edges.filter(({ callers }) => callers.includes(hostName)).map(({ to }) => to);
+    const changing = parseToml(readFileSync(join(dir, "cluster.toml"), "utf8"));
+    for (const { external } of changing.bundles.filter(({ name }) => dials.includes(name))) external.env = [...(external.env ?? []), { name: "COMPOSE_SERVES", value: "changed" }];
+    writeFileSync(join(dir, "cluster.toml"), stringifyToml(changing));
+    cloister("cluster", "generate", "--dir", dir);
+    const unchanged = containers();
+    await up();
+    madeAnew(unchanged, dials, `\`cloister cluster up\` with ${dials.join(", ")} changed in cluster.toml`);
+    for (const name of dials) await serves(name, `${name} was changed and started again`);
 
     // Each container in turn, and one of its bundle's tools once `cluster up`
     // has started what was killed. The gateway keeps what an upstream lists
-    // for a minute, and its notme's page for longer, so a listing may be from
-    // before the kill, and a call is not. It is killed last: started again, it
-    // has nothing kept, and asks every peer for both.
-    const bound = envRowsOf(cluster.bundles.find(({ name }) => name === hostName));
+    // for a minute, and its notme's page for longer. It is killed last: started
+    // again, it has nothing kept, and asks every peer for both.
     for (const service of [...Object.keys(services).filter((name) => name !== hostName), hostName]) {
-      const [{ Id: killed }] = containers().get(service);
-      docker("kill", killed);
+      const before = containers();
+      engine("kill", before.get(service)[0].Id);
       await up();
-      check(containers().get(service).every(({ Id }) => Id !== killed), `${service} was killed, and \`cloister cluster up\` made it a new container`);
+      madeAnew(before, [service], `\`cloister cluster up\` with ${service} killed`);
       const bundle = services[service].labels.find((label) => label.startsWith("cloister.bundle=")).slice("cloister.bundle=".length);
-      const edge = edges.find(({ to }) => to === bundle);
-      const binding = bound.find(({ connection }) => edge !== undefined && connection === edge.connection)?.name;
-      if (!(binding in WORK)) continue;
-      const { ok, line } = await until(30_000, () => does(WORK[binding].at(-1)), (answer) => answer.ok);
-      check(ok, `${service} was killed and started again: ${line}`);
+      await serves(bundle, `${service} was killed and started again`);
     }
     const lists = (answer) => JSON.stringify(names(answer)) === JSON.stringify(wanted);
     const again = await until(60_000, () => ask("tools/list", {}), lists);
@@ -394,9 +454,9 @@ async function main([recipe]) {
   } finally {
     if (failures.length > 0) logs();
     if (process.env.KEEP_CLUSTER === "1") {
-      say(`left running: docker compose -f ${composeFile} down --volumes`);
+      say(`left running: ${ENGINE} ${COMPOSE.join(" ")} -f ${composeFile} down --volumes`);
     } else {
-      spawnSync("docker", ["compose", "-f", composeFile, "down", "--volumes", "--remove-orphans"], { stdio: "ignore", env });
+      spawnSync(ENGINE, [...COMPOSE, "-f", composeFile, "down", "--volumes", "--remove-orphans"], { stdio: "ignore", env });
       rmSync(work, { recursive: true, force: true });
     }
   }

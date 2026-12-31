@@ -441,9 +441,11 @@ export const COMMANDS = [
       "container that has ended is removed, and compose makes a new one (ADR-0078 " +
       "§8): `up` says how it ended, and prints the last lines of its log if it " +
       "failed. A container that runs is left running, unless a network it is on goes " +
-      "(below), or its relay has ended, or was started again, since the two last " +
-      "started together, or compose is about to replace the relay: it is stopped, and " +
-      "made anew as well (ADR-0091 §3).\n\n" +
+      "(below), or it has something of another's from when it was started and that one " +
+      "has ended since, was started again, or is about to be replaced: it is stopped, " +
+      "and made anew after the other. A bundle whose port a relay presents has the " +
+      "relay's network namespace (ADR-0091 §3), and the gateway has the address of each " +
+      "bundle it dials by name (ADR-0075 §23).\n\n" +
       "What cluster.toml no longer declares does not go on running (ADR-0071). Before " +
       "compose starts, `up` stops and removes the container of a bundle that has left, " +
       "or has another name, and a relay its bundle no longer needs. It removes each " +

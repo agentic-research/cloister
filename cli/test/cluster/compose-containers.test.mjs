@@ -2,7 +2,9 @@
 //
 // ADR-0078 §8: a run starts from its image and its declared state. ADR-0071:
 // what cluster.toml no longer declares does not go on running, nor does what
-// another compose than Docker Compose made (ADR-0009). What `cloister cluster
+// another compose than Docker Compose made (ADR-0009), nor what keeps another's
+// network namespace or address from when it was started, once that is the
+// other's no more (ADR-0091 §3, ADR-0075 §23). What `cloister cluster
 // up` and `cloister cluster down` find of a compose cluster's last run, and what
 // they clear of it, against a stand-in engine. dev/compose-serves.mjs kills the
 // containers of a real one, and dev/compose-up-images.mjs takes a bundle out of
@@ -18,7 +20,7 @@ import { ADDED, ANOTHERS, ONE_OFF, container, ended, engine } from "../fixtures/
 
 const asked = (exec) => projectContainers({ exec, engine: "docker", project: "shop" });
 const LISTED = "docker ps -a -q --filter label=com.docker.compose.project=shop";
-/** What `up` asks compose of a cluster in which one container runs in the network namespace of another. */
+/** What `up` asks compose of a cluster in which one container keeps something of another. */
 const HASHES = "docker compose config --hash *";
 /** Compose's hash of tool.http's service, as `container` was made with it. */
 const SAME = new Map([["tool.http", "made-tool.http"]]);
@@ -49,8 +51,8 @@ test("an engine that does not say which containers a project has is refused, in 
 
 test("a container is left behind unless the one whose network namespace it joined was started before it, and runs (ADR-0091 §3)", () => {
   const at = (StartedAt, more = {}) => ({ state: { StartedAt, ...more } });
-  const joined = (relay, tool) => leftBehind([container("tool", { joins: "c-tool.http", ...tool }), container("tool.http", relay)], SAME);
-  const left = (why) => [{ id: "c-tool", service: "tool", why }];
+  const joined = (relay, tool) => leftBehind([container("tool", { joins: "c-tool.http", ...tool }), container("tool.http", relay)], [], SAME);
+  const left = (why) => [{ id: "c-tool", service: "tool", why: `${why} (ADR-0091 §3)` }];
   // Times as the engine writes them, to the nanosecond, with no trailing zero.
   for (const [first, then] of [
     ["2026-12-27T12:00:00Z", "2026-12-27T12:00:01Z"],
@@ -70,7 +72,7 @@ test("a container is left behind unless the one whose network namespace it joine
   assert.deepEqual(joined(at(then), at(first, ended(0))), []);
   // One on networks of its own joined no container, and one may have joined a
   // container that is gone.
-  assert.deepEqual(leftBehind([container("router"), container("tool", { joins: "c-gone" })], SAME), left("the container whose network namespace it joined is gone"));
+  assert.deepEqual(leftBehind([container("router"), container("tool", { joins: "c-gone" })], [], SAME), left("the container whose network namespace it joined is gone"));
 });
 
 test("a container is left behind where compose is about to replace the one whose network namespace it joined, or does not say (ADR-0091 §3)", () => {
@@ -78,21 +80,77 @@ test("a container is left behind where compose is about to replace the one whose
   // is in the first's namespace too, and only the first is replaced.
   const joining = { joins: "c-tool.http", state: { StartedAt: "2026-12-27T12:00:01Z" } };
   const rows = (labels = {}) => [container("router"), container("tool", joining), container("tool.admin", joining), container("tool.http", { labels })];
-  const left = (why) => [{ id: "c-tool", service: "tool", why }, { id: "c-tool.admin", service: "tool.admin", why }];
+  const left = (text) => ["tool", "tool.admin"].map((service) => ({ id: `c-${service}`, service, why: `${text} (ADR-0091 §3)` }));
   const replaced = "tool.http, whose network namespace it joined, is not what this run starts, and is replaced";
-  assert.deepEqual(leftBehind(rows(), SAME), []);
-  assert.deepEqual(leftBehind(rows(), new Map([["tool.http", "another"]])), left(replaced));
+  assert.deepEqual(leftBehind(rows(), [], SAME), []);
+  assert.deepEqual(leftBehind(rows(), [], new Map([["tool.http", "another"]])), left(replaced));
   // One no hash is recorded on is one compose replaces.
-  assert.deepEqual(leftBehind(rows({ "com.docker.compose.config-hash": undefined }), SAME), left(replaced));
-  assert.deepEqual(leftBehind(rows(), null), left("compose does not say whether tool.http, whose network namespace it joined, is what this run starts"));
+  assert.deepEqual(leftBehind(rows({ "com.docker.compose.config-hash": undefined }), [], SAME), left(replaced));
+  assert.deepEqual(leftBehind(rows(), [], null), left("compose does not say whether tool.http, whose network namespace it joined, is what this run starts"));
   // What another service is made of now changes nothing here.
-  assert.deepEqual(leftBehind(rows(), new Map([...SAME, ["router", "another"], ["tool", "another"]])), []);
+  assert.deepEqual(leftBehind(rows(), [], new Map([...SAME, ["router", "another"], ["tool", "another"]])), []);
+});
+
+/** The file's services, where each of `after` is started after the ones it names. */
+const inOrder = (after) => Object.entries(after).map(([service, names]) => ({ service, after: names }));
+/** Compose's hash of each of `services`, as `container` was made with it. */
+const made = (...services) => new Map(services.map((service) => [service, `made-${service}`]));
+const at = (second, more = {}) => ({ state: { StartedAt: `2026-12-27T12:00:0${second}Z`, ...more } });
+
+test("a container is left behind unless each its service is started after runs, was started before it, and is what this run starts (ADR-0075 §23)", () => {
+  const services = inOrder({ router: ["rosary", "tool.http"], rosary: [], "tool.http": [] });
+  const same = made("rosary", "tool.http");
+  const looked = ({ router = {}, rosary = [container("rosary", at(0))], tool = {}, hashes = same } = {}) =>
+    leftBehind([container("router", { ...at(1), ...router }), ...rosary, container("tool.http", { ...at(0), ...tool })], services, hashes);
+  const left = (why) => [{ id: "c-router", service: "router", why: `${why} (ADR-0075 §23)` }];
+  const rosary = "rosary, whose address it looks up once, as it starts,";
+  assert.deepEqual(looked(), []);
+  assert.deepEqual(looked({ rosary: [container("rosary", at(2))] }), left(`${rosary} was started after it`));
+  assert.deepEqual(looked({ rosary: [container("rosary", at(0, ended(0)))] }), left(`${rosary} has ended`));
+  assert.deepEqual(looked({ rosary: [] }), left(`${rosary} has no container`));
+  assert.deepEqual(looked({ hashes: new Map([...same, ["rosary", "another"]]) }), left(`${rosary} is not what this run starts, and is replaced`));
+  assert.deepEqual(looked({ hashes: null }), left(`compose does not say whether ${rosary} is what this run starts`));
+  assert.deepEqual(looked({ rosary: [container("rosary", { state: { StartedAt: undefined } })] }), left(`the engine does not say whether ${rosary} was started after it`));
+  // Each of them is looked at, and one reason is enough.
+  assert.deepEqual(looked({ tool: at(2) }), left("tool.http, whose address it looks up once, as it starts, was started after it"));
+  assert.deepEqual(looked({ rosary: [], tool: at(2) }), left(`${rosary} has no container`));
+  // Of two containers of one service, either may answer to its name.
+  assert.deepEqual(looked({ rosary: [container("rosary", at(0)), container("rosary", { Id: "c-rosary-2", ...at(2) })] }), left(`${rosary} was started after it`));
+  // One that has ended is made anew all the same, and what it is made of itself is compose's to see.
+  assert.deepEqual(looked({ router: at(1, ended(0)), rosary: [] }), []);
+  assert.deepEqual(looked({ hashes: new Map([...same, ["router", "another"]]) }), []);
+});
+
+test("a container an operator made with `compose run`, or added to the cluster's project, is no container of a service another is started after, nor is one left behind (ADR-0075 §23)", () => {
+  const services = inOrder({ router: ["rosary"], rosary: [] });
+  const rosary = container("rosary", at(0));
+  for (const labels of [ONE_OFF, ADDED]) {
+    const theirs = container("rosary", { Id: "c-theirs", labels, ...at(2) });
+    const router = container("router", at(1));
+    assert.deepEqual(leftBehind([router, theirs, rosary], services, made("rosary")), []);
+    assert.deepEqual(leftBehind([router, theirs], services, made("rosary")).map(({ why }) => why), ["rosary, whose address it looks up once, as it starts, has no container (ADR-0075 §23)"]);
+    assert.deepEqual(leftBehind([container("router", { labels, ...at(1) })], services, made("rosary")), []);
+  }
+});
+
+test("what is started after a container that is made anew is made anew after it, however many are between, each named after its reason (ADR-0075 §23)", () => {
+  const services = inOrder({ router: ["api"], api: ["db"], db: [], web: [] });
+  const rows = [container("router", at(3)), container("api", at(2)), container("db", at(1)), container("web", at(1))];
+  const router = { id: "c-router", service: "router", why: "api, whose address it looks up once, as it starts, is stopped, and made anew (ADR-0075 §23)" };
+  const same = made("router", "api", "db", "web");
+  assert.deepEqual(leftBehind(rows, services, same), []);
+  assert.deepEqual(leftBehind(rows, services, new Map([...same, ["db", "another"]])), [
+    { id: "c-api", service: "api", why: "db, whose address it looks up once, as it starts, is not what this run starts, and is replaced (ADR-0075 §23)" }, router,
+  ]);
+  // One that is stopped for another reason is a reason too, and is not named itself.
+  assert.deepEqual(leftBehind(rows, services, same, ["c-api"]), [router]);
+  assert.deepEqual(leftBehind(rows, services, same, ["c-api", "c-router"]), []);
 });
 
 test("a container an operator made with `compose run`, or added to the cluster's project, is theirs to stop, whatever becomes of the network namespace it joined", () => {
   for (const labels of [ONE_OFF, ADDED]) {
     const theirs = { Id: "c-theirs", labels };
-    assert.deepEqual(leftBehind([container("tool", { ...theirs, joins: "c-gone" }), container("tool", { ...theirs, joins: "c-tool.http" }), container("tool.http")], null), []);
+    assert.deepEqual(leftBehind([container("tool", { ...theirs, joins: "c-gone" }), container("tool", { ...theirs, joins: "c-tool.http" }), container("tool.http")], [], null), []);
   }
 });
 
@@ -120,12 +178,12 @@ test("the containers of the file's services that do not run have ended, each nam
 /**
  * What `clearLastRun` asks an engine with `containers` and its compose, which
  * says `hashes`, and what it says and leaves, for services by the names of the
- * containers, where `networks` go.
+ * containers, each started after the ones `after` names, where `networks` go.
  */
-async function cleared(containers, { exec = (e) => e.exec, hashes, networks = [] } = {}) {
+async function cleared(containers, { exec = (e) => e.exec, hashes, after = {}, networks = [] } = {}) {
   const e = engine({ containers, hashes });
   const said = [];
-  const services = containers.map((row) => ({ service: row.Config.Labels["com.docker.compose.service"] }));
+  const services = containers.map((row) => row.Config.Labels["com.docker.compose.service"]).map((service) => ({ service, after: after[service] ?? [] }));
   const compose = (args) => e.exec("docker", ["compose", ...args]);
   const kept = await clearLastRun(containers, services, networks, { exec: exec(e), compose, engine: "docker", project: "shop", log: (line) => said.push(line) });
   return { kept, asked: e.calls, said, left: e.left() };
@@ -188,6 +246,38 @@ test("before compose replaces a container, each that runs in its network namespa
       [], "cloister cluster up: stopping tool: compose does not say whether tool.http, whose network namespace it joined, is what this run starts (ADR-0091 §3)", ["c-tool.http"],
     ]);
   }
+});
+
+test("a gateway is stopped and removed before compose makes one it dials anew, or finds none to keep; where each is as it was, all are left (ADR-0075 §23)", async () => {
+  const [gateway, rosary] = [container("router", at(1)), container("rosary", at(0))];
+  const after = { router: ["rosary"] };
+  assert.deepEqual(await cleared([gateway, rosary], { after }), { kept: [], asked: [HASHES], said: [], left: ["c-router", "c-rosary"] });
+  assert.deepEqual(await cleared([gateway, rosary], { after, hashes: { router: "made-router", rosary: "another" } }), {
+    kept: [],
+    asked: [HASHES, "docker stop c-router", LISTED, "docker container inspect c-router c-rosary", "docker rm --volumes c-router"],
+    said: [
+      "cloister cluster up: stopping router: rosary, whose address it looks up once, as it starts, is not what this run starts, and is replaced (ADR-0075 §23)",
+      REMOVING, "  router: exit 137",
+    ],
+    left: ["c-rosary"],
+  });
+  assert.deepEqual(await cleared([gateway, container("rosary", at(0, ended(0)))], { after }), {
+    kept: [],
+    asked: [HASHES, "docker stop c-router", LISTED, "docker container inspect c-router c-rosary", "docker rm --volumes c-router", "docker rm --volumes c-rosary"],
+    said: ["cloister cluster up: stopping router: rosary, whose address it looks up once, as it starts, has ended (ADR-0075 §23)", REMOVING, "  router: exit 137", "  rosary: exit 0"],
+    left: [],
+  });
+});
+
+test("what is started after one on a network that goes is stopped with it, though it is on none that does (ADR-0071, ADR-0075 §23)", async () => {
+  const [gone, stays] = ["shop_between.web.rosary", "shop_between.router.rosary"];
+  const rows = [container("router", { networks: [stays], ...at(1) }), container("rosary", { networks: [stays, gone], ...at(0) }), container("idle", { networks: ["shop_alone.idle"] })];
+  const { kept, asked, said, left } = await cleared(rows, { after: { router: ["rosary"] }, networks: [gone] });
+  assert.deepEqual([kept, asked[1], left], [[], "docker stop c-rosary c-router", ["c-idle"]]);
+  assert.deepEqual(said.slice(0, 2), [
+    "cloister cluster up: stopping what runs on a network cluster.compose.yaml no longer names (ADR-0071): rosary",
+    "cloister cluster up: stopping router: rosary, whose address it looks up once, as it starts, is stopped, and made anew (ADR-0075 §23)",
+  ]);
 });
 
 test("what runs on a network that goes is stopped and removed, for compose to make it anew on the networks the file names; what an operator added is not (ADR-0071)", async () => {

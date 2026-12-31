@@ -45,6 +45,7 @@ import { KILLED_HOST_RUNTIME, hostRuntimeEnv, resolveHostRuntime } from "../runt
 import { listenForStop } from "../child-processes.mjs";
 import { signalStatus } from "../stop-signals.mjs";
 import { describeEdge, edgePorts, openEdgeListeners } from "./edge-relay.mjs";
+import { inStartOrder } from "./start-order.mjs";
 
 /**
  * `cloister-host-runtime run` exits 124 (timeout(1)'s status) when LLO stops a
@@ -94,26 +95,14 @@ export function startOrder(cluster, env) {
     if (!deps.get(dialer).includes(t.bundle)) deps.get(dialer).push(t.bundle);
   }
 
-  // Depth-first, visiting in declaration order, so the order is deterministic
-  // and a cycle is found with its path.
-  const order = [];
-  const state = new Map(); // undefined | "visiting" | "done"
-  const visit = (name, path) => {
-    if (state.get(name) === "done") return;
-    if (state.get(name) === "visiting") {
-      const cycle = [...path.slice(path.indexOf(name)), name];
-      throw new Error(
-        `connections in env "${env}" form a cycle (${cycle.join(" → ")}): each end would ` +
-          `have to be running before the other, so there is no start order`,
-      );
-    }
-    state.set(name, "visiting");
-    for (const d of deps.get(name)) visit(d, [...path, name]);
-    state.set(name, "done");
-    order.push(name);
-  };
-  for (const name of started) visit(name, []);
-  return { order, skipped };
+  const found = inStartOrder(started, (name) => deps.get(name));
+  if ("cycle" in found) {
+    throw new Error(
+      `connections in env "${env}" form a cycle (${found.cycle.join(" → ")}): each end would ` +
+        `have to be running before the other, so there is no start order`,
+    );
+  }
+  return { order: found.order, skipped };
 }
 
 /** A fresh owner-only channel directory, short enough for sun_path. */
