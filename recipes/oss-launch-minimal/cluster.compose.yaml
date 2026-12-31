@@ -26,6 +26,9 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # Started after these, whose names its workerd looks up once, as it starts (ADR-0075 §23).
+    depends_on:
+      - mache.mcp
     command:
       - "serve"
       - "--experimental"
