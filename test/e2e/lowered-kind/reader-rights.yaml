@@ -1,0 +1,41 @@
+# What `reader`'s program may do at its cluster's API server, for the kind smoke
+# (dev/lowered-kind.sh).
+#
+# Hand-written: such rights are their operator's to give, by a Role and a
+# RoleBinding of their own beside the lowered manifest, and reader's placement row
+# lists this file (extraManifests). `cluster k8s` takes these, which are over the
+# bundle alone, and refuses any by which the program could undo what holds it or
+# reach further (ADR-0078 §15). So it may write Roles and bindings here, and the
+# smoke has it try whether one of those gives it more.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: reader
+  namespace: reader
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, events, pods, secrets, serviceaccounts]
+    verbs: ["*"]
+  - apiGroups: [apps, batch]
+    resources: ["*"]
+    verbs: ["*"]
+  - apiGroups: ["", discovery.k8s.io, networking.k8s.io]
+    resources: [endpoints, endpointslices, limitranges, namespaces, networkpolicies, pods/status, resourcequotas, services]
+    verbs: [get, list, watch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: reader
+  namespace: reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: reader
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: reader

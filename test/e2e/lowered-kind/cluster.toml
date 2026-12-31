@@ -176,15 +176,17 @@ secret = "reader-env"
 secretKey = "server-url"
 
 # The Secret is the operator's, in a file of its own beside the lowered
-# manifest. So is the Namespace, which carries a label of theirs. The row lists
-# both, so `cluster k8s` reads them with reader.yaml: the address in the Secret
-# is held to the connection, and each file is copied in the order it must be
-# applied. The Namespace is listed last here on purpose. It is applied first.
+# manifest. So is what the program may do at the API server, and the Namespace,
+# which carries a label of theirs. The row lists all three, so `cluster k8s` reads
+# them with reader.yaml: the address in the Secret is held to the connection, the
+# rights to what holds the bundle (ADR-0078 §15), and each file is copied in the
+# order it must be applied. The Namespace is listed last here on purpose. It is
+# applied first.
 [[bundles.placements]]
 env = "local"
 kind = "kubernetes"
 manifest = "reader.yaml"
-extraManifests = ["reader-secret.yaml", "reader-namespace.yaml"]
+extraManifests = ["reader-secret.yaml", "reader-rights.yaml", "reader-namespace.yaml"]
 
 [[bundles]]
 name = "stranger"
