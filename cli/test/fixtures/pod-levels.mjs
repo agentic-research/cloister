@@ -50,7 +50,7 @@ export const PODS = [
 
   refused("a directory of its node's", volume({ hostPath: { path: "/srv" } }), 'asks for its node\'s files (volume "data", hostPath "/srv")'),
   taken("a volume by a claim", volume({ persistentVolumeClaim: { claimName: "data" } })),
-  taken("a volume over the network", volume({ nfs: { server: "192.0.2.1", path: "/srv" } })),
+  taken("a volume over the network", volume({ nfs: { server: "192.0.2.1", path: "/srv" } }), 'asks for a volume that Kubernetes\' level "restricted" admits for no pod (volume "data", nfs)'),
   taken("an image as a volume", volume({ image: { reference: "example.com/data:1" } })),
 
   refused("to be privileged", container(PRIVILEGED), ...EVERY_RIGHT("app")),

@@ -110,7 +110,7 @@ const keptUndeclared = (objects, { rights }) => podsIn(objects).flatMap(({ workl
 const under = (path, rules) => rules.map(([field, ...rule]) => [`${path}.${field}`, ...rule]);
 
 /** Of what Kubernetes gives a list of, one that is not on it. */
-const offTheList = (thing) => ({ what: `${thing} that Kubernetes' level "baseline" admits for no pod` });
+const offTheList = (thing, level = "baseline") => ({ what: `${thing} that Kubernetes' level "${level}" admits for no pod` });
 
 /**
  * What a security context may say of each field that decides what holds a
@@ -168,17 +168,28 @@ const SYSCTLS = Object.freeze([
 const APP_ARMOR = "container.apparmor.security.beta.kubernetes.io/";
 const holdsByAnnotation = (value) => ["", "runtime/default"].includes(value) || (typeof value === "string" && value.startsWith("localhost/"));
 
-/** What a pod's volume asks for where it is a directory of its node's. */
-const nodeFiles = (volume) => [ownMember(volume, "hostPath")].filter((given) => given !== undefined && given !== null).map((given) => ({
-  what: "its node's files",
-  by: `volume ${quoted(volume.name)}, hostPath ${quoted(ownMember(given, "path"))}`,
-  instead: "A directory of a node's reaches a pod by a claim (persistentVolumeClaim), from a PersistentVolume that whoever runs the node applies.",
-}));
+/**
+ * The kinds of volume that a pod asks nothing of its node by: what its namespace
+ * holds, a directory of the pod's own, a claim, an image, and what a driver of the
+ * cluster's serves. They are those that Kubernetes' level `restricted` admits, by its
+ * release 1.37. A node gets any other for the pod, as root and from its own address,
+ * so no policy on what the bundle calls holds that.
+ */
+const VOLUMES = Object.freeze(["configMap", "csi", "downwardAPI", "emptyDir", "ephemeral", "image", "persistentVolumeClaim", "projected", "secret"]);
+
+/** What a pod's volume asks for where it is of another kind. */
+const askedByVolume = (volume) => Object.entries(isRecord(volume) ? volume : {})
+  .filter(([kind, given]) => kind !== "name" && !VOLUMES.includes(kind) && given !== null)
+  .map(([kind, given]) => ({
+    ...(kind === "hostPath" ? { what: "its node's files", by: `hostPath ${quoted(ownMember(given, "path"))}` } : { ...offTheList("a volume", "restricted"), by: kind }),
+    instead: "A directory of a node's, a share or a disk reaches a pod by a claim (persistentVolumeClaim), from a PersistentVolume that whoever runs the cluster applies.",
+  }))
+  .map(({ by, ...need }) => ({ ...need, by: `volume ${quoted(volume.name)}, ${by}` }));
 
 /** What a pod asks for of its node, or of what holds it there, its containers apart. */
 const podAsks = ({ metadata, spec }) => [
   ...asks(spec, POD),
-  ...list(spec.volumes).flatMap(nodeFiles),
+  ...list(spec.volumes).flatMap(askedByVolume),
   ...list(ownMember(spec.securityContext, "sysctls")).map((sysctl) => ownMember(sysctl, "name"))
     .filter((name) => !SYSCTLS.includes(name))
     .map((name) => ({ ...offTheList("a kernel setting"), by: `sysctl ${quoted(name)}` })),

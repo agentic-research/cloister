@@ -15,22 +15,23 @@ import { isObject } from "./manifest-objects.mjs";
 const POD_TEMPLATE = Object.freeze(["spec", "template", "spec"]);
 
 /**
- * The objects that carry a pod spec, and where it is. Data, so a workload
- * kind this does not know is an entry to add, and an unknown one is simply
- * not read: nothing is checked of its pods, and nothing is assumed about them.
+ * The objects that carry a pod spec, where it is, and the `resource` that each
+ * is at the API server. Data, so a workload kind this does not know is an entry
+ * to add, and an unknown one is simply not read: nothing is checked of its pods,
+ * and nothing is assumed about them.
  */
 export const WORKLOADS = Object.freeze([
-  { group: "", kind: "Pod", path: ["spec"] },
-  { group: "apps", kind: "Deployment", path: POD_TEMPLATE },
-  { group: "apps", kind: "StatefulSet", path: POD_TEMPLATE },
-  { group: "apps", kind: "DaemonSet", path: POD_TEMPLATE },
-  { group: "apps", kind: "ReplicaSet", path: POD_TEMPLATE },
-  { group: "", kind: "ReplicationController", path: POD_TEMPLATE },
-  { group: "batch", kind: "Job", path: POD_TEMPLATE },
-  { group: "batch", kind: "CronJob", path: ["spec", "jobTemplate", "spec", "template", "spec"] },
-  { group: "serving.knative.dev", kind: "Service", path: POD_TEMPLATE },
-  { group: "serving.knative.dev", kind: "Configuration", path: POD_TEMPLATE },
-  { group: "serving.knative.dev", kind: "Revision", path: ["spec"] },
+  { group: "", kind: "Pod", resource: "pods", path: ["spec"] },
+  { group: "apps", kind: "Deployment", resource: "deployments", path: POD_TEMPLATE },
+  { group: "apps", kind: "StatefulSet", resource: "statefulsets", path: POD_TEMPLATE },
+  { group: "apps", kind: "DaemonSet", resource: "daemonsets", path: POD_TEMPLATE },
+  { group: "apps", kind: "ReplicaSet", resource: "replicasets", path: POD_TEMPLATE },
+  { group: "", kind: "ReplicationController", resource: "replicationcontrollers", path: POD_TEMPLATE },
+  { group: "batch", kind: "Job", resource: "jobs", path: POD_TEMPLATE },
+  { group: "batch", kind: "CronJob", resource: "cronjobs", path: ["spec", "jobTemplate", "spec", "template", "spec"] },
+  { group: "serving.knative.dev", kind: "Service", resource: "services", path: POD_TEMPLATE },
+  { group: "serving.knative.dev", kind: "Configuration", resource: "configurations", path: POD_TEMPLATE },
+  { group: "serving.knative.dev", kind: "Revision", resource: "revisions", path: ["spec"] },
 ]);
 
 const at = (obj, path) => path.reduce((value, key) => ownMember(value, key), obj);
@@ -64,14 +65,17 @@ export function podsIn(objects) {
 }
 
 /**
- * Every image a manifest's workloads run: each container's, by workload and
- * container name (ADR-0083 §5).
+ * Every image a manifest's workloads run: each container's, and each that a pod has
+ * as a volume, whose files its containers may run (ADR-0083 §5).
  *
- * @returns {Array<{workload: string, container: string, image: string}>}
+ * @returns {Array<{where: string, image: string}>} `where`: the workload, and which
+ *   container of it runs the image, or which volume of it holds that
  */
-export const containerImages = (objects) =>
-  podsIn(objects).flatMap(({ workload, containers }) =>
-    containers.map(({ name, spec }) => ({ workload, container: name, image: typeof spec.image === "string" ? spec.image : "" })));
+export const podImages = (objects) => podsIn(objects).flatMap(({ workload, containers, spec: { volumes } }) => [
+  ...containers.map(({ name, spec: { image } }) => ({ where: `container ${JSON.stringify(name)} runs`, image })),
+  ...list(volumes).filter((volume) => isRecord(ownMember(volume, "image")))
+    .map((volume) => ({ where: `volume ${JSON.stringify(volume.name)} holds`, image: ownMember(volume.image, "reference") })),
+].map(({ where, image }) => ({ where: `${workload} ${where}`, image: typeof image === "string" ? image : "" })));
 
 /** The labels a pod's template gives it, and the names its containers give their TCP ports. */
 const templateOf = ({ metadata, containers }) => ({

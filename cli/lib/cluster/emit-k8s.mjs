@@ -67,7 +67,7 @@ import { GUESTS_ONLY, holdManifests, levelOf } from "./k8s-privileges.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_SERVICE, KNATIVE_VISIBILITY_LABEL, KNATIVE_WORKLOADS, isClusterLocal } from "./knative-routes.mjs";
 import { addressesIn, clusterService, configSources, containerStrings } from "./manifest-addresses.mjs";
 import { isObject, manifestObjects } from "./manifest-objects.mjs";
-import { containerImages, hostPorts, podTemplates } from "./manifest-pods.mjs";
+import { hostPorts, podImages, podTemplates } from "./manifest-pods.mjs";
 import { holdCalls, holdCallers, namespacesCalled, refuseWritten } from "./manifest-policies.mjs";
 import { statedNamespace } from "./manifest-scope.mjs";
 import { SERVICE, publishedHostPort, servicesOf, wholeLabel } from "./manifest-services.mjs";
@@ -957,8 +957,8 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
     ...placed.map((b) => ({ bundle: b.name, namespace: b.name })),
     ...knative.map((b) => ({ bundle: b.name, namespace: checked.find((k) => k.bundle === b.name).namespace })),
   ];
-  // Each file's container images, for `--locked` (ADR-0083 §5).
-  const images = [...manifests].flatMap(([bundle, own]) => own.map((f) => ({ bundle, path: f.path, images: containerImages(f.objects) })));
+  // The images in each file, for `--locked` (ADR-0083 §5).
+  const images = [...manifests].flatMap(([bundle, own]) => own.map((f) => ({ bundle, path: f.path, images: podImages(f.objects) })));
   const published = placed.flatMap((b) => inspected.get(b.name).nodePorts.map((p) => ({ bundle: b.name, ...p })));
   return {
     files, applies, checked, references: [...found.references, ...named], unreferenced: found.unreferenced.filter((c) => !isNamed(c)),
@@ -1062,12 +1062,12 @@ export function addressNotes({ references, unread, unreferenced }) {
 
 /**
  * What `cluster k8s --locked` refuses (ADR-0083 §5), one sentence each: a
- * container whose image carries no digest, and one that runs its bundle's
- * image by another digest. A lowered manifest is the operator's file, and
+ * container or a volume whose image carries no digest, and one that has its
+ * bundle's image by another digest. A lowered manifest is the operator's file, and
  * lowering never overwrites one, so a manifest lowered before its image was
  * pinned is caught here.
  *
- * @param {{manifests: Array<{bundle: string, path: string, images: Array<{workload: string, container: string, image: string}>}>,
+ * @param {{manifests: Array<{bundle: string, path: string, images: ReturnType<typeof podImages>}>,
  *          decided: Map<string, string>}} input
  *   the manifests' images (from `lowerK8s`), and the image each of their
  *   bundles runs, as every placement decides it (`decidedImage`), or "" when
@@ -1077,29 +1077,29 @@ export function addressNotes({ references, unread, unreferenced }) {
 export function lockedManifestProblems({ manifests, decided }) {
   const problems = [];
   const repository = (ref) => `${ref.registry ?? ""}/${ref.repository}`;
-  for (const { bundle, path, images: running } of manifests) {
+  for (const { bundle, path, images } of manifests) {
     const pin = decided.get(bundle) ?? "";
     const decidedRef = pin === "" ? null : parseImageRef(pin);
     const pinned = decidedRef?.digest ? decidedRef : null;
-    for (const { workload, container, image } of running) {
-      const where = `${path}: ${workload} container ${JSON.stringify(container)}`;
+    for (const { where, image } of images) {
+      const has = `${path}: ${where}`;
       // A manifest is a file a person may edit: its image is read as Docker
       // reads it (ADR-0083 §2), and one cloister does not read is said.
       const unread = image === "" ? null : imageRefProblem(image);
       const ref = image === "" || unread !== null ? null : parseImageRef(image);
       if (unread !== null) {
         problems.push(
-          `${where} runs ${JSON.stringify(image)}, which ${unread}. --locked applies only a digest cluster.toml ` +
+          `${has} ${JSON.stringify(image)}, which ${unread}. --locked applies only a digest cluster.toml ` +
           `writes or cluster.lock.toml pins (ADR-0083 §5)`,
         );
       } else if (!ref?.digest) {
         problems.push(
-          `${where} runs ${image || "no image"}, which is not pinned by digest. --locked applies only a digest ` +
+          `${has} ${image || "no image"}, which is not pinned by digest. --locked applies only a digest ` +
           `cluster.toml writes or cluster.lock.toml pins (ADR-0083 §5)`,
         );
       } else if (pinned && repository(ref) === repository(pinned) && ref.digest !== pinned.digest) {
         problems.push(
-          `${where} runs ${image}, but bundle "${bundle}" runs ${pin} (ADR-0083 §1). Update the manifest, or ` +
+          `${has} ${image}, but bundle "${bundle}" runs ${pin} (ADR-0083 §1). Update the manifest, or ` +
           `remove it and lower it again (ADR-0083 §5)`,
         );
       }

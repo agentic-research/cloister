@@ -180,6 +180,25 @@ test("a field that is left out, null or at its default asks for nothing", async 
   }
 });
 
+test("a pod's volume is its namespace's, a claim or an image, and none that its node gets for it", async () => {
+  // Each kind of volume that an API server has, by its own document (release 1.37.0). On 2026-12-31 its level
+  // `restricted` took a pod with one of the first list, and refused a pod with one of the second.
+  const [TAKEN, REFUSED] = [
+    ["configMap", "csi", "downwardAPI", "emptyDir", "ephemeral", "image", "persistentVolumeClaim", "projected", "secret"],
+    ["awsElasticBlockStore", "azureDisk", "azureFile", "cephfs", "cinder", "fc", "flexVolume", "flocker", "gcePersistentDisk", "gitRepo", "glusterfs", "iscsi", "nfs",
+      "photonPersistentDisk", "portworxVolume", "quobyte", "rbd", "scaleIO", "storageos", "vsphereVolume"],
+  ];
+  const having = (...volumes) => pods({ volumes: volumes.map((source, i) => ({ name: `v${i}`, ...source })) });
+  const asksFor = (kind, i = 0) => `${APP} asks for a volume that Kubernetes' level "restricted" admits for no pod (volume "v${i}", ${kind})`;
+  for (const kind of TAKEN) assert.deepEqual(await saidOf([bundle("app")], { app: having({ [kind]: {} }) }), [], kind);
+  for (const kind of REFUSED) assert.deepEqual(await saidOf([bundle("app")], { app: having({ [kind]: {} }) }), [asksFor(kind)], kind);
+  // One that names no kind is a directory of the pod's own. A kind that no list has is not known to be its namespace's.
+  assert.deepEqual(await saidOf([bundle("app")], { app: having({}, { nfs: null }, { emptyDir: null }) }), []);
+  assert.deepEqual(await saidOf([bundle("app")], { app: having({ secret: { secretName: "s" } }, { share: {} }, { iscsi: {} }) }), [asksFor("share", 1), asksFor("iscsi", 2)]);
+  const share = (docs) => { template(docs, "app", "Service").spec.volumes = [{ name: "v0", nfs: { server: "192.0.2.1", path: "/srv" } }]; };
+  assert.deepEqual(await saidOf([bundle("app", "knative")], { app: share }), [asksFor("nfs").replace("Deployment", () => "Service")]);
+});
+
 test("a node's own directory comes to a pod by a claim, and the volume that gives it is not the bundle's", async () => {
   const volume = (source) => (docs) => {
     pods({ volumes: [{ name: "data", persistentVolumeClaim: { claimName: "data" } }] })(docs);
@@ -189,7 +208,7 @@ test("a node's own directory comes to a pod by a claim, and the volume that give
     );
   };
   // A PersistentVolume is the whole cluster's, whatever it names (§15).
-  for (const source of [{ hostPath: { path: "/srv" } }, { local: { path: "/srv" } }, { csi: { driver: "disk.example.com", volumeHandle: "data" } }]) {
+  for (const source of [{ hostPath: { path: "/srv" } }, { local: { path: "/srv" } }, { nfs: { server: "192.0.2.1", path: "/srv" } }, { csi: { driver: "disk.example.com", volumeHandle: "data" } }]) {
     assert.deepEqual(await saidOf([bundle("app")], { app: volume(source) }), ['bundle "app" manifest app.yaml: PersistentVolume "data"'], JSON.stringify(source));
   }
   const claimed = (docs) => { volume({})(docs); docs.pop(); };
@@ -224,7 +243,7 @@ a bundle is a guest of the node its pods run on (ADR-0078 §12), and these ask f
   bundle "app" manifest app.yaml: Deployment "app" asks for its node's files (volume "data", hostPath "/srv")
 Take each out of its manifest: cluster.toml has no field for such a need. What runs a node, such as a network plugin or a storage driver, is the platform's: \
 apply that apart from these manifests, and name its Service where a bundle calls it (kubernetesService, ADR-0069 §1).
-A directory of a node's reaches a pod by a claim (persistentVolumeClaim), from a PersistentVolume that whoever runs the node applies.
+A directory of a node's, a share or a disk reaches a pod by a claim (persistentVolumeClaim), from a PersistentVolume that whoever runs the cluster applies.
 each container's manifest says that it keeps none of root's rights but what its bundle declares, can gain none, and has its system calls filtered (ADR-0078 §12). These do not:
   bundle "app" manifest app.yaml: Deployment "app" container "app" ${NOTHING_SAID}
   bundle "db" manifest db.yaml: Deployment "db" container "db" ${NOTHING_SAID}

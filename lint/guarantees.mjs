@@ -138,7 +138,7 @@ export const GUARANTEES = Object.freeze([
       },
       knative: {
         checks: [
-          test(LOCKED, "kubernetes and knative: every init and app container's image is read, from every workload kind"),
+          test(LOCKED, "kubernetes and knative: every init and app container's image is read, and each that is a volume, from every workload kind"),
           ci("lowered-knative", "smoke:lowered-knative"),
           test("cli/test/facts/kubernetes-manifest.test.mjs", "--locked holds a Knative Service's image to the digest its bundle is pinned by, as a Deployment's"),
         ],
@@ -267,7 +267,10 @@ export const GUARANTEES = Object.freeze([
               "cluster, such as a mesh's own route: `cluster k8s` copies a kind that it does not know (ADR-0070 §2)",
             "ADR-0082's boundary authenticates a caller on ingress, whichever way it came",
           ),
-          POD_NO_MANIFEST_SHOWS("keeps the rights of root's that its runtime gives, and holds its account's token, unless what makes it says otherwise, and may ask for what is its node's"),
+          POD_NO_MANIFEST_SHOWS(
+            "keeps the rights of root's that its runtime gives, and holds its account's token, unless what makes it says otherwise, and may " +
+              "ask for what is its node's. The bundle's own program is given no right to make one (ADR-0078 §15)",
+          ),
         ],
       },
       cloudRun: {
