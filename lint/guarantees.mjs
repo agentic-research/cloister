@@ -267,7 +267,10 @@ export const GUARANTEES = Object.freeze([
               "cluster, such as a mesh's own route: `cluster k8s` copies a kind that it does not know (ADR-0070 §2)",
             "ADR-0082's boundary authenticates a caller on ingress, whichever way it came",
           ),
-          POD_NO_MANIFEST_SHOWS("keeps the rights of root's that its runtime gives, and holds its account's token, unless what makes it says otherwise, and may ask for what is its node's"),
+          POD_NO_MANIFEST_SHOWS(
+            "keeps the rights of root's that its runtime gives, and holds its account's token, unless what makes it says otherwise, and may " +
+              "ask for what is its node's. The bundle's own program is given no right to make one (ADR-0078 §15)",
+          ),
         ],
       },
       cloudRun: {

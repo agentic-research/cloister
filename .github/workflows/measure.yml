@@ -6,9 +6,9 @@ name: measure
 permissions:
   contents: read
 jobs:
-  upgrade:
+  knative:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -26,168 +26,58 @@ jobs:
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
       run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: file up/cluster.toml
+    - name: smoke:lowered-knative
       run: |
-        mkdir -p $(dirname /tmp/w/up/cluster.toml)
-        cat > /tmp/w/up/cluster.toml <<'END_OF_FILE'
-        [metadata]
-        name = "up"
-        version = "0.1.0"
-
-        # A program that asks the cluster's API server, whose operator's manifest lets it start Jobs there.
-        [[bundles]]
-        name = "tool"
-        description = "Starts Jobs by the cluster's API server."
-        tier = "cluster"
-        kind = "external"
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "knative"
-        manifest = "tool.yaml"
-
-        [[bundles.placements.ports]]
-        name = "http"
-        port = 80
-
-        [[bundles.ports]]
-        name = "http"
-        port = 8080
-        appProtocol = "art.http"
-        expose = "cluster"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        entryPoint = "/agnhost"
-        args = ["netexec", "--http-port=8080"]
-        outside = "any"
-
-        [[connections]]
-        from = "tool"
-        name = "cluster-api"
-        appProtocol = "art.http"
-
-        [[connections.targets]]
-        env = "local"
-
-        [connections.targets.kubernetesService]
-        name = "kubernetes"
-        namespace = "default"
-        port = 443
-        END_OF_FILE
-    - name: file rights.yaml
+        SECONDS=0
+        task smoke:lowered-knative
+        echo "took $SECONDS s"
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-kind
       run: |
-        mkdir -p $(dirname /tmp/w/rights.yaml)
-        cat > /tmp/w/rights.yaml <<'END_OF_FILE'
-        ---
-        apiVersion: rbac.authorization.k8s.io/v1
-        kind: Role
-        metadata:
-          name: tool
-          namespace: tool
-        rules:
-          - apiGroups: [batch]
-            resources: [jobs]
-            verbs: [get, list, watch, create, delete]
-          - apiGroups: [""]
-            resources: [pods, pods/ephemeralcontainers]
-            verbs: [get, list, watch, create, patch, delete]
-        ---
-        apiVersion: rbac.authorization.k8s.io/v1
-        kind: RoleBinding
-        metadata:
-          name: tool
-          namespace: tool
-        roleRef:
-          apiGroup: rbac.authorization.k8s.io
-          kind: Role
-          name: tool
-        subjects:
-          - kind: ServiceAccount
-            name: default
-            namespace: tool
-        END_OF_FILE
-    - name: file edit.mjs
+        SECONDS=0
+        task smoke:lowered-kind
+        echo "took $SECONDS s"
+  drafted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-drafted
       run: |
-        mkdir -p $(dirname /tmp/w/edit.mjs)
-        cat > /tmp/w/edit.mjs <<'END_OF_FILE'
-        // Follow what the refusal says: node edit.mjs <checkout> <cluster directory> <step>
-        import { readFileSync, writeFileSync } from "node:fs";
-        import { createRequire } from "node:module";
-        import { join } from "node:path";
-        const [root, dir, step] = process.argv.slice(2);
-        const { parseAllDocuments, stringify } = createRequire(join(root, "package.json"))("yaml");
-        const at = (file) => join(dir, file);
-        const read = (file) => parseAllDocuments(readFileSync(at(file), "utf8")).map((d) => d.toJSON()).filter(Boolean);
-        const write = (file, objects) => writeFileSync(at(file), objects.map((o) => stringify(o)).join("---\n"));
-        // The first way: each of those rights out of its Role.
-        if (step === "out") {
-          const docs = read("tool.yaml");
-          for (const rule of docs.find((o) => o.kind === "Role").rules) rule.verbs = rule.verbs.filter((verb) => !["create", "patch"].includes(verb));
-          write("tool.yaml", docs);
-        }
-        // The other: its bundle placed kubernetes, whose container's own port is what a peer dials.
-        if (step === "place") writeFileSync(at("cluster.toml"), readFileSync(at("cluster.toml"), "utf8").replace('kind = "knative"', 'kind = "kubernetes"').replace(/\[\[bundles\.placements\.ports\]\]\nname = "http"\nport = 80\n\n/, ""));
-        END_OF_FILE
-    - name: file upgrade.sh
-      run: |
-        mkdir -p $(dirname /tmp/w/upgrade.sh)
-        cat > /tmp/w/upgrade.sh <<'END_OF_FILE'
-        # What the refusal says followed, each of its two ways, on a cluster that runs what the code before wrote. $1: the new checkout, $2: the old one, $3: the cluster directory, $4: only-files
-        set +e
-        say() { echo "== $*"; }
-        NEW="node $1/bin/cloister.mjs"; OLD="node $2/bin/cloister.mjs"; D=$3; T=/tmp/up; H=$(dirname "$0")
-        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
-        mkdir -p $T
-        k8s() { $NEW cluster k8s --dir "$1" --env local --out "$T/out-$2" --fail-on unknown > $T/said 2>&1; echo "  ended $?"; cut -c1-640 $T/said | grep -v "^cloister cluster k8s: wrote" | head -24; }
-        $OLD cluster lower --dir "$D" --env local > $T/said 2>&1; echo "  the old code's lower ended $?"; grep -v wrote $T/said | cut -c1-300
-        cat "$H/rights.yaml" >> "$D/tool.yaml"
-        $OLD cluster k8s --dir "$D" --env local --out $T/out-before --fail-on unknown > $T/said 2>&1; echo "== the old code: ended $?"; grep -v wrote $T/said | cut -c1-300 | head
-        say "the new code, the same files"; k8s "$D" refused
-        rm -rf $T/narrow $T/placed; cp -R "$D" $T/narrow; cp -R "$D" $T/placed
-        node "$H/edit.mjs" "$1" $T/narrow out; say "one way: each of those rights out of its Role"; k8s $T/narrow narrow
-        node "$H/edit.mjs" "$1" $T/placed place; say "the other: its bundle placed kubernetes, the manifest as it was"; k8s $T/placed kept
-        rm $T/placed/tool.yaml; $NEW cluster lower --dir $T/placed --env local > $T/said 2>&1; echo "  lower ended $?"; grep -v wrote $T/said | cut -c1-300; cat "$H/rights.yaml" >> $T/placed/tool.yaml
-        say "and its manifest lowered again, with the same Role"; k8s $T/placed placed
-        [ "$4" = only-files ] && exit 0
-        V=knative-v1.24.0
-        kind create cluster --name up --wait 150s 2>&1 | tail -1
-        K="kubectl --context kind-up"
-        for url in https://github.com/knative/serving/releases/download/$V/serving-crds.yaml https://github.com/knative/serving/releases/download/$V/serving-core.yaml https://github.com/knative-extensions/net-kourier/releases/download/$V/kourier.yaml; do
-          curl -fsSL --retry 2 -m 60 -o /tmp/part.yaml "$url" || echo "not fetched: $url"
-          $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1 || { sleep 5; $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1; echo "applied again: $?"; }
-        done
-        $K wait --for=condition=Available deployment --all -n knative-serving --timeout=300s | tail -1
-        $K wait --for=condition=Available deployment --all -n kourier-system --timeout=300s | tail -1
-        $K patch configmap/config-network -n knative-serving --type merge --patch '{"data":{"ingress-class":"kourier.ingress.networking.knative.dev"}}'
-        $K create namespace free > /dev/null; sleep 5
-        $K -n free run caller --image=$IMAGE --restart=Never --command -- /agnhost pause; $K -n free wait --for=condition=Ready pod/caller --timeout=90s
-        apply() { sh "$T/out-$1/apply.sh" --context kind-up > $T/applied 2>&1; echo "  apply ended $?"; cut -c1-300 $T/applied; }
-        as_tool() { $K --as=system:serviceaccount:tool:default "$@" 2>&1 | grep -v "^Warning"; }
-        SERVES="containers: [{name: main, image: \"$IMAGE\", args: [netexec, --http-port=8080]}]"
-        job() { printf '{apiVersion: batch/v1, kind: Job, metadata: {name: %s, namespace: tool}, spec: {template: {metadata: {labels: {made: %s}}, spec: {restartPolicy: Never, %s}}}}' "$1" "$1" "$SERVES" | as_tool create -f - | cut -c1-260; }
-        node() { printf '{apiVersion: v1, kind: Pod, metadata: {name: %s, namespace: tool}, spec: {hostPID: true, containers: [{name: main, image: "%s", args: [pause], securityContext: {privileged: true}}]}}' "$1" "$IMAGE" | as_tool create -f - | cut -c1-300; }
-        pods() { $K -n tool get pods --no-headers -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,MADE:.metadata.labels.made | sed 's/^/    /'; }
-        called() { # <label>: whether a pod of another namespace, whom nobody declares, gets an answer from the pod that has it
-          local ip; ip=$($K -n tool get pods -l "$1" --field-selector=status.phase=Running -o jsonpath='{.items[0].status.podIP}'); echo "    asked from another namespace, $1: $($K -n free exec caller -- curl -s -m 6 -o /dev/null -w '%{http_code}' "http://$ip:8080/hostname" 2> /dev/null)"; }
-        say "what the old code wrote, applied"; apply before; $K -n tool wait ksvc/tool --for=condition=Ready --timeout=200s
-        say "the program starts a Job, and a pod that is its node's"; job first; node one; sleep 12; pods; called made=first
-        say "one way, applied over it"; apply narrow; sleep 3; job second; node two; pods
-        echo "    it may delete what it made: $(as_tool auth can-i delete jobs -n tool)"
-        say "the other way, applied over it, the Knative Service left there"; apply placed; pods; $K -n tool get service,ksvc 2>&1 | cut -c1-140 | sed 's/^/    /'
-        say "the Knative Service deleted, and applied again"; $K -n tool delete ksvc tool; sleep 5; apply placed; $K -n tool rollout status deployment/tool --timeout=120s | tail -1
-        job third; node three; sleep 12; pods; called made=first; called made=third
-        P=$($K -n tool get pods -l app.kubernetes.io/name=tool -o jsonpath='{.items[0].metadata.name}')
-        echo "    a privileged container added to $P: $(as_tool -n tool patch pod "$P" --subresource=ephemeralcontainers --type=strategic --patch "{\"spec\":{\"ephemeralContainers\":[{\"name\":\"added\",\"image\":\"$IMAGE\",\"args\":[\"pause\"],\"securityContext\":{\"privileged\":true}}]}}" | cut -c1-360)"
-        echo "    and one that asks for nothing: $(as_tool -n tool patch pod "$P" --subresource=ephemeralcontainers --type=strategic --patch "{\"spec\":{\"ephemeralContainers\":[{\"name\":\"plain\",\"image\":\"$IMAGE\",\"args\":[\"pause\"]}]}}" | cut -c1-360)"
-        true
-        END_OF_FILE
-    - name: old
-      run: |
-        git fetch -q --depth=1 origin 2615ed7750c4fa79e0cd232ff0de1e381b96d84f
-        mkdir -p /tmp/old
-        git archive 2615ed7750c4fa79e0cd232ff0de1e381b96d84f | tar -x -C /tmp/old
-        ln -s $PWD/node_modules /tmp/old/node_modules
-    - name: ask
-      run: |
-        bash /tmp/w/upgrade.sh $PWD /tmp/old /tmp/w/up
+        SECONDS=0
+        task smoke:lowered-drafted
+        echo "took $SECONDS s"

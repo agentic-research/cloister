@@ -77,6 +77,9 @@ Amended a sixth time 2026-12-31 (§15): no program leads callers outside the
 cluster to a Knative bundle, or has Knative run pods in a `kubernetes` one's
 namespace.
 
+Amended a seventh time 2026-12-31 (§15): a Knative bundle's program is given no
+right to run a pod in its namespace, where nothing would hold it.
+
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -988,7 +991,9 @@ Namespace in its manifest, at `privileged`.
 
 - a pod that no manifest shows: which of its runtime's rights it keeps, and in a
   Knative bundle's namespace, what it asks for of its node. An admission policy
-  that `cluster k8s` writes for each bundle's pods would hold both;
+  that `cluster k8s` writes for each bundle's pods would hold both. *Amended
+  2026-12-31:* such a bundle's own program is given no right to make one there
+  (§15);
 - a volume that a pod's node mounts over a network (`nfs`, for one), which is a
   call of the node's to a host that `outside` (§10) says nothing of;
 - a device that a manifest asks for by a resource's name, which whoever runs the
@@ -1295,12 +1300,27 @@ these. Each was tried, on kind 0.33.0 or on the release named.
 | send its callers to an address that is not its bundle's | a new or changed EndpointSlice or Endpoints | As above, and a host outside the cluster was sent part of the calls as well, where the caller may call one. A Knative bundle's calls all went where its revision's Endpoints said |
 | publish its bundle outside the cluster, for a Knative bundle | a new or changed Knative Service, Route or DomainMapping. *Amended the same day:* or whatever else leads callers there from outside, such as an Ingress or a Service (ADR-0070 §2) | A port's `expose` says whether a Knative bundle answers outside, and its Service's label holds that (ADR-0070 §2). A program took the label off, and its bundle answered there. It did so by a Route that the program wrote too, and by a DomainMapping, where the cluster lets one claim its name |
 | *Added the same day:* have Knative run pods there, for a `kubernetes` bundle | a new or changed Knative Service, Configuration or Revision | A Knative Service in the namespace of such a bundle was answered from outside the cluster, though the policies there admit nobody (ADR-0070 §2) |
+| *Added the same day:* run pods there that are not held as its bundle's are, for a Knative bundle | a new or changed object of a kind that runs pods: a Pod, a Job or a Deployment, for three, or a Knative Service, Configuration or Revision | Such a bundle's namespace may hold what is no bundle's (ADR-0070 §4), so nothing there holds a pod that is not its Service's. The Namespace asks for no level (§12): a privileged pod that a program made there ran in its node's process namespace, and saw 196 devices where its Service's own saw 16. The policy written for the bundle goes by the label that Knative gives its Service's pods. It held no pod that a program made there, by any of ten kinds, nor its Service's own once the program had taken the label off |
+| *Added the same day:* add a container there that asks for what is its node's, for a Knative bundle | a write of a pod's `ephemeralcontainers` | A program added one to its Service's pod, and that container saw 196 devices, where the program's own saw 16. In a namespace that asks for the level `baseline` the API server refused it |
 | say what room the cluster's storage has | a new or changed CSIStorageCapacity | The scheduler goes by one in any namespace. It chose a node for another bundle's pod on the word of one |
 | take a device that another bundle holds | a write of a ResourceClaim's `status` | On release 1.34.0 a claim whose status named the device of another's was given it. Release 1.37.0 asks for a right that no Role gives |
 | take rights that it was not given | `escalate` on a Role, `bind` on one or on a ClusterRole | The API server lets an account give no more than it has, but for these two |
 
 A `*` gives each of these, so a rule names what its program needs. A name
 spelled in another way gives nothing, and is not refused.
+
+*Added the same day:* a program that is to run pods, such as Jobs, has its
+bundle placed `kubernetes`. The policies there select every pod of the
+namespace, and the Namespace asks for the level, so what the program runs is
+held as what the manifest runs is. A Job that such a program started answered no
+pod of another namespace, and the API server refused the program a privileged
+pod. A Knative bundle runs its Knative Service alone, by its manifest (ADR-0070
+§4) and by its program.
+
+The rule goes by the right, whatever the bundle's `outside` says. A bundle whose
+program calls that server says `"any"` (§14), so no policy of cloister's holds
+what its pods call. What they ask of their node is held all the same (§12), and
+such a right would undo that.
 
 **A manifest gives rights to its bundle's own programs.** A RoleBinding is
 refused that takes in another bundle's account, or everybody's, such as
@@ -1317,7 +1337,8 @@ these manifests.
 **What is not held yet:**
 
 - what §12 and §14 leave open of a pod that no manifest shows, which a program
-  makes by its rights too;
+  makes by its rights too. *Amended the same day:* a `kubernetes` bundle's does,
+  and a Knative one's has no right to;
 - another way in to a Knative bundle that its manifest holds beside its Service,
   such as a Route, whatever its port's `expose` says (ADR-0070 §2). *Amended the
   same day:* each is held to the port now;
@@ -1334,7 +1355,9 @@ these manifests.
 
 Prior art: the cluster's own role `admin` writes none of what the table names in
 Kubernetes' own API groups but a NetworkPolicy and a Service, and may neither
-`escalate` nor `bind` (release 1.37.0). Config Sync keeps the two scopes apart
+`escalate` nor `bind` (release 1.37.0). *Amended the same day:* it writes what
+runs pods as well, which the table names for a Knative bundle, and adds no
+container to a pod that runs. Config Sync keeps the two scopes apart
 as well. Of a root source of truth, which holds "cluster-scoped and
 namespace-scoped configs", it says that a "central administrator typically
 governs" it. A namespace's own holds "namespace-scoped configs", and may be left
@@ -1342,7 +1365,8 @@ to "non-administrative users" ([configuring more than one source of
 truth](https://docs.cloud.google.com/kubernetes-engine/config-sync/docs/how-to/multiple-repositories)).
 GKE's guide asks for "a Role with a RoleBinding" where the resources are in one
 namespace, and that no account is bound to a role with `escalate` or `bind`, nor
-any role to `system:authenticated` ([best practices for GKE
+any role to `system:authenticated`. It also says: "Unless necessary, don't give
+Pods permission to self-modify" ([best practices for GKE
 RBAC](https://docs.cloud.google.com/kubernetes-engine/docs/best-practices/rbac)).
 GKE refuses a Service that lists `externalIPs`, by default in clusters created
 since 1.21 ([hardening your cluster's
@@ -1375,6 +1399,9 @@ Rejected:
   program nothing that it has not (above).
 - **Take a write of a Service, and leave its addresses to the cluster.** Some
   clusters refuse a Service that lists any, and kind does not.
+- **Hold every pod in a Knative bundle's namespace**, by a policy that selects
+  them all and a level on the Namespace. Both would hold what is no bundle's
+  there (ADR-0070 §4).
 
 Held by `cli/test/cluster/manifest-scope.test.mjs` and
 `cli/test/cluster/manifest-rights.test.mjs`. CI's lowered-kind job asks the API

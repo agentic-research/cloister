@@ -58,11 +58,11 @@ const PLACED_KUBERNETES = "Or, where the program is to run pods, place its bundl
  * lets them in (knative-routes.mjs). Its namespace may hold what is no bundle's, so its
  * policy selects its Service's pods alone, by the label that Knative gives them, and its
  * Namespace asks for no level. No policy held a pod that its program made there, or
- * whose label the program took off, and one had its node's processes. The scheduler goes
- * by what an object in any namespace says of a storage driver's room. A claim has the
- * device that its status names, though another's has it (release 1.34.0; 1.37.0 asks for
- * a right that no Role gives). An account may write a Role and a binding that give no
- * more than it has, unless it may `escalate` the one or `bind` in the other.
+ * whose label the program took off, and a privileged one ran. The scheduler goes by what
+ * an object in any namespace says of a storage driver's room. A claim has the device that
+ * its status names, though another's has it (release 1.34.0; 1.37.0 asks for a right that
+ * no Role gives). An account may write a Role and a binding that give no more than it has,
+ * unless it may `escalate` the one or `bind` in the other.
  *
  * Of what Kubernetes itself has there, the cluster's own role `admin` writes none of
  * these but a NetworkPolicy, a Service and, in a Knative bundle's, what runs pods.

@@ -238,15 +238,17 @@ Write what the program may do as a Role in the bundle's manifest, and bind that.
   ];
   assert.deepEqual(await saidOf([bundle("app")], { app: holding(...narrow) }), []);
   // A program that is to run pods has another way: its bundle placed kubernetes, whose policies and Namespace hold them.
-  const starts = holding(role(rule("batch", "jobs", "create"), rule("", ["pods", "pods/ephemeralcontainers"], "patch")), binding());
-  await assert.rejects(k8s([bundle("app", "knative")], { app: starts }), new Error(`\
-${RULE}
-  bundle "app" manifest app.yaml: Role "app" lets a program ${PODS} (rules[0]: "create" on "jobs")
-  bundle "app" manifest app.yaml: Role "app" lets a program ${PODS} (rules[1]: "patch" on "pods")
-  bundle "app" manifest app.yaml: Role "app" lets a program ${ADDED} (rules[1]: "patch" on "pods/ephemeralcontainers")
-${TAKE}
-Or, where the program is to run pods, place its bundle kubernetes: the policies and the Namespace of such a bundle hold every pod there.`));
-  assert.deepEqual(await saidOf([bundle("app")], { app: starts }), []);
+  const PLACE = "Or, where the program is to run pods, place its bundle kubernetes: the policies and the Namespace of such a bundle hold every pod there.";
+  const [jobs, added] = [rule("batch", "jobs", "create"), rule("", "pods/ephemeralcontainers", "patch")];
+  for (const [rules, ...those] of [
+    [[jobs], [PODS, 0, '"create" on "jobs"']], [[rule("", "*", "create")], [[QUOTAS, TAKEN, SENT, PODS, OUTSIDE], 0, '"create" on "*"']],
+    // And it is said once.
+    [[added, jobs], [ADDED, 0, '"patch" on "pods/ephemeralcontainers"'], [PODS, 1, '"create" on "jobs"']], [[added], [ADDED, 0, '"patch" on "pods/ephemeralcontainers"']],
+  ]) {
+    const told = [RULE, ...lets(...those).map((line) => `  ${line}`), TAKE, PLACE].join("\n");
+    await assert.rejects(k8s([bundle("app", "knative")], { app: holding(role(...rules), binding()) }), new Error(told));
+  }
+  assert.deepEqual(await saidOf([bundle("app")], { app: holding(role(jobs, added), binding()) }), []);
   // It is said after what is the whole cluster's, a ClusterRole that is bound in the same manifest among it.
   await assert.rejects(k8s([bundle("app")], { app: holding(object("ClusterRole", "app", { rules: [READ] }), binding(undefined, { kind: "ClusterRole" })) }), (error) => {
     const [first, second] = error.message.split(`\n${RULE}\n`);
