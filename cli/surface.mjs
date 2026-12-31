@@ -514,7 +514,8 @@ export const COMMANDS = [
       "manifest's Service against the ports cluster.toml declares (each port's number, " +
       "appProtocol, and protocol, which is TCP: the NetworkPolicies admit TCP), copies the " +
       "manifest unchanged, and adds an overlay in a namespace named after the " +
-      "bundle: the Namespace, and three NetworkPolicies. One refuses every caller but the " +
+      "bundle: the Namespace, which has the cluster refuse a pod that asks for what is its " +
+      "node's (Kubernetes' level \"baseline\"), and three NetworkPolicies. One refuses every caller but the " +
       "bundle's own pods, one admits the pods of each bundle that declares a connection into it, " +
       "and one says what its pods may call. Its pods are every pod its manifest runs, whether or " +
       "not its Service selects them. Each policy has one name whatever cluster.toml declares, so applying the directory again " +
@@ -573,8 +574,13 @@ export const COMMANDS = [
       "each of them has expose = \"edge\": type NodePort or LoadBalancer, or externalIPs, is " +
       "refused there, and so is the hostPort of a container's port that has not. " +
       "Type ExternalName, which reaches no pod, and a type the API does not define " +
-      "are refused for every bundle, and so is a pod with hostNetwork, kubernetes or knative: " +
-      "what it sends comes from its node, which every NetworkPolicy admits. " +
+      "are refused for every bundle. " +
+      "Each pod of a bundle, kubernetes or knative, is a guest of its node (ADR-0078 §12): one that asks " +
+      "for its node's network, processes or files, for a privileged container, or for less to hold it " +
+      "there, is refused by the field that asks. Each container keeps what its bundle declares of root's " +
+      "rights and no more (needsRoot, and a port below 1024), and its securityContext says so: it drops " +
+      "the others, sets allowPrivilegeEscalation to false and names a seccompProfile. One that does not " +
+      "is refused, with what to write. " +
       "For both kinds, the in-cluster addresses in each container's " +
       "environment (resolved through envFrom, env, valueFrom and variable " +
       "references, for a ConfigMap or Secret that any manifest read in this run " +
@@ -593,7 +599,8 @@ export const COMMANDS = [
       "its kind: a ConfigMap or Secret reference that resolves to nothing, a " +
       "declared connection that neither a value nor a NetworkPolicy of the manifest names, or a port " +
       "with expose = \"edge\" at which the " +
-      "manifest admits only the declared callers (unknown). --fail-on refuses the " +
+      "manifest admits only the declared callers, or a Namespace of a kubernetes bundle that asks for no " +
+      "level (unknown). --fail-on refuses the " +
       "kinds it names, before anything is written. ADR-0069 §1, ADR-0070 §2-4. With --locked, a container whose image has no digest, " +
       "or that runs its bundle's image by another digest, is refused before anything is written. " +
       "A bundle's image is the one every placement runs, by the digest cluster.toml writes or " +

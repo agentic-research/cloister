@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// cli/lib/cluster/manifest-pods.mjs — the pods a manifest's objects run
+// (ADR-0070 §2).
+//
+// `cluster k8s` copies an operator's manifest unchanged, and checks what it says
+// of its pods: the images they run (ADR-0083 §5), the addresses they are told
+// (manifest-addresses.mjs), what they call and who calls them
+// (manifest-policies.mjs), and what they keep and ask for (k8s-privileges.mjs).
+// Each check reads the pods here, so none passes over one that another reads.
+
+import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
+import { isObject } from "./manifest-objects.mjs";
+
+const POD_TEMPLATE = Object.freeze(["spec", "template", "spec"]);
+
+/**
+ * The objects that carry a pod spec, and where it is. Data, so a workload
+ * kind this does not know is an entry to add, and an unknown one is simply
+ * not read: nothing is checked of its pods, and nothing is assumed about them.
+ */
+export const WORKLOADS = Object.freeze([
+  { group: "", kind: "Pod", path: ["spec"] },
+  { group: "apps", kind: "Deployment", path: POD_TEMPLATE },
+  { group: "apps", kind: "StatefulSet", path: POD_TEMPLATE },
+  { group: "apps", kind: "DaemonSet", path: POD_TEMPLATE },
+  { group: "apps", kind: "ReplicaSet", path: POD_TEMPLATE },
+  { group: "", kind: "ReplicationController", path: POD_TEMPLATE },
+  { group: "batch", kind: "Job", path: POD_TEMPLATE },
+  { group: "batch", kind: "CronJob", path: ["spec", "jobTemplate", "spec", "template", "spec"] },
+  { group: "serving.knative.dev", kind: "Service", path: POD_TEMPLATE },
+  { group: "serving.knative.dev", kind: "Configuration", path: POD_TEMPLATE },
+  { group: "serving.knative.dev", kind: "Revision", path: ["spec"] },
+]);
+
+const at = (obj, path) => path.reduce((value, key) => ownMember(value, key), obj);
+const list = (v) => (Array.isArray(v) ? v : []);
+
+/**
+ * Each pod a manifest's workloads run: its workload, as a message names it, the
+ * metadata its template gives it, its spec, and its init and app containers.
+ * The API takes no other container in a template.
+ *
+ * @param {Array<object>} objects
+ * @returns {Array<{workload: string, metadata: object, spec: object, containers: Array<{name: string, spec: object}>}>}
+ */
+export function podsIn(objects) {
+  const pods = [];
+  for (const obj of objects) {
+    const kind = WORKLOADS.find((id) => isObject(obj, id));
+    const spec = kind && at(obj, kind.path);
+    if (!isRecord(spec)) continue;
+    const metadata = at(obj, [...kind.path.slice(0, -1), "metadata"]);
+    pods.push({
+      workload: `${obj.kind} "${obj.metadata?.name ?? "<unnamed>"}"`,
+      metadata: isRecord(metadata) ? metadata : {},
+      spec,
+      containers: [...list(spec.initContainers), ...list(spec.containers)]
+        .filter(isRecord)
+        .map((container) => ({ name: typeof container.name === "string" ? container.name : "", spec: container })),
+    });
+  }
+  return pods;
+}
+
+/**
+ * Every image a manifest's workloads run: each container's, by workload and
+ * container name (ADR-0083 §5).
+ *
+ * @returns {Array<{workload: string, container: string, image: string}>}
+ */
+export const containerImages = (objects) =>
+  podsIn(objects).flatMap(({ workload, containers }) =>
+    containers.map(({ name, spec }) => ({ workload, container: name, image: typeof spec.image === "string" ? spec.image : "" })));
+
+/**
+ * Each pod a manifest's workloads run, by the labels its template gives it, and
+ * the names its containers give their TCP ports. A container need not list a
+ * port it listens on, so this says which number a name is, and not what a pod
+ * answers at.
+ *
+ * @returns {Array<{labels: object, ports: Array<{name: string, number: number}>}>}
+ */
+export const podTemplates = (objects) =>
+  podsIn(objects).map(({ metadata, containers }) => ({
+    labels: isRecord(metadata.labels) ? metadata.labels : {},
+    ports: containers
+      .flatMap(({ spec }) => list(spec.ports))
+      .filter((p) => typeof p?.name === "string" && typeof p.containerPort === "number" && (p.protocol ?? "TCP") === "TCP")
+      .map((p) => ({ name: p.name, number: p.containerPort })),
+  }));
+
+/** The pods of a manifest that a Service selects by `selector`. */
+export const servicePods = (objects, selector) =>
+  podTemplates(objects).filter(({ labels }) => Object.entries(selector).every(([key, value]) => ownMember(labels, key) === value));
+
+/**
+ * What `port` is in `pods`: its number, or for a name each number their
+ * containers give it. A name that none of them states stands for itself.
+ *
+ * @param {number | string} port
+ * @param {ReturnType<typeof podTemplates>} pods
+ * @returns {Array<number | string>}
+ */
+export function portNumbers(port, pods) {
+  const stated = new Set(pods.flatMap(({ ports }) => ports.filter((p) => p.name === port).map((p) => p.number)));
+  return stated.size === 0 ? [port] : [...stated];
+}
+
+/**
+ * Each port of its own that a container has "to expose on the host" (`hostPort`
+ * of `ContainerPort`, `core/v1` in `k8s.io/api`, read at v0.37.3).
+ *
+ * One is reported where it is present and is not `0` or null, which the API
+ * reads as not set. So a value the API would refuse is reported too.
+ *
+ * @returns {Array<{workload: string, container: string, port: unknown, protocol: unknown, value: unknown}>}
+ *   `port` and `protocol` are those of the container's port, and `value` the host's
+ */
+export const hostPorts = (objects) =>
+  podsIn(objects).flatMap(({ workload, containers }) =>
+    containers.flatMap(({ name, spec }) =>
+      list(spec.ports)
+        .filter((p) => isRecord(p) && ![undefined, null, 0].includes(p.hostPort))
+        .map((p) => ({ workload, container: name, port: p.containerPort, protocol: p.protocol ?? "TCP", value: p.hostPort }))));

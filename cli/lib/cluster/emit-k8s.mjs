@@ -11,7 +11,8 @@
 // and each is copied (ADR-0070 §2, amendment of 2026-12-08). Everything
 // cloister adds is an overlay of its own objects, one namespace per bundle:
 //
-//   - the Namespace, unless the manifest declares it;
+//   - the Namespace, unless the manifest declares it, which has the cluster
+//     refuse a pod that asks for what is its node's (ADR-0078 §12);
 //   - NetworkPolicies on what may call the bundle's pods: a default deny for
 //     that namespace, which admits the bundle's own pods alone, and one that
 //     admits each declared connection into it;
@@ -24,8 +25,9 @@
 // enforces NetworkPolicy (kind >= v0.24 does), and only for a caller inside
 // the cluster's network. So a bundle publishes a port outside it only where
 // cluster.toml says it is reached from there (`refusePublished`,
-// `refuseNodeNetwork`), and no pod runs on its node's network
-// (`refuseNodeNetwork`). It holds only while no other policy admits more, so the
+// `refuseHostPorts`), and no pod of one asks for what is its node's, its network
+// among it (`holdPods`, k8s-privileges.mjs, which holds what its containers keep of
+// root's rights too). It holds only while no other policy admits more, so the
 // NetworkPolicies in the manifest are held to cluster.toml too, and so are those
 // on what the pods may call (`holdCallers` and `holdCalls`,
 // manifest-policies.mjs). Every edge into a port with
@@ -58,13 +60,14 @@ import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../../../src/wire/json-object.ts";
 import { yamlStreamText } from "../yaml-text.mjs";
 
-import {
-  addressesIn, clusterService, configSources, containerImages, containerStrings, isObject, nodeNetworking, podTemplates, portNumbers, servicePods,
-} from "./manifest-addresses.mjs";
 import { MANAGED_BY, POLICY_FILE, admits, assertLabelled, callsAny, defaultDeny, knativePods, mayCall } from "./k8s-policies.mjs";
-import { manifestObjects } from "./manifest-objects.mjs";
+import { GUESTS_ONLY, holdPods, levelOf } from "./k8s-privileges.mjs";
+import { addressesIn, clusterService, configSources, containerStrings } from "./manifest-addresses.mjs";
+import { isObject, manifestObjects } from "./manifest-objects.mjs";
+import { containerImages, hostPorts, podTemplates, portNumbers, servicePods } from "./manifest-pods.mjs";
 import { holdCalls, holdCallers, namespacesCalled, refuseWritten } from "./manifest-policies.mjs";
 import { callsOutside } from "./outside.mjs";
+import { needsRoot, rightsKept } from "./privileges.mjs";
 import { imageRefProblem, parseImageRef } from "../oci-artifact.mjs";
 import {
   bridgedConnections,
@@ -72,6 +75,7 @@ import {
   isBridged,
   isExposed,
   isServiceTarget,
+  isSocketPort,
   placementFor,
   joinable,
   manifestFiles,
@@ -229,7 +233,7 @@ function singleService(files, ns) {
  *   one through the node port its Service publishes (`bridgedTargets`). Each edge
  *   into it is then "none", so its Service and its pods may publish any port
  */
-export function inspectManifest(bundle, files, { bridged = false } = {}) {
+function inspectManifest(bundle, files, { bridged = false } = {}) {
   const ns = bundle.name;
   let declaresNamespace = false;
   for (const { label, objects } of files) for (const obj of objects) {
@@ -269,7 +273,7 @@ export function inspectManifest(bundle, files, { bridged = false } = {}) {
   // namespace: one namespace per bundle, so the empty selector means the same.
   const services = servicesIn(files);
   if (services.length === 0 && !bundle.ports.some(isExposed)) {
-    refuseNodeNetwork(files, ns, { mayPublish: () => false });
+    refuseHostPorts(files, ns, () => false);
     return { declaresNamespace, selector: {}, podPorts: new Map(), nodePorts: [], service: null, namespace: ns };
   }
   if (services.length !== 1) throw serviceCountError(ns, files, services, "its selector is what the NetworkPolicies select");
@@ -328,7 +332,7 @@ export function inspectManifest(bundle, files, { bridged = false } = {}) {
     }
     refusePublished(services[0], type, ns, svcPorts.filter((sp) => !outside.some((p) => p.name === sp?.name)));
   }
-  refuseNodeNetwork(files, ns, { mayPublish: (opened) => bridged || (opened.protocol === "TCP" && outside.flatMap(numbers).includes(opened.port)) });
+  refuseHostPorts(files, ns, (opened) => bridged || (opened.protocol === "TCP" && outside.flatMap(numbers).includes(opened.port)));
   const nodePorts = type === "ClusterIP" ? [] : outside.map((p) => {
     const sp = svcPorts.find((x) => x?.name === p.name);
     return { port: p.name, hostPort: statedNodePort(sp, `${label}: Service "${svcName}" port "${p.name}"`) };
@@ -417,48 +421,27 @@ const publishedWhy = (ns, fix) =>
   `every edge into "${ns}" is then "none"`;
 
 /**
- * Refuse a pod on its node's network (`nodeNetworking`) in a bundle's
- * manifest (ADR-0070 §3, amendment of 2026-12-08).
- *
- * `hostNetwork` is refused in every bundle. Such a pod uses "the host's network
- * namespace" (`PodSpec`, `core/v1`). What it sends comes from its node, and
- * NetworkPolicy admits whatever comes from "the pod's local node"
- * (`NetworkPolicySpec.ingress`, `networking/v1`), so it reaches every pod on
- * that node, whatever was declared. And it listens on the node's addresses,
- * outside the cluster's network.
- *
- * `hostPort` is a port "to expose on the host" (`ContainerPort`), so it is
- * refused where a node port is (`refusePublished`): on a container's port that
- * cluster.toml does not say is reached from outside. Knative refuses one
- * itself (`ContainerPortMask` in knative/serving's
+ * Refuse a container's port "to expose on the host" (`hostPort`, `ContainerPort`)
+ * where a node port is refused (`refusePublished`): on a port that cluster.toml
+ * does not say is reached from outside (ADR-0070 §3, amendment of 2026-12-08).
+ * Knative refuses one itself (`ContainerPortMask` in knative/serving's
  * `pkg/apis/serving/fieldmask.go`, read at knative-v1.24.0), so a knative
- * bundle's is left to Knative. Its `hostNetwork` is not: Knative admits that
- * behind the feature flag `kubernetes.podspec-hostnetwork`.
+ * bundle's is left to Knative.
  *
  * @param {Array<{label: string, objects: Array<object>}>} files the bundle's manifest, its own objects
  * @param {string} ns the bundle's name
- * @param {{mayPublish: (opened: {port: unknown, protocol: unknown}) => boolean}} declared
- *   `mayPublish`: whether a container may expose that port of its own on the host
+ * @param {(opened: {port: unknown, protocol: unknown}) => boolean} mayPublish
+ *   whether a container may expose that port of its own on the host
  */
-function refuseNodeNetwork(files, ns, { mayPublish }) {
+function refuseHostPorts(files, ns, mayPublish) {
   for (const { label, objects } of files) {
-    for (const f of nodeNetworking(objects)) {
-      if (f.field === "hostNetwork") {
-        throw new Error(
-          `${label}: ${f.workload} sets hostNetwork ${JSON.stringify(f.value)}, so its pods "use the host's network namespace" ` +
-            `(PodSpec, core/v1). What they send comes from their node, which NetworkPolicy always admits ("the pod's local ` +
-            `node": NetworkPolicySpec.ingress, networking/v1), so they reach every pod on that node, whatever was ` +
-            `declared, and what they serve is on the node's addresses, outside the cluster's network. No edge into a pod ` +
-            `on that node would be held at "policy" (ADR-0070 §3). Remove hostNetwork from bundle "${ns}"'s manifest`,
-        );
-      }
-      if (f.field === "hostPort" && !mayPublish(f)) {
-        throw new Error(
-          `${label}: ${f.workload} container "${f.container}" sets hostPort ${JSON.stringify(f.value)}, a port "to expose on ` +
-            `the host" (ContainerPort, core/v1), so it publishes its port ${JSON.stringify(f.port ?? null)} outside the cluster's network. ` +
-            publishedWhy(ns, "Remove hostPort"),
-        );
-      }
+    for (const p of hostPorts(objects)) {
+      if (mayPublish(p)) continue;
+      throw new Error(
+        `${label}: ${p.workload} container "${p.container}" sets hostPort ${JSON.stringify(p.value)}, a port "to expose on ` +
+          `the host" (ContainerPort, core/v1), so it publishes its port ${JSON.stringify(p.port ?? null)} outside the cluster's network. ` +
+          publishedWhy(ns, "Remove hostPort"),
+      );
     }
   }
 }
@@ -577,7 +560,6 @@ export function inspectKnative(bundle, files) {
         `of its own, placed "kubernetes", in a manifest that the placement of "${bundle.name}" does not name, and declare what it calls`,
     );
   }
-  refuseNodeNetwork(own, bundle.name, { mayPublish: () => true });
   return { service: name, namespace, wire, port: KNATIVE_PORT, files: own };
 }
 
@@ -805,8 +787,8 @@ export function publishedHostPort(bundle, files, portName) {
   return np;
 }
 
-function namespaceObject(ns) {
-  return { apiVersion: "v1", kind: "Namespace", metadata: { name: ns, labels: { ...MANAGED_BY } } };
+function namespaceObject(ns, labels = {}) {
+  return { apiVersion: "v1", kind: "Namespace", metadata: { name: ns, labels: { ...MANAGED_BY, ...labels } } };
 }
 
 /** The objects of one file this command writes, read back as written (`yamlStreamText`). */
@@ -1147,11 +1129,14 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
     const names = copyNames(own);
     return own.map((file, i) => ({ path: `${b.name}/${names[i]}`, content: file.text }));
   };
+  const levels = [];
   for (const b of placed) {
     const info = inspected.get(b.name);
-    if (!info.declaresNamespace) {
-      files.push({ path: `${b.name}/00-namespace.yaml`, content: yamlDocs([namespaceObject(b.name)]) });
-    }
+    const objects = manifests.get(b.name).flatMap((f) => f.objects);
+    // `baseline` refuses every hostPort, and a manifest may expose one that is declared.
+    const written = namespaceObject(b.name, hostPorts(objects).length > 0 ? {} : GUESTS_ONLY);
+    levels.push({ bundle: b.name, level: levelOf(objects.findLast((obj) => isObject(obj, NAMESPACE)) ?? written), declared: info.declaresNamespace });
+    if (!info.declaresNamespace) files.push({ path: `${b.name}/00-namespace.yaml`, content: yamlDocs([written]) });
     files.push(...copies(b), {
       path: `${b.name}/${POLICY_FILE}`,
       content: yamlDocs([defaultDeny(writtenFor(b)), admits(writtenFor(b), info.selector, callersOf(info)), callsOf(b)]),
@@ -1161,7 +1146,8 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
   // the Namespace its Service names when the manifest does not declare it, and
   // the policy on what its pods may call. Nothing enforces who may call a
   // Knative Service (strength "none"), so no policy says it. The namespace may
-  // hold what is no bundle's, so the policy selects the Service's pods alone.
+  // hold what is no bundle's, so the policy selects the Service's pods alone, and
+  // the Namespace asks for no level (`GUESTS_ONLY`), which would hold every pod.
   for (const b of knative) {
     const info = checked.find((k) => k.bundle === b.name);
     const declared = manifests.get(b.name).some((f) => f.objects.some((obj) => isObject(obj, NAMESPACE) && obj.metadata?.name === info.namespace));
@@ -1173,6 +1159,17 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
       content: yamlDocs([callsOf(b)]),
     });
   }
+  // What each bundle's pods keep and ask for, held to what it declares. Its
+  // program answers a port that a Service carries where that sends it, and any
+  // other at the number the bundle gives it.
+  holdPods([...placed, ...knative].map((b) => {
+    const files = ownFiles.get(b.name) ?? manifests.get(b.name);
+    const { podPorts, selector } = inspected.get(b.name) ?? { podPorts: new Map(), selector: {} };
+    const pods = servicePods(files.flatMap((f) => f.objects), selector);
+    const ports = b.ports.filter((p) => !isSocketPort(p))
+      .flatMap((p) => (podPorts.has(p.name) ? portNumbers(podPorts.get(p.name), pods) : [p.listen]));
+    return { name: b.name, kind: placementFor(b, env), root: needsRoot(b), rights: rightsKept({ root: needsRoot(b), ports }), files };
+  }));
   // Where each written directory is applied: a kubernetes bundle in the
   // namespace named after it, a knative one in the namespace its Service
   // states ("" when it states none, and kubectl's current namespace is used).
@@ -1185,7 +1182,7 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
   const published = placed.flatMap((b) => inspected.get(b.name).nodePorts.map((p) => ({ bundle: b.name, ...p })));
   return {
     files, applies, checked, references: [...found.references, ...named], unreferenced: found.unreferenced.filter((c) => !isNamed(c)),
-    unread: found.unread, edgePorts, published, images,
+    unread: found.unread, edgePorts, levels, published, images,
   };
 }
 

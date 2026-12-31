@@ -15,7 +15,7 @@ import { test } from "node:test";
 import { composeServices, composeUp, lockedProblems } from "../../lib/cluster/compose-up.mjs";
 import { lockedManifestProblems } from "../../lib/cluster/emit-k8s.mjs";
 import { imageRefProblem } from "../../lib/oci-artifact.mjs";
-import { containerImages } from "../../lib/cluster/manifest-addresses.mjs";
+import { containerImages } from "../../lib/cluster/manifest-pods.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
 import { lowerDir, main } from "../../commands/cluster.mjs";
 import { headerOf, objectsIn } from "../fixtures/parsed.mjs";
