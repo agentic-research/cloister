@@ -812,7 +812,7 @@ type ConnectionTarget struct {
 type KubernetesServiceTarget struct {
 	// The Service's name, a DNS-1123 label.
 	Name string `json:"name"`
-	// The Service's namespace: a DNS-1123 label. Not the namespace of a bundle placed kubernetes, which holds only that bundle's Service.
+	// The Service's namespace: a DNS-1123 label. Not the namespace of a bundle placed kubernetes, which holds the Services of that bundle's manifest alone.
 	Namespace string `json:"namespace"`
 	// The Service port a caller dials (its spec.ports[].port), 1-65535.
 	Port uint16 `json:"port"`

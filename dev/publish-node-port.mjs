@@ -4,14 +4,16 @@
 // dev/publish-node-port.mjs — the operator's edit the kind smoke makes to a
 // lowered manifest before `cluster k8s` reads it (dev/lowered-kind.sh).
 //
-// A microvm bundle dials a kubernetes one through the node port its Service
-// publishes (ADR-0072 §4, cloister-55424e), and a port with `expose = "edge"` may
-// be published at one (ADR-0069 §2). Which node port is the operator's to choose,
-// in the manifest, and never cloister's (ADR-0070 §2): `cluster lower` writes a
-// ClusterIP Service, says so in the file's header, and `cluster k8s` refuses the
-// bridged edge until the Service publishes one.
-// This gives the one Service in the file `type: NodePort` and a `nodePort` on
-// the port named, and changes nothing else.
+// A microvm bundle dials a kubernetes one through a node port that a Service
+// states (ADR-0072 §4, cloister-55424e), and a port with `expose = "edge"` may be
+// published at one (ADR-0069 §2). Which node port is the operator's to choose, in
+// the manifest, and never cloister's (ADR-0070 §2): `cluster lower` writes a
+// ClusterIP Service and says in the file's header what to do, and `cluster k8s`
+// refuses the bridged edge until a Service states one.
+// This does what the header says, and changes nothing else. Where the port named
+// is the only one of the file's one Service, that Service gets `type: NodePort`
+// and a `nodePort`. Where it has others, it would publish them too, so the port
+// named gets a second Service, for itself alone.
 //
 //   node dev/publish-node-port.mjs <manifest> <port name> <node port>
 //
@@ -20,13 +22,14 @@
 // what the smoke applies.
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { parseAllDocuments } from "yaml";
+import { Document, parseAllDocuments } from "yaml";
 
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 /**
- * `text`, with its one core v1 Service of type NodePort and port `portName`
- * published on node port `nodePort`.
+ * `text`, with port `portName` of its one core v1 Service published on node port
+ * `nodePort`: by that Service where it has no other port, else by a second one
+ * for the same pods, named after both.
  *
  * @param {string} text a manifest, one YAML document or several
  * @param {string} portName
@@ -42,13 +45,21 @@ export function publishNodePort(text, portName, nodePort) {
   const services = docs.filter((doc) => doc.get("apiVersion") === "v1" && doc.get("kind") === "Service");
   if (services.length !== 1) throw new Error(`the manifest declares ${services.length} core v1 Services, not one`);
   const [service] = services;
-  const ports = (service.getIn(["spec", "ports"])?.items ?? []).filter((port) => port?.get?.("name") === portName);
-  if (ports.length !== 1) {
-    throw new Error(`Service "${service.getIn(["metadata", "name"])}" has ${ports.length} ports named "${portName}", not one`);
+  const { metadata, spec } = service.toJS();
+  const named = (spec.ports ?? []).filter((port) => port.name === portName);
+  if (named.length !== 1) throw new Error(`Service "${metadata.name}" has ${named.length} ports named "${portName}", not one`);
+  if (spec.ports.length === 1) {
+    service.setIn(["spec", "type"], "NodePort");
+    service.setIn(["spec", "ports", 0, "nodePort"], nodePort);
+    return docs.map(String).join("");
   }
-  service.setIn(["spec", "type"], "NodePort");
-  ports[0].set("nodePort", nodePort);
-  return docs.map(String).join("");
+  const second = new Document({
+    apiVersion: "v1",
+    kind: "Service",
+    metadata: { ...metadata, name: `${metadata.name}-${portName}` },
+    spec: { type: "NodePort", selector: spec.selector, ports: [{ ...named[0], nodePort }] },
+  });
+  return `${text}---\n${second}`;
 }
 
 if (startedAsScript(import.meta)) {

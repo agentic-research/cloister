@@ -109,11 +109,10 @@ jobs:
         name = "ways"
         version = "0.1.0"
 
-        # http is reached from outside the cluster, and admin by ops alone. web's operator
-        # publishes http by a second Service, and shop's by splitting the one lowering wrote.
+        # vm dials web's port http through a node port, and ops its port admin.
         [[bundles]]
         name = "web"
-        description = "Answers callers of any kind at one port, and ops at another."
+        description = "Answers a microVM at one port, and ops at another."
         tier = "cluster"
         kind = "external"
 
@@ -121,7 +120,7 @@ jobs:
         name = "http"
         port = 8080
         appProtocol = "art.http"
-        expose = "edge"
+        expose = "cluster"
 
         [[bundles.ports]]
         name = "admin"
@@ -133,35 +132,6 @@ jobs:
         env = "local"
         kind = "kubernetes"
         manifest = "web.yaml"
-        extraManifests = ["web-outside.yaml"]
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        entryPoint = "/bin/sh"
-        args = ["-c", "/agnhost netexec --http-port=9090 --udp-port=-1 & exec /agnhost netexec --http-port=8080 --udp-port=-1"]
-
-        [[bundles]]
-        name = "shop"
-        description = "The same."
-        tier = "cluster"
-        kind = "external"
-
-        [[bundles.ports]]
-        name = "http"
-        port = 8080
-        appProtocol = "art.http"
-        expose = "edge"
-
-        [[bundles.ports]]
-        name = "admin"
-        port = 9090
-        appProtocol = "art.http"
-        expose = "cluster"
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "kubernetes"
-        manifest = "shop.yaml"
 
         [bundles.external]
         image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
@@ -170,7 +140,7 @@ jobs:
 
         [[bundles]]
         name = "ops"
-        description = "Calls both at their admin ports."
+        description = "Calls web at its admin port."
         tier = "cluster"
         kind = "external"
 
@@ -188,9 +158,19 @@ jobs:
         name = "WEB_ADMIN"
         connection = "web-admin"
 
-        [[bundles.external.env]]
-        name = "SHOP_ADMIN"
-        connection = "shop-admin"
+        [[bundles]]
+        name = "vm"
+        description = "A guest on this machine that dials web."
+        tier = "cluster"
+        kind = "external"
+
+        [[bundles.placements]]
+        env = "local"
+        kind = "microvm"
+
+        [bundles.external]
+        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        executionMode = "microvm"
 
         [[connections]]
         from = "ops"
@@ -204,66 +184,39 @@ jobs:
         port = "admin"
 
         [[connections]]
-        from = "ops"
-        name = "shop-admin"
+        from = "vm"
+        name = "web"
         appProtocol = "art.http"
-        minStrength = "policy"
 
         [[connections.targets]]
         env = "local"
-        bundle = "shop"
-        port = "admin"
-        END_OF_FILE
-    - name: file ways/web-outside.yaml
-      run: |
-        mkdir -p $(dirname /tmp/ways/web-outside.yaml)
-        cat > /tmp/ways/web-outside.yaml <<'END_OF_FILE'
-        # A second Service of type NodePort, for port "http" alone, as web.yaml's header says.
-        apiVersion: v1
-        kind: Service
-        metadata:
-          name: web-outside
-        spec:
-          type: NodePort
-          selector:
-            app.kubernetes.io/name: web
-          ports:
-            - name: http
-              port: 80
-              targetPort: 8080
-              nodePort: 30080
+        bundle = "web"
+        port = "http"
         END_OF_FILE
     - name: file edit.mjs
       run: |
         mkdir -p $(dirname /tmp/edit.mjs)
         cat > /tmp/edit.mjs <<'END_OF_FILE'
-        // The operator's edits of shop's lowered manifest, one step at a time, each what the refusal before it says.
+        // The operator's edits of web's lowered manifest, one step at a time.
         import { readFileSync, writeFileSync } from "node:fs";
         import { createRequire } from "node:module";
         const { parseAllDocuments, stringify } = createRequire(process.argv[2] + "/package.json")("yaml");
         const [dir, step] = process.argv.slice(3);
-        const edit = (name, change) => {
-          const docs = parseAllDocuments(readFileSync(`${dir}/${name}`, "utf8")).map((d) => d.toJS());
-          change(docs);
-          writeFileSync(`${dir}/${name}`, docs.map((d) => stringify(d)).join("---\n"));
-        };
-        const service = (docs, name) => docs.find((d) => d.kind === "Service" && d.metadata.name === name);
+        const file = `${dir}/web.yaml`;
+        const docs = parseAllDocuments(readFileSync(file, "utf8")).map((d) => d.toJS());
+        const service = docs.find((d) => d.kind === "Service" && d.metadata.name === "web");
+        const http = service.spec.ports.find((p) => p.name === "http");
         const steps = {
-          // The one Service, both ports of it, made a node port's.
-          publish: () => edit("shop.yaml", (docs) => { const s = service(docs, "shop"); s.spec.type = "NodePort"; s.spec.ports.find((p) => p.name === "http").nodePort = 30081; }),
-          // "or give "admin" a Service of its own".
-          split: () => edit("shop.yaml", (docs) => {
-            const s = service(docs, "shop");
-            docs.push({ apiVersion: "v1", kind: "Service", metadata: { name: "shop-admin" }, spec: { selector: s.spec.selector, ports: s.spec.ports.filter((p) => p.name === "admin") } });
-            s.spec.ports = s.spec.ports.filter((p) => p.name !== "admin");
-          }),
-          // "which Service "shop-admin" presents".
-          address: () => edit("ops.yaml", (docs) => {
-            const row = docs.find((d) => d.kind === "Deployment").spec.template.spec.containers[0].env.find((e) => e.name === "SHOP_ADMIN");
-            row.value = row.value.replace("//shop.shop.", () => "//shop-admin.shop.");
-          }),
+          // What was taken before: the one Service, both its ports with it.
+          whole() { service.spec.type = "NodePort"; http.nodePort = 30080; },
+          // What the refusal of that says: no type, and a second Service for "http" alone, with the node port it had.
+          second() {
+            delete service.spec.type; delete http.nodePort;
+            docs.push({ apiVersion: "v1", kind: "Service", metadata: { name: "web-http" }, spec: { type: "NodePort", selector: service.spec.selector, ports: [{ ...http, nodePort: 30080 }] } });
+          },
         };
         steps[step]();
+        writeFileSync(file, docs.map((d) => stringify(d)).join("---\n"));
         END_OF_FILE
     - name: file steps.sh
       run: |
@@ -272,18 +225,19 @@ jobs:
         # Each edit, and what cluster k8s says after it. $1: the checkout, $2: the cluster directory, $3: where to write.
         C="node $1/bin/cloister.mjs"
         $C cluster lower --dir $2 --env local; echo "  lower ended $?"
-        echo "== the header of web.yaml, at its end"; grep '^#' $2/web.yaml | tail -n 7
-        $C cluster k8s --dir $2 --env local --out $3-0 --fail-on unknown > /tmp/said 2>&1; echo "== as lowered, with web-outside: ended $?"; tail -n 3 /tmp/said | cut -c1-900
-        for step in publish split address; do
+        echo "== the header of web.yaml, at its end"; grep '^#' $2/web.yaml | tail -n 8
+        $C cluster k8s --dir $2 --env local --out $3-0 --fail-on unknown > /tmp/said 2>&1; echo "== as lowered: ended $?"; tail -n 3 /tmp/said | cut -c1-1300
+        for step in whole second; do
           node $(dirname $0)/edit.mjs $1 $2 $step
-          $C cluster k8s --dir $2 --env local --out $3 --fail-on unknown > /tmp/said 2>&1; echo "== after \"$step\": ended $?"; tail -n 3 /tmp/said | cut -c1-1300
+          $C cluster k8s --dir $2 --env local --out $3 --fail-on unknown > /tmp/said 2>&1; echo "== after \"$step\": ended $?"; tail -n 6 /tmp/said | cut -c1-1300
         done
+        $C cluster graph --dir $2 --env local
         END_OF_FILE
     - name: file ways.sh
       run: |
         mkdir -p $(dirname /tmp/ways.sh)
         cat > /tmp/ways.sh <<'END_OF_FILE'
-        # The ways out that the refusals name, on a real cluster.
+        # The refusal's advice followed, and what is reached then. Last, the control: what the refused manifest would have published.
         set +e
         say() { echo "== $*"; }
         R=$PWD; D=/tmp/ways
@@ -292,21 +246,34 @@ jobs:
         K="kubectl --context kind-ways"
         say "apply"
         sh /tmp/ways-out/apply.sh --context kind-ways > /tmp/applied 2>&1; echo "apply ended $?"; grep -c . /tmp/applied
-        for b in web shop ops; do $K -n $b rollout status deployment/$b --timeout=150s; done
+        for b in web ops; do $K -n $b rollout status deployment/$b --timeout=150s; done
         $K run passer-by -n default --image=registry.k8s.io/e2e-test-images/agnhost:2.53 --restart=Never --command -- /agnhost pause
         $K wait pod/passer-by -n default --for=condition=Ready --timeout=120s
         sleep 6
-        say "the host, at each node port kind.conf publishes"
-        for p in 30080 30081; do echo "  127.0.0.1:$p: $(curl -s -m 5 http://127.0.0.1:$p/hostname) (exit $?)"; done
-        say "what each Service has on the nodes"
-        $K get services -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,TYPE:.spec.type,PORTS:.spec.ports[*].port,NODEPORTS:.spec.ports[*].nodePort | grep -v "^kube-system\|^default"
+        services() { $K get services -n web -o custom-columns=NAME:.metadata.name,TYPE:.spec.type,PORTS:.spec.ports[*].port,NODEPORTS:.spec.ports[*].nodePort; }
         ask() { out=$($K exec -n "$2" "$3" -- /agnhost connect --timeout=3s "$4" 2>&1); echo "  $1 → $4: ${out:-connected}" | head -1; }
-        say "ops, which declares both admin ports, at the addresses its manifest holds"
-        for v in WEB_ADMIN SHOP_ADMIN; do a=$($K -n ops get deployment ops -o jsonpath="{.spec.template.spec.containers[0].env[?(@.name==\"$v\")].value}"); ask "ops ($v)" ops deployment/ops "${a#http://}"; done
+        node=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' ways-control-plane)
+        host() { echo "  the host → $1: $(curl -s -m 5 http://$1/hostname) (exit $?)"; }
+        say "what web's Services have on the node"; services
+        say "the host, where kind.conf publishes the node port, and at the node itself"
+        host 127.0.0.1:30080; host $node:30080
+        say "ops, at the address its manifest holds"
+        a=$($K -n ops get deployment ops -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="WEB_ADMIN")].value}'); ask ops ops deployment/ops "${a#http://}"
         say "a pod that is no bundle's"
-        for a in web.web.svc.cluster.local:8080 web-outside.web.svc.cluster.local:80 shop.shop.svc.cluster.local:8080 web.web.svc.cluster.local:9090 shop-admin.shop.svc.cluster.local:9090; do ask passer-by default pod/passer-by "$a"; done
-        say "ops, at the open port"
-        ask ops ops deployment/ops web-outside.web.svc.cluster.local:80
+        for p in 8080 9090; do ask passer-by default pod/passer-by web.web.svc.cluster.local:$p; done
+        say "control: the one Service published whole, as the refused manifest had it, with the same policies in force"
+        $K -n web patch service web --type=merge -p '{"spec":{"type":"NodePort"}}'
+        services
+        sleep 3
+        n=$($K -n web get service web -o jsonpath='{.spec.ports[?(@.name=="admin")].nodePort}')
+        host $node:$n
+        ask passer-by default pod/passer-by web.web.svc.cluster.local:9090
+        ask passer-by default pod/passer-by $node:$n
+        say "undone"
+        $K -n web patch service web --type=merge -p '{"spec":{"type":"ClusterIP"}}'
+        services
+        sleep 3
+        host $node:$n
         true
         END_OF_FILE
     - name: ask

@@ -177,7 +177,9 @@ port      = 8080
    refused by name.
 3. **The namespace is not one cloister places a `kubernetes` bundle in.**
    That namespace holds the bundle's one Service, and a second there would be
-   one the run does not know (ADR-0070 §2). The parser refuses it. A Knative
+   one the run does not know (ADR-0070 §2). *(Since 2026-12-31 it holds each
+   Service of the bundle's manifest, and one that is in no manifest is still one
+   the run does not know: ADR-0070 §2.)* The parser refuses it. A Knative
    Service states its namespace in its manifest, which the parser does not
    read, so `cluster k8s` refuses a target in a `knative` bundle's own
    namespace.

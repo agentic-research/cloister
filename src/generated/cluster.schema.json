@@ -644,7 +644,7 @@
       "description": "A Service in the cluster that is no bundle: its name, its namespace and the port a caller dials.",
       "properties": {
         "name": { "type": "string", "description": "The Service's name, a DNS-1123 label." },
-        "namespace": { "type": "string", "description": "The Service's namespace: a DNS-1123 label. Not the namespace of a bundle placed kubernetes, which holds only that bundle's Service." },
+        "namespace": { "type": "string", "description": "The Service's namespace: a DNS-1123 label. Not the namespace of a bundle placed kubernetes, which holds the Services of that bundle's manifest alone." },
         "port": { "type": "integer", "minimum": 0, "description": "The Service port a caller dials (its spec.ports[].port), 1-65535." }
       },
       "required": ["name", "namespace", "port"],

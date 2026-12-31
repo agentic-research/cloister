@@ -153,7 +153,7 @@ port with `expose = "edge"`, and your manifest says which callers those are.
 address is any host, in a URL, a DSN or a bare `host:port`. The build fails on an
 address that names another bundle with no declared connection, or a port no
 connection reaches; on a cluster DNS name no connection declares; and on a
-name in a bundle's own namespace that is not that bundle's Service.
+name in a bundle's own namespace that is no Service of its manifest.
 
 A Service cloister does not place, such as one another team runs, is a
 connection's target by its name, namespace and port:
@@ -379,8 +379,8 @@ privileged container (§12).
 
 A `NetworkPolicy` admits whatever comes from a pod's node, so `cluster k8s`
 refuses `hostNetwork`. It takes a Service of type `NodePort` or `LoadBalancer`,
-`externalIPs` or a container's `hostPort` only for ports with `expose = "edge"`,
-or on a bundle a `microvm` one is declared to dial through a node port
+`externalIPs` or a container's `hostPort` only for ports with `expose = "edge"`
+and for those a `microvm` bundle is declared to dial, through a node port
 ([ADR-0070](docs/adr/0070-placements-and-channel-strength.md)).
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the full table, including
 edges between Workers inside one `workerd`.
