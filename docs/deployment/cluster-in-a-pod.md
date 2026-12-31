@@ -37,7 +37,8 @@ spawned as subprocesses. The task runs `task cluster:toml` first, which writes
 the declaration the gateway serves. An env row bound to a connection is set to the
 connection's target for env `compose`: a port served on a unix socket is
 that socket, moved under the run dir, and a port on a number is
-`http://127.0.0.1:<port>` (a protocol with no URL form is refused).
+`http://127.0.0.1:<port>`. An argument or a value that names where a connection is
+dialled ([Connections](#connections)) is given the same address.
 DO state persists in `$HOME/.cache/cloister-dev/` across runs.
 
 **How a run ends.** Each bundle's process leads a process group of its own,
@@ -124,6 +125,34 @@ that have none, and `kind.conf`, for a local kind cluster. Neither command
 applies anything. The
 [CLI reference](../reference/cli.md#cloister-cluster-k8s) says what
 `cluster k8s` checks and refuses.
+
+A manifest states what its bundle is started with, as `cluster.toml` declares
+it: the image, the command and arguments, each variable and each limit. After
+you change one of them, `cluster k8s` refuses the manifest until it says the
+same, and names each difference. Write it there, or, where you have not edited
+the manifest, delete it and run `cluster lower` again. So too once
+`cluster resolve` has moved an image's digest.
+
+What you add to a manifest is yours: another variable, a limit where the bundle
+declares none, a sidecar. Where it runs several workloads or several containers,
+say in its placement row which is the bundle:
+
+```toml
+[[bundles.placements]]
+env = "prod"
+kind = "kubernetes"
+manifest = "orders.yaml"
+name = "orders-api"     # the workload, where the manifest runs several
+container = "app"       # its container, where that runs several
+```
+
+What differs by environment has a name in `cluster.toml`. A secret has a
+`[[bundles.placements.secrets]]` row, and an address the name of its connection,
+`${CLOISTER_CONNECTION_ADDR_<connection>}`. Where your manifest holds one that
+`cluster.toml` has otherwise, the refusal prints what to write there. A text
+that is to differ for another reason, such as a log level, is not the bundle's:
+take its row out of `cluster.toml`, and state it in each manifest
+([ADR-0074](../adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4).
 
 A bundle placed `kubernetes` is every pod its manifest runs, a Job or a second
 Deployment too. One placed `knative` is its Knative Service's pods, so `cluster
@@ -614,10 +643,26 @@ retired, and the parser refuses it, printing the connection to write
    `<B>.<port name>`, that presents the port on that network (ADR-0091).
    `docker compose ps` shows it.
 
-The parser refuses a connection whose ends or port are not declared.
-`emit-compose` refuses one whose address it cannot hand to A: a protocol
-with no URL form on a port on a number, or a per-tenant target it cannot
-address (see [the tenancy model](../reference/tenancy-model.md)).
+A program that takes a host and a port apart, or an address in an argument or
+inside a text, is given it there. A's `args` and its env rows' `value` name the
+connection, and every placement writes its own address in:
+
+| In `args` or a `value` | Becomes, under compose |
+|---|---|
+| `${CLOISTER_CONNECTION_URL_<name>}` | `http://<B>:<port>`, what a row with `connection` holds |
+| `${CLOISTER_CONNECTION_ADDR_<name>}` | `<B>:<port>` |
+| `${CLOISTER_CONNECTION_HOST_<name>}` | `<B>` |
+| `${CLOISTER_CONNECTION_PORT_<name>}` | `<port>` |
+
+So `value = "app@tcp(${CLOISTER_CONNECTION_ADDR_orders-db})/shop"` is right under
+compose, on Kubernetes and in a microVM alike
+([ADR-0078 §5](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
+
+The parser refuses a connection whose ends or port are not declared, and an env
+row with `connection` to one whose protocol has no URL form, `art.mysql` for
+instance: it says which of these to write in its place. `emit-compose` refuses a
+per-tenant target it cannot address (see
+[the tenancy model](../reference/tenancy-model.md)).
 
 A connection is directional. Two bundles that each call the other
 declare two.

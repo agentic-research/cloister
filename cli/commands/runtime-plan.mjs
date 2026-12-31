@@ -196,7 +196,7 @@ export function buildLaunchPlan(cluster, lock, options) {
         );
       }
       const { nodePortReader, readManifest } = options;
-      return nodePortReader({ bundles, connections: cluster.connections ?? [], env, readManifest })(targetName, portName);
+      return nodePortReader({ cluster, env, readManifest })(targetName, portName);
     },
   });
   // The plan grants what it derives and nothing else (ADR-0078 §9). The key is
@@ -334,7 +334,7 @@ export function guestAddresses(bundle, env, dials) {
       if (!dial) {
         throw new Error(`bundle ${JSON.stringify(bundle.name)} ${what} names connection ${JSON.stringify(name)}, which this bundle does not declare for this environment, so no grant presents it`);
       }
-      return { host: LOOPBACK, number: dial.guestPort, url: urlOf(dial.appProtocol, `${LOOPBACK}:${dial.guestPort}`) };
+      return { host: LOOPBACK, number: dial.guestPort, bound: urlOf(dial.appProtocol, `${LOOPBACK}:${dial.guestPort}`) };
     },
   };
 }

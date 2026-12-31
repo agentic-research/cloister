@@ -48,7 +48,7 @@ import { dialerOf, envRowsOf, hostNameOf, hostOf, isHosted, placedEnvRows } from
 import { hostBindings } from "../cluster/worker-connections.mjs";
 import { UNWIRED_ADDRESS } from "../cluster/workerd-bindings.mjs";
 import { KUBELET_KINDS, kubeletExpand } from "../cluster/kubelet-values.mjs";
-import { addressesIn, clusterService, schemePort } from "../cluster/manifest-addresses.mjs";
+import { addressesIn, clusterService, oneUrl, schemePort } from "../cluster/manifest-addresses.mjs";
 import { LIMIT_FIELDS } from "../cluster/limits.mjs";
 import { decidedImage } from "../oci-artifact.mjs";
 import { printedLine } from "../printed-text.mjs";
@@ -522,12 +522,10 @@ function addressedBy(value, fact, facts, addressed) {
   return { target, path: whole.path };
 }
 
-/** `text` as one URL that holds no user or password, with the path and query after its host; else null. */
+/** `text` as one URL that holds no user or password (`oneUrl`), which is an address and a path alone; else null. */
 function wholeUrl(text) {
-  let url;
-  try { url = new URL(text); } catch { return null; }
-  if (url.username || url.password) return null;
-  return { url, path: `${url.pathname === "/" && !text.endsWith("/") ? "" : url.pathname}${url.search}` };
+  const whole = oneUrl(text);
+  return whole === null || whole.url.username || whole.url.password ? null : whole;
 }
 
 /**

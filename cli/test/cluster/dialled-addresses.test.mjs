@@ -10,7 +10,8 @@
 // (`rowValue`), and cluster.toml is refused where it names what no placement
 // can give. Where a bundle's own ports listen is held in
 // listen-addresses.test.mjs, and how `inspect` reads such a text in
-// bundle-start.test.mjs and cli/test/facts/dialled-texts.test.mjs.
+// bundle-start.test.mjs, and in values.test.mjs and service-targets.test.mjs of
+// cli/test/facts/.
 //
 // Run with:
 //   node --test cli/test/cluster/dialled-addresses.test.mjs
@@ -150,6 +151,15 @@ test("a `$` beside such an address reaches the process as written, whatever the 
   }
 });
 
+test("a bundle that runs once per tenant is dialled, in a text too, at the instance that the caller's env row names (ADR-0075 §12)", async () => {
+  const toml = shop({ env: [{ name: "ACME", connection: "api" }, { name: "ACME_HOST", value: token("HOST", "api") }] });
+  for (const b of toml.bundles) b.placements = b.placements.filter(({ env }) => env === "compose");
+  for (const c of toml.connections) c.targets = c.targets.filter(({ env }) => env === "compose");
+  toml.bundles[1].perTenant = true;
+  toml.routes = [{ kind: "tenantDispatch", path: "/", tenantDispatch: { tenants: [{ name: "acme", mode: "sni", matchValue: "acme.example", binding: "ACME" }] } }];
+  assert.deepEqual(STARTS.compose(await parsed(toml)).env, { ACME: "http://api-acme:8080", ACME_HOST: "api-acme" });
+});
+
 test("a Service cloister does not place is dialled at its cluster DNS name and its port", async () => {
   const toml = shop({ args: [token("ADDR", "cache"), token("HOST", "cache"), token("PORT", "cache")] });
   toml.connections.push({ from: "web", name: "cache", appProtocol: "x-myorg-cache", targets: [{ env: "kind", kubernetesService: { name: "cache", namespace: "platform", port: 6379 } }] });
@@ -230,6 +240,8 @@ test("a text that names a connection no placement could give the address of is r
   };
   const cases = [
     [token("ADDR", "cache"), () => {}, 'names ${CLOISTER_CONNECTION_ADDR_cache}, but bundle "web" declares no connection "cache" (it declares: api, db). Declare it in [[connections]] (ADR-0078 §5)'],
+    // The connection of that name is another bundle's.
+    [token("ADDR", "cache"), (toml) => { toml.connections.push({ ...toml.connections[1], from: "api", name: "cache" }); }, 'names ${CLOISTER_CONNECTION_ADDR_cache}, but bundle "web" declares no connection "cache" (it declares: api, db). Declare it in [[connections]] (ADR-0078 §5)'],
     [token("ADDR", "api"), (toml) => { toml.connections = []; }, 'names ${CLOISTER_CONNECTION_ADDR_api}, but bundle "web" declares no connection "api" (it declares none). Declare it in [[connections]] (ADR-0078 §5)'],
     [token("HOST", "db"), socket, 'names ${CLOISTER_CONNECTION_HOST_db}, but connection "db" reaches the unix socket "db.main" in env "compose", which has no host or number. ' +
       "An env row with `connection` holds the socket's path (ADR-0078 §5)"],
@@ -282,9 +294,13 @@ test("a variable bound to a connection that reaches a socket holds its path, tho
   ));
 });
 
-test("a Worker's connections are bindings, so no text of its bundle names one", async () => {
-  const toml = shop();
+test("a Worker's connections are bindings, so no text of its bundle names one, and one in a protocol that no binding carries is refused as a binding", async () => {
+  const toml = shop({ env: [{ name: "DB", connection: "db" }] });
   Object.assign(toml.bundles[0], { workerdServiceName: "web" });
+  await assert.rejects(parsed(toml), new Error(
+    'bundle "web" (the Worker "web" in "web"\'s workerd) reads connection "db" as "DB", which speaks "art.mysql". A service binding carries HTTP/1.1 requests ' +
+      "(art.http, art.mcp-jsonrpc): workerd's external service speaks nothing else (ADR-0075 §14)",
+  ));
   toml.bundles[0].external.env = [{ name: "NOTE", value: token("ADDR", "api") }];
   await assert.rejects(parsed(toml), /bundle "web" env "NOTE" value names \$\{CLOISTER_CONNECTION_ADDR_api\}, but the bundle is the Worker "web", which reaches a connection through its binding: an env row with `connection` \(ADR-0075 §14\)/);
 });

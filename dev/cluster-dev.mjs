@@ -191,8 +191,8 @@ function addressesHere(bundle) {
     dialled: (name, what) => {
       const { connection, bundle: target, port, address, problem } = hostTarget(cluster, bundle.name, name);
       if (problem) throw new Error(`bundle "${bundle.name}" ${what} names connection "${name}", ${problem}`);
-      if (isSocketPort(port)) return { socket: socketHere(target, port.name) };
-      return { ...address, url: urlOf(connection.appProtocol, `${address.host}:${address.number}`) };
+      if (isSocketPort(port)) return { bound: socketHere(target, port.name) };
+      return { ...address, bound: urlOf(connection.appProtocol, `${address.host}:${address.number}`) };
     },
   };
 }

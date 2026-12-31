@@ -594,6 +594,10 @@ export const COMMANDS = [
       "A Role that a program is bound to is refused where it lets the program undo what holds it there or reach past its bundle, as a change of its Namespace, " +
       "a write of a NetworkPolicy or a Service, and the verbs escalate and bind do. So is one that lets a knative bundle's program run a pod there, which nothing would hold: " +
       "a bundle whose program runs pods is placed kubernetes. A RoleBinding is refused that takes in another bundle's program, or gives one a role that the manifest does not hold. " +
+      "What cluster.toml declares a bundle is started with, its manifest states (ADR-0074 §4): its image, held by the digest, its command, " +
+      "arguments, variables and limits, and whether it runs to completion. One that is missing or differs is refused by its name. What a manifest adds is its " +
+      "operator's. The bundle is the manifest's only workload, or of several the one that has the bundle's name or the one its placement row " +
+      "gives (name), and of that one's containers the only one, or the one the row names (container). " +
       "For both kinds, the in-cluster addresses in each container's " +
       "environment (resolved through envFrom, env, valueFrom and variable " +
       "references, for a ConfigMap or Secret that any manifest read in this run " +
@@ -614,7 +618,8 @@ export const COMMANDS = [
       "declared connection that neither a value nor a NetworkPolicy of the manifest names, or a port " +
       "with expose = \"edge\" at which the " +
       "manifest admits only the declared callers, a Namespace of a kubernetes bundle that asks for no " +
-      "level, or what a manifest says to a driver of the cluster's for a volume (csi, volumeAttributes) (unknown). --fail-on refuses the " +
+      "level, what a manifest does not show of a bundle's start, a command or arguments that only the manifest states, " +
+      "or what a manifest says to a driver of the cluster's for a volume (csi, volumeAttributes) (unknown). --fail-on refuses the " +
       "kinds it names, before anything is written. ADR-0069 §1, ADR-0070 §2-4. With --locked, an image that a container runs or a pod has " +
       "as a volume is refused where it has no digest, or is its bundle's by another digest, before anything is written. " +
       "A bundle's image is the one every placement runs, by the digest cluster.toml writes or " +
@@ -691,13 +696,15 @@ export const COMMANDS = [
       "manifest's header says which (ADR-0078 §11). Its pod holds a token for the cluster's API server only " +
       "where the bundle declares a connection to that server (ADR-0078 §14). An " +
       "env row bound to a connection is set to that connection's address in this " +
-      "placement, plus its path. An env row bound to a secret becomes a secretKeyRef, and " +
+      "placement, plus its path, and an argument or a value that names a connection " +
+      "(${CLOISTER_CONNECTION_ADDR_<connection>} is its host and port) is given its address " +
+      "there. An env row bound to a secret becomes a secretKeyRef, and " +
       "the manifest says which Secret to create. The Secret's name and key are the env row's, " +
       "unless the placement row names another for that variable ([[bundles.placements.secrets]]): " +
       "a secret may be called something else in each environment, and a variable that is text " +
       "or an address elsewhere may be a secret in this one. A manifest that already exists is never " +
-      "overwritten. Nothing is applied. Then run `cluster k8s`: it holds the addresses in " +
-      "these manifests to the declared connections and writes the NetworkPolicies. An " +
+      "overwritten: remove one that nobody has edited to have it written anew. Nothing is applied. Then run `cluster k8s`: it holds " +
+      "what these manifests start and the addresses in them to cluster.toml, and writes the NetworkPolicies. An " +
       "address that crosses placements is refused. A bundle that is a Service's name, one on " +
       "kubernetes that exposes a port and every bundle on knative, which Knative serves at a " +
       "Kubernetes Service of its name, is named as Kubernetes names a Service: a DNS-1035 " +

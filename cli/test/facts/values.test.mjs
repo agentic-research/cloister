@@ -30,7 +30,7 @@ import { buildLockfile } from "../../lib/cluster/resolve-inputs.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
-import { GOOGLE_MAPPING, GOOGLE_SPEC } from "../../lib/facts/cloudflare.mjs";
+import { GOOGLE_MAPPING, GOOGLE_SPEC, makeRegistry } from "../../lib/facts/cloudflare.mjs";
 import { validateMapping } from "../../lib/facts/validate.mjs";
 import { buildReport, renderReport } from "../../lib/facts/report.mjs";
 import { declaredReport } from "../../lib/facts/report-json.mjs";
@@ -770,6 +770,22 @@ test("a start that names a connection's address is the workload's where the addr
     const doc = planWith(its);
     Object.assign(container(doc, CALLER).planned, { command, args: theirArgs });
     assert.deepEqual(one(check(doc, await callerStart(entryPoint, args)), "caller", "command"), expected, JSON.stringify([entryPoint, args, command, theirArgs]));
+  }
+});
+
+test("a variable that holds the address of a port whose protocol has no URL form is not drafted, and the draft says what to write", async () => {
+  // A checkout's own mapping may sort a port into such a protocol.
+  const mapping = structuredClone(GOOGLE_MAPPING);
+  mapping.types.google_cloud_run_v2_service.report.bundle.wires.http1 = "art.mysql";
+  const draft = draftCluster(importFacts(plan(), makeRegistry([mapping])), { env: "prod", containers: new Map([["batch-prod", "main"]]), bundles: BUNDLES });
+  assert.ok(draft.notes.includes('"caller": env SERVER_URL is not drafted: it is the address of "server", and connection "server" speaks "art.mysql", which has no URL form. ' +
+    "In place of `connection`, write the text its program takes as the row's `value`, with ${CLOISTER_CONNECTION_ADDR_server} where its host and port stand, or " +
+    "${CLOISTER_CONNECTION_HOST_server} and ${CLOISTER_CONNECTION_PORT_server} (ADR-0078 §5)"), draft.notes.join("\n"));
+  // The draft is one cloister reads, and so it is with what the note says to write.
+  for (const rows of [[], [{ name: "SERVER_URL", value: `tcp(${SERVER_AT("ADDR")})` }], [{ name: "HOST", value: SERVER_AT("HOST") }, { name: "PORT", value: SERVER_AT("PORT") }]]) {
+    const cluster = await edited(draft.toml, (file) => addEnv(file, "caller", ...rows));
+    assert.deepEqual(rows.map(({ name }) => envRow(cluster, "caller", name).value), rows.map(({ value }) => value));
+    assert.equal(envRow(cluster, "caller", "SERVER_URL")?.connection ?? "", "");
   }
 });
 

@@ -27,7 +27,7 @@ const addressesOf = (dials) => ({
   where: "here", ports: new Map(),
   dialled: (name) => {
     const { host, number, scheme, implied } = dials[name];
-    return { host, number, url: `${scheme}://${host}${implied ? "" : `:${number}`}` };
+    return { host, number, bound: `${scheme}://${host}${implied ? "" : `:${number}`}` };
   },
 });
 /** One address as the token of `form` gives it: what a placement writes for a row that is the token alone. */
@@ -63,6 +63,8 @@ test("a variable is its bundle's where the text around each address is the same,
     // What stands there is no host and port.
     [dsn, "app@tcp(db.data.svc)/shop?x=$HOME", ["contradicted", "its text differs"]],
     [dsn, "app@tcp()/shop?x=$HOME", ["contradicted", "its text differs"]],
+    [token("HOST", "db"), "db.data.svc/shop", ["contradicted", "its text differs"]],
+    [token("PORT", "db"), "postgresql", ["contradicted", "its text differs"]],
     [`${token("HOST", "db")}:${token("PORT", "db")}`, "db.data.svc:5432", ["evidenced", "the same text, and the HOST of db, and the PORT of db"]],
     [`${token("HOST", "db")}:${token("PORT", "db")}`, "[2001:db8::1]:5432", ["contradicted", '"[2001:db8::1]" is not the HOST of db']],
     [`${token("URL", "api")}/v1`, "http://api/v1", ["evidenced", "the same text, and the URL of api"]],

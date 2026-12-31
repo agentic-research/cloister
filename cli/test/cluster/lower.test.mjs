@@ -227,21 +227,26 @@ test("a variable that reads the secret cluster.toml declares for it is declared,
   });
 });
 
-test("a secret reference that is not the declared one is unknown: another name, another key, a whole Secret", async () => {
+// Of the bundle's own container such a reference is refused (manifest-starts.test.mjs).
+test("in a container that is not the bundle's, a secret reference that is not the declared one is unknown: another name, another key, a whole Secret", async () => {
   // What cluster.toml declares for the variable, said under a reference that is not it.
   const pointer = 'cluster.toml declares key "latest" of secret "orders-db" for DB_PASSWORD';
-  // The variable's row in the lowered container's env.
+  // The variable's row in the container's env.
   const row = (container) => named(container.env, "DB_PASSWORD", "env rows");
+  const toml = editToml(HAND, (doc) => { bundleIn(doc, "orders").placements[0].container = "orders"; });
   for (const [what, change, note, more] of [
-    ["another Secret", (container) => { row(container).valueFrom.secretKeyRef.name = "other-db"; }, '"orders" container "orders" env DB_PASSWORD comes from key "latest" of Secret "other-db", which no manifest read here defines in namespace "orders"; not read', pointer],
-    ["another key", (container) => { row(container).valueFrom.secretKeyRef.key = "previous"; }, '"orders" container "orders" env DB_PASSWORD comes from key "previous" of Secret "orders-db", which no manifest read here defines in namespace "orders"; not read', pointer],
-    ["a ConfigMap of that name", (container) => { row(container).valueFrom = { configMapKeyRef: row(container).valueFrom.secretKeyRef }; }, '"orders" container "orders" env DB_PASSWORD comes from key "latest" of ConfigMap "orders-db", which no manifest read here defines in namespace "orders"; not read', pointer],
-    ["a whole Secret", (container) => { container.envFrom = [{ secretRef: { name: "orders-db" } }]; }, '"orders" container "orders" envFrom comes from Secret "orders-db", which no manifest read here defines in namespace "orders"; not read', undefined],
+    ["another Secret", (container) => { row(container).valueFrom.secretKeyRef.name = "other-db"; }, '"orders" container "proxy" env DB_PASSWORD comes from key "latest" of Secret "other-db", which no manifest read here defines in namespace "orders"; not read', pointer],
+    ["another key", (container) => { row(container).valueFrom.secretKeyRef.key = "previous"; }, '"orders" container "proxy" env DB_PASSWORD comes from key "previous" of Secret "orders-db", which no manifest read here defines in namespace "orders"; not read', pointer],
+    ["a ConfigMap of that name", (container) => { row(container).valueFrom = { configMapKeyRef: row(container).valueFrom.secretKeyRef }; }, '"orders" container "proxy" env DB_PASSWORD comes from key "latest" of ConfigMap "orders-db", which no manifest read here defines in namespace "orders"; not read', pointer],
+    ["a whole Secret", (container) => { container.envFrom = [{ secretRef: { name: "orders-db" } }]; }, '"orders" container "proxy" envFrom comes from Secret "orders-db", which no manifest read here defines in namespace "orders"; not read', undefined],
   ]) {
-    await inDir(HAND, async (dir) => {
+    await inDir(toml, async (dir) => {
       await lowerDir({ root: dir, env: "local" });
       const after = editYaml(readFileSync(join(dir, "orders.yaml"), "utf8"), (docs) => {
-        change(named(objectIn(docs, "Deployment", "orders").spec.template.spec.containers, "orders", "containers"));
+        const { containers } = objectIn(docs, "Deployment", "orders").spec.template.spec;
+        const beside = { ...structuredClone(named(containers, "orders", "containers")), name: "proxy" };
+        change(beside);
+        containers.push(beside);
       });
       writeFileSync(join(dir, "orders.yaml"), after);
       const lenient = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
@@ -606,13 +611,13 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     assert.ok(smokeScript().includes('sh "$WORK/k8s/apply.sh" --context "$CONTEXT"'), "dev/lowered-kind.sh does not apply with the apply.sh cluster k8s writes");
     assert.ok(smokeScript().includes('must_be_left "$WORK/k8s" ""'), "dev/lowered-kind.sh does not ask the leftovers.sh cluster k8s writes");
     assert.ok(!/apply -n/.test(smokeScript()), "dev/lowered-kind.sh applies a directory in a namespace it chose");
-    // caller by an env binding, probe by a literal address in an argument, and
+    // caller by an env binding, probe by the address its argument names, and
     // reader by the value of a Secret that is in a file of its own, and by the
-    // token that its manifest gives its pod. caller's
-    // second address names a Service cloister does not place, which its
-    // connection "ledger" declares, its third a port that callers of any kind
-    // reach, its fourth the Service store's operator named after the bundle, and
-    // its last the port of published that vm does not dial.
+    // token that its manifest gives its pod. caller's second address names a
+    // Service cloister does not place, which its connection "ledger" declares,
+    // its third a port that callers of any kind reach, its fourth the Service
+    // store's operator named after the bundle, and its last the port of
+    // published that vm does not dial.
     assert.deepEqual(checked.references.map((r) => [r.bundle, r.where ?? r.token, r.to ?? r.service, r.connections]), [
       ["caller", "env SERVER_URL", "server", ["server"]],
       ["caller", "env LEDGER_URL", { name: "ledger", namespace: "ops" }, ["ledger"]],

@@ -366,7 +366,7 @@ type ExternalBundle struct {
 	IpcSocket string `json:"ipcSocket"`
 	// Retired: a value is refused. Declare the port.
 	HttpPort uint16 `json:"httpPort"`
-	// Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen.
+	// Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen, and ${CLOISTER_CONNECTION_ADDR_<connection>}, ${CLOISTER_CONNECTION_HOST_<connection>}, ${CLOISTER_CONNECTION_PORT_<connection>} and ${CLOISTER_CONNECTION_URL_<connection>} where it has the bundle dial that connection.
 	Args []string `json:"args"`
 	// Environment variables to set for the bundle. Stored in clear, so not for secrets.
 	Env []EnvVar `json:"env"`
@@ -428,11 +428,11 @@ type PlacementSpec struct {
 	Manifest string `json:"manifest"`
 	// Ports that are different in this placement: dialled on another number or reached differently (forwarded kinds), or published on another host port (compose and microvm).
 	Ports []PlacementPort `json:"ports"`
-	// What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it. Forwarded kinds only.
+	// What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it, and 'cluster k8s' where a manifest runs several workloads. Forwarded kinds only.
 	Name string `json:"name"`
 	// Retired: a value is refused. Declare loopbackOnly on the port the bundle serves on loopback alone.
 	SharesNetworkOf string `json:"sharesNetworkOf"`
-	// Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only.
+	// Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' and 'cluster k8s' compare what that container runs with the bundle. Forwarded kinds only.
 	Container string `json:"container"`
 	// Variables the bundle reads from a secret in this environment, where its env row reads the secret under another name, key or version, or, on a forwarded kind, reads none. Under compose a name is the variable that holds the secret, with no key or version. Not for a microVM.
 	Secrets []PlacementSecret `json:"secrets"`
@@ -494,7 +494,7 @@ type PlacementSecret struct {
 type EnvVar struct {
 	// The variable's name. Not empty, and without '=' or NUL.
 	Name string `json:"name"`
-	// The value, passed as written. Stored in clear. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port of the bundle's listen, as in args. Leave empty when connection or secret is set.
+	// The value, passed as written. Stored in clear. ${CLOISTER_ADDR_<port>} and ${CLOISTER_CONNECTION_ADDR_<connection>}, and the others that args takes, become the placement's address of that port or connection of the bundle's. Leave empty when connection or secret is set.
 	Value string `json:"value"`
 	// The name of one of this bundle's connections. Alone: the variable is set to that connection's address in the placement being lowered. With secret: the secret holds that address, and nothing is written.
 	Connection string `json:"connection"`

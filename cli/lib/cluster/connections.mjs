@@ -99,7 +99,8 @@ export function isSocketPort(port) {
 // ── Placements and channel strength (ADR-0070 §2–3) ──────────────────────
 
 /**
- * Constructed: cloister builds the node. Forwarded: it owns only the edges.
+ * Constructed: cloister builds the node. Forwarded: a manifest or a plan that its
+ * operator owns describes it, and cloister holds that to cluster.toml.
  * A placement is where a process runs, so `workerd` is not one: it is a
  * program a placed process runs (ADR-0089 §1).
  */
@@ -1447,16 +1448,16 @@ export const EVERY_ADDRESS = "0.0.0.0";
 /** What begins an address token in `args` or an env row's value, and nothing else there (ADR-0078 §5). */
 export const ADDRESS_TOKEN_PREFIX = "${CLOISTER_";
 
-/** The forms of an address token, and what each gives of an address. Only a connection's has a URL. */
-const ADDRESS_FORMS = Object.freeze({
-  URL: (a) => a.url,
+/** The forms of an address token, and what each gives of an address. Only a connection's has a URL, which is what a row bound to it holds. */
+export const ADDRESS_FORMS = Object.freeze({
+  URL: (a) => a.bound,
   ADDR: (a) => `${a.host}:${a.number}`,
   HOST: (a) => a.host,
   PORT: (a) => String(a.number),
 });
 
 /** The token that gives `form` of where connection `name` is dialled. */
-const connectionToken = (form, name) => `${ADDRESS_TOKEN_PREFIX}CONNECTION_${form}_${name}}`;
+export const connectionToken = (form, name) => `${ADDRESS_TOKEN_PREFIX}CONNECTION_${form}_${name}}`;
 
 /**
  * The address tokens in one argument or value, in order. Each is `{at, end,
@@ -1508,11 +1509,12 @@ export const connectionsNamedIn = (written) => [...new Set(addressTokens(written
  * @property {string} where the bundle and its placement, for a refusal
  * @property {Map<string, {host: string, number: number}> | null} ports where
  *   each of its own TCP ports listens
- * @property {(connection: string, what: string) => {host: string, number: number, url: string} | {socket: string}} [dialled]
- *   where it dials one of its connections: the host and number, and the URL of
- *   the two, "" where the protocol has none (`urlOf`), or the path of a unix
- *   socket. It throws where the placement has none to give, naming `what`, the
- *   argument or the row that asks.
+ * @property {(connection: string, what: string) => {host?: string, number?: number, bound: string}} [dialled]
+ *   where it dials one of its connections: the host and number, and what a row
+ *   bound to the connection holds (`bound`), which is the URL of the two, "" in
+ *   a protocol that has none (`urlOf`), or the path of a port served on a unix
+ *   socket, which has no host or number. It throws where the placement has none
+ *   to give, naming `what`, the argument or the row that asks.
  *
  * @param {object} bundle a validated bundle (the zod shape)
  * @param {string} env
@@ -1639,7 +1641,7 @@ const withAddresses = (written, what, addresses) => addressPieces(written, what,
  * Why no variable is bound to a connection whose protocol has no URL form
  * (`URL_SCHEMES`), and what to write instead.
  */
-const noUrlForm = ({ name, appProtocol }) =>
+export const noUrlForm = ({ name, appProtocol }) =>
   `connection "${name}" speaks "${appProtocol}", which has no URL form. In place of \`connection\`, write the text its program takes as the row's ` +
   `\`value\`, with ${connectionToken("ADDR", name)} where its host and port stand, or ${connectionToken("HOST", name)} and ` +
   `${connectionToken("PORT", name)} (ADR-0078 §5)`;
@@ -1683,16 +1685,13 @@ export function rowValue(row, addresses) {
   const what = `env ${JSON.stringify(row.name)}`;
   const connection = text(row.connection);
   if (connection === "") return withAddresses(text(row.value), what, addresses);
-  const { host, number, url, socket } = dialledFor(connection, what, addresses);
-  // The parser refuses what no placement could write (`assertEnvBindings`).
-  // Each of these two is refused here too, for the one it is given.
-  if (socket !== undefined && text(row.path) !== "") {
-    throw new Error(`${addresses.where}: ${what} appends path "${row.path}" to connection "${connection}", whose target is the unix socket ${socket}: a socket's address is its path, with nothing to append to`);
-  }
-  if (url === "") {
+  const { host, number, bound } = dialledFor(connection, what, addresses);
+  // The parser takes such a row where the connection reaches a socket in
+  // another environment (`assertEnvBindings`).
+  if (bound === "") {
     throw new Error(`${addresses.where}: ${what} is bound to connection "${connection}", which is dialled at ${host}:${number} there in a protocol with no URL form for a variable to hold (ADR-0078 §5)`);
   }
-  return `${socket ?? url}${text(row.path)}`;
+  return `${bound}${text(row.path)}`;
 }
 
 /**
@@ -1931,7 +1930,7 @@ export function assertEnvBindings(bundles, connections) {
  */
 function assertPresentedNumbers(b) {
   const written = [...(b?.kind?.external?.args ?? []), ...envRowsOf(b).map((row) => row?.value)].map(text);
-  const taken = new Set(written.flatMap((w) => addressTokens(w).tokens).filter((t) => t.port !== undefined && t.form !== "HOST").map((t) => t.port));
+  const taken = new Set(written.flatMap((w) => addressTokens(w).tokens).filter((t) => t.form !== "HOST").map((t) => t.port));
   for (const { name, port, program } of relayedPorts(checkableBundle(b), COMPOSE_ENV)) {
     if (taken.has(name)) continue;
     throw new Error(

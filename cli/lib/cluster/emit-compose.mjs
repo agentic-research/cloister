@@ -443,7 +443,7 @@ function emitBundleContainer(b, tenant, { declared, services, after, stateVolume
     dialled: (name, what) => {
       const edge = connectionEdgeOf(b.name, name, netPlan);
       if (!edge) throw new Error(`emit-compose: bundle "${b.name}" ${what} names connection "${name}", which has no target for env "${COMPOSE_ENV}"`);
-      return edge.kind === "socket" ? { socket: edge.path } : { host: edge.service, number: edge.port, url: edge.address };
+      return { host: edge.service, number: edge.port, bound: edge.address };
     },
   };
   const start = startOf(ext, addresses);

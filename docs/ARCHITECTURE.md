@@ -710,8 +710,10 @@ graph TB
 - **`cluster.toml` is the one description every placement is lowered from.**
   A bundle's image, arguments and environment are declared once. An env value
   that is another bundle's address is a *binding* to a connection, because the
-  address differs in every placement and each emitter writes its own: a
-  cluster name on Kubernetes and Knative, the guest's loopback in a microVM.
+  address differs in every placement and each emitter writes its own: a cluster
+  name on Kubernetes and Knative, the guest's loopback in a microVM. A manifest
+  that exists is not written again: `cluster k8s` refuses one that starts its
+  bundle with something else than `cluster.toml` declares.
 - **A placement is where a bundle runs in one environment.** The kinds are
   `microvm` and `compose` (cloister constructs these) and `kubernetes`,
   `knative` and `cloudRun` (cloister writes or checks files for these).

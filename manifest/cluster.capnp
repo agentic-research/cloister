@@ -281,11 +281,12 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
 struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   env @0 :Text $Traits.doc("The environment this row applies to, for example 'local'. Unique per bundle.");   # unique per bundle
   # "microvm" | "compose" (constructed: cloister builds the node)
-  # "kubernetes" | "knative" | "cloudRun" (forwarded: cloister owns only the
-  # edges). Lowered today: microvm (`cloister runtime plan`) and kubernetes
-  # (`cloister cluster k8s`). knative is CHECKED by `cloister cluster k8s` and
-  # never lowered: its strength is "none". cloudRun is CHECKED against a
-  # rendered plan by `cloister inspect` and never lowered: strength "none".
+  # "kubernetes" | "knative" | "cloudRun" (forwarded: a manifest or a plan that
+  # its operator owns describes the node, and cloister holds that to the
+  # bundle). `cloister runtime plan` lowers microvm. `cloister cluster lower`
+  # writes a manifest for kubernetes and knative where there is none, and
+  # `cloister cluster k8s` holds each. cloudRun is CHECKED against a rendered
+  # plan by `cloister inspect` and never lowered: strength "none".
   # Any forwarded kind may be a connection end (ADR-0074 §6). compose is a
   # service in the compose file `cloister cluster generate` writes for env
   # "compose", so a row of that kind names no other env; its ports are
@@ -296,8 +297,8 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   kind @1 :Text $Traits.doc("Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it, 'compose' for env 'compose' alone. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own.");
   # Path, relative to the cluster directory, to the operator's RENDERED
   # manifest. Forwarded kinds only, refused on constructed kinds. Cloister
-  # parses it to check edges; a kubernetes manifest is also copied unchanged.
-  # It never edits the operator's objects. It may be omitted when the
+  # parses it, holds what it starts and calls to cluster.toml, and copies it
+  # unchanged. It never edits the operator's objects. It may be omitted when the
   # placement is described by something other than YAML (a Terraform plan):
   # `cluster lower` and `cluster k8s` then refuse the row by name, and
   # `inspect` checks it against the plan (ADR-0070 §2 amendment 2026-11-19).
@@ -316,10 +317,11 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # developer's cluster and `orders-api-prod` in the cloud. A bundle and a
   # resource are the same thing when they have the same name, and this is how
   # an operator says which name that is, per environment. `inspect --env`
-  # matches a rendered resource to the bundle by it. Forwarded kinds only: a
-  # constructed placement is named by cloister, after the bundle. Within one
-  # environment a name means one bundle.
-  name @4 :Text $Traits.doc("What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it. Forwarded kinds only.");
+  # matches a rendered resource to the bundle by it, and `cluster k8s` finds
+  # the bundle's workload by it where a manifest runs several (amendment of
+  # 2027-01-01). Forwarded kinds only: a constructed placement is named by
+  # cloister, after the bundle. Within one environment a name means one bundle.
+  name @4 :Text $Traits.doc("What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it, and 'cluster k8s' where a manifest runs several workloads. Forwarded kinds only.");
   # RETIRED (ADR-0091). It named the bundle whose network namespace this one's
   # container joined, and was how a gateway reached a program that serves on
   # loopback alone. The program was then on every network the gateway was on.
@@ -331,13 +333,14 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # amendment of 2026-12-04). A bundle is one container. Where the plan or
   # manifest does not say which container serves (a Cloud Run job, a
   # Kubernetes pod of several), the operator says it here, as
-  # `inspect --draft --container` does, and `inspect --env` compares what
-  # that container runs with the bundle. Where the plan does say, this must
-  # name that one, or the check reports the contradiction. A container with
-  # no name is named by its place: `#1`, `#2`. Forwarded kinds only: a
-  # constructed placement runs the bundle as its only container.
+  # `inspect --draft --container` does, and `inspect --env` and `cluster k8s`
+  # compare what that container runs with the bundle. Where the plan or the
+  # manifest does say, this must name that one, or the check reports the
+  # contradiction. A plan's container with no name is named by its place:
+  # `#1`, `#2`. Forwarded kinds only: a constructed placement runs the bundle
+  # as its only container.
   # Append-only ordinal per ADR-0004.
-  container @6 :Text $Traits.doc("Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only.");
+  container @6 :Text $Traits.doc("Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' and 'cluster k8s' compare what that container runs with the bundle. Forwarded kinds only.");
   # What a secret the bundle reads is CALLED in this environment, and which
   # key or version is read there, when that is not what its env row says
   # (ADR-0074 §4, amendment of 2026-12-05). Each platform names secrets by
@@ -557,8 +560,16 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a proces
   # ${CLOISTER_PORT_<port>}, <port> one of the bundle's TCP ports, and each
   # placement writes the address in. An env row's value names it the same
   # way, for a program that is told where to listen by a variable.
+  #
+  # So is where a connection is dialled. A program that takes an address as one
+  # URL in a variable has an env row bound to the connection. One that takes it
+  # in an argument, a host and a port apart, or inside a text of its own names
+  # the connection there: ${CLOISTER_CONNECTION_URL_<connection>} (what such a
+  # row holds), ${CLOISTER_CONNECTION_ADDR_<connection>} (host:number),
+  # ${CLOISTER_CONNECTION_HOST_<connection>} or
+  # ${CLOISTER_CONNECTION_PORT_<connection>}, in an argument or a value.
   # "${CLOISTER_" is read nowhere else.
-  args @3 :List(Text) $Traits.doc("Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen.");
+  args @3 :List(Text) $Traits.doc("Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen, and ${CLOISTER_CONNECTION_ADDR_<connection>}, ${CLOISTER_CONNECTION_HOST_<connection>}, ${CLOISTER_CONNECTION_PORT_<connection>} and ${CLOISTER_CONNECTION_URL_<connection>} where it has the bundle dial that connection.");
 
   # Environment variables to set inside the container. KV pairs.
   env @4 :List(EnvVar) $Traits.doc("Environment variables to set for the bundle. Stored in clear, so not for secrets.");
@@ -684,9 +695,9 @@ struct BundleLimits $Traits.doc("The most CPU and memory the bundle may use. Eac
 # places (ADR-0074 §7). This is what lets one bundle be lowered to any
 # placement: only a literal is the same everywhere.
 #
-#   value       a literal. The same in every placement, but for the address of
-#               one of the bundle's own ports, which it names as an argument
-#               does (`args`, ADR-0078 §5).
+#   value       a literal. The same in every placement, but for each address it
+#               names, of one of the bundle's own ports or of one of its
+#               connections, as an argument does (`args`, ADR-0078 §5).
 #   connection  the address of one of this bundle's connections. Different in
 #               every placement (a cluster DNS name, a route, a socket), so
 #               the bundle holds the BINDING and each emitter writes the
@@ -705,7 +716,7 @@ struct BundleLimits $Traits.doc("The most CPU and memory the bundle may use. Eac
 # (ADR-0074 §7 amendment 2026-11-19).
 struct EnvVar $Traits.doc("One environment variable. Its value is a literal, the address of a connection, or a secret reference. A secret may also name the connection whose address it holds.") {
   name  @0 :Text $Traits.doc("The variable's name. Not empty, and without '=' or NUL.");
-  value @1 :Text $Traits.doc("The value, passed as written. Stored in clear. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port of the bundle's listen, as in args. Leave empty when connection or secret is set.");
+  value @1 :Text $Traits.doc("The value, passed as written. Stored in clear. ${CLOISTER_ADDR_<port>} and ${CLOISTER_CONNECTION_ADDR_<connection>}, and the others that args takes, become the placement's address of that port or connection of the bundle's. Leave empty when connection or secret is set.");
   connection @2 :Text $Traits.doc("The name of one of this bundle's connections. Alone: the variable is set to that connection's address in the placement being lowered. With secret: the secret holds that address, and nothing is written.");
   # Appended to the address as written, e.g. "/sweep". Only with `connection`.
   path @3 :Text $Traits.doc("Text appended to the connection's address, for example '/api'. Only with connection.");

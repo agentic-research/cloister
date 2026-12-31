@@ -133,7 +133,7 @@ function podAddresses(bundle, { byName, connections, env, kind }) {
     dialled: (name, what) => {
       const c = connections.find((x) => x.from === bundle.name && x.name === name);
       const { host, port } = clusterEndpoint(c, env, byName, kind, `bundle "${bundle.name}" ${what}`);
-      return { host, number: port, url: urlOf(c.appProtocol, IMPLIED[URL_SCHEMES[c.appProtocol]] === port ? host : `${host}:${port}`) };
+      return { host, number: port, bound: urlOf(c.appProtocol, IMPLIED[URL_SCHEMES[c.appProtocol]] === port ? host : `${host}:${port}`) };
     },
   };
 }

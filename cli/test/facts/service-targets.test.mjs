@@ -127,6 +127,7 @@ test("a text that names the connection's address holds the Service's cluster DNS
     [`tcp(${at("ADDR")})/`, "tcp(ledger.ops.svc.cluster.local:8080)/", "evidenced", `the same text, and the address of ${SERVICE_LABEL} for connection "ledger"`],
     [`${at("URL")}/v2`, "http://ledger.ops.svc:8080/v2", "evidenced", `the same text, and the address of ${SERVICE_LABEL} for connection "ledger"`],
     [at("HOST"), "other.ops.svc", "contradicted", `it is given the address of Service "other" in namespace "ops" ${reaches} ${SERVICE_LABEL} in "prod"`],
+    [at("HOST"), "ledger.other.svc", "contradicted", `it is given the address of Service "ledger" in namespace "other" ${reaches} ${SERVICE_LABEL} in "prod"`],
     [at("PORT"), "80", "contradicted", `it is given port 80 ${reaches} port 8080 of ${SERVICE_LABEL} in "prod"`],
     [`tcp(${at("ADDR")})/`, "tcp(ledger.ops.svc:9090)/", "contradicted", `it is given port 9090 ${reaches} port 8080 of ${SERVICE_LABEL} in "prod"`],
     [`${at("URL")}/v2`, "http://ledger.ops.svc/v2", "contradicted", `it reaches port 80 of ${SERVICE_LABEL}, and connection "ledger" reaches port 8080`],

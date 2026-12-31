@@ -565,6 +565,68 @@ A value on the placement row was the other way to say it. It would let any text
 differ between a kind cluster and the cloud, and finding such a difference is
 what the comparison is for (decision 3 above).
 
+**Amendment (2027-01-01): what a manifest starts its bundle with is held too.**
+Decision 3 above says that what a workload runs is its bundle's in every
+placement. `inspect --env` holds a plan to that, and nothing held a manifest.
+`cluster lower` never overwrites one. So what `cluster.toml` gained after a
+manifest was written, an argument, a variable or a limit, reached no manifest,
+and no command said so.
+
+`cluster k8s` now makes, of each bundle's manifest, the comparison that
+`inspect --env` makes of a plan's workload. **What `cluster.toml` declares a
+bundle is started with, its manifest states. What a manifest adds is its
+operator's.**
+
+- **Which workload and which container.** The rule is decision 4's. A manifest's
+  only workload is its bundle's, whatever it is called, and of several it is the
+  one with the name that the bundle has there. Its container is the only one,
+  the one that the placement row names, or on Knative the one with a port. Where
+  that leaves more than one, or none, a note says so and what to write.
+- **Refused, by the field and before anything is written.** A workload that runs
+  to completion where its bundle does not, or the other way round. An image of
+  another digest than its bundle's, whatever registry each names. A command, an
+  argument, a variable or a limit that is declared and is not there, or is there
+  and differs. A secret read from another Secret or key. An address that is not
+  the one its connection is dialled at.
+- **A note, which `--fail-on unknown` refuses.** Whatever a manifest does not
+  show: a variable that a field of the pod gives, text that kubelet fills in
+  from one that is not shown, which image a tag names. A command or arguments
+  that `cluster.toml` does not declare are a note too, since they take the place
+  of the image's own.
+- **Not said.** A variable, a limit or a container that the manifest adds.
+  ADR-0070 §2 leaves those to its operator.
+- **What differs by environment has a name in `cluster.toml`**: a secret by a
+  row of the placement, and an address by its connection (§7). Where a manifest
+  reads a secret, or holds an address, that `cluster.toml` has otherwise, the
+  refusal prints the row or the token to write there. A text that is to differ
+  for another reason is not the bundle's. Its row comes out of `cluster.toml`,
+  and each manifest states its own.
+- **Less than a bundle needs is said, and not refused.** A manifest that keeps
+  back what `needsRoot` asks for
+  ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
+  §11) loosens nothing. What it keeps back is printed, with the
+  `securityContext` that gives it.
+
+One module makes the comparison for both commands
+(`cli/lib/cluster/bundle-start.mjs`), so each says of a workload what the other
+does. As in a report of `inspect`'s, no argument and no variable's text is
+printed.
+
+Rejected:
+
+- **Write the manifest again.** It is its operator's file, and may hold what no
+  bundle declares. One that nobody has edited is removed and lowered again.
+- **Compare it with what `cluster lower` would write now.** An operator's
+  manifest says the same in other ways: a ConfigMap in place of a text, another
+  name of the same Service, `0.25` for `250m`.
+- **Note each difference, and write the files.** A bundle would then start
+  otherwise in one environment, with a line of output to say it. A need that a
+  placement does not meet is refused by name
+  ([ADR-0081](0081-cloister-is-a-core-drivers-and-features.md) §2).
+
+Held by `cli/test/cluster/manifest-starts.test.mjs`. It takes each field of the
+schema that a bundle may gain, so a new one is decided there.
+
 **Amendment (2026-11-19): who may call a target is compared too.** A provider
 enforces an edge with an access row: "this principal may invoke that
 service". The report already listed those rows. It now holds them beside the
@@ -698,7 +760,7 @@ appended fields; nothing existing changes meaning.
 
 | Field | Meaning | Same in every placement? |
 |---|---|---|
-| `value` | A literal. | Yes, but for the address of a port of the bundle's own that it names (ADR-0078 §5, amended 2026-12-27). |
+| `value` | A literal. | Yes, but for each address that it names: of a port of the bundle's own (ADR-0078 §5, amended 2026-12-27), or of one of its connections (amended 2026-12-31, below). |
 | `connection` (and `path`) | The address of one of this bundle's connections, with optional text appended. | No. A cluster DNS name on Kubernetes, a route on Knative, a socket in a microVM. The bundle holds the binding and each emitter writes the address. |
 | `secret` (and `secretKey`) | A reference to a named secret. | The reference, yes. The value is never in the file. |
 
@@ -743,8 +805,9 @@ create.
 forwarded workload, never its spec. That stays true for a manifest the
 operator renders. Where there is none, cloister may write one **as a file for
 the operator to read, edit and commit, when asked to**. It never applies one,
-and it never overwrites one: a manifest that exists is left alone, whoever
-wrote it.
+and it never overwrites one: a manifest that exists is left alone, whoever wrote
+it. *Amended 2027-01-01:* `cluster k8s` holds what such a manifest starts its
+bundle with to `cluster.toml` (§4).
 
 **What it writes is checked like anything else.** The lowered manifests are
 ordinary input to `cluster k8s`, which holds the addresses in them to the
@@ -968,6 +1031,47 @@ is then part of what the secret holds, and the manifest's header gives it.
 
 A microVM is still given no secret (above), whatever the secret holds.
 
+#### An address inside a text (amendment 2026-12-31)
+
+A row bound to a connection holds one URL. A program may take the address in
+another form: a host and a port apart, in an argument, or inside a text of its
+own. An argument and a row's `value` name the connection there, and each
+placement writes its own address in ([ADR-0078
+§5](0078-needs-are-declared-once-every-placement-provides-them.md), amendment of
+2026-12-31):
+
+```toml
+[bundles.external]
+args = ["--upstream", "${CLOISTER_CONNECTION_ADDR_payments}"]
+
+[[bundles.external.env]]
+name = "DB_HOST"
+value = "${CLOISTER_CONNECTION_HOST_orders-db}"
+
+[[bundles.external.env]]
+name = "DB_DSN"
+value = "app@tcp(${CLOISTER_CONNECTION_ADDR_orders-db})/shop"
+```
+
+- **The bundle still holds a binding, and no address.** The text is the same in
+  every environment. The header of a lowered manifest says which arguments and
+  variables were given an address for that placement.
+- **`inspect` compares the text, and asks about each address in it.** The text
+  around an address is the bundle's, or the value is `contradicted`. The address
+  is held to the connection: `evidenced` where it is that of the workload or the
+  Service the connection reaches there, `contradicted` where it is another's,
+  and `unknown` where these inputs do not show whose it is. A number beside a
+  host, or by itself, that is not the one a peer dials there is `contradicted`
+  too, and a URL is held as a row bound to the connection is. Two addresses with
+  nothing between them that says where the first ends are `unknown` too.
+- **A text that holds a credential is a secret, whole.** Where a placement reads
+  the variable from one (§4), the manifest's header says which connection's
+  address its text is to name there.
+- **A draft writes no such text.** `inspect --draft` copies an argument as the
+  plan has it, and binds a variable whose whole value is a workload's address to
+  the connection. It leaves out one whose port speaks a protocol with no URL
+  form, and says what to write.
+
 #### What it does not do
 
 - **A secret binding is not lowered to a microVM.** `runtime plan` refuses a
@@ -982,7 +1086,9 @@ A microVM is still given no secret (above), whatever the secret holds.
   configuration. The launch plan already carries env. So the row is set to
   `<scheme>://127.0.0.1:<guestPort>` plus its path, with the port taken from
   the same pass that builds the grant. A protocol with no URL form is
-  refused, and the refusal says where the channel is presented.
+  refused, and the refusal says where the channel is presented. *(Since
+  2026-12-31 it is refused when cluster.toml is read, and the bundle's text
+  names the host and the port instead, above.)*
 - **An address into another network is refused.** `kubernetes` and `knative`
   share a cluster network, so a bundle on one may be bound to a connection
   into the other (a job is a Kubernetes Job wherever it runs, and may call a
@@ -1045,11 +1151,13 @@ A microVM is still given no secret (above), whatever the secret holds.
 | §7 Lower a bundle to a Knative Service | built; applied to a kind cluster with Knative in CI (`task smoke:lowered-knative`) |
 | §7 Lower a connection binding to a microVM | built (`runtime plan`): the address the grant presents in the guest, `127.0.0.1:<guestPort>`, as a variable, or for a Worker's binding on workerd's command line (ADR-0075 §15). Not run on a live microVM in CI |
 | §7 Lower a secret binding to a microVM | refused: a launch plan carries no secret, and the credential path into a guest is the vault |
+| §7 An address inside a text (`${CLOISTER_CONNECTION_ADDR_<connection>}` and its like in `args` and an env row's `value`, amendment of 2026-12-31) | built: written for compose, Kubernetes, Knative, a microVM and a run on this host by one function (`rowValue`), and read back by `inspect --env` |
 | §4 A bundle's name per environment (`[[bundles.placements]] name`) | built: used by `inspect --env`, which reports a bundle placed there under a name no resource has, and an environment `cluster.toml` places nothing in (amendment 2026-12-01). Where a bundle goes by another name, a resource of its own name is not it (amendment 2026-12-04) |
 | §4 A workload drafted under the bundle name the operator gives, with its own name on the `--env` row (`inspect --draft --bundle`, amendment of 2026-12-04) | built; run in CI (`task smoke:lowered-drafted`), where GCP's names differ from kind's |
 | §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | built (`inspect --env`): placement, runs, container, image, command, env and ports, and a host's addresses on workerd's command line (ADR-0075 §15), each found `evidenced`, `contradicted`, `undeclared` or `unknown` by name, never by value; the draft reads env as the check does. Run in CI (`task smoke:lowered-drafted`) |
 | §4 A secret's name and key per environment (`[[bundles.placements.secrets]]`, amendment of 2026-12-05) | built: lowered for Kubernetes and Knative, and held by `inspect --env`, through one function (`secretIn`) |
 | §4 A variable that is a secret in one environment alone (`[[bundles.placements.secrets]]`, amendment of 2026-12-31) | built: lowered for Kubernetes and Knative, and read by `cluster k8s` and `inspect --env`, through one function (`envSource`) |
+| §4 What a manifest starts its bundle with, held to `cluster.toml` (amendment of 2027-01-01) | built (`cluster k8s`), by the comparison `inspect --env` makes (`bundle-start.mjs`) |
 | §4 A secret of the gateway's host under compose, from compose's environment (amendment of 2026-12-09) | built: written `${VARIABLE:?…}` and named in the file's header; any other bundle's secret row is refused. Run against a real engine (`task smoke:compose-up-images`) |
 | §4 A run on this host reads a secret from the variable compose reads (amendment of 2026-12-19) | built: `task serve:local` reads it from its shell and stops without it; `task cluster:dev` stops at a row compose refuses and names each secret row of the gateway's host, which `wrangler dev` reads from `.env.local`, the one file the launcher names it (ADR-0042, amended 2026-12-22) |
 | §6 Any forwarded placement as a checked connection end | built |

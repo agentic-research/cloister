@@ -4,9 +4,9 @@
 // §4, decision 3): whether it runs until it is stopped, its image, its command
 // and arguments, its variables and its limits.
 //
-// `cloister inspect --env` holds a plan's workload so (facts/report.mjs): it reads
-// from the plan what the workload runs, and compares that here. So this file knows
-// nothing of a plan, and another reader of workloads compares here too.
+// `cloister inspect --env` holds a plan's workload so (facts/report.mjs), and
+// `cloister cluster k8s` a manifest's (manifest-starts.mjs). Each reads its own
+// input, and both compare here, so one says of a workload what the other says.
 //
 // Each field is compared exactly. What is found is told to `say(kind, basis)`:
 // `evidenced` with what matched, `contradicted` with how the two differ,
