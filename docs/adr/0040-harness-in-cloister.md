@@ -176,6 +176,9 @@ the docs ([code.claude.com/docs/en/llm-gateway](https://code.claude.com/docs/en/
   `manifest/cluster.capnp` (ADR-0031, amended the same day). It has no
   `passthrough` member, so no declaration may hold one yet, and the follow-up
   adds it there, at the next ordinal free.*
+  *Amended 2026-12-31: `DEV_RUN_SERVICE` names the one service a run changes,
+  and `DEV_RUN_MODE` says that it is in audit (ADR-0042, amended the same
+  day).*
 
 The custody claim is unchanged: **API-key shapes get custody; Max/OAuth gets
 audit.** This amendment makes the audit path real without pretending to hold a

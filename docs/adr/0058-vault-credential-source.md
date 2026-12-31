@@ -243,7 +243,8 @@ So one name was left to declare.
 - **A run gives its key the same way**, and the dev seed is gone (ADR-0042,
   amended the same day). A harness target that declares custody needs its
   service to name a binding, and `cloister run` refuses one whose service
-  names none.
+  names none. *Amended 2026-12-31:* the checkout's `.env.local` gives a run each
+  other service's credential ([ADR-0042](0042-turnkey-harness-dev-run.md)).
 
 ### The open questions, answered
 

@@ -27,7 +27,6 @@ import { gateAndVerify, ERR_CA_UNAVAILABLE, type LeasePolicy, type VerifiedLease
 import { scopeOf, type Scope } from "./lease-scope.ts";
 import { claimMatcher, type EdgeRoute } from "../router.ts";
 import type { Env } from "../types.ts";
-import { logEvent } from "../obs/log.ts";
 import {
   CONSTANT_TIME_ERROR_BODY,
   SHAPE_U_ERROR_BODY,
@@ -218,7 +217,7 @@ export class VaultProxyRoute implements EdgeRoute {
     // not read names no service.
     const serviceConfig = parsed === null
       ? null
-      : applyDevPassthrough(applyDevAllowedSubs(this.services(parsed.service), env), env);
+      : applyDevRun(this.services(parsed.service), env);
     if (parsed === null || serviceConfig === null) {
       console.log(JSON.stringify(buildDenialAuditEntry({
         event: "service_undeclared",
@@ -337,46 +336,15 @@ function refused(status: number, body: string): Promise<Response> {
 }
 
 /**
- * Dev authz overlay (ADR-0042). In dev mode, merge `DEV_ALLOWED_SUBS` into the
- * matched service's `defaultAllowedSubs` so the dev identity passes the
- * manifest-side gate (which defaults to `[]` = deny-all). Accepts a JSON array
- * or a comma-separated list. A no-op outside dev mode or when unset, so
- * production honors the committed manifest verbatim.
+ * What a run changes of the declaration (ADR-0042, amended 2026-12-31): the one
+ * service its harness uses admits the peer the run's certificates name, and in
+ * audit sends on the credential the harness brings (ADR-0040's amendment). Each
+ * other service is as it is declared, and outside dev mode every one is.
  */
-export function applyDevAllowedSubs(
-  cfg: VaultProxyService | null,
-  env: Env,
-): VaultProxyService | null {
-  if (cfg === null || env.CLOISTER_MODE !== "dev" || !env.DEV_ALLOWED_SUBS) return cfg;
-  const raw = env.DEV_ALLOWED_SUBS.trim();
-  let subs: string[];
-  try {
-    subs = raw.startsWith("[")
-      ? (JSON.parse(raw) as string[])
-      : raw.split(",").map((s) => s.trim()).filter(Boolean);
-  } catch (error) {
-    logEvent("warn", { target: "vault_proxy", op: "dev_allowed_subs", outcome: "not_json_read_as_list", err: error });
-    subs = raw.split(",").map((s) => s.trim()).filter(Boolean);
-  }
-  if (subs.length === 0) return cfg;
-  return { ...cfg, defaultAllowedSubs: [...cfg.defaultAllowedSubs, ...subs] };
-}
-
-/**
- * Dev passthrough (audit-mode) overlay (ADR-0040 amendment + ADR-0042). In dev
- * mode, force the named services to `injection = passthrough` so a locally-run
- * OAuth harness (Claude Code Max) forwards its own credential and cloister
- * injects nothing — audit, not custody. No-op outside dev mode or when unset,
- * so production honors the committed manifest injection kind.
- */
-export function applyDevPassthrough(
-  cfg: VaultProxyService | null,
-  env: Env,
-): VaultProxyService | null {
-  if (cfg === null || env.CLOISTER_MODE !== "dev" || !env.DEV_PASSTHROUGH_SERVICES) return cfg;
-  const names = env.DEV_PASSTHROUGH_SERVICES.split(",").map((s) => s.trim()).filter(Boolean);
-  if (!names.includes(cfg.name)) return cfg;
-  return { ...cfg, injection: { kind: "passthrough" } };
+export function applyDevRun(cfg: VaultProxyService | null, env: Env): VaultProxyService | null {
+  if (cfg === null || env.CLOISTER_MODE !== "dev" || !env.DEV_RUN_PEER || cfg.name !== env.DEV_RUN_SERVICE) return cfg;
+  const admitted = { ...cfg, defaultAllowedSubs: [...cfg.defaultAllowedSubs, env.DEV_RUN_PEER] };
+  return env.DEV_RUN_MODE === "audit" ? { ...admitted, injection: { kind: "passthrough" } } : admitted;
 }
 
 /**

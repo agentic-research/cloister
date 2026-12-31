@@ -1744,10 +1744,9 @@ struct VaultProxyService {
 
     # An audit passthrough (ADR-0040, amended 2026-07-07) is no member yet: it
     # sends on the caller's own credential and injects none, and records the
-    # call. A run in audit mode names the services it is for, in
-    # DEV_PASSTHROUGH_SERVICES, which only dev mode reads. A cluster that is to
-    # declare one waits on that ADR's follow-up, which adds it here at the next
-    # ordinal free.
+    # call. A run in audit names the service it is for, in DEV_RUN_SERVICE,
+    # which only dev mode reads. A cluster that is to declare one waits on that
+    # ADR's follow-up, which adds it here at the next ordinal free.
   }
 }
 
