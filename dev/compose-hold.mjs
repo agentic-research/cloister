@@ -36,9 +36,10 @@
 //     port is published (ADR-0078 §10). The host outside is the registry the
 //     images came from
 //   - a container that is kept in reaches nothing the engine's host serves on
-//     every address, at any address of the host's (ADR-0078 §13). Under podman
-//     run as root it does, at the host's address on its network, as the graph
-//     says. Where an engine runs as root, a container with a way out does
+//     every address, at any address of the host's, and has no IPv6 address to
+//     ask from (ADR-0078 §13). Under podman run as root it does, at the host's
+//     address on its network, as the graph says. Where an engine runs as root,
+//     a container with a way out does
 //   - each program has the rights of root's that its bundle declares, and no
 //     others, though its image starts it as root (ADR-0078 §11): by what the
 //     kernel says of it, and by what a program there is refused. One that
@@ -158,6 +159,9 @@ function askHost(service, addresses, port) {
 }
 /** Several of those in one line. */
 const answered = (asked) => asked.map(([address, answer]) => `${address} ${answer}`).join(", ");
+// The networks a container has an IPv6 address on, its loopback aside. One that
+// is for its own link alone is marked: podman gives each container that one.
+const IPV6 = 'import os\nlisted="/proc/net/if_inet6"\nrows=[line.split() for line in open(listed)] if os.path.exists(listed) else []\nprint(" ".join(name+("(link)" if scope=="20" else "") for _,_,_,scope,_,name in rows if name!="lo"))\n';
 // A host outside the cluster: a connection to one's address, and a look-up of
 // its name.
 const LEAVE = 'import errno,socket,sys\nname,address=sys.argv[1:]\ns=socket.socket()\ns.settimeout(5)\ntry:\n    s.connect((address,443))\n    at="connected"\nexcept OSError as e:\n    at=errno.errorcode.get(e.errno,type(e).__name__)\ntry:\n    socket.getaddrinfo(name,443)\n    by="found"\nexcept socket.gaierror:\n    by="not found"\nprint(at+", "+by)\n';
@@ -402,7 +406,9 @@ try {
       const answers = (address) => PODMAN_AS_ROOT && there.includes(address);
       const otherwise = asked.filter(([address, answer]) => (answers(address) ? answer !== "http:200" : !answer.startsWith("refused:")));
       for (const [address, answer] of otherwise) fail(`"${service}" asked the host, at ${address}, for what it serves on every address, and got "${answer}". The graph says it is ${answers(address) ? "" : "not "}reached there`);
-      if (otherwise.length === 0) say(`ok    the host, as said  ${service} → port ${host.port}: ${answered(asked)}`);
+      const six = inside(service, IPV6).split(" ").filter((on) => on !== "" && !(ENGINE === "podman" && on.endsWith("(link)")));
+      if (six.length > 0) fail(`"${service}" has an IPv6 address on ${six.join(" and ")}, and the file asks for none on an internal network`);
+      if (otherwise.length + six.length === 0) say(`ok    the host, as said  ${service} → port ${host.port}: ${answered(asked)}`);
     }
   }
   if (AS_ROOT && hostReached === 0) fail("no container with a way out reached what the host serves on every address, so that none kept in does shows nothing");

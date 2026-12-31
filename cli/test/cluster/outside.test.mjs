@@ -231,7 +231,7 @@ test("a container has a way out exactly when its bundle declares that it calls h
  * names its containers are found by, and says neither (ADR-0078 §13).
  */
 const ASKED_OF = {
-  inside: { driver: "bridge", internal: true, driver_opts: { "com.docker.network.bridge.inhibit_ipv4": "true" } },
+  inside: { driver: "bridge", internal: true, enable_ipv6: false, driver_opts: { "com.docker.network.bridge.inhibit_ipv4": "true" } },
   outside: { driver: "bridge" },
   published: { driver: "bridge" },
 };
@@ -256,7 +256,7 @@ const saidOf = (cluster, name, env = "compose") => {
 };
 
 /** What a container on an internal network finds of the engine's host there. */
-const HOST_THERE = "Docker gives its own host no address there. Podman run as root does, and what the host serves on every address is reached at it";
+const HOST_THERE = "Docker's own host is not reached there. The host of podman run as root is, at what it serves on every address";
 const INTERNAL = "every network its container is on is internal: the engine gives it no route out of the cluster, and looks up no name outside for it. " +
   HOST_THERE;
 const publishing = (whose, name) =>

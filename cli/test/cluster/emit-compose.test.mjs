@@ -884,7 +884,7 @@ test("emitCompose: a connection over HTTP gets a network of its two ends, and ev
   assert.deepEqual(networksOf(yaml, "web"), ["inside.a.web", "inside.b.web"]);
   assert.deepEqual(networksOf(yaml, "idle"), ["inside.idle"], "a service on no connection is not left on the shared default network");
   // No service here calls a host outside, so every network is one the engine gives no way out.
-  const internal = '    driver: bridge\n    internal: true\n    driver_opts:\n      com.docker.network.bridge.inhibit_ipv4: "true"\n';
+  const internal = '    driver: bridge\n    internal: true\n    enable_ipv6: false\n    driver_opts:\n      com.docker.network.bridge.inhibit_ipv4: "true"\n';
   assert.equal(yaml.split("\nnetworks:\n")[1], `  inside.a.web:\n    # a → web\n${internal}  inside.b.web:\n    # b → web\n${internal}  inside.idle:\n    # idle alone\n${internal}`);
   assert.match(serviceBlock(yaml, "a"), /"WEB_URL=http:\/\/web:8080"/);
 });

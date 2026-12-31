@@ -158,18 +158,21 @@ networks:
     # cloister-router → mache
     driver: bridge
     internal: true
+    enable_ipv6: false
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"
   inside.cloister-router.notme-identity:
     # cloister-router → notme-identity
     driver: bridge
     internal: true
+    enable_ipv6: false
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"
   inside.cloister-router.rosary:
     # cloister-router → rosary
     driver: bridge
     internal: true
+    enable_ipv6: false
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"
   outside.notme-identity:

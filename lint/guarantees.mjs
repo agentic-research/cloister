@@ -194,7 +194,7 @@ export const GUARANTEES = Object.freeze([
           ),
           gap(
             "Podman run as root gives its host an address on each network, where a container reaches what the host serves on every address",
-            "Podman run without root, which refuses it, or Docker, whose host has no address there (ADR-0078 §13)",
+            "Podman run without root, which refuses it, or Docker, whose host is not reached there (ADR-0078 §13)",
           ),
         ],
       },

@@ -302,7 +302,10 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
     const networks = new ComposeMap();
     for (const n of netPlan.networks) {
       const network = new ComposeMap().note(n.for).set("driver", "bridge");
-      if (n.internal) network.set("internal", true).set("driver_opts", new ComposeMap().set(NO_HOST_ADDRESS, "true"));
+      if (n.internal) {
+        network.set("internal", true).set("enable_ipv6", false)
+          .set("driver_opts", new ComposeMap().set(NO_HOST_ADDRESS, "true"));
+      }
       networks.set(n.name, network);
     }
     root.set("networks", networks, { spaceBefore: true });

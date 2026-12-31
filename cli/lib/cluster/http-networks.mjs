@@ -21,11 +21,12 @@
 //
 // Such a network is internal: the engine gives a container on it no route out
 // of the cluster, and looks up no name outside for it (ADR-0078 §10). Nor does
-// Docker give its own host an address there, for one to dial (§13). A bundle
-// that declares it calls hosts outside is on one more network, its own, which
-// has a way out. So is one whose port is published on the host, since Docker
-// publishes no port from an internal network, and that one leaves by it
-// undeclared: the graph says so.
+// Docker give its own host an address there for one to dial (§13): the file asks
+// for no IPv4 one, and for no IPv6 on the network, which an operator may have an
+// engine give each. A bundle that declares it calls hosts outside is on one more
+// network, its own, which has a way out. So is one whose port is published on
+// the host, since Docker publishes no port from an internal network, and that
+// one leaves by it undeclared: the graph says so.
 //
 // A network's settings go with the first word of its name: `inside`, `outside`
 // or `published`. Compose finds a network by its name. Where its settings have
@@ -57,8 +58,8 @@ export const PUBLISH_ADDRESS = "127.0.0.1";
 
 /**
  * What an internal network asks of the engine's bridge: that the engine's host
- * has no address on it (ADR-0078 §13). Docker holds it. Podman takes it, and
- * gives its host one all the same.
+ * has no IPv4 address on it (ADR-0078 §13). Docker holds it. Podman takes it,
+ * and gives its host one all the same.
  */
 export const NO_HOST_ADDRESS = "com.docker.network.bridge.inhibit_ipv4";
 

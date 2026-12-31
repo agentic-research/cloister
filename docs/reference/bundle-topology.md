@@ -87,7 +87,7 @@ notme-identity   declares any
   given by: its container is on network outside.notme-identity, which has a way out
 
 mache, rosary, llo   each declares none   [capability]
-  held by: every network its container is on is internal: the engine gives it no route out of the cluster, and looks up no name outside for it. Docker gives its own host no address there. Podman run as root does, and what the host serves on every address is reached at it
+  held by: every network its container is on is internal: the engine gives it no route out of the cluster, and looks up no name outside for it. Docker's own host is not reached there. The host of podman run as root is, at what it serves on every address
 ```
 
 ## Not a bundle

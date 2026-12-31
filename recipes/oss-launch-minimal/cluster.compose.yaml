@@ -106,6 +106,7 @@ networks:
     # cloister-router → mache
     driver: bridge
     internal: true
+    enable_ipv6: false
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"
   published.cloister-router:

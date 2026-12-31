@@ -1026,22 +1026,30 @@ where the engine runs as root (§10). What the host serves on every address
 answered there, and no connection names it.
 
 The compose file now asks, of each internal network, that the engine's host has
-no address on it:
+no IPv4 address on it, and that it has no IPv6:
 
 ```yaml
     internal: true
+    enable_ipv6: false
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"
 ```
 
-| Engine | What it does with the option | What a container there reaches of the engine's host |
+| Engine | What it does with the two | What a container there reaches of the engine's host |
 |---|---|---|
-| Docker run as root, each major release from 20.10 to 29 | gives its host no address on the network | nothing, at any address the host has |
-| podman run as root, 4.9.3 and 5.7.0 | takes it, and leaves it out of the network's record | what the host serves on every address, at the network's own address, as before |
+| Docker run as root, each major release from 20.10 to 29 | gives its host no IPv4 address on the network, and a container no IPv6 one | nothing, at any address the host has |
+| podman run as root, 4.9.3 and 5.7.0 | takes them, and leaves the option out of the network's record | what the host serves on every address, at the host's addresses on the network, as before |
 | podman run without root, 4.9.3 and 5.7.0 | the same | nothing, as before |
 
 Each was tried on 2026-12-31. A container finds its peers by name as before, and
 a published port is on another network, which asks for nothing new.
+
+The file says no to IPv6 because an operator may have Docker give it to each
+network (`com.docker.network.enable_ipv6`, among its `default-network-opts`).
+There, with the option alone, the host had IPv6 addresses on an internal network
+and answered at them (Docker 28.5.2 and 29.10.2). The kernel gives the host a
+link-local one on each network all the same, which a container with no IPv6
+address does not reach.
 
 **What the file asks of a network goes with the first word of its name.** An
 internal network is `inside.<A>.<B>` between two bundles, and `inside.<A>` for a
@@ -1058,8 +1066,11 @@ and on podman):
 
 So settings that change get a word of their own, and a test holds each word to
 its settings. Compose then makes a new network, and each container of the old one
-anew. `cluster up` removes the old network as well
-([ADR-0071](0071-who-owns-a-running-workload.md)).
+anew. `cluster up` removes the old networks first
+([ADR-0071](0071-who-owns-a-running-workload.md)): it moved a running cluster of
+sixteen bundles to these by each of six releases of Compose, on Docker and on
+podman (2.20.3 to 5.1.3). Compose run alone leaves the old ones, and Docker had no
+addresses for both: compose ended with an error, and the run went on as it was.
 
 **What is not held yet:** the engine's host, where podman runs as root. Podman
 run without root refuses it.
@@ -1079,8 +1090,9 @@ Rejected:
 Held by `cli/test/cluster/outside.test.mjs`: what the file asks of a network, by
 the first word of its name, in every cluster of this repository's. In CI's
 compose-hold job each container that is kept in its cluster asks for what the
-engine's host serves, at each address that host has, on Docker run as root and
-on podman run without it (`dev/compose-hold.mjs`).
+engine's host serves, at each IPv4 address that host has, on Docker run as root
+and on podman run without it, and is to have no IPv6 address but the link-local
+one podman gives each container (`dev/compose-hold.mjs`).
 
 ## Consequences
 

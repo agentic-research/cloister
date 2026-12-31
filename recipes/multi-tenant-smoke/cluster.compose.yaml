@@ -89,12 +89,14 @@ networks:
     # cloister-router → alice-tenant
     driver: bridge
     internal: true
+    enable_ipv6: false
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"
   inside.cloister-router.bob-tenant:
     # cloister-router → bob-tenant
     driver: bridge
     internal: true
+    enable_ipv6: false
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"
   published.cloister-router:
