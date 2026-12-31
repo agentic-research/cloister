@@ -241,6 +241,10 @@ Service, and the verbs `escalate` and `bind` are such rights, and ADR-0078 §15
 lists the others. A `*` gives them too, so name what the program needs. The
 binding names the bundle's own accounts, or people.
 
+A program that is to run pods, such as Jobs, has its bundle placed `kubernetes`.
+Nothing in a `knative` one's namespace holds a pod that is not its Service's, so
+`cluster k8s` refuses each right to run one there.
+
 What is the whole cluster's is no bundle's, and `cluster k8s` refuses it in a
 manifest: a ClusterRole or its binding, a CustomResourceDefinition, a webhook's
 configuration, a PersistentVolume, a PriorityClass. Whoever runs the cluster
@@ -410,8 +414,10 @@ Don't delete a bundle's policies alone. Its pods would run on with nothing to
 hold them, and `leftovers.sh` would no longer list it.
 
 It lists bundles, and not their objects. When a bundle you still declare gives
-one up, or moves from `kubernetes` to `knative` in the namespace it has, delete
-what it ran as before.
+one up, or moves between `kubernetes` and `knative` in the namespace it has,
+delete what it ran as before. When it leaves `knative`, delete its Knative
+Service before you apply the new directory: Knative keeps a core Service of the
+same name, and takes yours back.
 
 ## Where inputs run (ADR-0030 §A5, ADR-0089 §5)
 
