@@ -54,6 +54,7 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { readCompose } from "../cli/lib/cluster/compose-file.mjs";
 import { composeView } from "../cli/lib/cluster/compose-placement.mjs";
+import { COMPOSE_ENV } from "../cli/lib/cluster/connections.mjs";
 import { gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { clusterGraph } from "../cli/lib/cluster/graph.mjs";
 import { envRowsOf } from "../cli/lib/cluster/hosts.mjs";
@@ -156,9 +157,8 @@ export function withAuthority(document, hostName, { key, bundle }) {
  * the target answers there.
  */
 export function heldEdges(declared) {
-  const { cluster, env } = composeView(declared);
-  const plan = networkPlan(cluster, env);
-  return clusterGraph(declared, env).edges.filter(({ strength }) => strength === "capability").map(({ from, name }) => {
+  const plan = networkPlan(composeView(declared).cluster);
+  return clusterGraph(declared, COMPOSE_ENV).edges.filter(({ strength }) => strength === "capability").map(({ from, name }) => {
     const { kind, dialers, to, service = to, hostPort } = connectionEdgeOf(from, name, plan);
     return { name: `${from} → ${to} (${name})`, connection: name, kind, to, callers: dialers.map((dialer) => attachedAs(dialer, plan)), holder: attachedAs(service, plan), address: hostPort };
   });

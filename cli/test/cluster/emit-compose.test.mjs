@@ -16,7 +16,7 @@ import { readCompose } from "../../lib/cluster/compose-file.mjs";
 import { RELAY_CONFIG } from "../../lib/cluster/compose-relay.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { GATEWAY_ARGS, GATEWAY_BINDINGS } from "../../lib/cluster/gateway-host.mjs";
-import { bundleIn, editToml } from "../fixtures/parsed.mjs";
+import { bundleIn, editToml, headerOf } from "../fixtures/parsed.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -763,10 +763,34 @@ test("emitCompose: empty ext.image + digest-pinned oci derives identifier@digest
   assert.ok(yaml.includes(`image: ghcr.io/org/mache@${digest}`));
 });
 
+test("emitCompose: the image a producer names for the bundle comes before the one its inputs name", () => {
+  const oci = new Map([["mache", { identifier: "ghcr.io/org/first-artifact", version: "0.13.0" }]]);
+  const ociByBundle = new Map([["mache", { identifier: "ghcr.io/org/for-the-bundle", version: "0.13.0" }]]);
+  assert.equal(readCompose(emitCompose(ociCluster(""), oci, { ociByBundle })).services.mache.image, "ghcr.io/org/for-the-bundle:0.13.0");
+});
+
 test("emitCompose: empty ext.image + no oci → blank image (loud warn, no silent default)", () => {
   const yaml = emitCompose(ociCluster(""), new Map());
   // Compose refuses it: `service "…" has neither an image nor a build context`.
   assert.match(yaml, /^ {4}image: ""$/m, "image present but empty — compose up fails, not the emitter");
+});
+
+test("emitCompose: a bundle's image is each of its instances', named once in the header where no digest pins it, and warned of once where there is none", () => {
+  const run = (image) => {
+    const cluster = perTenantCluster([
+      { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP_ALICE" },
+      { name: "bob", mode: "path-prefix", matchValue: "/t/bob", binding: "T_APP_BOB" },
+    ]);
+    bundleIn(cluster, "tenant-app").kind.external.image = image;
+    const warned = [];
+    const yaml = emitCompose(cluster, new Map(), { warn: (line) => warned.push(line) });
+    const { services } = readCompose(yaml);
+    return { images: ["tenant-app-alice", "tenant-app-bob"].map((name) => services[name].image), named: headerOf(yaml).filter((line) => line.startsWith("  - ")), warned };
+  };
+  assert.deepEqual(run("cloister:0.1"), { images: ["cloister:0.1", "cloister:0.1"], named: ["  - cloister:0.1 (cloister-router, tenant-app-alice, tenant-app-bob)"], warned: [] });
+  const none = run("");
+  assert.deepEqual([none.images, none.named, none.warned.length], [["", ""], ["  - cloister:0.1 (cloister-router)"], 1]);
+  assert.match(none.warned[0], /^emit-compose: bundle "tenant-app" has no image — no operator ext\.image and no packages\[\]\.oci from an input that runs in it \(none\)\./);
 });
 
 test("emitCompose: two inputs that run in an image-less bundle and name two images derive neither, and the warning names both", () => {
@@ -957,9 +981,13 @@ test("emitCompose: a relay presents a port its program serves on loopback alone,
 
 test("emitCompose: each port of a bundle served on loopback alone has a relay, in the network namespace the first one holds", () => {
   const cluster = asGateway(onLoopback(httpCluster({ gw: 0, tool: 0 }, []), "tool", [["http", 8080], ["admin", 8081, "edge"], ["debug", 9000, "none"]]), "gw");
-  const { services } = readCompose(emitCompose(cluster));
+  bundleIn(cluster, "tool").kind.external.image = "tool:1";
+  const yaml = emitCompose(cluster);
+  const { services } = readCompose(yaml);
   // No peer reaches the port exposed to none, so it has no relay.
   assert.deepEqual(Object.keys(services), ["gw", "tool", "tool.http", "tool.admin"]);
+  // Each runs the gateway's image, and the header names it with the others that do (ADR-0083).
+  assert.deepEqual(headerOf(yaml).filter((line) => line.startsWith("  - ")), ["  - cloister:0.1 (gw, tool.http, tool.admin)", "  - tool:1 (tool)"]);
   assert.deepEqual(["tool", "tool.http", "tool.admin"].map((name) => services[name].network_mode), ["service:tool.http", undefined, "service:tool.http"]);
   // Each program's number is the next one up that no port of the bundle has,
   // and a port with no relay keeps its own.
@@ -1152,6 +1180,60 @@ test("emitCompose: a connection with an end compose does not run is refused by n
   const c = connectionCluster();
   placed(c, "db", [["compose", "kubernetes"]]);
   assert.throws(() => emitCompose(c), /connection "store" \(api → db\) for env "compose" has an end compose does not run: "db" is not a service here because it is placed "kubernetes" for env "compose"\. Add `\[\[bundles\.placements\]\] env = "compose", kind = "compose"` to "db", or remove the connection's target in env "compose": an edge across two placements needs a broker that nothing lowers yet$/);
+});
+
+/** `api` reaches a number, a unix socket and one tenant's instance, each by a connection whose address it reads. */
+const REACHES_EACH = (() => {
+  const bundle = (name, fields, external = "") => `
+[[bundles]]
+name = "${name}"
+kind = "external"
+tier = "cluster"
+${fields}
+
+[bundles.external]
+image = "${name}:1"
+${external}
+`;
+  const port = (at, appProtocol = "art.http") => `ports = [{ name = "main", ${at}, appProtocol = "${appProtocol}", expose = "cluster" }]`;
+  const connection = (name, to, appProtocol = "art.http") => `
+[[connections]]
+from = "api"
+name = "${name}"
+appProtocol = "${appProtocol}"
+targets = [{ env = "compose", bundle = "${to}", port = "main" }]
+`;
+  return `
+[metadata]
+name = "one-environment"
+version = "0.0.1"
+${bundle("api", "", 'env = [{ name = "DB", connection = "db" }, { name = "SOCK", connection = "sock" }, { name = "ALICE", connection = "alice" }]')}
+${bundle("db", port("port = 5000"))}
+${bundle("sock", port('socket = "/run/t/sock/s.sock"', "x-cloister-rpc"))}
+${bundle("store", `perTenant = true\n${port("port = 8080")}`)}
+${connection("db", "db")}${connection("sock", "sock", "x-cloister-rpc")}${connection("alice", "store")}
+[[routes]]
+kind = "tenantDispatch"
+path = "/"
+tenantDispatch = { tenants = [{ name = "alice", mode = "sni", matchValue = "alice.example", binding = "ALICE" }] }
+`;
+})();
+
+test("emitCompose: a connection is carried to its target for env compose, whatever it and its ends are given for another env first", async () => {
+  const written = async (toml) => readCompose(emitCompose(await parseTomlToCluster(toml)));
+  const alone = await written(REACHES_EACH);
+  assert.deepEqual(alone.services.api.environment, ["DB=http://db:5000", "SOCK=/run/t/sock/s.sock", "ALICE=http://store-alice:8080"]);
+  // In env "local" each connection reaches `away`, which compose does not run, and `db` is dialled on another number.
+  const both = editToml(REACHES_EACH, (doc) => {
+    const local = { env: "local", kind: "kubernetes" };
+    const compose = { env: "compose", kind: "compose" };
+    bundleIn(doc, "api").placements = [local, compose];
+    bundleIn(doc, "db").placements = [{ ...local, ports: [{ name: "main", port: 80 }] }, compose];
+    const ports = doc.connections.map(({ name, appProtocol }, i) => ({ name, port: 9001 + i, appProtocol, expose: "cluster" }));
+    doc.bundles.push({ name: "away", kind: "external", tier: "cluster", external: { image: "away:1" }, ports, placements: [local] });
+    for (const c of doc.connections) c.targets.unshift({ env: "local", bundle: "away", port: c.name });
+  });
+  assert.deepEqual(await written(both), alone);
 });
 
 test("emitCompose: a connection's network is its two ends' alone, which is as strong as minStrength asks", () => {

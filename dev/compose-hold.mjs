@@ -65,7 +65,7 @@ import { clusterGraph, renderGraph } from "../cli/lib/cluster/graph.mjs";
 import { composeView } from "../cli/lib/cluster/compose-placement.mjs";
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkPlan } from "../cli/lib/cluster/http-networks.mjs";
 import { bundleServices, connectionSocketExposure, socketPlan } from "../cli/lib/cluster/socket-dirs.mjs";
-import { normalizeConnections } from "../cli/lib/cluster/connections.mjs";
+import { COMPOSE_ENV, normalizeConnections } from "../cli/lib/cluster/connections.mjs";
 import { placedEnvRows } from "../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { containerUsers } from "../cli/lib/cluster/workspace-user.mjs";
@@ -79,7 +79,7 @@ const fail = (line) => { console.error(`compose-hold: FAIL: ${line}`); process.e
 
 const declared = await parseTomlToCluster(readFileSync(INPUT, "utf8"));
 const view = composeView(declared);
-const graph = clusterGraph(declared, view.env);
+const graph = clusterGraph(declared, COMPOSE_ENV);
 const work = mkdtempSync(join(tmpdir(), "cloister-compose-hold-"));
 const file = join(work, "cluster.compose.yaml");
 writeFileSync(file, emitCompose(declared));
@@ -176,7 +176,7 @@ try {
 
   // Compose is a placement: what is running is what the view says, no more.
   const running = compose("ps", "--services", "--status", "running").split("\n").filter(Boolean).sort();
-  const expected = [...bundleServices(view.cluster, view.env).values()].flat().sort();
+  const expected = [...bundleServices(view.cluster).values()].flat().sort();
   if (JSON.stringify(running) === JSON.stringify(expected)) say(`ok    running            ${running.length} services, the bundles placed compose`);
   else fail(`running services [${running.join(", ")}] are not the bundles placed compose [${expected.join(", ")}]`);
   if (view.skipped.length === 0) fail("the fixture has no bundle placed elsewhere, so NOT running one was not tried");
@@ -216,7 +216,7 @@ try {
 
   // From here on, the cluster is the one compose runs.
   const cluster = view.cluster;
-  const plan = socketPlan(cluster, view.env);
+  const plan = socketPlan(cluster);
 
   // A listener binds a moment after its container starts. Wait for each from
   // inside its OWN container, which holds the directory whatever else is true.
@@ -265,8 +265,8 @@ try {
   // host's address at the published port. The last must fail for EVERYONE,
   // callers included: a port published on loopback is not reachable from a
   // container at all.
-  const nets = networkPlan(cluster, view.env);
-  const serviceMap = bundleServices(cluster, view.env);
+  const nets = networkPlan(cluster);
+  const serviceMap = bundleServices(cluster);
   const hostsOf = new Map(services.map((service) => [service, hostAddresses(service)]));
   const carried = nets.edges.filter((e) => e.kind === "network");
   for (const target of new Set(carried.map((e) => e.service))) {
@@ -284,7 +284,7 @@ try {
     }
     // On the host only if the bundle declares the port `edge`, at its host
     // port.
-    const edge = edgePortsOf(cluster.bundles.find((b) => b.name === edges[0].to), view.env).find((p) => p.port === port);
+    const edge = edgePortsOf(cluster.bundles.find((b) => b.name === edges[0].to)).find((p) => p.port === port);
     const hostPort = edge?.hostPort ?? port;
     const fromHost = await fetch(`http://${PUBLISH_ADDRESS}:${hostPort}/`).then((r) => `http:${r.status}`, (e) => `refused:${e.cause?.code ?? e.name}`);
     if (edge) {

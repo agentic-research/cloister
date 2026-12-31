@@ -25,9 +25,7 @@ const isExternal = (bundle) => Boolean(bundle?.kind && typeof bundle.kind === "o
 
 /**
  * @param {object} cluster a parsed cluster
- * @param {string} [env] the env compose is emitted for
  * @returns {{
- *   env: string,
  *   cluster: object,
  *   skipped: Array<{name: string, kind: string|null, reason: string}>,
  * }}
@@ -39,22 +37,22 @@ const isExternal = (bundle) => Boolean(bundle?.kind && typeof bundle.kind === "o
  *   cluster as declared, where every host is. `skipped` names each removed
  *   bundle and why.
  */
-export function composeView(cluster, env = COMPOSE_ENV) {
+export function composeView(cluster) {
   const skipped = [];
   const kept = (cluster.bundles ?? []).filter((b) => {
     if (!isExternal(b)) return true;
-    const kind = placementFor(checkableBundle(b), env);
+    const kind = placementFor(checkableBundle(b), COMPOSE_ENV);
     if (kind === "compose") return true;
     skipped.push({
       name: b.name,
       kind,
       reason: kind === null
-        ? `it has placements, and none is for env "${env}"`
-        : `it is placed "${kind}" for env "${env}"${(b.placements ?? []).length === 0 ? " (implicitly, from its executionMode)" : ""}`,
+        ? `it has placements, and none is for env "${COMPOSE_ENV}"`
+        : `it is placed "${kind}" for env "${COMPOSE_ENV}"${(b.placements ?? []).length === 0 ? " (implicitly, from its executionMode)" : ""}`,
     });
     return false;
   });
-  return { env, cluster: { ...cluster, bundles: kept, connections: placedConnections(cluster) }, skipped };
+  return { cluster: { ...cluster, bundles: kept, connections: placedConnections(cluster) }, skipped };
 }
 
 /**
@@ -80,14 +78,13 @@ export function composeView(cluster, env = COMPOSE_ENV) {
  * reader says who it is before it.
  *
  * @param {Array<object>} bundles validated bundles; one that is not external reads none
- * @param {string} [env] the compose env
  * @returns {Map<string, {variable: string, secret: string, key: string, bundle: string, row: string}>}
  *   keyed `bundle\0row`
  */
-export function secretVariables(bundles, env = COMPOSE_ENV) {
+export function secretVariables(bundles) {
   const out = new Map();
   const byVariable = new Map();
-  const named = `a [[bundles.placements.secrets]] row on its compose placement for env "${env}" names the variable`;
+  const named = `a [[bundles.placements.secrets]] row on its compose placement for env "${COMPOSE_ENV}" names the variable`;
   for (const b of bundles ?? []) {
     if (!isExternal(b)) continue;
     for (const row of placedEnvRows(b)) {
@@ -100,7 +97,7 @@ export function secretVariables(bundles, env = COMPOSE_ENV) {
             "the vault injects one on its way out (ADR-0081 §2, ADR-0082). A value that is not a credential is a literal",
         );
       }
-      const { secret: variable, placed } = secretIn(row, b, env);
+      const { secret: variable, placed } = secretIn(row, b, COMPOSE_ENV);
       const key = secretKeyOf(row);
       if (key !== DEFAULT_SECRET_KEY && !placed.secret) {
         throw new Error(

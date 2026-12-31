@@ -53,7 +53,6 @@ import { assertOutside } from "./outside.mjs";
 import { assertWorkerHosts } from "./worker-connections.mjs";
 import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
   assertNoNamespaceByName,
-  assertTenantPlacements,
   assertTenants,
 } from "./connections.mjs";
 import { assertNames } from "./names.mjs";
@@ -243,8 +242,11 @@ async function checkCluster(validated) {
   //    4c-1. Declared ports, placements + connections resolve (ADR-0069 §1–2,
   //        cloister-991e65). Port names / numbers unique per bundle, every
   //        connection's target names an exposed port on another declared
-  //        bundle, and the two ends agree on appProtocol. Shared with
-  //        `cloister runtime plan`, which lowers the same declarations.
+  //        bundle, and the two ends agree on appProtocol. A bundle that runs
+  //        once per tenant is placed only where each tenant is given an
+  //        instance of its own (ADR-0078 §6): any other placement starts one,
+  //        which every tenant would reach. Shared with `cloister runtime
+  //        plan`, which lowers the same declarations.
   assertPortsAndConnections(
     validated.bundles.map(checkableBundle),
     validated.connections ?? [],
@@ -278,11 +280,9 @@ async function checkCluster(validated) {
   //    4c-1d-i. Declared state is one every placement of the bundle gives it
   //        at /data, under a name no other bundle keeps (ADR-0078 §4).
   assertStates(validated.bundles);
-  //    4c-1d-ii. A bundle that runs once per tenant is placed only where each
-  //        tenant is given an instance of its own (ADR-0078 §6): any other
-  //        placement starts one, which every tenant would reach. Where it
-  //        is placed a tenant reaches it, or it would run as one there too.
-  assertTenantPlacements(validated.bundles.map(checkableBundle));
+  //    4c-1d-ii. A bundle that runs once per tenant is reached by a tenant
+  //        where it is placed, or it would run as one instance there (ADR-0078
+  //        §6).
   assertTenants(validated);
   //    4c-1d-iii. The bundle that runs the gateway's Worker starts the image's
   //        workerd on the config a placement gives it, keeps its state, and is

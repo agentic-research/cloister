@@ -61,17 +61,15 @@ export function publishedPort(hostPort, containerPort) {
 }
 
 /**
- * The ports of a bundle that are published on the host in `env`: those it
- * declares with `expose = "edge"`, the one value that means "also from
- * outside" (ADR-0069 §2), where its placement there publishes on the host.
- * `port` is the number the bundle listens on, and `hostPort` the one it is
- * published on (`portsFor`).
+ * The ports of a bundle that compose publishes on the host: those it declares
+ * with `expose = "edge"`, the one value that means "also from outside"
+ * (ADR-0069 §2). `port` is the number the bundle listens on, and `hostPort`
+ * the one it is published on (`portsFor`).
  *
  * @param {object} bundle a bundle as the parser returns it
- * @param {string} env
  */
-export function edgePortsOf(bundle, env) {
-  return portsFor(checkableBundle(bundle), env).filter((p) => p.hostPort !== 0).map((p) => ({ name: p.name, port: p.listen, hostPort: p.hostPort }));
+export function edgePortsOf(bundle) {
+  return portsFor(checkableBundle(bundle), COMPOSE_ENV).filter((p) => p.hostPort !== 0).map((p) => ({ name: p.name, port: p.listen, hostPort: p.hostPort }));
 }
 
 /**
@@ -99,8 +97,8 @@ export function edgePortsOf(bundle, env) {
  * carried for the process that dials it (`dialer`): that bundle, or its host
  * when it is a Worker inside one (`dialerOf`, ADR-0089 §4).
  */
-function connectionEdge(c, env, cluster, bundles, services) {
-  const target = c.targets.find((t) => t.env === env);
+function connectionEdge(c, cluster, bundles, services) {
+  const target = c.targets.find((t) => t.env === COMPOSE_ENV);
   if (!target || isServiceTarget(target)) return null;
   const dialer = dialerOf(c, bundles);
   const base = { from: c.from, dialer, dialers: services.get(dialer) ?? [], to: target.bundle, connection: c.name, appProtocol: c.appProtocol, minStrength: c.minStrength, portName: target.port };
@@ -108,14 +106,14 @@ function connectionEdge(c, env, cluster, bundles, services) {
   if (missing) return { ...base, kind: "unjoined", missing, reason: `"${missing}" is not a compose service` };
   // A socket is reached through the filesystem. A per-tenant target is
   // reached at the one tenant the connection names, or at no one.
-  const dial = connectionDial(c, env, cluster, bundles);
+  const dial = connectionDial(c, cluster, bundles);
   if (dial) {
     const edge = { ...base, path: dial.path, address: dial.path, tenant: dial.tenant ?? "" };
     return dial.unaddressed ? { ...edge, kind: "unaddressed", reason: dial.unaddressed } : { ...edge, kind: "socket" };
   }
-  const port = portsFor(checkableBundle(bundles.get(target.bundle)), env).find((p) => p.name === target.port)?.port;
+  const port = portsFor(checkableBundle(bundles.get(target.bundle)), COMPOSE_ENV).find((p) => p.name === target.port)?.port;
   const scheme = URL_SCHEMES[c.appProtocol] ?? "";
-  const addressed = connectionTenant(c, env, cluster, bundles);
+  const addressed = connectionTenant(c, cluster, bundles);
   if (addressed !== null && "unaddressed" in addressed) return { ...base, port, address: "", kind: "unaddressed", reason: addressed.unaddressed };
   const service = addressed === null ? target.bundle : `${target.bundle}-${addressed.tenant}`;
   // A bundle is named with a DNS label (`assertNames`), and an instance
@@ -147,12 +145,12 @@ function connectionEdge(c, env, cluster, bundles, services) {
  *   the network namespace the others and the bundle's own container join, so
  *   it is the member of the bundle's networks (`attachedAs`).
  */
-export function networkPlan(cluster, env = COMPOSE_ENV) {
+export function networkPlan(cluster) {
   const bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
-  const services = bundleServices(cluster, env);
+  const services = bundleServices(cluster);
   const relays = new Map();
   for (const [name, own] of services) {
-    const ports = relayedPorts(checkableBundle(bundles.get(name)), env);
+    const ports = relayedPorts(checkableBundle(bundles.get(name)), COMPOSE_ENV);
     if (ports.length === 0) continue;
     for (const service of own) relays.set(service, ports.map((p) => ({ service: `${service}.${p.name}`, ...p })));
   }
@@ -162,7 +160,7 @@ export function networkPlan(cluster, env = COMPOSE_ENV) {
   const pairs = new Map();
   const pairOf = (dialer, edge) => JSON.stringify([dialer, edge.service]);
   for (const c of normalizeConnections(cluster.connections ?? [])) {
-    const edge = connectionEdge(c, env, cluster, bundles, services);
+    const edge = connectionEdge(c, cluster, bundles, services);
     if (!edge) continue;
     edges.push(edge);
     if (edge.kind !== "network") continue;
@@ -190,7 +188,7 @@ export function networkPlan(cluster, env = COMPOSE_ENV) {
   for (const [name, own] of services) {
     const bundle = bundles.get(name);
     const calls = callsOutside(bundle);
-    if (!calls && edgePortsOf(bundle, env).length === 0) continue;
+    if (!calls && edgePortsOf(bundle).length === 0) continue;
     for (const service of own) {
       networks.push({
         name: `${calls ? "outside" : "published"}.${service}`,
@@ -209,7 +207,7 @@ export function networkPlan(cluster, env = COMPOSE_ENV) {
     networks.push({ name: `alone.${service}`, internal: true, members: [attached(service)], for: `${service} alone` });
   }
   networks.sort((a, b) => (a.name < b.name ? -1 : 1));
-  return { env, networks, edges, relays };
+  return { networks, edges, relays };
 }
 
 /** The service that holds a service's network namespace, and is on its networks: its first relay, or itself (ADR-0091). */
