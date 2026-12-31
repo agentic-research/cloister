@@ -16,6 +16,8 @@ Global options may appear before or after a command. Cloister stops reading them
 
 `NO_COLOR=1` also disables color. `--color always` is the explicit override. Piped output is plain in the default `auto` mode, and JSON output is always plain.
 
+A command that writes where nobody reads any more, as `cloister cluster graph | head -1` may, ends with 141, the status a shell gives SIGPIPE. One whose output cannot be written for another reason, such as a full disk, says why and ends with 1.
+
 | Command | What it does |
 |---|---|
 | [`cloister install`](#cloister-install) | Install Cloister and its experimental compatibility runtime |

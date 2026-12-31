@@ -251,9 +251,16 @@ export function stopSignalHeard(signals = process) {
  * @property {(event: "exit", listener: (code: number) => void) => unknown} once
  * @property {(event: string) => unknown} removeAllListeners
  * @property {(pid: number, signal: string) => unknown} kill
- * @property {() => void} exit
- * @property {{write: (chunk: string, done: () => void) => unknown}} stdout
- * @property {{write: (chunk: string, done: () => void) => unknown}} stderr
+ * @property {(status?: number) => void} exit
+ * @property {OutputLike} stdout
+ * @property {OutputLike} stderr
+ */
+
+/**
+ * @typedef {object} OutputLike  A standard stream a process writes, or what stands in for one in a test.
+ * @property {(chunk: string, done?: () => void) => unknown} write
+ * @property {(event: "error", listener: (error: {code?: string, message?: string}) => void) => unknown} on
+ * @property {(event: "error") => number} listenerCount
  */
 
 /**
@@ -310,6 +317,40 @@ export function endWith(status, { proc = process, signal = stopSignalHeard(proc)
   // A write to a pipe can be pending, and `exit` drops what is.
   if (now) proc.stdout.write("", () => proc.stderr.write("", () => proc.exit()));
 }
+
+/**
+ * End this process once one of its standard streams cannot be written and
+ * nothing else in it hears that.
+ *
+ * A command with something to stop hears the failure itself (`listenForStop`)
+ * and ends when it has stopped it. Any other has nothing to do but end, as a
+ * program that does not handle SIGPIPE does: once the reader of
+ * `cloister cluster graph | head` has gone, it ends with that signal's status
+ * and says nothing. Where the stream fails for another reason, a full disk
+ * among them, it says why. Node would end it at the write with a stack trace.
+ *
+ * It ends once what it wrote to its other stream is written, and with that
+ * status whatever the command returns meanwhile. Each entry of the CLI calls
+ * this before it runs a command: bin/cloister.mjs, and the one-file build's
+ * (gen/bundle.mjs).
+ *
+ * @param {{proc?: ProcessLike}} [options]
+ */
+export function endOnFailedOutput({ proc = process } = {}) {
+  let ending = false;
+  for (const stream of [proc.stdout, proc.stderr]) {
+    stream.on("error", (error) => {
+      if (ending || stream.listenerCount("error") > 1) return;
+      ending = true;
+      const stop = new StopRequested(signalOf(error), { cause: error });
+      const said = stop.signal === null ? `cloister: ${stopHeard(stop)}\n` : "";
+      proc.stdout.write("", () => proc.stderr.write(said, () => proc.exit(stop.exitCode)));
+    });
+  }
+}
+
+/** The signal the system sends with a write that fails for `error`, or null where it sends none. */
+const signalOf = (/** @type {{code?: string}} */ error) => (error?.code === "EPIPE" ? "SIGPIPE" : null);
 
 /**
  * @typedef {object} StopListening
@@ -374,7 +415,7 @@ export function listenForStop({
   ]));
   /** @param {{code?: string}} error */
   const onStreamError = (error) => {
-    ask(new StopRequested(error?.code === "EPIPE" ? "SIGPIPE" : null, { cause: error }));
+    ask(new StopRequested(signalOf(error), { cause: error }));
   };
   for (const [signal, onSignal] of onSignals) signals.on(signal, onSignal);
   for (const stream of streams) stream.on("error", onStreamError);
