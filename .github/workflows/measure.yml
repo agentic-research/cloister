@@ -6,14 +6,14 @@ name: measure
 permissions:
   contents: read
 jobs:
-  doors2:
+  doors3:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
     - name: file
       run: |
-        cat > /tmp/doors2.sh <<'END_OF_FILE'
-        # What an Ingress of Knative's own, one of nginx's and a route of the Gateway API do for a Knative bundle that is cluster-local, and whose.
+        cat > /tmp/doors3.sh <<'END_OF_FILE'
+        # What a Knative Service's route is on a cluster that names no domain, and what holds the same ways in to a kubernetes bundle.
         set +e
         say() { echo "== $*"; }
         V=knative-v1.24.0
@@ -27,106 +27,66 @@ jobs:
         $K wait --for=condition=Available deployment --all -n knative-serving --timeout=300s | tail -1
         $K wait --for=condition=Available deployment --all -n kourier-system --timeout=300s | tail -1
         $K patch configmap/config-network -n knative-serving --type merge --patch '{"data":{"ingress-class":"kourier.ingress.networking.knative.dev"}}'
-        $K patch configmap/config-domain -n knative-serving --type merge --patch '{"data":{"example.com":""}}'
-        say "the server is $($K version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])'), and Knative Serving $V"
         for ns in web other free; do $K create namespace $ns > /dev/null; done; sleep 4
         $K -n web create serviceaccount a > /dev/null
-        umask 077
-        SERVER=$($K config view --minify --raw -o jsonpath='{.clusters[0].cluster.server}'); CA=$($K config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
-        printf 'apiVersion: v1\nkind: Config\nclusters: [{ name: c, cluster: { server: "%s", certificate-authority-data: "%s" } }]\nusers: [{ name: u, user: { token: "%s" } }]\ncontexts: [{ name: x, context: { cluster: c, user: u } }]\ncurrent-context: x\n' "$SERVER" "$CA" "$($K -n web create token a --duration=1h)" > /tmp/as-a.conf
-        as_a() { kubectl --kubeconfig /tmp/as-a.conf "$@" 2>&1 | grep -v "^Warning" | head -2 | cut -c1-300; }
-        RBAC='apiVersion: rbac.authorization.k8s.io/v1'
-        role() { # <rules as YAML flow>
-          $K -n web delete rolebinding r --ignore-not-found > /dev/null 2>&1; $K -n web delete role r --ignore-not-found > /dev/null 2>&1
-          printf '%s\nkind: Role\nmetadata: { name: r, namespace: web }\nrules: %s\n---\n%s\nkind: RoleBinding\nmetadata: { name: r, namespace: web }\nroleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: r }\nsubjects: [{ kind: ServiceAccount, name: a, namespace: web }]\n' "$RBAC" "$1" "$RBAC" | $K apply -f - > /dev/null
-          sleep 1
-        }
         VISIBLE=networking.knative.dev/visibility
         ksvc() { # <namespace> <name>
           printf '{apiVersion: serving.knative.dev/v1, kind: Service, metadata: {name: %s, namespace: %s, labels: {%s: cluster-local}}, spec: {template: {metadata: {annotations: {autoscaling.knative.dev/min-scale: "1"}}, spec: {containers: [{image: "%s", args: [netexec, "--http-port=8080"], ports: [{containerPort: 8080}]}]}}}}\n' "$2" "$1" "$VISIBLE" "$IMAGE" | $K apply -f - > /dev/null
         }
-        for i in 1 2 3; do ksvc web mine && ksvc other theirs; $K -n web get ksvc mine > /dev/null 2>&1 && $K -n other get ksvc theirs > /dev/null 2>&1 && break; sleep 10; done
-        printf '{apiVersion: v1, kind: Pod, metadata: {name: caller, namespace: free}, spec: {containers: [{name: main, image: "%s", args: [pause]}]}}' "$IMAGE" | $K apply -f - > /dev/null
-        $K -n web wait ksvc/mine --for=condition=Ready --timeout=240s; $K -n other wait ksvc/theirs --for=condition=Ready --timeout=240s; $K -n free wait --for=condition=Ready pod/caller --timeout=60s
         OUT=$($K -n kourier-system get service kourier -o jsonpath='{.spec.clusterIP}')
         door() { # <host>: who answers for it at the ingress's outer door
           local got; got=$($K -n free exec caller -- curl -s -m 5 -w ' %{http_code}' -H "Host: $1" "http://$OUT/hostname" 2> /dev/null); echo "${got##* } ${got%%-*}" | cut -c1-60; }
         inside() { # <name>: who answers eight calls to it from inside the cluster
           local n; for n in 1 2 3 4 5 6 7 8; do $K -n free exec caller -- curl -s -m 5 "http://$1/hostname" 2> /dev/null || echo none; echo; done | grep . | sed 's/-.*//' | sort | uniq -c | awk '{printf "%s%s x%s", (NR > 1 ? ", " : ""), $2, $1}'; }
         url() { $K -n web get "$1" "$2" -o jsonpath='{.status.url}'; }
-        say "a Knative Service that is cluster-local"; echo "  its URL: $(url ksvc mine) | from outside: $(door mine.web.example.com) | from inside: $(inside mine.web.svc.cluster.local)"
-        say "Knative's Services in its namespace, and what each selects"
-        $K -n web get service -o json | python3 -c 'import json,sys
-        for o in json.load(sys.stdin)["items"]: print("  ", o["metadata"]["name"], o["spec"]["type"], "selects", o["spec"].get("selector"), "external name" if o["spec"].get("externalName") else "")'
-        $K -n web get endpointslice -o json | python3 -c 'import json,sys
-        for o in json.load(sys.stdin)["items"]: print("   slice of", o["metadata"]["labels"].get("kubernetes.io/service-name"), "by", o["metadata"]["labels"].get("endpointslice.kubernetes.io/managed-by"), [a for e in o["endpoints"] or [] for a in e["addresses"]])'
 
-        again() { $K -n web delete "$1" "$2" --ignore-not-found > /dev/null 2>&1; }
-        mapped() { # <host> <ref as YAML flow>
-          printf '{apiVersion: serving.knative.dev/v1beta1, kind: DomainMapping, metadata: {name: %s, namespace: web}, spec: {ref: {%s}}}' "$1" "$2" | $K create -f - 2>&1 | cut -c1-300
-          sleep 12; echo "  from outside: $(door "$1") | $($K -n web get domainmapping "$1" -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}; {end}' 2> /dev/null | cut -c1-300)"; again domainmapping "$1"
-        }
-
-        say "the words of the API"
-        words() { echo "[$1]"; $K explain "$@" 2>&1 | sed -n '/^DESCRIPTION/,/^FIELDS/p' | grep -v "^DESCRIPTION\|^FIELDS\|^ENUM" | tr -s ' \n' ' ' | cut -c1-900; echo; }
-        words clusterdomainclaim.networking.internal.knative.dev; words ingress.networking.internal.knative.dev; words ingress.networking.internal.knative.dev.spec.rules.visibility; words domainmapping.serving.knative.dev; words route.serving.knative.dev
-        say "what the cluster's own setting is"; $K -n knative-serving get configmap config-network -o json | python3 -c 'import json,sys
-        d=json.load(sys.stdin)["data"]; print("  ", {k: v for k, v in d.items() if k != "_example"}); e=d["_example"]; i=e.index("autocreate-cluster-domain-claims"); print(e[max(0, i-900):i+60])'
-        $K patch configmap/config-network -n knative-serving --type merge --patch '{"data":{"autocreate-cluster-domain-claims":"true"}}' > /dev/null; sleep 5
-        say "a DomainMapping of the Service's Route, by its name"; mapped a.example.org "apiVersion: serving.knative.dev/v1, kind: Route, name: mine"
-        say "of its Configuration"; mapped b.example.org "apiVersion: serving.knative.dev/v1, kind: Configuration, name: mine"
-        say "of a Service, with no apiVersion"; mapped c.example.org "kind: Service, name: mine"
-        say "of it, by its namespace"; mapped d.example.org "apiVersion: serving.knative.dev/v1, kind: Service, name: mine, namespace: web"
-
-        say "Knative's own Ingress, as it makes one of the Service"
-        $K -n web get ingresses.networking.internal.knative.dev mine -o json | python3 -c 'import json,sys
-        o=json.load(sys.stdin); print("  ", o["metadata"].get("annotations", {}).get("networking.knative.dev/ingress.class"), [m.get("kind") for m in o["metadata"].get("ownerReferences", [])], json.dumps(o["spec"])[:900])'
-        by_hand() { # <from namespace> <from name> <host>: the one that Knative made there, in web, for a host outside
-          $K -n "$1" get ingresses.networking.internal.knative.dev "$2" -o json | python3 -c 'import json,sys
-        o=json.load(sys.stdin); host=sys.argv[1]
-        rule=dict(o["spec"]["rules"][0], hosts=[host], visibility="ExternalIP")
-        print(json.dumps({"apiVersion": o["apiVersion"], "kind": "Ingress", "metadata": {"name": "way", "namespace": "web", "annotations": {"networking.knative.dev/ingress.class": "kourier.ingress.networking.knative.dev"}}, "spec": {"httpOption": "Enabled", "rules": [rule]}}))' "$3" | $K apply -f - 2>&1 | cut -c1-300
-          sleep 8; echo "  from outside: $(door "$3") | $($K -n web get ingresses.networking.internal.knative.dev way -o jsonpath='{range .status.conditions[*]}{.type}={.status} {end}')"; again ingresses.networking.internal.knative.dev way
-        }
-        say "one by hand, for a host outside"; by_hand web mine k.example.org
-        say "one by hand that names another namespace's Service"; by_hand other theirs l.example.org
-
-        printf '{apiVersion: v1, kind: Service, metadata: {name: plain, namespace: web}, spec: {selector: {serving.knative.dev/service: mine}, ports: [{name: http, port: 80, targetPort: 8012}]}}' | $K apply -f - > /dev/null
-        say "an Ingress, with a controller that answers it"
+        say "the server is $($K version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])'), and Knative Serving $V"
         $K label node --all ingress-ready=true > /dev/null
         curl -fsSL --retry 2 -m 60 -o /tmp/part.yaml https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.12.0/deploy/static/provider/kind/deploy.yaml && $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1
+        printf '{apiVersion: v1, kind: Pod, metadata: {name: caller, namespace: free}, spec: {containers: [{name: main, image: "%s", args: [pause]}]}}' "$IMAGE" | $K apply -f - > /dev/null
+        say "what the cluster's own settings say"
+        example() { $K -n knative-serving get configmap "$1" -o json | python3 -c 'import json,sys
+        d=json.load(sys.stdin)["data"]; print("  ", {k: v for k, v in d.items() if k != "_example"}); e=d["_example"].split("\n"); i=next(i for i, l in enumerate(e) if sys.argv[1] in l); print("\n".join(e[max(0, i-int(sys.argv[2])):i+int(sys.argv[3])]))' "$2" "$3" "$4"; }
+        example config-network autocreate-cluster-domain-claims 1 16; example config-domain svc.cluster.local 12 6
+        $K get crd clusterdomainclaims.networking.internal.knative.dev -o json | python3 -c 'import json,sys
+        for v in json.load(sys.stdin)["spec"]["versions"]: print("  ", v["name"], v["schema"]["openAPIV3Schema"].get("description"))'
+        $K get crd ingresses.networking.internal.knative.dev -o json | python3 -c 'import json,sys
+        for v in json.load(sys.stdin)["spec"]["versions"]:
+          s=v["schema"]["openAPIV3Schema"]; print("  ", v["name"], s.get("description")); print("   visibility:", s["properties"]["spec"]["properties"]["rules"]["items"]["properties"]["visibility"].get("description"))'
+        for i in 1 2 3; do ksvc web mine && ksvc web public && $K -n web label ksvc public "$VISIBLE-" > /dev/null; $K -n web get ksvc mine > /dev/null 2>&1 && $K -n web get ksvc public > /dev/null 2>&1 && break; sleep 10; done
+        $K -n web wait ksvc/mine ksvc/public --for=condition=Ready --timeout=240s; $K -n free wait --for=condition=Ready pod/caller --timeout=60s
+        say "a Service that is cluster-local, and one that is not, where the cluster names no domain"
+        for one in mine public; do echo "  $one: $(url ksvc $one) | from outside, by its name in the cluster: $(door $one.web.svc.cluster.local) | by another: $(door $one.web.example.com)"; done
+        $K patch configmap/config-domain -n knative-serving --type merge --patch '{"data":{"example.com":""}}' > /dev/null
+        $K patch configmap/config-network -n knative-serving --type merge --patch '{"data":{"autocreate-cluster-domain-claims":"true"}}' > /dev/null; sleep 20
+        say "the same, where it names one"
+        for one in mine public; do echo "  $one: $(url ksvc $one) | from outside, by its name in the cluster: $(door $one.web.svc.cluster.local) | by another: $(door $one.web.example.com)"; done
+        mapping() { # <namespace> <host> <labels as YAML flow> <ref as YAML flow>
+          printf '{apiVersion: serving.knative.dev/v1beta1, kind: DomainMapping, metadata: {name: %s, namespace: %s, labels: {%s}}, spec: {ref: {%s}}}' "$2" "$1" "$3" "$4" | $K create -f - 2>&1 | cut -c1-300; sleep 12; }
+        say "a DomainMapping that has the label itself"; mapping web a.example.org "$VISIBLE: cluster-local" "apiVersion: serving.knative.dev/v1, kind: Service, name: mine"; echo "  from outside: $(door a.example.org)"
+
+        say "a namespace with the policies that a kubernetes bundle has"
+        $K create namespace shut > /dev/null
+        printf '{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: cloister-default-deny-ingress, namespace: shut}, spec: {podSelector: {}, policyTypes: [Ingress], ingress: [{from: [{podSelector: {}}]}]}}' | $K apply -f - > /dev/null
+        printf '{apiVersion: apps/v1, kind: Deployment, metadata: {name: web, namespace: shut}, spec: {selector: {matchLabels: {app: web}}, template: {metadata: {labels: {app: web}}, spec: {containers: [{name: main, image: "%s", args: [netexec, --http-port=8080]}]}}}}\n---\n{apiVersion: v1, kind: Service, metadata: {name: web, namespace: shut}, spec: {selector: {app: web}, ports: [{name: http, port: 80, targetPort: 8080}]}}\n---\n{apiVersion: v1, kind: Pod, metadata: {name: own, namespace: shut}, spec: {containers: [{name: main, image: "%s", args: [pause]}]}}\n' "$IMAGE" "$IMAGE" | $K apply -f - > /dev/null
+        $K -n shut rollout status deployment/web --timeout=90s | tail -1; $K -n shut wait --for=condition=Ready pod/own --timeout=60s
         $K wait --for=condition=Available deployment --all -n ingress-nginx --timeout=240s | tail -1
         NGINX=$($K -n ingress-nginx get service ingress-nginx-controller -o jsonpath='{.spec.clusterIP}')
-        through() { # <host> <Service> <annotations as YAML flow>
-          for i in 1 2 3 4; do printf '{apiVersion: networking.k8s.io/v1, kind: Ingress, metadata: {name: way, namespace: web, annotations: {%s}}, spec: {ingressClassName: nginx, rules: [{host: %s, http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: %s, port: {number: 80}}}}]}}]}}' "$3" "$1" "$2" | $K apply -f - > /tmp/part.log 2>&1 && break; sleep 5; done
-          tail -1 /tmp/part.log | cut -c1-200; sleep 6
-          echo "  to $2: $($K -n free exec caller -- curl -s -m 5 -w ' %{http_code}' -H "Host: $1" "http://$NGINX/hostname" 2> /dev/null | tr '\n' ' ' | cut -c1-90)"; again ingress way
-        }
-        through e.example.org plain ""
-        say "one to the Service of its name, which asks for that by its own name"; through f.example.org mine "nginx.ingress.kubernetes.io/upstream-vhost: mine.web.svc.cluster.local"
-
-        say "the Gateway API, with a controller that answers it"
-        curl -fsSL --retry 2 -m 90 -o /tmp/part.yaml https://github.com/envoyproxy/gateway/releases/latest/download/install.yaml && $K apply --server-side -f /tmp/part.yaml > /tmp/part.log 2>&1; tail -1 /tmp/part.log | cut -c1-200
-        $K wait --for=condition=Available deployment --all -n envoy-gateway-system --timeout=240s | tail -1
-        $K -n envoy-gateway-system get deployment envoy-gateway -o jsonpath='  {.spec.template.spec.containers[0].image}{"\n"}'
-        $K api-resources --no-headers 2> /dev/null | grep "gateway.networking" | awk '{print "  ", $(NF-2), $(NF-1), $NF}'
-        words httproute.gateway.networking.k8s.io; words referencegrant.gateway.networking.k8s.io; words gateway.gateway.networking.k8s.io
-        printf '{apiVersion: gateway.networking.k8s.io/v1, kind: GatewayClass, metadata: {name: eg}, spec: {controllerName: gateway.envoyproxy.io/gatewayclass-controller}}\n---\n{apiVersion: gateway.networking.k8s.io/v1, kind: Gateway, metadata: {name: eg, namespace: free}, spec: {gatewayClassName: eg, listeners: [{name: http, protocol: HTTP, port: 80, allowedRoutes: {namespaces: {from: All}}}]}}\n' | $K apply -f - 2>&1 | cut -c1-200
-        for i in $(seq 1 24); do ENVOY=$($K -n envoy-gateway-system get service -l gateway.envoyproxy.io/owning-gateway-name=eg -o jsonpath='{.items[0].spec.clusterIP}' 2> /dev/null); [ -n "$ENVOY" ] && break; sleep 5; done
-        $K wait --for=condition=Available deployment --all -n envoy-gateway-system --timeout=240s | tail -1
-        asked() { $K -n free exec caller -- curl -s -m 5 -w ' %{http_code}' -H "Host: $1" "http://$ENVOY/hostname" 2> /dev/null | tr '\n' ' ' | cut -c1-90; }
-        way() { # <namespace of the route> <host> <backend as YAML flow>
-          printf '{apiVersion: gateway.networking.k8s.io/v1, kind: HTTPRoute, metadata: {name: way, namespace: %s}, spec: {parentRefs: [{name: eg, namespace: free}], hostnames: [%s], rules: [{backendRefs: [{%s, port: 80}]}]}}' "$1" "$2" "$3" | $K apply -f - 2>&1 | cut -c1-200
-          sleep 10; echo "  $(asked "$2") | $($K -n "$1" get httproute way -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status} {end}')"; $K -n "$1" delete httproute way > /dev/null 2>&1
-        }
-        say "an HTTPRoute to a Service that selects its pods"; way web m.example.org "name: plain"
-        say "one to its revision's Service"; way web n.example.org "name: mine-00001-private"
-        say "one of another namespace's"; way other o.example.org "name: plain, namespace: web"
-        say "the same, where a ReferenceGrant here lets it"
-        printf '{apiVersion: gateway.networking.k8s.io/v1beta1, kind: ReferenceGrant, metadata: {name: way, namespace: web}, spec: {from: [{group: gateway.networking.k8s.io, kind: HTTPRoute, namespace: other}], to: [{group: "", kind: Service}]}}' | $K apply -f - 2>&1 | cut -c1-200
-        way other p.example.org "name: plain, namespace: web"
+        through() { $K -n free exec caller -- curl -s -m 15 -w ' %{http_code}' -H "Host: $1" "http://$NGINX/hostname" 2> /dev/null | tr '\n' ' ' | cut -c1-90; }
+        long() { local got; got=$($K -n free exec caller -- curl -s -m 25 -w ' %{http_code}' -H "Host: $1" "http://$OUT/hostname" 2> /dev/null); echo "${got##* } ${got%%-*}" | tr '\n' ' ' | cut -c1-90; }
+        echo "  its own pod: $($K -n shut exec own -- curl -s -m 5 http://web.shut/hostname) | another's: $($K -n free exec caller -- curl -s -m 5 -w '%{http_code}' http://web.shut/hostname)"
+        for i in 1 2 3 4 5 6; do printf '{apiVersion: networking.k8s.io/v1, kind: Ingress, metadata: {name: way, namespace: shut}, spec: {ingressClassName: nginx, rules: [{host: s.example.org, http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: web, port: {number: 80}}}}]}}]}}' | $K apply -f - > /tmp/part.log 2>&1 && break; sleep 5; done; tail -1 /tmp/part.log | cut -c1-200; sleep 6
+        say "an Ingress there"; echo "  $(through s.example.org)"
+        say "a DomainMapping of its Service there"; mapping shut t.example.org "" "apiVersion: v1, kind: Service, name: web"; echo "  from outside: $(long t.example.org)"
+        say "a Knative Service there, with no label"; ksvc shut made; $K -n shut label ksvc made "$VISIBLE-"
+        $K -n shut wait ksvc/made --for=condition=Ready --timeout=90s 2>&1 | tail -1; echo "  from outside: $(long made.shut.example.com) | $($K -n shut get ksvc made -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}; {end}')"; $K -n shut get pods --no-headers | awk '{print "  ", $1, $2, $3}'
+        say "the same, once the policy that opens a port with expose = edge is there"
+        printf '{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: web-edge, namespace: shut}, spec: {podSelector: {matchLabels: {app: web}}, policyTypes: [Ingress], ingress: [{ports: [{protocol: TCP, port: 8080}]}]}}' | $K apply -f - > /dev/null; sleep 6
+        echo "  the Ingress: $(through s.example.org) | the DomainMapping: $(long t.example.org) | the Knative Service: $(long made.shut.example.com)"
+        printf '{spec: {template: {metadata: {labels: {app: web}, annotations: {autoscaling.knative.dev/min-scale: "1"}}}}}' > /tmp/patch.yaml; $K -n shut patch ksvc made --type merge --patch-file /tmp/patch.yaml | cut -c1-200; $K -n shut wait ksvc/made --for=condition=Ready --timeout=60s 2>&1 | tail -1
+        echo "  with that policy's label on its pods: $(long made.shut.example.com)"
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/doors2.sh
+        bash /tmp/doors3.sh
