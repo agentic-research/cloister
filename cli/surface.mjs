@@ -694,7 +694,8 @@ export const COMMANDS = [
       "placement, plus its path. An env row bound to a secret becomes a secretKeyRef, and " +
       "the manifest says which Secret to create. The Secret's name and key are the env row's, " +
       "unless the placement row names another for that variable ([[bundles.placements.secrets]]): " +
-      "a secret may be called something else in each environment. A manifest that already exists is never " +
+      "a secret may be called something else in each environment, and a variable that is text " +
+      "or an address elsewhere may be a secret in this one. A manifest that already exists is never " +
       "overwritten. Nothing is applied. Then run `cluster k8s`: it holds the addresses in " +
       "these manifests to the declared connections and writes the NetworkPolicies. An " +
       "address that crosses placements is refused. A bundle that is a Service's name, one on " +

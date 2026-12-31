@@ -385,7 +385,8 @@ and the refusal names it: one that names no variable, a variable the bundle
 does not declare or that reads no secret, one named twice, or one that
 changes nothing. Only a forwarded placement takes these rows, since compose,
 a microVM and a Worker each refuse a secret row. (Compose takes them for the
-gateway's host, by the amendment of 2026-12-09.)
+gateway's host, by the amendment of 2026-12-09. A forwarded placement's may
+name a variable that reads no secret elsewhere, by that of 2026-12-31.)
 
 Lowering for Kubernetes and Knative, the placements that lower a secret row,
 and `inspect --env` read a secret's name and key through one function
@@ -515,6 +516,54 @@ interpolation, and holds the two to the same values and to the same
 refusals. `dev/test/cluster-dev.test.mjs` starts the launcher: each process
 holds its declared rows over the shell's, the gateway's host holds no secret
 row, the plan holds no value, and a row compose refuses stops the run.
+
+**Amendment (2026-12-31): a variable may be a secret in one environment alone.**
+A secrets row could name only a variable whose env row reads a secret. A
+password is often text on a developer's machine and a secret in the cloud, and
+compose and a microVM give an ordinary bundle no secret. So no declaration could
+say both. With `secret` on the env row, compose refused the cluster. With
+`value`, lowering wrote the text into the Kubernetes manifest, and
+`inspect --env` found a workload that reads the secret `contradicted`.
+
+On a forwarded placement a secrets row may now name any of its bundle's
+variables:
+
+```toml
+[[bundles.external.env]]
+name = "DB_PASSWORD"
+value = "postgres"          # wherever a placement says nothing
+
+[[bundles.placements]]
+env = "prod"
+kind = "kubernetes"
+manifest = "orders.yaml"
+
+[[bundles.placements.secrets]]
+variable = "DB_PASSWORD"    # here it is read from a secret
+secret = "orders-db"
+secretKey = "password"
+```
+
+- **The env row says what the variable is wherever its placement says nothing**,
+  as it does for a secret's name. The placement's row must name the secret,
+  since the env row has no name for it.
+- **One function says where a variable's value comes from in an environment**
+  (`envSource`). Lowering, `cluster k8s` and `inspect --env` each ask it. A
+  workload that reads a secret where the declaration has text is still
+  `contradicted`, and the report says that no row declares it.
+- **A variable bound to a connection may be read from a secret too.** The secret
+  then holds that connection's address, as `secret` beside `connection` says on
+  an env row (§7).
+- **No text differs by environment.** A variable is given the text its env row
+  declares, or a secret, and what a secret holds is its environment's own.
+- **Compose and a microVM take no such row.** Compose gives a secret to the
+  gateway's host alone, whose env row says that it is one. A Worker's binding is
+  no variable: its address is on workerd's command line
+  ([ADR-0075](0075-one-graph.md) §14), so a row that names one is refused.
+
+A value on the placement row was the other way to say it. It would let any text
+differ between a kind cluster and the cloud, and finding such a difference is
+what the comparison is for (decision 3 above).
 
 **Amendment (2026-11-19): who may call a target is compared too.** A provider
 enforces an edge with an access row: "this principal may invoke that
@@ -913,6 +962,10 @@ printed, and the edge is `evidenced`. The header of the lowered manifest
 says so beside the Secret it asks for. A secret that is in no file read stays
 as this section leaves it, and so does every secret in a plan.
 
+*Amended 2026-12-31:* a row that sets `connection` alone says the same in an
+environment whose placement reads its variable from a secret (§4). Its `path`
+is then part of what the secret holds, and the manifest's header gives it.
+
 A microVM is still given no secret (above), whatever the secret holds.
 
 #### What it does not do
@@ -996,6 +1049,7 @@ A microVM is still given no secret (above), whatever the secret holds.
 | §4 A workload drafted under the bundle name the operator gives, with its own name on the `--env` row (`inspect --draft --bundle`, amendment of 2026-12-04) | built; run in CI (`task smoke:lowered-drafted`), where GCP's names differ from kind's |
 | §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | built (`inspect --env`): placement, runs, container, image, command, env and ports, and a host's addresses on workerd's command line (ADR-0075 §15), each found `evidenced`, `contradicted`, `undeclared` or `unknown` by name, never by value; the draft reads env as the check does. Run in CI (`task smoke:lowered-drafted`) |
 | §4 A secret's name and key per environment (`[[bundles.placements.secrets]]`, amendment of 2026-12-05) | built: lowered for Kubernetes and Knative, and held by `inspect --env`, through one function (`secretIn`) |
+| §4 A variable that is a secret in one environment alone (`[[bundles.placements.secrets]]`, amendment of 2026-12-31) | built: lowered for Kubernetes and Knative, and read by `cluster k8s` and `inspect --env`, through one function (`envSource`) |
 | §4 A secret of the gateway's host under compose, from compose's environment (amendment of 2026-12-09) | built: written `${VARIABLE:?…}` and named in the file's header; any other bundle's secret row is refused. Run against a real engine (`task smoke:compose-up-images`) |
 | §4 A run on this host reads a secret from the variable compose reads (amendment of 2026-12-19) | built: `task serve:local` reads it from its shell and stops without it; `task cluster:dev` stops at a row compose refuses and names each secret row of the gateway's host, which `wrangler dev` reads from `.env.local`, the one file the launcher names it (ADR-0042, amended 2026-12-22) |
 | §6 Any forwarded placement as a checked connection end | built |

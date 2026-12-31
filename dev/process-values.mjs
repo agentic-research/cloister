@@ -51,7 +51,7 @@ export function declaredProcess(cluster, name, env) {
   }
   return {
     argv: [...command, ...args],
-    env: (external.env ?? []).filter((row) => envSource(row) === "value").map((row) => [row.name, rowValue(row, addresses)]),
+    env: (external.env ?? []).filter((row) => envSource(row, bundle, env) === "value").map((row) => [row.name, rowValue(row, addresses)]),
   };
 }
 

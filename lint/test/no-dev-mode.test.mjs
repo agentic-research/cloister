@@ -192,6 +192,15 @@ test('cluster.toml: an env row sets CLOISTER_MODE only to the literal "prod", an
     'c.toml: bundle "secret" sets CLOISTER_MODE from a secret; a deployment leaves it unset or sets the literal "prod"',
     "c.toml: bundle \"seed\" sets DEV_RUN_SERVICE, a dev seam's input, which only a dev run supplies",
   ]);
+  // A placement may read from a secret what the row gives as text.
+  const placed = await parseTomlToCluster(
+    clusterOf(["here", `name = "CLOISTER_MODE"\nvalue = "prod"`]) +
+      `[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\n[[bundles.placements]]\nenv = "cloud"\nkind = "kubernetes"\n` +
+      `[[bundles.placements.secrets]]\nvariable = "CLOISTER_MODE"\nsecret = "mode"\n`,
+  );
+  assert.deepEqual(clusterProblems(placed, "c.toml"), [
+    'c.toml: bundle "here" sets CLOISTER_MODE from a secret; a deployment leaves it unset or sets the literal "prod"',
+  ]);
   // A row bound to a connection, and a Worker's rows, which the parser keeps
   // under the bundle's other kind.
   const rows = {

@@ -179,7 +179,7 @@ function podEnv(bundle, { byName, connections, env, kind, declared }) {
     bound.push(`env ${variable}: what the gateway's host is told of the addresses it dials and of its own name (ADR-0075 §18)`);
   }
   for (const row of placedEnvRows(bundle)) {
-    const source = envSource(row);
+    const source = envSource(row, bundle, env);
     if (source === "connection") {
       const c = connections.find((x) => x.from === name && x.name === row.connection);
       rows.push({ name: row.name, value: kubeletLiteral(`${clusterAddress(c, env, byName, kind, `${where} env "${row.name}"`)}${row.path ?? ""}`) });
@@ -201,7 +201,8 @@ function podEnv(bundle, { byName, connections, env, kind, declared }) {
       secrets.push(
         `env ${row.name}: create Secret "${secret}" with key "${key}" in namespace "${name}". Its value is not in cluster.toml` +
           (row.connection
-            ? `. cluster.toml says it holds the address of connection "${row.connection}": write the address for this placement into it. ` +
+            ? `. cluster.toml says it holds the address of connection "${row.connection}"${row.path ? `, with "${row.path}" appended` : ""}: ` +
+              "write the address for this placement into it. " +
               "If you keep that Secret in a file, list the file in this placement row's extraManifests: " +
               "`cloister cluster k8s` then reads the address and holds it to the connection"
             : ""),
