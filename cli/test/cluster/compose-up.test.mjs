@@ -8,6 +8,7 @@
 // Run with: node --test cli/test/cluster/compose-up.test.mjs
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { release, tmpdir } from "node:os";
@@ -19,6 +20,7 @@ import {
   IMAGE_LABELS, NO_SECRET, composeArgs, composeDrift, composeNames, composeServices, composeUp, contentTag, engineExec, engineFor, previousRecords, resolveRunImages, staleTags,
 } from "../../lib/cluster/compose-up.mjs";
 import { readCompose } from "../../lib/cluster/compose-file.mjs";
+import { GATEWAY_ARGS } from "../../lib/cluster/gateway-host.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
 import { LOCK_SCHEMA } from "../../lib/cluster/lockfile.mjs";
 import { main } from "../../commands/cluster.mjs";
@@ -66,9 +68,9 @@ test("a local build runs under a tag made from its image ID", () => {
 });
 
 test("the compose file's services and project are read from it", () => {
-  const { project, services } = composeServices("name: shop\nservices:\n  web:\n    image: web:1\n  db:\n    image: \"db@sha256:" + hex("d") + "\"\n  built:\n    build: .\n");
+  const { project, services } = composeServices("name: shop\nservices:\n  web:\n    image: web:1\n    depends_on:\n      - db\n  db:\n    image: \"db@sha256:" + hex("d") + "\"\n    user: \"0\"\n  built:\n    build: .\n");
   assert.equal(project, "shop");
-  assert.deepEqual(services, [{ service: "db", image: `db@sha256:${hex("d")}` }, { service: "web", image: "web:1" }]);
+  assert.deepEqual(services, [{ service: "db", image: `db@sha256:${hex("d")}`, user: "0", after: [] }, { service: "web", image: "web:1", user: null, after: ["db"] }]);
 });
 
 test("the services and project are read without a secret the file requires, and a variable in an image is refused", () => {
@@ -76,7 +78,7 @@ test("the services and project are read without a secret the file requires, and 
   // compose takes from the environment it runs in or the .env file beside the
   // file: cloister reads the images it resolves without it.
   const text = 'name: shop\nservices:\n  gw:\n    image: "cloister:0.1"\n    environment:\n      - "KEY=${KEY_V:?set it}"\n';
-  assert.deepEqual(composeServices(text), { project: "shop", services: [{ service: "gw", image: "cloister:0.1" }] });
+  assert.deepEqual(composeServices(text), { project: "shop", services: [{ service: "gw", image: "cloister:0.1", user: null, after: [] }] });
   assert.throws(() => composeServices('services:\n  a:\n    image: "app:${TAG:-1}"\n'), /takes \$\{TAG\} from compose's environment/);
 });
 
@@ -255,6 +257,34 @@ test("up starts the committed file with an override that pins and records each i
   }
 });
 
+test("up says which services their image starts as root with none of its rights, and what to declare for one that needs them (ADR-0078 §11)", async (t) => {
+  // Each guest's image names the user after it. One that names none starts its program as root.
+  const users = { zero: "0", none: "", named: "root", grouped: "root:root", numbered: "0:0", own: "65532", byname: "memcache:memcache", pulled: "", declared: "" };
+  const run = async (names) => {
+    const root = await clusterDir("cloister:0.1.0", {
+      extra: names.map((name) => `\n[[bundles]]\nname = "${name}"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\nimage = "example.com/${name}:1"\n${name === "declared" ? "needsRoot = true\n" : ""}`).join(""),
+    });
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const image = (name) => [`example.com/${name}:1`, { Id: ID_A, RepoDigests: [], Config: { User: users[name] } }];
+    const e = engine({
+      images: { "cloister:0.1.0": { Id: ID_B, RepoDigests: [] }, ...Object.fromEntries(names.filter((name) => name !== "pulled").map(image)) },
+      pulls: Object.fromEntries([image("pulled")]),
+    });
+    const said = [];
+    const code = await composeUp({ root, file: join(root, "cluster.compose.yaml"), compose: ["docker", "compose"], detach: true }, {
+      exec: e.exec, spawn: fakeCompose(0).spawn, log: (line) => said.push(line), errLog: (line) => said.push(line), env: {},
+    });
+    assert.equal(code, 0, said.join("\n"));
+    return said.filter((line) => line.includes("needsRoot"));
+  };
+  // The bundle that needs root says so in cluster.toml.
+  assert.deepEqual(await run(Object.keys(users)), [
+    "cloister cluster up: grouped, named, none, numbered, pulled, zero: started as root, as the image says, with none of root's rights that " +
+      "cluster.toml does not ask for. A program that changes a file's owner, or goes on as another user, needs needsRoot = true there (ADR-0078 §11)",
+  ]);
+  assert.deepEqual(await run(["own", "byname", "declared"]), [], "nothing is said where no image starts one so");
+});
+
 test("up starts a cluster with Docker Compose alone: another is refused by what it says it is, and nothing more is asked (ADR-0009)", async (t) => {
   const directory = async (extra) => {
     const root = await clusterDir("cloister:0.1.0", { extra });
@@ -428,7 +458,7 @@ test("up has compose read the files it starts it with, as it starts it, and drop
   assert.deepEqual([seen.args.at(-2), seen.env], ["up", { ...env, CLOISTER_WORKSPACE_USER: "0:0" }]);
 });
 
-test("up asks compose what it is about to replace of the files it starts it with, with no secret, and only where a container runs in another's network namespace (ADR-0091 §3)", async (t) => {
+test("up asks compose what it is about to replace of the files it starts it with, as it starts it, and only where a container that runs keeps something of another (ADR-0091 §3)", async (t) => {
   // Its router serves a port on loopback alone, so a relay of the gateway's
   // image holds the network namespace router joins.
   const relayed = 'args = ["serve", "${CLOISTER_ADDR_http}"]\n\n[[bundles.ports]]\nname = "http"\nport = 8080\nappProtocol = "art.http"\nexpose = "cluster"\nloopbackOnly = true\n';
@@ -442,19 +472,19 @@ test("up asks compose what it is about to replace of the files it starts it with
       if (args.at(-2) === "--hash") {
         const override = args[6];
         assert.deepEqual([bin, ...args], ["docker", "compose", "-p", "shop", "-f", file, "-f", override, "config", "--hash", "*"]);
-        asked.push({ override, runs: parseYaml(readFileSync(override, "utf8")).services["router.http"].image, cwd: options.cwd, secret: options.env.SHOP_RECEIPT_KEY });
+        asked.push({ override, runs: parseYaml(readFileSync(override, "utf8")).services["router.http"].image, cwd: options.cwd, env: options.env });
       }
       return e.exec(bin, args);
     };
     const { spawn, seen } = fakeCompose(0);
     const env = { SHOP_RECEIPT_KEY: "not-a-secret" };
     const code = await composeUp({ root, file, compose: ["docker", "compose"], detach: true }, { exec, spawn, log: () => {}, errLog: () => {}, env });
-    assert.deepEqual([code, seen.env.SHOP_RECEIPT_KEY], [0, "not-a-secret"]);
+    assert.deepEqual([code, seen.env], [0, env]);
     return { asked, seen, left: e.left() };
   };
   const relay = container("router.http");
   const { asked, seen, left } = await run([relay, container("router", { joins: relay.Id, state: { StartedAt: "2026-12-27T12:00:01Z" } })]);
-  assert.deepEqual(asked, [{ override: seen.override, runs: `cloister:sha256-${hex("a")}`, cwd: root, secret: NO_SECRET }]);
+  assert.deepEqual(asked, [{ override: seen.override, runs: `cloister:sha256-${hex("a")}`, cwd: root, env: seen.env }]);
   assert.deepEqual(left, [relay.Id]);
   assert.equal(existsSync(dirname(seen.override)), false);
   assert.deepEqual((await run([relay, container("router")])).asked, []);
@@ -506,6 +536,7 @@ workerdServiceName = "cloister"
 
 [bundles.external]
 image = "cloister:0.1.0"
+args = ${JSON.stringify(GATEWAY_ARGS)}
 state = "gw-data"
 
 [[bundles.external.env]]
@@ -595,6 +626,63 @@ test("where no user can be chosen for the workspace nothing starts, and no image
       code: 1, seen: {}, errors: [`cloister cluster up: ${said}`, "cloister cluster up: nothing was started"], engineAsked: ["docker compose version"],
     });
   }
+});
+
+/** A router given the workspace, which serves a port, and a gateway that reads a secret and dials it. */
+const DIALLED = `workspace = "write"
+
+[[bundles.ports]]
+name = "http"
+port = 8080
+appProtocol = "art.http"
+expose = "cluster"
+${READS_A_SECRET}
+[[bundles.external.env]]
+name = "ROUTER"
+connection = "router"
+
+[[connections]]
+name = "router"
+from = "gw"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "router"
+port = "http"
+`;
+
+test("an up that changes nothing leaves the gateway and what it dials as they are, and one that makes a peer anew makes the gateway anew after it (ADR-0075 §23)", async (t) => {
+  const root = await clusterDir("cloister:0.1.0", { extra: DIALLED });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, "cluster.compose.yaml");
+  // Compose's hash is of a service as its files and its environment give it.
+  const hashes = (env) => Object.entries(readCompose(readFileSync(file, "utf8"), { env }).services)
+    .map(([service, spec]) => [service, createHash("sha256").update(JSON.stringify(spec)).digest("hex")]);
+  /** `up` with `env`, where the last one ran with `before`. */
+  const again = async (env, before = env) => {
+    const made = new Map(hashes(before));
+    const ran = (service, second) => container(service, { labels: { "com.docker.compose.config-hash": made.get(service) }, state: { StartedAt: `2026-12-27T12:00:0${second}Z` } });
+    const e = engine({ images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] } }, containers: [ran("gw", 1), ran("router", 0)] });
+    const exec = (bin, args, options) => {
+      if (args.at(-2) === "--hash") return { status: 0, stdout: hashes(options.env).map((row) => `${row.join(" ")}\n`).join(""), stderr: "" };
+      if (args.at(-2) === file) return { status: 0, stdout: JSON.stringify(readCompose(readFileSync(file, "utf8"), { env: options.env })), stderr: "" };
+      return args[0] === "info" ? { status: 0, stdout: rootless, stderr: "" } : e.exec(bin, args);
+    };
+    const lines = [];
+    const code = await composeUp({ root, file, compose: ["docker", "compose"], detach: true }, { exec, spawn: fakeCompose(0).spawn, log: (line) => lines.push(line), errLog: () => {}, env });
+    return { code, left: e.left(), said: lines.filter((line) => line.includes("stopping")) };
+  };
+  const secret = { SHOP_RECEIPT_KEY: "not-a-secret" };
+  // The user is the one `up` chose, which the environment it was given lacks.
+  assert.deepEqual(await again(secret, { ...secret, CLOISTER_WORKSPACE_USER: "0:0" }), { code: 0, left: ["c-gw", "c-router"], said: [] });
+  assert.deepEqual(await again({ ...secret, CLOISTER_WORKSPACE_USER: "5:6" }, { ...secret, CLOISTER_WORKSPACE_USER: "0:0" }), {
+    code: 0,
+    left: ["c-router"],
+    said: ["cloister cluster up: stopping gw: router, whose address it looks up once, as it starts, is not what this run starts, and is replaced (ADR-0075 §23)"],
+  });
+  // What the gateway itself is made of is compose's to see.
+  assert.deepEqual(await again({ SHOP_RECEIPT_KEY: "another-not-a-secret", CLOISTER_WORKSPACE_USER: "5:6" }, { ...secret, CLOISTER_WORKSPACE_USER: "5:6" }), { code: 0, left: ["c-gw", "c-router"], said: [] });
 });
 
 test("`cloister cluster up` without --env goes through the resolution", async () => {

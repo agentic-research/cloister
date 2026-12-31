@@ -57,6 +57,9 @@ Amended again 2026-12-30 (§1, §9, §10): a bundle that calls hosts outside the
 cluster says so, and one that does not has no way out where its placement can
 hold it to that.
 
+Amended 2026-12-31 (§1, §11): a bundle whose program needs root says so, and
+every other has none of root's rights in its container.
+
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -96,6 +99,7 @@ A bundle states what it needs, whatever runs it:
 | hosts outside the cluster | `[bundles.external] outside` (§10, 2026-12-30) |
 | the operator's workspace | `[bundles.external] workspace` (§3, new) |
 | state kept across runs | `[bundles.external] state` (§4, 2026-12-08) |
+| root, in its own container | `[bundles.external] needsRoot` (§11, 2026-12-31) |
 | an instance per tenant | `perTenant = true` (§6, 2026-12-21) |
 | configuration | `[[bundles.external.env]]` |
 
@@ -746,11 +750,122 @@ Held by `cli/test/cluster/outside.test.mjs`: the networks each bundle is given,
 what is refused, and what the graph says. Inv 22 of `lint:bundle-isolation`
 holds each rendered config, which names a network service only where the bundle
 whose workerd serves it declares a way out. CI's compose-hold job starts a
-cluster in which two of sixteen containers have one, on Docker and on podman,
+cluster in which two of seventeen containers have one, on Docker and on podman,
 and has each ask for a host outside, by name and by address
 (`dev/compose-hold.mjs`). Its lowered-kind and lowered-knative jobs have pods ask
 for one on a kind cluster (`dev/lowered-kind.sh`): of bundles that declare a way
 out and of ones that do not, and one that is no bundle's.
+
+### 11. Amendment (2026-12-31): a bundle whose program needs root says so
+
+An engine gives a program that starts as root some of root's rights in its
+container, by a list of its own that nobody asked for. Docker 29.4.2 gives it
+fourteen, the right to open a raw socket among them, and so does kind 0.33.0.
+Podman 5.7.0 gives it eleven, and not that one. A program that starts as another
+user can come to root by starting a set-user-ID program of its image's. So a
+bundle could rest on a right `cluster.toml` does not say it needs, and lose it
+where it is placed next.
+
+A bundle declares it, as it does any other need:
+
+```toml
+[bundles.external]
+needsRoot = true
+```
+
+Its program is then started as root, whatever user its image names, and keeps
+root's rights over the files and users of its own container. It may change a
+file's owner or mode, reach any file, end any process, and go on as another
+user. Every other bundle's program has none of root's rights in its container,
+and no way to gain one. It runs as its image's user, or as the workspace's owner
+(§3), and where that is root it is root in name alone.
+
+An official database image is one whose program needs it: it starts as root,
+gives its data to a user of its own, and goes on as that user. Each image that
+this repository's own cluster and its recipes run names a user of its own, so no
+bundle of theirs declares it.
+
+**A port below 1024 is asked for by its row.** A program that is told such a
+number (§5) keeps the right to listen there, whatever else it keeps. Docker
+29.4.2 and kind 0.33.0 let any program listen there and podman 5.7.0 does not,
+so without it a bundle would listen on one engine and fail on another.
+
+| Placement | Gives `needsRoot = true` by | Holds every other bundle by |
+|---|---|---|
+| compose | `user: "0"`, and the rights named below given back to a container that has lost all of them | every right taken from the container, and none to be gained (`cap_drop`, `no-new-privileges`). A tenant's container and a relay's are held so too |
+| kubernetes | `runAsUser: 0` and the same rights, in the manifest `cluster lower` writes | every right dropped, no escalation, and the runtime's own filter on system calls, which a pod is given only where its manifest asks |
+| knative | `runAsUser: 0`, and the runtime's other rights dropped by their names, since Knative 1.24.0 refuses a Service that gives its container one | as on kubernetes |
+| microvm | the guest: its program is root of a kernel of its own | nothing: what a guest's root may do, it may do to that kernel |
+| process | nothing: refused when its launch plan is written, since a process of the host's runs as whoever started it | nothing, for the same reason |
+| cloudRun | what the platform gives a program whose image starts as root. An image that names another user runs as that one there, and nothing says so yet | the platform: its containers have none of root's rights over the instance they run on, and escalation is off |
+
+The rights are CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, SETGID and SETUID, and
+NET_BIND_SERVICE for such a port (`cli/lib/cluster/privileges.mjs`). A bundle
+that keeps some is held to those as every other is held to none.
+
+**What no bundle is given.** A raw socket, a device, a mount or a change to a
+network asks something of the kernel that a container shares with its host, and
+no field asks for one. A program that needs one belongs in a microVM, whose
+kernel is its own.
+
+**The workspace.** A bundle given the workspace runs as the workspace's owner,
+so that what it writes there is theirs (§3), and one that needs root is started
+as root. So a bundle that declares both is refused when `cluster.toml` is
+parsed.
+
+**What tells an operator.** `cluster up` asks the engine which user each image
+names. It names the services whose image starts as root and whose bundle does
+not declare that it needs root, and says what to declare. It starts them all the
+same, since such a program may need nothing of root's. Each manifest `cluster
+lower` writes says in its header which its program is.
+
+Tried on 2026-12-31, by `cluster up` on Docker 29.4.2 and podman 5.7.0 and by
+`cluster lower` on kind 0.33.0: the official images of PostgreSQL 16, Redis 7,
+MariaDB 11, RabbitMQ 4 and nginx each end where `needsRoot` is not declared, and
+each serve where it is. memcached's names a user of its own and serves without
+it.
+
+**What is not held yet.** A manifest that an operator wrote, or that was lowered
+before this amendment, says for itself what its containers keep. `cluster k8s`
+copies it unchanged and does not read that. Reading it, and holding it to what
+the bundle declares, is the work that is left. `inspect` does not compare what a
+plan says of it either.
+
+Prior art: Cloud Run gives a container none of root's rights over its instance,
+turns escalation off, and has a program that must change its user start as root
+([its container contract](https://docs.cloud.google.com/run/docs/container-contract)).
+GKE Autopilot gives every workload the runtime's own filter on system calls,
+blocks a privileged container by default, and lets a workload have each of the
+rights named here
+([its security page](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/autopilot-security);
+each read on 2026-12-31). Proxmox VE's containers are unprivileged by default
+([ADR-0080](0080-the-host-runs-the-platform-every-bundle-is-a-guest.md)).
+
+Rejected:
+
+- **Derive it from the image's user.** `cluster.toml` would not say what a
+  bundle is given, and a program that starts as root and needs nothing of it
+  would be given root's rights all the same.
+- **A list of rights.** They are one kernel's vocabulary (§1). A guest and Cloud
+  Run have no use for it, and few operators can check one by reading. A program
+  either manages its container's files and users or does not.
+- **Refuse an image that starts as root.** That refuses programs that run with
+  none of its rights.
+- **Take away only the rights no program is known to need.** What is left would
+  still be given to every bundle, unasked.
+- **Give the rights to the user an image names.** Podman gives a right added
+  this way to a program that is not root, and Docker does not (tried on
+  2026-12-31).
+
+Held by `cli/test/cluster/privileges.test.mjs`: what each placement writes, that
+each service of this repository's clusters keeps none, and what is refused.
+`cli/test/cluster/compose-up.test.mjs` holds the services `up` names, and
+`cli/test/runtime/emit-host-launch-plan.test.mjs` the guest and the process.
+CI's compose-hold job asks the kernel what the first process of each of
+seventeen containers may do as root, on Docker and on podman, and has a program
+in each try to open a raw socket, change a file's owner and go on as another
+user (`dev/compose-hold.mjs`). Its lowered-kind and lowered-knative jobs ask the
+kernel the same of pods on a kind cluster (`dev/lowered-kind.sh`).
 
 ## Consequences
 

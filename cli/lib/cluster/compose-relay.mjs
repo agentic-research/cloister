@@ -17,8 +17,10 @@
 
 import { BUNDLE_LABEL } from "./compose-containers.mjs";
 import { ComposeMap, quoted } from "./compose-file.mjs";
+import { heldTo } from "./compose-privileges.mjs";
 import { EVERY_ADDRESS, LOOPBACK } from "./connections.mjs";
 import { GATEWAY_IMPORT_PATH } from "./gateway-host.mjs";
+import { rightsKept } from "./privileges.mjs";
 
 /** Where the gateway's image carries the config a relay runs. */
 export const RELAY_CONFIG = `${GATEWAY_IMPORT_PATH}/cloister/relay.capnp`;
@@ -29,20 +31,22 @@ export const RELAY_CONFIG = `${GATEWAY_IMPORT_PATH}/cloister/relay.capnp`;
  * server is `program`. Compose gives both addresses, as it gives the gateway's
  * host the addresses of its bindings (ADR-0075 §14). Its labels name the
  * bundle it is a container of, as that bundle's own does, and the port it
- * presents.
+ * presents. It keeps none of root's rights but the one its port asks for
+ * (ADR-0078 §11).
  *
  * @param {{name: string, port: number, program: number}} relay a row of `relayedPorts`
  * @param {string} bundle
  * @param {string} image
  */
 export function relayService({ name, port, program }, bundle, image) {
-  return new ComposeMap()
+  const service = new ComposeMap()
     .set("image", image)
     .set("pull_policy", "never")
     .set("labels", [
       quoted(`${BUNDLE_LABEL}=${bundle}`),
       quoted(`cloister.relay=${name}`),
       quoted(`cloister.description=${image} — presents port "${name}" of "${bundle}", which its program serves on loopback alone (ADR-0091)`),
-    ])
+    ]);
+  return heldTo(service, rightsKept({ root: false, ports: [port] }))
     .set("command", ["serve", RELAY_CONFIG, `--socket-addr=port=${EVERY_ADDRESS}:${port}`, `--external-addr=program=${LOOPBACK}:${program}`].map(quoted));
 }

@@ -276,7 +276,7 @@ tasks:
       - bash dev/lowered-kind.sh kubernetes
 
   smoke:compose-hold:
-    desc: "Emit test/e2e/compose-hold/cluster.toml as a compose file, start it, and have every bundle try every socket a wire or a connection hands out: a declared caller connects, a bundle with no wire finds no such path where the graph says `capability`, where the graph says `none` the bundle it names really gets in, one tenant's instance cannot open another's socket, a target reached over HTTP answers its callers and no one else, by name, by address, or through the host (ADR-0075 §5, §6, §11), and a container reaches a host outside the cluster exactly where the graph says nothing keeps it in (ADR-0078 §10). Needs docker with the compose plugin, or podman with a compose it runs: `task smoke:compose-hold -- podman`. KEEP_CLUSTER=1 leaves it up. Runs in the CI job of its name, on each of the two."
+    desc: "Emit test/e2e/compose-hold/cluster.toml as a compose file, start it, and have every bundle try every socket a wire or a connection hands out: a declared caller connects, a bundle with no wire finds no such path where the graph says `capability`, where the graph says `none` the bundle it names really gets in, one tenant's instance cannot open another's socket, a target reached over HTTP answers its callers and no one else, by name, by address, or through the host (ADR-0075 §5, §6, §11), a container reaches a host outside the cluster exactly where the graph says nothing keeps it in (ADR-0078 §10), and each program has the rights of root's that its bundle declares and no others, by what the kernel says (ADR-0078 §11). Needs docker with the compose plugin, or podman with a compose it runs: `task smoke:compose-hold -- podman`. KEEP_CLUSTER=1 leaves it up. Runs in the CI job of its name, on each of the two."
     cmds:
       - node dev/compose-hold.mjs {{.CLI_ARGS}}
 
@@ -286,7 +286,7 @@ tasks:
       - node dev/compose-up-images.mjs {{.CLI_ARGS}}
 
   smoke:compose-serves:
-    desc: "Start a cluster this repository ships from the images it pins, in a directory of its own, and have its gateway serve what it declares (ADR-0075 §19): every service runs and goes on running, the gateway relays its own notme's CA bundle and, with no authority pinned, answers a caller with no lease as it should (dev/gateway-answers.mjs), and with one pinned a leased caller is listed exactly the tools declared of each upstream a bundle runs, and a tool of each does its work on the workspace; each held edge's target answers its caller, and no other bundle's network namespace; and each container, killed, is started again by `cluster up` and serves as it did (ADR-0091). This checkout's cluster, or the recipe named (task smoke:compose-serves -- agent-cluster). Run in CI by the compose-serves job. Needs docker with the compose plugin, and `task image:load` first."
+    desc: "Start a cluster this repository ships from the images it pins, in a directory of its own, and have its gateway serve what it declares (ADR-0075 §19): every service runs and goes on running, the gateway relays its own notme's CA bundle and, with no authority pinned, answers a caller with no lease as it should (dev/gateway-answers.mjs), and with one pinned a leased caller is listed exactly the tools declared of each upstream a bundle runs, and a tool of each does its work on the workspace; each held edge's target answers its caller, and no other bundle's network namespace; and `cluster up` makes anew what is no longer as it was and what keeps its network namespace or its address, and nothing else, each of which then serves as it did: nothing where nothing has changed, each bundle the gateway dials once cluster.toml changes it, and each container once it is killed (ADR-0091 §3, ADR-0075 §23). This checkout's cluster, or the recipe named (`task smoke:compose-serves -- agent-cluster`). Needs docker with the compose plugin, or podman with a compose it runs (`task smoke:compose-serves -- podman`), and `task image:load` first. Runs in the CI job of its name, this checkout's cluster on each of the two."
     cmds:
       - node dev/compose-serves.mjs {{.CLI_ARGS}}
 
@@ -352,12 +352,13 @@ tasks:
       - 'echo "Built cloister.tar — run \"task image:load\" to load+retag in one step (or do it manually: docker load < cloister.tar && docker tag cloister:{{.TAG}}-<arch> cloister:{{.TAG}})"'
 
   image:load:
-    desc: "Build, load, and retag the cloister image so cluster.compose.yaml's bare TAG resolves (cloister-280136)"
+    desc: "Build, load, and retag the cloister image so cluster.compose.yaml's bare TAG resolves (cloister-280136): in docker, or in podman with `task image:load ENGINE=podman`"
     deps: [image]
     vars:
       TAG: '{{.TAG | default "0.1.0"}}'
+      ENGINE: '{{.ENGINE | default "docker"}}'
     cmds:
-      - "docker load < cloister.tar"
+      - "{{.ENGINE}} load < cloister.tar"
       # apko's docker-tar output is tagged `<image>:<TAG>-<arch>` (e.g.
       # `cloister:0.1.0-arm64`). cluster.compose.yaml references the
       # bare `cloister:0.1.0` — retag so it resolves on both arm and
@@ -369,15 +370,15 @@ tasks:
         SOURCE_TAG="cloister:{{.TAG}}-${ARCH_SUFFIX}"
         # Try common variants; the first one that exists wins.
         for candidate in "cloister:{{.TAG}}-arm64" "cloister:{{.TAG}}-amd64" "cloister:{{.TAG}}-aarch64" "cloister:{{.TAG}}-x86_64"; do
-          if docker image inspect "$candidate" >/dev/null 2>&1; then
-            docker tag "$candidate" "cloister:{{.TAG}}"
+          if {{.ENGINE}} image inspect "$candidate" >/dev/null 2>&1; then
+            {{.ENGINE}} tag "$candidate" "cloister:{{.TAG}}"
             echo "[image:load] tagged $candidate → cloister:{{.TAG}}"
             exit 0
           fi
         done
-        echo "[image:load] FATAL: no arch-tagged cloister:{{.TAG}}-* image found after docker load" >&2
+        echo "[image:load] FATAL: no arch-tagged cloister:{{.TAG}}-* image found after {{.ENGINE}} load" >&2
         echo "[image:load] available cloister:* images:" >&2
-        docker images cloister --format '  {{`{{.Repository}}:{{.Tag}}`}}' >&2
+        {{.ENGINE}} images cloister --format '  {{`{{.Repository}}:{{.Tag}}`}}' >&2
         exit 1
 
   image:run:
@@ -397,10 +398,11 @@ tasks:
       # the paths the CLI writes them at). The run gives no address, so it
       # gives the gateway no authority, `{}` (ADR-0075 §18; the same test
       # holds it). The port is published on this host's loopback, as compose
-      # publishes one (ADR-0078 §5; the same test). CLI_ARGS pass through to
-      # `docker run` so the user can add -d, --env, --name, etc. without
-      # editing the Taskfile.
-      - 'docker run --rm -p 127.0.0.1:8787:8787 -v cloister-do:/data -v "{{.ROOT_DIR}}/gateway:/etc/cloister:ro" -e "CLOISTER_AUTHORITIES={}" {{.CLI_ARGS | default ""}} cloister:{{.TAG}}'
+      # publishes one (ADR-0078 §5; the same test). The gateway keeps none of
+      # root's rights, as compose starts it (§11; the same test). CLI_ARGS pass
+      # through to `docker run` so the user can add -d, --env, --name, etc.
+      # without editing the Taskfile.
+      - 'docker run --rm --cap-drop ALL --security-opt no-new-privileges:true -p 127.0.0.1:8787:8787 -v cloister-do:/data -v "{{.ROOT_DIR}}/gateway:/etc/cloister:ro" -e "CLOISTER_AUTHORITIES={}" {{.CLI_ARGS | default ""}} cloister:{{.TAG}}'
 
   image:check:
     desc: Validate melange.yaml + apko.yaml syntax without running a real build
