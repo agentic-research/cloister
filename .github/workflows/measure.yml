@@ -12,20 +12,20 @@ jobs:
     env:
       KIND: docker
     steps:
-    - name: file nets.sh
+    - name: file nets2.sh
       run: |
-        cat > /tmp/nets.sh <<'END_OF_FILE'
-        # What an engine records of a network that compose makes, and what a second file does to it.
+        cat > /tmp/nets2.sh <<'END_OF_FILE'
+        # After compose makes a network again under containers that run: which names answer, on which compose and engine.
         set +e
         IMG=busybox:1.36.1
         say() { echo "== $*"; }
         mkdir -p /tmp/n; cd /tmp/n
-        file() { # file <name> <what each internal network adds>
+        file() {
           cat > "$1.yaml" <<Y
         name: nets
         services:
           a: { image: "$IMG", command: ["sleep", "600"], stop_grace_period: 1s, networks: ["between.a.b"] }
-          b: { image: "$IMG", command: ["sh", "-c", "mkdir /www; echo peer > /www/i; httpd -f -p 8000 -h /www"], stop_grace_period: 1s, networks: ["between.a.b", "outside.b"] }
+          b: { image: "$IMG", command: ["sh", "-c", "mkdir -p /www; echo peer > /www/i; httpd -f -p 8000 -h /www"], stop_grace_period: 1s, networks: ["between.a.b", "outside.b"] }
         networks:
           between.a.b: { driver: bridge, internal: true$2 }
           outside.b: { driver: bridge }
@@ -33,61 +33,57 @@ jobs:
         }
         file old ""
         file new ", driver_opts: { com.docker.network.bridge.inhibit_ipv4: \"true\" }"
-        file labelled ", driver_opts: { com.docker.network.bridge.inhibit_ipv4: \"true\" }, labels: { cloister.network: \"internal\" }"
         (python3 -m http.server 8123 --bind 0.0.0.0 --directory /tmp/n > /dev/null 2>&1 &)
         case "$KIND" in
-          docker) E=docker; C="docker compose" ;;
-          podman) E=podman; C="podman compose"; systemctl --user start podman.socket ;;
-          podman-root) E="sudo podman"; C="sudo podman compose" ;;
+          docker) E=docker ;;
+          podman) E=podman; systemctl --user start podman.socket; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) E=podman; sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; export DOCKER_HOST=unix:///run/podman/podman.sock; E="sudo podman" ;;
         esac
-        $E pull -q $IMG > /dev/null || $E pull -q docker.io/library/$IMG
-        say "$KIND: $($E --version) $($C version 2>/dev/null | tail -1)"
-        look() {
-          echo "  containers: $($E ps -a --filter label=com.docker.compose.project=nets --format '{{.Names}} {{.Status}}' | tr '\n' ';')"
-          echo "  listed: $($E network ls --filter label=com.docker.compose.project=nets --format '{{.Name}}' | tr '\n' ' ')"
-          echo "  labelled: $($E network ls --filter label=com.docker.compose.project=nets --filter label=cloister.network=internal --format '{{.Name}}' | tr '\n' ' ')"
-          echo "  labelled alone: $($E network ls --filter label=cloister.network=internal --format '{{.Name}}' | tr '\n' ' ')"
-          $E network inspect nets_between.a.b > i.json 2>&1
-          python3 -c 'import json; d=json.load(open("/tmp/n/i.json"))[0]; [print("  ", k, "=", json.dumps(v)) for k, v in d.items() if k.lower() in ("name","internal","options","labels","driver","ipam","subnets","dns_enabled","configonly","scope")]' || head -c 400 i.json
-          first=$(python3 -c 'import json,re; t=open("/tmp/n/i.json").read(); m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", t); print(m.group(1)+".1" if m else "")')
-          echo "  a -> b by name: $($E exec nets-a-1 wget -T 4 -qO- http://b:8000/i 2>&1 | tail -1)"
-          echo "  a -> the host at $first: $($E exec nets-a-1 wget -T 4 -qO- http://$first:8123/old.yaml 2>&1 | head -1)"
-          echo "  a's routes: $($E exec nets-a-1 ip route 2>&1 | tr '\n' ';')"
-        }
-        say "made without the option"; $C -f old.yaml up -d > one.txt 2>&1; echo "up $?"; look
-        say "the option asked for over it"; $C -f new.yaml up -d > two.txt 2>&1; echo "up $?"; tail -2 two.txt | cut -c1-200; look
-        $C -f new.yaml down -t 1 > /dev/null 2>&1
-        say "made with it"; $C -f new.yaml up -d > three.txt 2>&1; echo "up $?"; look
-        say "again"; $C -f new.yaml up -d > four.txt 2>&1; echo "up $? $(grep -ciE 'recreate' four.txt) recreated"
-        say "a label more"; $C -f labelled.yaml up -d > five.txt 2>&1; echo "up $?"; tail -2 five.txt | cut -c1-200; look
-        $C -f labelled.yaml down -t 1 > /dev/null 2>&1
-        say "made with the label"; $C -f labelled.yaml up -d > six.txt 2>&1; echo "up $?"; look
-        $C -f labelled.yaml down -t 1 > /dev/null 2>&1
+        $E pull -q $IMG > /dev/null 2>&1 || $E pull -q docker.io/library/$IMG > /dev/null
+        say "$KIND: $($E --version)"
+        mkdir -p c
+        for v in v2.33.1 v2.39.4 installed; do
+          if [ $v = installed ]; then C="docker compose"; else curl -sSfL -o c/$v https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64 && chmod +x c/$v; C="/tmp/n/c/$v"; fi
+          say "compose $($C version --short 2>&1 | tail -1)"
+          ask() { for name in b nets-b-1; do echo -n "$name: $($E exec nets-a-1 wget -T 4 -qO- http://$name:8000/i 2>&1 | tail -1); "; done; echo; }
+          $C -f old.yaml up -d > one.txt 2>&1; echo "up $?"; sleep 2; echo "  first: $(ask)"
+          echo "  b's names before: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          $C -f new.yaml up -d > two.txt 2>&1; echo "up with the option $? $(tail -1 two.txt | cut -c1-160)"
+          for i in 1 2 3; do sleep 4; echo "  after $((i * 4)) s: $(ask)"; done
+          echo "  b's names after: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          echo "  options: $($E network inspect nets_between.a.b 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; print(d.get("Options", d.get("options")))')"
+          $C -f new.yaml up -d > three.txt 2>&1; sleep 2; echo "  a second up $?: $(ask)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+          $C -f new.yaml up -d > four.txt 2>&1; sleep 2; echo "made anew $?: $(ask)"
+          first=$($E network inspect nets_between.a.b | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
+          echo "  the host at $first: $($E exec nets-a-1 wget -T 4 -qO- http://$first:8123/old.yaml 2>&1 | head -1)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+        done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/nets.sh
+        bash /tmp/nets2.sh
   podman:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
       KIND: podman
     steps:
-    - name: file nets.sh
+    - name: file nets2.sh
       run: |
-        cat > /tmp/nets.sh <<'END_OF_FILE'
-        # What an engine records of a network that compose makes, and what a second file does to it.
+        cat > /tmp/nets2.sh <<'END_OF_FILE'
+        # After compose makes a network again under containers that run: which names answer, on which compose and engine.
         set +e
         IMG=busybox:1.36.1
         say() { echo "== $*"; }
         mkdir -p /tmp/n; cd /tmp/n
-        file() { # file <name> <what each internal network adds>
+        file() {
           cat > "$1.yaml" <<Y
         name: nets
         services:
           a: { image: "$IMG", command: ["sleep", "600"], stop_grace_period: 1s, networks: ["between.a.b"] }
-          b: { image: "$IMG", command: ["sh", "-c", "mkdir /www; echo peer > /www/i; httpd -f -p 8000 -h /www"], stop_grace_period: 1s, networks: ["between.a.b", "outside.b"] }
+          b: { image: "$IMG", command: ["sh", "-c", "mkdir -p /www; echo peer > /www/i; httpd -f -p 8000 -h /www"], stop_grace_period: 1s, networks: ["between.a.b", "outside.b"] }
         networks:
           between.a.b: { driver: bridge, internal: true$2 }
           outside.b: { driver: bridge }
@@ -95,61 +91,57 @@ jobs:
         }
         file old ""
         file new ", driver_opts: { com.docker.network.bridge.inhibit_ipv4: \"true\" }"
-        file labelled ", driver_opts: { com.docker.network.bridge.inhibit_ipv4: \"true\" }, labels: { cloister.network: \"internal\" }"
         (python3 -m http.server 8123 --bind 0.0.0.0 --directory /tmp/n > /dev/null 2>&1 &)
         case "$KIND" in
-          docker) E=docker; C="docker compose" ;;
-          podman) E=podman; C="podman compose"; systemctl --user start podman.socket ;;
-          podman-root) E="sudo podman"; C="sudo podman compose" ;;
+          docker) E=docker ;;
+          podman) E=podman; systemctl --user start podman.socket; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) E=podman; sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; export DOCKER_HOST=unix:///run/podman/podman.sock; E="sudo podman" ;;
         esac
-        $E pull -q $IMG > /dev/null || $E pull -q docker.io/library/$IMG
-        say "$KIND: $($E --version) $($C version 2>/dev/null | tail -1)"
-        look() {
-          echo "  containers: $($E ps -a --filter label=com.docker.compose.project=nets --format '{{.Names}} {{.Status}}' | tr '\n' ';')"
-          echo "  listed: $($E network ls --filter label=com.docker.compose.project=nets --format '{{.Name}}' | tr '\n' ' ')"
-          echo "  labelled: $($E network ls --filter label=com.docker.compose.project=nets --filter label=cloister.network=internal --format '{{.Name}}' | tr '\n' ' ')"
-          echo "  labelled alone: $($E network ls --filter label=cloister.network=internal --format '{{.Name}}' | tr '\n' ' ')"
-          $E network inspect nets_between.a.b > i.json 2>&1
-          python3 -c 'import json; d=json.load(open("/tmp/n/i.json"))[0]; [print("  ", k, "=", json.dumps(v)) for k, v in d.items() if k.lower() in ("name","internal","options","labels","driver","ipam","subnets","dns_enabled","configonly","scope")]' || head -c 400 i.json
-          first=$(python3 -c 'import json,re; t=open("/tmp/n/i.json").read(); m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", t); print(m.group(1)+".1" if m else "")')
-          echo "  a -> b by name: $($E exec nets-a-1 wget -T 4 -qO- http://b:8000/i 2>&1 | tail -1)"
-          echo "  a -> the host at $first: $($E exec nets-a-1 wget -T 4 -qO- http://$first:8123/old.yaml 2>&1 | head -1)"
-          echo "  a's routes: $($E exec nets-a-1 ip route 2>&1 | tr '\n' ';')"
-        }
-        say "made without the option"; $C -f old.yaml up -d > one.txt 2>&1; echo "up $?"; look
-        say "the option asked for over it"; $C -f new.yaml up -d > two.txt 2>&1; echo "up $?"; tail -2 two.txt | cut -c1-200; look
-        $C -f new.yaml down -t 1 > /dev/null 2>&1
-        say "made with it"; $C -f new.yaml up -d > three.txt 2>&1; echo "up $?"; look
-        say "again"; $C -f new.yaml up -d > four.txt 2>&1; echo "up $? $(grep -ciE 'recreate' four.txt) recreated"
-        say "a label more"; $C -f labelled.yaml up -d > five.txt 2>&1; echo "up $?"; tail -2 five.txt | cut -c1-200; look
-        $C -f labelled.yaml down -t 1 > /dev/null 2>&1
-        say "made with the label"; $C -f labelled.yaml up -d > six.txt 2>&1; echo "up $?"; look
-        $C -f labelled.yaml down -t 1 > /dev/null 2>&1
+        $E pull -q $IMG > /dev/null 2>&1 || $E pull -q docker.io/library/$IMG > /dev/null
+        say "$KIND: $($E --version)"
+        mkdir -p c
+        for v in v2.33.1 v2.39.4 installed; do
+          if [ $v = installed ]; then C="docker compose"; else curl -sSfL -o c/$v https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64 && chmod +x c/$v; C="/tmp/n/c/$v"; fi
+          say "compose $($C version --short 2>&1 | tail -1)"
+          ask() { for name in b nets-b-1; do echo -n "$name: $($E exec nets-a-1 wget -T 4 -qO- http://$name:8000/i 2>&1 | tail -1); "; done; echo; }
+          $C -f old.yaml up -d > one.txt 2>&1; echo "up $?"; sleep 2; echo "  first: $(ask)"
+          echo "  b's names before: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          $C -f new.yaml up -d > two.txt 2>&1; echo "up with the option $? $(tail -1 two.txt | cut -c1-160)"
+          for i in 1 2 3; do sleep 4; echo "  after $((i * 4)) s: $(ask)"; done
+          echo "  b's names after: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          echo "  options: $($E network inspect nets_between.a.b 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; print(d.get("Options", d.get("options")))')"
+          $C -f new.yaml up -d > three.txt 2>&1; sleep 2; echo "  a second up $?: $(ask)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+          $C -f new.yaml up -d > four.txt 2>&1; sleep 2; echo "made anew $?: $(ask)"
+          first=$($E network inspect nets_between.a.b | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
+          echo "  the host at $first: $($E exec nets-a-1 wget -T 4 -qO- http://$first:8123/old.yaml 2>&1 | head -1)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+        done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/nets.sh
+        bash /tmp/nets2.sh
   podman-root:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
       KIND: podman-root
     steps:
-    - name: file nets.sh
+    - name: file nets2.sh
       run: |
-        cat > /tmp/nets.sh <<'END_OF_FILE'
-        # What an engine records of a network that compose makes, and what a second file does to it.
+        cat > /tmp/nets2.sh <<'END_OF_FILE'
+        # After compose makes a network again under containers that run: which names answer, on which compose and engine.
         set +e
         IMG=busybox:1.36.1
         say() { echo "== $*"; }
         mkdir -p /tmp/n; cd /tmp/n
-        file() { # file <name> <what each internal network adds>
+        file() {
           cat > "$1.yaml" <<Y
         name: nets
         services:
           a: { image: "$IMG", command: ["sleep", "600"], stop_grace_period: 1s, networks: ["between.a.b"] }
-          b: { image: "$IMG", command: ["sh", "-c", "mkdir /www; echo peer > /www/i; httpd -f -p 8000 -h /www"], stop_grace_period: 1s, networks: ["between.a.b", "outside.b"] }
+          b: { image: "$IMG", command: ["sh", "-c", "mkdir -p /www; echo peer > /www/i; httpd -f -p 8000 -h /www"], stop_grace_period: 1s, networks: ["between.a.b", "outside.b"] }
         networks:
           between.a.b: { driver: bridge, internal: true$2 }
           outside.b: { driver: bridge }
@@ -157,38 +149,382 @@ jobs:
         }
         file old ""
         file new ", driver_opts: { com.docker.network.bridge.inhibit_ipv4: \"true\" }"
-        file labelled ", driver_opts: { com.docker.network.bridge.inhibit_ipv4: \"true\" }, labels: { cloister.network: \"internal\" }"
         (python3 -m http.server 8123 --bind 0.0.0.0 --directory /tmp/n > /dev/null 2>&1 &)
         case "$KIND" in
-          docker) E=docker; C="docker compose" ;;
-          podman) E=podman; C="podman compose"; systemctl --user start podman.socket ;;
-          podman-root) E="sudo podman"; C="sudo podman compose" ;;
+          docker) E=docker ;;
+          podman) E=podman; systemctl --user start podman.socket; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) E=podman; sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; export DOCKER_HOST=unix:///run/podman/podman.sock; E="sudo podman" ;;
         esac
-        $E pull -q $IMG > /dev/null || $E pull -q docker.io/library/$IMG
-        say "$KIND: $($E --version) $($C version 2>/dev/null | tail -1)"
-        look() {
-          echo "  containers: $($E ps -a --filter label=com.docker.compose.project=nets --format '{{.Names}} {{.Status}}' | tr '\n' ';')"
-          echo "  listed: $($E network ls --filter label=com.docker.compose.project=nets --format '{{.Name}}' | tr '\n' ' ')"
-          echo "  labelled: $($E network ls --filter label=com.docker.compose.project=nets --filter label=cloister.network=internal --format '{{.Name}}' | tr '\n' ' ')"
-          echo "  labelled alone: $($E network ls --filter label=cloister.network=internal --format '{{.Name}}' | tr '\n' ' ')"
-          $E network inspect nets_between.a.b > i.json 2>&1
-          python3 -c 'import json; d=json.load(open("/tmp/n/i.json"))[0]; [print("  ", k, "=", json.dumps(v)) for k, v in d.items() if k.lower() in ("name","internal","options","labels","driver","ipam","subnets","dns_enabled","configonly","scope")]' || head -c 400 i.json
-          first=$(python3 -c 'import json,re; t=open("/tmp/n/i.json").read(); m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", t); print(m.group(1)+".1" if m else "")')
-          echo "  a -> b by name: $($E exec nets-a-1 wget -T 4 -qO- http://b:8000/i 2>&1 | tail -1)"
-          echo "  a -> the host at $first: $($E exec nets-a-1 wget -T 4 -qO- http://$first:8123/old.yaml 2>&1 | head -1)"
-          echo "  a's routes: $($E exec nets-a-1 ip route 2>&1 | tr '\n' ';')"
-        }
-        say "made without the option"; $C -f old.yaml up -d > one.txt 2>&1; echo "up $?"; look
-        say "the option asked for over it"; $C -f new.yaml up -d > two.txt 2>&1; echo "up $?"; tail -2 two.txt | cut -c1-200; look
-        $C -f new.yaml down -t 1 > /dev/null 2>&1
-        say "made with it"; $C -f new.yaml up -d > three.txt 2>&1; echo "up $?"; look
-        say "again"; $C -f new.yaml up -d > four.txt 2>&1; echo "up $? $(grep -ciE 'recreate' four.txt) recreated"
-        say "a label more"; $C -f labelled.yaml up -d > five.txt 2>&1; echo "up $?"; tail -2 five.txt | cut -c1-200; look
-        $C -f labelled.yaml down -t 1 > /dev/null 2>&1
-        say "made with the label"; $C -f labelled.yaml up -d > six.txt 2>&1; echo "up $?"; look
-        $C -f labelled.yaml down -t 1 > /dev/null 2>&1
+        $E pull -q $IMG > /dev/null 2>&1 || $E pull -q docker.io/library/$IMG > /dev/null
+        say "$KIND: $($E --version)"
+        mkdir -p c
+        for v in v2.33.1 v2.39.4 installed; do
+          if [ $v = installed ]; then C="docker compose"; else curl -sSfL -o c/$v https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64 && chmod +x c/$v; C="/tmp/n/c/$v"; fi
+          say "compose $($C version --short 2>&1 | tail -1)"
+          ask() { for name in b nets-b-1; do echo -n "$name: $($E exec nets-a-1 wget -T 4 -qO- http://$name:8000/i 2>&1 | tail -1); "; done; echo; }
+          $C -f old.yaml up -d > one.txt 2>&1; echo "up $?"; sleep 2; echo "  first: $(ask)"
+          echo "  b's names before: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          $C -f new.yaml up -d > two.txt 2>&1; echo "up with the option $? $(tail -1 two.txt | cut -c1-160)"
+          for i in 1 2 3; do sleep 4; echo "  after $((i * 4)) s: $(ask)"; done
+          echo "  b's names after: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          echo "  options: $($E network inspect nets_between.a.b 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; print(d.get("Options", d.get("options")))')"
+          $C -f new.yaml up -d > three.txt 2>&1; sleep 2; echo "  a second up $?: $(ask)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+          $C -f new.yaml up -d > four.txt 2>&1; sleep 2; echo "made anew $?: $(ask)"
+          first=$($E network inspect nets_between.a.b | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
+          echo "  the host at $first: $($E exec nets-a-1 wget -T 4 -qO- http://$first:8123/old.yaml 2>&1 | head -1)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+        done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/nets.sh
+        bash /tmp/nets2.sh
+  docker-24:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      KIND: docker
+    steps:
+    - name: file nets2.sh
+      run: |
+        cat > /tmp/nets2.sh <<'END_OF_FILE'
+        # After compose makes a network again under containers that run: which names answer, on which compose and engine.
+        set +e
+        IMG=busybox:1.36.1
+        say() { echo "== $*"; }
+        mkdir -p /tmp/n; cd /tmp/n
+        file() {
+          cat > "$1.yaml" <<Y
+        name: nets
+        services:
+          a: { image: "$IMG", command: ["sleep", "600"], stop_grace_period: 1s, networks: ["between.a.b"] }
+          b: { image: "$IMG", command: ["sh", "-c", "mkdir -p /www; echo peer > /www/i; httpd -f -p 8000 -h /www"], stop_grace_period: 1s, networks: ["between.a.b", "outside.b"] }
+        networks:
+          between.a.b: { driver: bridge, internal: true$2 }
+          outside.b: { driver: bridge }
+        Y
+        }
+        file old ""
+        file new ", driver_opts: { com.docker.network.bridge.inhibit_ipv4: \"true\" }"
+        (python3 -m http.server 8123 --bind 0.0.0.0 --directory /tmp/n > /dev/null 2>&1 &)
+        case "$KIND" in
+          docker) E=docker ;;
+          podman) E=podman; systemctl --user start podman.socket; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) E=podman; sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; export DOCKER_HOST=unix:///run/podman/podman.sock; E="sudo podman" ;;
+        esac
+        $E pull -q $IMG > /dev/null 2>&1 || $E pull -q docker.io/library/$IMG > /dev/null
+        say "$KIND: $($E --version)"
+        mkdir -p c
+        for v in v2.33.1 v2.39.4 installed; do
+          if [ $v = installed ]; then C="docker compose"; else curl -sSfL -o c/$v https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64 && chmod +x c/$v; C="/tmp/n/c/$v"; fi
+          say "compose $($C version --short 2>&1 | tail -1)"
+          ask() { for name in b nets-b-1; do echo -n "$name: $($E exec nets-a-1 wget -T 4 -qO- http://$name:8000/i 2>&1 | tail -1); "; done; echo; }
+          $C -f old.yaml up -d > one.txt 2>&1; echo "up $?"; sleep 2; echo "  first: $(ask)"
+          echo "  b's names before: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          $C -f new.yaml up -d > two.txt 2>&1; echo "up with the option $? $(tail -1 two.txt | cut -c1-160)"
+          for i in 1 2 3; do sleep 4; echo "  after $((i * 4)) s: $(ask)"; done
+          echo "  b's names after: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          echo "  options: $($E network inspect nets_between.a.b 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; print(d.get("Options", d.get("options")))')"
+          $C -f new.yaml up -d > three.txt 2>&1; sleep 2; echo "  a second up $?: $(ask)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+          $C -f new.yaml up -d > four.txt 2>&1; sleep 2; echo "made anew $?: $(ask)"
+          first=$($E network inspect nets_between.a.b | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
+          echo "  the host at $first: $($E exec nets-a-1 wget -T 4 -qO- http://$first:8123/old.yaml 2>&1 | head -1)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+        done
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        bash /tmp/nets2.sh
+  podman-24:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      KIND: podman
+    steps:
+    - name: file nets2.sh
+      run: |
+        cat > /tmp/nets2.sh <<'END_OF_FILE'
+        # After compose makes a network again under containers that run: which names answer, on which compose and engine.
+        set +e
+        IMG=busybox:1.36.1
+        say() { echo "== $*"; }
+        mkdir -p /tmp/n; cd /tmp/n
+        file() {
+          cat > "$1.yaml" <<Y
+        name: nets
+        services:
+          a: { image: "$IMG", command: ["sleep", "600"], stop_grace_period: 1s, networks: ["between.a.b"] }
+          b: { image: "$IMG", command: ["sh", "-c", "mkdir -p /www; echo peer > /www/i; httpd -f -p 8000 -h /www"], stop_grace_period: 1s, networks: ["between.a.b", "outside.b"] }
+        networks:
+          between.a.b: { driver: bridge, internal: true$2 }
+          outside.b: { driver: bridge }
+        Y
+        }
+        file old ""
+        file new ", driver_opts: { com.docker.network.bridge.inhibit_ipv4: \"true\" }"
+        (python3 -m http.server 8123 --bind 0.0.0.0 --directory /tmp/n > /dev/null 2>&1 &)
+        case "$KIND" in
+          docker) E=docker ;;
+          podman) E=podman; systemctl --user start podman.socket; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) E=podman; sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; export DOCKER_HOST=unix:///run/podman/podman.sock; E="sudo podman" ;;
+        esac
+        $E pull -q $IMG > /dev/null 2>&1 || $E pull -q docker.io/library/$IMG > /dev/null
+        say "$KIND: $($E --version)"
+        mkdir -p c
+        for v in v2.33.1 v2.39.4 installed; do
+          if [ $v = installed ]; then C="docker compose"; else curl -sSfL -o c/$v https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64 && chmod +x c/$v; C="/tmp/n/c/$v"; fi
+          say "compose $($C version --short 2>&1 | tail -1)"
+          ask() { for name in b nets-b-1; do echo -n "$name: $($E exec nets-a-1 wget -T 4 -qO- http://$name:8000/i 2>&1 | tail -1); "; done; echo; }
+          $C -f old.yaml up -d > one.txt 2>&1; echo "up $?"; sleep 2; echo "  first: $(ask)"
+          echo "  b's names before: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          $C -f new.yaml up -d > two.txt 2>&1; echo "up with the option $? $(tail -1 two.txt | cut -c1-160)"
+          for i in 1 2 3; do sleep 4; echo "  after $((i * 4)) s: $(ask)"; done
+          echo "  b's names after: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          echo "  options: $($E network inspect nets_between.a.b 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; print(d.get("Options", d.get("options")))')"
+          $C -f new.yaml up -d > three.txt 2>&1; sleep 2; echo "  a second up $?: $(ask)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+          $C -f new.yaml up -d > four.txt 2>&1; sleep 2; echo "made anew $?: $(ask)"
+          first=$($E network inspect nets_between.a.b | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
+          echo "  the host at $first: $($E exec nets-a-1 wget -T 4 -qO- http://$first:8123/old.yaml 2>&1 | head -1)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+        done
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        bash /tmp/nets2.sh
+  podman-root-24:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      KIND: podman-root
+    steps:
+    - name: file nets2.sh
+      run: |
+        cat > /tmp/nets2.sh <<'END_OF_FILE'
+        # After compose makes a network again under containers that run: which names answer, on which compose and engine.
+        set +e
+        IMG=busybox:1.36.1
+        say() { echo "== $*"; }
+        mkdir -p /tmp/n; cd /tmp/n
+        file() {
+          cat > "$1.yaml" <<Y
+        name: nets
+        services:
+          a: { image: "$IMG", command: ["sleep", "600"], stop_grace_period: 1s, networks: ["between.a.b"] }
+          b: { image: "$IMG", command: ["sh", "-c", "mkdir -p /www; echo peer > /www/i; httpd -f -p 8000 -h /www"], stop_grace_period: 1s, networks: ["between.a.b", "outside.b"] }
+        networks:
+          between.a.b: { driver: bridge, internal: true$2 }
+          outside.b: { driver: bridge }
+        Y
+        }
+        file old ""
+        file new ", driver_opts: { com.docker.network.bridge.inhibit_ipv4: \"true\" }"
+        (python3 -m http.server 8123 --bind 0.0.0.0 --directory /tmp/n > /dev/null 2>&1 &)
+        case "$KIND" in
+          docker) E=docker ;;
+          podman) E=podman; systemctl --user start podman.socket; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) E=podman; sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; export DOCKER_HOST=unix:///run/podman/podman.sock; E="sudo podman" ;;
+        esac
+        $E pull -q $IMG > /dev/null 2>&1 || $E pull -q docker.io/library/$IMG > /dev/null
+        say "$KIND: $($E --version)"
+        mkdir -p c
+        for v in v2.33.1 v2.39.4 installed; do
+          if [ $v = installed ]; then C="docker compose"; else curl -sSfL -o c/$v https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64 && chmod +x c/$v; C="/tmp/n/c/$v"; fi
+          say "compose $($C version --short 2>&1 | tail -1)"
+          ask() { for name in b nets-b-1; do echo -n "$name: $($E exec nets-a-1 wget -T 4 -qO- http://$name:8000/i 2>&1 | tail -1); "; done; echo; }
+          $C -f old.yaml up -d > one.txt 2>&1; echo "up $?"; sleep 2; echo "  first: $(ask)"
+          echo "  b's names before: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          $C -f new.yaml up -d > two.txt 2>&1; echo "up with the option $? $(tail -1 two.txt | cut -c1-160)"
+          for i in 1 2 3; do sleep 4; echo "  after $((i * 4)) s: $(ask)"; done
+          echo "  b's names after: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          echo "  options: $($E network inspect nets_between.a.b 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; print(d.get("Options", d.get("options")))')"
+          $C -f new.yaml up -d > three.txt 2>&1; sleep 2; echo "  a second up $?: $(ask)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+          $C -f new.yaml up -d > four.txt 2>&1; sleep 2; echo "made anew $?: $(ask)"
+          first=$($E network inspect nets_between.a.b | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
+          echo "  the host at $first: $($E exec nets-a-1 wget -T 4 -qO- http://$first:8123/old.yaml 2>&1 | head -1)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+        done
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        bash /tmp/nets2.sh
+  docker-22:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    env:
+      KIND: docker
+    steps:
+    - name: file nets2.sh
+      run: |
+        cat > /tmp/nets2.sh <<'END_OF_FILE'
+        # After compose makes a network again under containers that run: which names answer, on which compose and engine.
+        set +e
+        IMG=busybox:1.36.1
+        say() { echo "== $*"; }
+        mkdir -p /tmp/n; cd /tmp/n
+        file() {
+          cat > "$1.yaml" <<Y
+        name: nets
+        services:
+          a: { image: "$IMG", command: ["sleep", "600"], stop_grace_period: 1s, networks: ["between.a.b"] }
+          b: { image: "$IMG", command: ["sh", "-c", "mkdir -p /www; echo peer > /www/i; httpd -f -p 8000 -h /www"], stop_grace_period: 1s, networks: ["between.a.b", "outside.b"] }
+        networks:
+          between.a.b: { driver: bridge, internal: true$2 }
+          outside.b: { driver: bridge }
+        Y
+        }
+        file old ""
+        file new ", driver_opts: { com.docker.network.bridge.inhibit_ipv4: \"true\" }"
+        (python3 -m http.server 8123 --bind 0.0.0.0 --directory /tmp/n > /dev/null 2>&1 &)
+        case "$KIND" in
+          docker) E=docker ;;
+          podman) E=podman; systemctl --user start podman.socket; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) E=podman; sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; export DOCKER_HOST=unix:///run/podman/podman.sock; E="sudo podman" ;;
+        esac
+        $E pull -q $IMG > /dev/null 2>&1 || $E pull -q docker.io/library/$IMG > /dev/null
+        say "$KIND: $($E --version)"
+        mkdir -p c
+        for v in v2.33.1 v2.39.4 installed; do
+          if [ $v = installed ]; then C="docker compose"; else curl -sSfL -o c/$v https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64 && chmod +x c/$v; C="/tmp/n/c/$v"; fi
+          say "compose $($C version --short 2>&1 | tail -1)"
+          ask() { for name in b nets-b-1; do echo -n "$name: $($E exec nets-a-1 wget -T 4 -qO- http://$name:8000/i 2>&1 | tail -1); "; done; echo; }
+          $C -f old.yaml up -d > one.txt 2>&1; echo "up $?"; sleep 2; echo "  first: $(ask)"
+          echo "  b's names before: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          $C -f new.yaml up -d > two.txt 2>&1; echo "up with the option $? $(tail -1 two.txt | cut -c1-160)"
+          for i in 1 2 3; do sleep 4; echo "  after $((i * 4)) s: $(ask)"; done
+          echo "  b's names after: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          echo "  options: $($E network inspect nets_between.a.b 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; print(d.get("Options", d.get("options")))')"
+          $C -f new.yaml up -d > three.txt 2>&1; sleep 2; echo "  a second up $?: $(ask)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+          $C -f new.yaml up -d > four.txt 2>&1; sleep 2; echo "made anew $?: $(ask)"
+          first=$($E network inspect nets_between.a.b | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
+          echo "  the host at $first: $($E exec nets-a-1 wget -T 4 -qO- http://$first:8123/old.yaml 2>&1 | head -1)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+        done
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        bash /tmp/nets2.sh
+  podman-22:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    env:
+      KIND: podman
+    steps:
+    - name: file nets2.sh
+      run: |
+        cat > /tmp/nets2.sh <<'END_OF_FILE'
+        # After compose makes a network again under containers that run: which names answer, on which compose and engine.
+        set +e
+        IMG=busybox:1.36.1
+        say() { echo "== $*"; }
+        mkdir -p /tmp/n; cd /tmp/n
+        file() {
+          cat > "$1.yaml" <<Y
+        name: nets
+        services:
+          a: { image: "$IMG", command: ["sleep", "600"], stop_grace_period: 1s, networks: ["between.a.b"] }
+          b: { image: "$IMG", command: ["sh", "-c", "mkdir -p /www; echo peer > /www/i; httpd -f -p 8000 -h /www"], stop_grace_period: 1s, networks: ["between.a.b", "outside.b"] }
+        networks:
+          between.a.b: { driver: bridge, internal: true$2 }
+          outside.b: { driver: bridge }
+        Y
+        }
+        file old ""
+        file new ", driver_opts: { com.docker.network.bridge.inhibit_ipv4: \"true\" }"
+        (python3 -m http.server 8123 --bind 0.0.0.0 --directory /tmp/n > /dev/null 2>&1 &)
+        case "$KIND" in
+          docker) E=docker ;;
+          podman) E=podman; systemctl --user start podman.socket; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) E=podman; sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; export DOCKER_HOST=unix:///run/podman/podman.sock; E="sudo podman" ;;
+        esac
+        $E pull -q $IMG > /dev/null 2>&1 || $E pull -q docker.io/library/$IMG > /dev/null
+        say "$KIND: $($E --version)"
+        mkdir -p c
+        for v in v2.33.1 v2.39.4 installed; do
+          if [ $v = installed ]; then C="docker compose"; else curl -sSfL -o c/$v https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64 && chmod +x c/$v; C="/tmp/n/c/$v"; fi
+          say "compose $($C version --short 2>&1 | tail -1)"
+          ask() { for name in b nets-b-1; do echo -n "$name: $($E exec nets-a-1 wget -T 4 -qO- http://$name:8000/i 2>&1 | tail -1); "; done; echo; }
+          $C -f old.yaml up -d > one.txt 2>&1; echo "up $?"; sleep 2; echo "  first: $(ask)"
+          echo "  b's names before: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          $C -f new.yaml up -d > two.txt 2>&1; echo "up with the option $? $(tail -1 two.txt | cut -c1-160)"
+          for i in 1 2 3; do sleep 4; echo "  after $((i * 4)) s: $(ask)"; done
+          echo "  b's names after: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          echo "  options: $($E network inspect nets_between.a.b 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; print(d.get("Options", d.get("options")))')"
+          $C -f new.yaml up -d > three.txt 2>&1; sleep 2; echo "  a second up $?: $(ask)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+          $C -f new.yaml up -d > four.txt 2>&1; sleep 2; echo "made anew $?: $(ask)"
+          first=$($E network inspect nets_between.a.b | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
+          echo "  the host at $first: $($E exec nets-a-1 wget -T 4 -qO- http://$first:8123/old.yaml 2>&1 | head -1)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+        done
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        bash /tmp/nets2.sh
+  podman-root-22:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    env:
+      KIND: podman-root
+    steps:
+    - name: file nets2.sh
+      run: |
+        cat > /tmp/nets2.sh <<'END_OF_FILE'
+        # After compose makes a network again under containers that run: which names answer, on which compose and engine.
+        set +e
+        IMG=busybox:1.36.1
+        say() { echo "== $*"; }
+        mkdir -p /tmp/n; cd /tmp/n
+        file() {
+          cat > "$1.yaml" <<Y
+        name: nets
+        services:
+          a: { image: "$IMG", command: ["sleep", "600"], stop_grace_period: 1s, networks: ["between.a.b"] }
+          b: { image: "$IMG", command: ["sh", "-c", "mkdir -p /www; echo peer > /www/i; httpd -f -p 8000 -h /www"], stop_grace_period: 1s, networks: ["between.a.b", "outside.b"] }
+        networks:
+          between.a.b: { driver: bridge, internal: true$2 }
+          outside.b: { driver: bridge }
+        Y
+        }
+        file old ""
+        file new ", driver_opts: { com.docker.network.bridge.inhibit_ipv4: \"true\" }"
+        (python3 -m http.server 8123 --bind 0.0.0.0 --directory /tmp/n > /dev/null 2>&1 &)
+        case "$KIND" in
+          docker) E=docker ;;
+          podman) E=podman; systemctl --user start podman.socket; export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock ;;
+          podman-root) E=podman; sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; export DOCKER_HOST=unix:///run/podman/podman.sock; E="sudo podman" ;;
+        esac
+        $E pull -q $IMG > /dev/null 2>&1 || $E pull -q docker.io/library/$IMG > /dev/null
+        say "$KIND: $($E --version)"
+        mkdir -p c
+        for v in v2.33.1 v2.39.4 installed; do
+          if [ $v = installed ]; then C="docker compose"; else curl -sSfL -o c/$v https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64 && chmod +x c/$v; C="/tmp/n/c/$v"; fi
+          say "compose $($C version --short 2>&1 | tail -1)"
+          ask() { for name in b nets-b-1; do echo -n "$name: $($E exec nets-a-1 wget -T 4 -qO- http://$name:8000/i 2>&1 | tail -1); "; done; echo; }
+          $C -f old.yaml up -d > one.txt 2>&1; echo "up $?"; sleep 2; echo "  first: $(ask)"
+          echo "  b's names before: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          $C -f new.yaml up -d > two.txt 2>&1; echo "up with the option $? $(tail -1 two.txt | cut -c1-160)"
+          for i in 1 2 3; do sleep 4; echo "  after $((i * 4)) s: $(ask)"; done
+          echo "  b's names after: $($E inspect nets-b-1 --format '{{json .NetworkSettings.Networks}}' | grep -o '"Aliases":[^]]*]' | tr '\n' ' ')"
+          echo "  options: $($E network inspect nets_between.a.b 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; print(d.get("Options", d.get("options")))')"
+          $C -f new.yaml up -d > three.txt 2>&1; sleep 2; echo "  a second up $?: $(ask)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+          $C -f new.yaml up -d > four.txt 2>&1; sleep 2; echo "made anew $?: $(ask)"
+          first=$($E network inspect nets_between.a.b | python3 -c 'import re,sys; m=re.search(r"\"[Ss]ubnet\": *\"(\d+\.\d+\.\d+)\.", sys.stdin.read()); print(m.group(1)+".1" if m else "")')
+          echo "  the host at $first: $($E exec nets-a-1 wget -T 4 -qO- http://$first:8123/old.yaml 2>&1 | head -1)"
+          $C -f new.yaml down -t 1 > /dev/null 2>&1
+        done
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        bash /tmp/nets2.sh
