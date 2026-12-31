@@ -223,6 +223,31 @@ test("a container has a way out exactly when its bundle declares that it calls h
   }
 });
 
+/**
+ * What the file asks the engine for of each network, by the first word of its
+ * name. Settings that change get a word of their own, so don't edit a row here:
+ * give the network another word. Compose finds a network by its name, and one
+ * whose settings have changed it keeps as it was, or makes again without the
+ * names its containers are found by, and says neither (ADR-0078 §13).
+ */
+const ASKED_OF = {
+  inside: { driver: "bridge", internal: true, enable_ipv6: false, driver_opts: { "com.docker.network.bridge.inhibit_ipv4": "true" } },
+  outside: { driver: "bridge" },
+  published: { driver: "bridge" },
+};
+
+test("what the file asks of a network goes with the first word of its name, and an internal one asks that the engine's host has no address there", async () => {
+  const seen = new Set();
+  for (const [where, cluster] of [["every kind", await everyKind()], ...(await shipped())]) {
+    for (const [name, asked] of Object.entries(parseYaml(emitCompose(cluster)).networks ?? {})) {
+      const [word] = name.split(".");
+      assert.deepEqual(asked, ASKED_OF[word], `${where}: ${name}`);
+      seen.add(word);
+    }
+  }
+  assert.deepEqual([...seen].sort(), Object.keys(ASKED_OF));
+});
+
 /** What `cloister cluster graph` says of the bundle `name` of a cluster, in `env`: `[declared, strength, why]`. */
 const saidOf = (cluster, name, env = "compose") => {
   const rows = clusterGraph(cluster, env).outside.filter((row) => row.bundle === name);
@@ -230,8 +255,10 @@ const saidOf = (cluster, name, env = "compose") => {
   return [rows[0].declared, rows[0].strength, rows[0].why];
 };
 
+/** What a container on an internal network finds of the engine's host there. */
+const HOST_THERE = "Docker's own host is not reached there. The host of podman run as root is, at what it serves on every address";
 const INTERNAL = "every network its container is on is internal: the engine gives it no route out of the cluster, and looks up no name outside for it. " +
-  "An engine run as root still lets it reach what the engine's host serves on every address, at the network's own address there";
+  HOST_THERE;
 const publishing = (whose, name) =>
   `${whose} port is published on the engine's host. Docker publishes none from an internal network, so ${whose} container is on network published.${name}, which has a way out`;
 /** What holds the pods of a bundle `cluster k8s` writes a directory for. */
@@ -256,8 +283,7 @@ test("the graph says what gives each bundle a way out under compose, and what ho
   assert.deepEqual(saidOf(cluster, "web"), ["", "none", publishing("its", "web")]);
   assert.deepEqual(saidOf(cluster, "site"), ["any", "none", "its container is on network outside.site, which has a way out"]);
   assert.deepEqual(saidOf(cluster, "cell"), ["", "capability",
-    "every network its containers are on is internal: the engine gives them no route out of the cluster, and looks up no name outside for them. " +
-      "An engine run as root still lets them reach what the engine's host serves on every address, at the network's own address there"]);
+    "every network its containers are on is internal: the engine gives them no route out of the cluster, and looks up no name outside for them. " + HOST_THERE]);
   assert.deepEqual(saidOf(cluster, "probe"), ["any", "none", "each of its containers is on a network of its own that has a way out"]);
 });
 

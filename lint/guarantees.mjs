@@ -178,6 +178,7 @@ export const GUARANTEES = Object.freeze([
         checks: [
           test(EMIT_COMPOSE, "emitCompose: a connection over HTTP gets a network of its two ends, and everyone else a network alone"),
           test(OUTSIDE, "a container has a way out exactly when its bundle declares that it calls hosts outside, or publishes a port, by a network no other bundle's is on"),
+          test(OUTSIDE, "what the file asks of a network goes with the first word of its name, and an internal one asks that the engine's host has no address there"),
           test(EMIT_COMPOSE, "emitCompose: only a port declared `edge` is published, and on the host's loopback"),
           test(EMIT_COMPOSE, "emitCompose: a relay presents a port its program serves on loopback alone, and holds the bundle's network namespace"),
           test(PRIVILEGES, "compose: a program keeps none of root's rights, one whose bundle needs root those over its container's files and users, and each the one its port asks for"),
@@ -192,9 +193,8 @@ export const GUARANTEES = Object.freeze([
             "A relay that publishes the port for the bundle, as one presents a port served on loopback alone (ADR-0091)",
           ),
           gap(
-            "Where the engine runs as root, a container reaches what its host serves on every address, at its network's own address",
-            "An engine run without root. For Docker run as root, its `isolated` gateway mode, which the file `cluster up` " +
-              "writes for a run can ask for where that Docker takes it (ADR-0078 §10)",
+            "Podman run as root gives its host an address on each network, where a container reaches what the host serves on every address",
+            "Podman run without root, which refuses it, or Docker, whose host is not reached there (ADR-0078 §13)",
           ),
         ],
       },

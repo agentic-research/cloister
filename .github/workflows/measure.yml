@@ -6,83 +6,72 @@ name: measure
 permissions:
   contents: read
 jobs:
-  several:
+  words:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
     - name: file
       run: |
-        cat > /tmp/several.sh <<'END_OF_FILE'
-        # What a real cluster does with several Services of one bundle: which pods one policy selects, how a named port reads in each pod,
-        # and where a headless Service's caller arrives.
+        cat > /tmp/words.sh <<'END_OF_FILE'
+        # The API's own words on what a Service is, and how it reads a few spellings of one.
         set -u
-        kind version; kind create cluster --name several --wait 120s 2>&1 | tail -2
+        kind create cluster --name several --wait 120s 2>&1 | tail -1
         AG=registry.k8s.io/e2e-test-images/agnhost:2.53
-        for i in 1 2 3; do docker pull -q $AG && break; done; kind load docker-image $AG --name several
-        kubectl version -o json | python3 -c 'import json,sys; d=json.load(sys.stdin); print("server", d["serverVersion"]["gitVersion"])'
-        pod() { # name role first-port-name second-port-name
-        cat <<P
-        ---
-        apiVersion: v1
-        kind: Pod
-        metadata: { name: $1, namespace: shop, labels: { app: shop, role: $2 } }
-        spec:
-          terminationGracePeriodSeconds: 1
-          containers:
-            - { name: one, image: $AG, args: [netexec, --http-port=8080, --udp-port=-1], ports: [ { name: $3, containerPort: 8080 } ] }
-            - { name: two, image: $AG, args: [netexec, --http-port=9090, --udp-port=-1], ports: [ { name: $4, containerPort: 9090 } ] }
-        P
-        }
-        svc() { # name role clusterIP port target
-        cat <<S
-        ---
-        apiVersion: v1
+        for f in service.spec.selector service.spec.clusterIP service.spec.ports.targetPort service.spec.ports.appProtocol service.spec.ports.nodePort networkpolicy.spec.ingress.ports.port; do echo "== explain $f"; kubectl explain "$f" | sed -n '4,$p' | tr -s ' \n' ' '; echo; done
+        kubectl create namespace shop >/dev/null
+        ask() { # name, yaml on stdin: what the API server makes of it
+          out=$(kubectl apply -n shop --dry-run=server -o json -f - 2>&1); if echo "$out" | head -1 | grep -q '^{'; then echo "  $1: taken: $(echo "$out" | python3 -c 'import json,sys; s=json.load(sys.stdin)["spec"]; print("type", s.get("type"), "clusterIP", "None" if s.get("clusterIP")=="None" else "given", "ports", [(p.get("name"), p["port"], p.get("targetPort"), p.get("protocol"), p.get("appProtocol")) for p in s.get("ports", [])])')"; else echo "  $1: refused: $(echo "$out" | tr '\n' ' ' | cut -c1-260)"; fi; }
+        S='apiVersion: v1
         kind: Service
-        metadata: { name: $1, namespace: shop }
-        spec: { $3 selector: { app: shop, role: $2 }, ports: [ { name: http, port: $4, targetPort: $5 } ] }
-        S
-        }
-        { printf 'apiVersion: v1\nkind: Namespace\nmetadata: { name: shop }\n---\napiVersion: v1\nkind: Namespace\nmetadata: { name: peer }\n'
-          pod a a http other; pod b b other http; pod c c http other
-          svc web-a a "" 80 http; svc web-b b "" 80 http; svc web-c c "" 80 http
-          svc low-a a "clusterIP: None," 80 8080; svc same-a a "clusterIP: None," 8080 8080; svc named-a a "clusterIP: None," 80 http
-        cat <<Q
+        metadata: { name: web }
+        spec:'
+        echo "== spellings"
+        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80, targetPort: 0 } ] }\n' "$S" | ask "targetPort 0"
+        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80, targetPort: "" } ] }\n' "$S" | ask "targetPort empty text"
+        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80, targetPort: "8080" } ] }\n' "$S" | ask "targetPort a number in quotes"
+        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80, targetPort: null, protocol: null } ] }\n' "$S" | ask "targetPort and protocol null"
+        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80, protocol: "" } ] }\n' "$S" | ask "protocol empty text"
+        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80, protocol: tcp } ] }\n' "$S" | ask "protocol in lower case"
+        printf '%s { selector: { app: web }, clusterIPs: ["None"], ports: [ { name: http, port: 80 } ] }\n' "$S" | ask "clusterIPs None alone"
+        printf '%s { selector: { app: web }, clusterIP: None, type: NodePort, ports: [ { name: http, port: 80 } ] }\n' "$S" | ask "headless and NodePort"
+        printf '%s { selector: { app: web }, type: "", ports: [ { name: http, port: 80 } ] }\n' "$S" | ask "type empty text"
+        printf '%s { selector: { app: web }, type: null, clusterIP: "", ports: [ { name: http, port: 80 } ] }\n' "$S" | ask "type null, clusterIP empty text"
+        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80 }, { name: http, port: 81 } ] }\n' "$S" | ask "two ports of one name"
+        printf '%s { selector: { app: web }, ports: [ { name: a, port: 80 }, { name: b, port: 80 } ] }\n' "$S" | ask "two ports of one number"
+        printf '%s { selector: { app: web }, clusterIP: None }\n' "$S" | ask "headless with no port"
+        printf '%s { selector: { app: web } }\n' "$S" | ask "no port"
+        printf '%s { selector: {}, ports: [ { name: http, port: 80 } ] }\n' "$S" | ask "an empty selector"
+        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80, nodePort: 30080 } ] }\n' "$S" | ask "ClusterIP with a nodePort"
+        printf '%s { selector: { app: web }, type: NodePort, ports: [ { name: http, port: 80, nodePort: 30080 }, { name: admin, port: 81, nodePort: 30080 } ] }\n' "$S" | ask "one node port twice"
+        echo "== two of one name in one apply"
+        { printf '%s { selector: { app: one }, ports: [ { name: http, port: 80 } ] }\n---\n' "$S"; printf '%s { selector: { app: two }, ports: [ { name: http, port: 81 } ] }\n' "$S"; } > /tmp/twice.yaml
+        kubectl apply -n shop -f /tmp/twice.yaml; echo "  exit $?"; kubectl get service -n shop web -o jsonpath='{.spec.selector}{" "}{.spec.ports[0].port}{"\n"}'
+        echo "== a policy that names a port, on a pod that gives none that name"
+        cat > /tmp/named.yaml <<P
+        apiVersion: v1
+        kind: Pod
+        metadata: { name: bare, labels: { app: bare } }
+        spec: { terminationGracePeriodSeconds: 1, containers: [ { name: one, image: $AG, args: [netexec, --http-port=8080, --udp-port=-1] } ] }
         ---
         apiVersion: v1
         kind: Pod
-        metadata: { name: client, namespace: peer }
+        metadata: { name: client, namespace: default }
         spec: { terminationGracePeriodSeconds: 1, containers: [ { name: c, image: $AG, args: [pause] } ] }
-        Q
-        } > /tmp/several.yaml
-        kubectl apply -f /tmp/several.yaml | tail -3
-        kubectl wait -n shop --for=condition=Ready pod --all --timeout=120s | tail -3; kubectl wait -n peer --for=condition=Ready pod/client --timeout=120s
-        ip() { kubectl get pod -n shop "$1" -o jsonpath='{.status.podIP}'; }
-        try() { out=$(kubectl exec -n peer client -- /agnhost connect --timeout=3s "$1" 2>&1); [ -z "$out" ] && out=connected; printf '  %-44s %s\n' "$2" "$(echo "$out" | head -1 | cut -c1-90)"; }
-        all() {
-          for p in a b c; do for n in 8080 9090; do try "$(ip $p):$n" "pod $p at $n"; done; done
-          for s in web-a web-b web-c low-a same-a named-a; do case $s in same-a) n=8080 ;; *) n=80 ;; esac; try "$s.shop.svc.cluster.local:$n" "$s at $n"; done
-          try low-a.shop.svc.cluster.local:8080 "low-a at 8080"
-        }
-        echo "== no policy"; all
-        cat > /tmp/deny.yaml <<'P'
-        apiVersion: networking.k8s.io/v1
-        kind: NetworkPolicy
-        metadata: { name: deny, namespace: shop }
-        spec: { podSelector: {}, policyTypes: [Ingress], ingress: [ { from: [ { podSelector: {} } ] } ] }
         ---
         apiVersion: networking.k8s.io/v1
         kind: NetworkPolicy
-        metadata: { name: admits, namespace: shop }
-        spec:
-          podSelector: { matchLabels: { app: shop }, matchExpressions: [ { key: role, operator: In, values: [a, b] } ] }
-          policyTypes: [Ingress]
-          ingress: [ { from: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: peer } } } ], ports: [ { protocol: TCP, port: http } ] } ]
+        metadata: { name: named }
+        spec: { podSelector: { matchLabels: { app: bare } }, policyTypes: [Ingress], ingress: [ { ports: [ { port: http } ] } ] }
         P
-        kubectl apply -f /tmp/deny.yaml; sleep 5
-        echo "== admitted at the port named http, on the pods whose role is a or b"; all
-        sed 's/port: http/port: 8080/' /tmp/deny.yaml | kubectl apply -f - | tail -1; sleep 5
-        echo "== admitted at port 8080, on the same pods"; all
+        sed -n '1,/^---/p' /tmp/named.yaml | sed '/^---/d' | kubectl apply -n shop -f - ; sed -n '/^metadata: { name: client/,/^---/p' /tmp/named.yaml > /tmp/client.part
+        printf 'apiVersion: v1\nkind: Pod\n' | cat - /tmp/client.part | sed '/^---/d' | kubectl apply -f -
+        kubectl wait -n shop --for=condition=Ready pod/bare --timeout=120s; kubectl wait -n default --for=condition=Ready pod/client --timeout=120s
+        IP=$(kubectl get pod -n shop bare -o jsonpath='{.status.podIP}')
+        say() { out=$(kubectl exec -n default client -- /agnhost connect --timeout=3s "$IP:8080" 2>&1); echo "  $1: ${out:-connected}" | head -1 | cut -c1-120; }
+        sleep 2; say "with no policy"
+        awk '/^apiVersion: networking/{p=1} p' /tmp/named.yaml | kubectl apply -n shop -f -; sleep 5; say "admitted at the name http, which it does not give"
+        awk '/^apiVersion: networking/{p=1} p' /tmp/named.yaml | sed 's/port: http/port: 8080/' | kubectl apply -n shop -f -; sleep 5; say "admitted at 8080"
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/several.sh
+        bash /tmp/words.sh

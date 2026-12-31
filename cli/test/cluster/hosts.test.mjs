@@ -1047,7 +1047,7 @@ test("compose: a Worker's edge out of its host is its host's, and only the bindi
   assert.deepEqual(emitted.worker.warnings, emitted.host.warnings);
   // The host's container is on the network to the target, and is given the address.
   const { edge } = objectsIn(emitted.worker.yaml)[0].services;
-  assert.deepEqual([edge.command, edge.networks], [["serve", "/etc/workerd/config.capnp", "--external-addr=tool.API=api:9000"], ["between.edge.api"]]);
+  assert.deepEqual([edge.command, edge.networks], [["serve", "/etc/workerd/config.capnp", "--external-addr=tool.API=api:9000"], ["inside.edge.api"]]);
 });
 
 // The gateway names, in each request through a binding that leaves its host,
