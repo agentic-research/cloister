@@ -8,7 +8,7 @@
 // that calls that server declares a connection to it (`isApiServer`,
 // outside.mjs), and no other bundle's pods hold one. So `cluster lower` writes in
 // each pod of any other that it holds none, and `cluster k8s` holds a manifest
-// that an operator wrote to the same (`holdManifests`, k8s-privileges.mjs).
+// that an operator wrote to the same (`holdPods`, k8s-privileges.mjs).
 //
 // What each spelling gives a pod was tried on kind 0.33.0, which is release 1.37.0.
 
