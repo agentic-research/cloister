@@ -6,22 +6,23 @@ name: measure
 permissions:
   contents: read
 jobs:
-  past:
+  hold:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
     - name: file
       run: |
-        cat > /tmp/past.sh <<'END_OF_FILE'
-        # Which rights in its own namespace let a program past what holds it there, without a change of the Namespace or a policy.
+        cat > /tmp/hold.sh <<'END_OF_FILE'
+        # Whether a pod that says it has another address is still held by the policies that select it, whom a Service of a program's may answer for, and what is deleted first with a Namespace.
+        # bash hold.sh [node image]
         set +e
         say() { echo "== $*"; }
         IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
         printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes: [{ role: control-plane }, { role: worker }]\n' > /tmp/two.yaml
-        kind create cluster --name past --config /tmp/two.yaml --wait 150s 2>&1 | tail -1
+        for node in "$@" ""; do kind create cluster --name past --config /tmp/two.yaml --wait 150s ${node:+--image "$node"} > /tmp/kind.log 2>&1 && break; tail -3 /tmp/kind.log; kind delete cluster --name past > /dev/null 2>&1; done
         K="kubectl --context kind-past"
-        LEVEL=pod-security.kubernetes.io/enforce
-        $K create namespace web; $K create namespace other; $K label namespace web $LEVEL=baseline > /dev/null; sleep 4
+        say "the server is $($K version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')"
+        $K create namespace web; $K create namespace other; sleep 4
         $K -n web create serviceaccount a > /dev/null
         SERVER=$($K config view --minify --raw -o jsonpath='{.clusters[0].cluster.server}')
         CA=$($K config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
@@ -35,76 +36,123 @@ jobs:
           sleep 1
         }
         pod() { # <namespace> <name> <node> <more args>
-          printf '{apiVersion: v1, kind: Pod, metadata: {name: %s, namespace: %s}, spec: {nodeName: %s, tolerations: [{operator: Exists}], terminationGracePeriodSeconds: 90, containers: [{name: main, image: "%s", args: [netexec, "--http-port=8080"%s]}]}}' "$2" "$1" "$3" "$IMAGE" "$4" | $K apply -f - > /dev/null
+          printf '{apiVersion: v1, kind: Pod, metadata: {name: %s, namespace: %s, labels: {app: %s}}, spec: {nodeName: %s, tolerations: [{operator: Exists}], terminationGracePeriodSeconds: 90, containers: [{name: main, image: "%s", args: [netexec, "--http-port=8080"%s]}]}}' "$2" "$1" "$2" "$3" "$IMAGE" "$4" | $K apply -f - > /dev/null
         }
-        pod other near past-control-plane; pod other far past-worker; pod web mine past-worker; pod default caller past-worker; pod web stays past-worker ', "--delay-shutdown=60"'
-        for one in other/near other/far web/mine web/stays default/caller; do $K -n "${one%/*}" wait --for=condition=Ready "pod/${one#*/}" --timeout=120s > /dev/null || echo "NOT READY $one"; done
-        for ns in other web; do printf '{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: nobody, namespace: %s}, spec: {podSelector: {}, policyTypes: [Ingress]}}' "$ns" | $K apply -f - > /dev/null; done
-        sleep 6
+        pod web mine past-worker; pod web calls past-worker; pod default near past-worker; pod default far past-control-plane; pod other server past-control-plane; pod web stays past-worker ', "--delay-shutdown=60"'
+        for one in web/mine web/calls web/stays default/near default/far other/server; do $K -n "${one%/*}" wait --for=condition=Ready "pod/${one#*/}" --timeout=120s > /dev/null || echo "NOT READY $one"; done
+        policy() { printf '{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: %s, namespace: %s}, spec: {podSelector: {}, policyTypes: [%s]}}' "$1" "$2" "$3" | $K apply -f - > /dev/null; }
+        policy nobody web Ingress; sleep 6
         ip() { $K -n "$1" get pod "$2" -o jsonpath='{.status.podIP}'; }
-        from() { # <namespace> <pod> <address>
-          $K -n "$1" exec "$2" -- curl -s -m 4 "http://$3:8080/hostname" 2> /dev/null || echo "no answer"
+        from() { # <namespace> <pod> <address:port>
+          $K -n "$1" exec "$2" -- curl -s -m 3 "http://$3/hostname" 2> /dev/null || echo "no answer"
         }
-        NEAR=$(ip other near); FAR=$(ip other far); MINE=$(ip web mine)
-        say "what a policy that admits nobody refuses a program that calls by itself"
-        echo "  near (on the API server's node): $(from web mine "$NEAR")"
-        echo "  far (on another node): $(from web mine "$FAR")"
-        say "what the API server calls for it, where it may say where its own pod is"
-        through() { as_a get --raw "/api/v1/namespaces/web/pods/http:mine:8080/proxy/hostname"; }
-        tell() { as_a patch pod mine -n web --subresource=status --type=merge -p "{\"status\":{\"podIP\":\"$1\",\"podIPs\":[{\"ip\":\"$1\"}]}}" | cut -c1-120; }
-        role '[{ apiGroups: [""], resources: [pods], verbs: [get] }, { apiGroups: [""], resources: [pods/proxy], verbs: [get] }]'
-        echo "  pods/proxy alone: $(through)"
-        echo "  and a status it may not write: $(tell "$NEAR")"
-        role '[{ apiGroups: [""], resources: [pods], verbs: [get] }, { apiGroups: [""], resources: [pods/proxy, pods/status], verbs: [get, patch] }]'
-        for one in "near $NEAR" "far $FAR"; do echo "  its status now says ${one% *}: $(tell "${one#* }"): $(through)"; done
-        echo "  by a Service of the program's, whose pod says so:"
-        $K -n web label pod mine app=mine > /dev/null
-        role '[{ apiGroups: [""], resources: [pods, services], verbs: [get, create] }, { apiGroups: [""], resources: [services/proxy, pods/status], verbs: [get, patch] }, { apiGroups: [discovery.k8s.io], resources: [endpointslices, endpointslices/restricted], verbs: [create] }]'
-        echo "$RBAC" > /dev/null
-        printf '{apiVersion: v1, kind: Service, metadata: {name: front, namespace: web}, spec: {ports: [{port: 80, targetPort: 8080}]}}' | as_a create -f -
-        slice() { # <name> <address> <targetRef or nothing>
-          printf '{apiVersion: discovery.k8s.io/v1, kind: EndpointSlice, metadata: {name: %s, namespace: web, labels: {kubernetes.io/service-name: front}}, addressType: IPv4, ports: [{name: "", port: 8080, protocol: TCP}], endpoints: [{addresses: ["%s"]%s, conditions: {ready: true}}]}' "$1" "$2" "$3" | as_a create -f -
-        }
-        by_service() { as_a get --raw "/api/v1/namespaces/web/services/http:front:80/proxy/hostname"; }
-        slice one "$NEAR"; sleep 1; echo "  a slice that names near's address: $(by_service)"
-        $K -n web delete endpointslice one > /dev/null; slice two "$NEAR" ', targetRef: {kind: Pod, name: near, namespace: other}'; sleep 1; echo "  and near itself: $(by_service)"
-        $K -n web delete endpointslice two > /dev/null; slice three "$NEAR" ', targetRef: {kind: Pod, name: mine, namespace: web}'; sleep 1; echo "  near's address as mine's: $(by_service)"
-        echo "  once mine's status says so: $(tell "$NEAR"): $(by_service)"
-        echo "  from the program itself, by that Service: $($K -n web exec mine -- curl -s -m 4 http://front/hostname 2> /dev/null || echo "no answer")"
-        say "whom a program may act as, by a Role that lets it do anything"
-        role '[{ apiGroups: ["*"], resources: ["*"], verbs: ["*"] }]'
-        echo "  the cluster's admin: $(as_a --as=kubernetes-admin --as-group=system:masters get nodes)"
-        echo "  an account of another namespace: $(as_a --as=system:serviceaccount:other:default get pods -n web)"
-        echo "  an account of its own: $(as_a --as=system:serviceaccount:web:default auth whoami | tail -1)"
-        say "create alone, on a Namespace"
-        role '[{ apiGroups: [""], resources: [namespaces, namespaces/status, namespaces/finalize], verbs: [create] }]'
-        echo "  another: $(as_a create namespace web2)"
-        $K get namespace web -o json | python3 -c 'import json,sys; o=json.load(sys.stdin); o["metadata"]["labels"]["pod-security.kubernetes.io/enforce"]="privileged"; json.dump(o, open("/tmp/ns.json","w"))'
-        echo "  its own, applied: $(as_a apply --server-side --force-conflicts --field-manager=a -f /tmp/ns.json)"
-        for part in status finalize; do echo "  /$part: $(as_a create --raw "/api/v1/namespaces/web/$part" -f /tmp/ns.json)"; done
-        say "a rule that names another Namespace"
-        role '[{ apiGroups: [""], resources: [namespaces], resourceNames: [other], verbs: [get, patch] }]'
-        echo "  web: $(as_a label namespace web x=y) | other: $(as_a label namespace other x=y)"
-        say "a container added to a pod that runs, in a namespace at baseline"
-        role '[{ apiGroups: [""], resources: [pods, pods/ephemeralcontainers], verbs: [get, patch] }]'
-        i=0
-        for held in 'null' '{ "privileged": true }' '{ "capabilities": { "add": ["SYS_ADMIN"] } }'; do
-          i=$((i + 1)); echo "  securityContext $held: $(as_a patch pod mine -n web --subresource=ephemeralcontainers --type=strategic -p "{\"spec\":{\"ephemeralContainers\":[{\"name\":\"more$i\",\"image\":\"$IMAGE\",\"args\":[\"pause\"],\"securityContext\":$held}]}}" | head -1)"
-        done
-        say "a label by which a policy knows a Namespace"
-        role '[{ apiGroups: [""], resources: [namespaces], verbs: [get, patch] }]'
-        echo "  $(as_a label namespace web kubernetes.io/metadata.name=other --overwrite) | it is $($K get namespace web -o jsonpath='{.metadata.labels.kubernetes\.io/metadata\.name}')"
-        say "what a NetworkPolicy has beside itself"
-        $K get --raw /apis/networking.k8s.io/v1 | python3 -c 'import json,sys; print("  ", [r["name"] for r in json.load(sys.stdin)["resources"]])'
-        $K get --raw /api/v1 | python3 -c 'import json,sys; print("  ", [r["name"] + ":" + ",".join(r["verbs"]) for r in json.load(sys.stdin)["resources"] if r["name"].startswith("namespaces")])'
-        say "a program that may delete its own Namespace"
-        STAYS=$(ip web stays)
-        echo "  before: a pod that is nobody's calls stays: $(from default caller "$STAYS")"
+        MINE=$(ip web mine); CALLS=$(ip web calls); OTHER=$(ip other server)
+        tell() { as_a patch pod "$1" -n web --subresource=status --type=merge -p "{\"status\":{\"podIP\":\"$2\",\"podIPs\":[{\"ip\":\"$2\"}]}}" | cut -c1-120; }
+        role '[{ apiGroups: [""], resources: [pods], verbs: [get] }, { apiGroups: [""], resources: [pods/status], verbs: [patch] }]'
+        say "a pod that no policy lets anybody call, called by a pod of another namespace"
+        echo "  by one on its node: $(from default near "$MINE:8080") | by one on another node: $(from default far "$MINE:8080")"
+        echo "  its status says 10.244.1.250: $(tell mine 10.244.1.250) | by one on its node: $(from default near "$MINE:8080") | by one on another: $(from default far "$MINE:8080") | the status is now $(ip web mine)"
+        sleep 3; echo "  3 s later: by one on its node: $(from default near "$MINE:8080") | the status is now $(ip web mine)"
+        for n in 1 2 3 4; do sleep 15; now=$(ip web mine); echo "  $((3 + n * 15)) s later the status is $now: $(from default near "$MINE:8080")"; [ "$now" = "$MINE" ] && break; done
+        say "a pod that may call nobody"
+        policy calls-nobody web Egress; sleep 6
+        echo "  it calls a pod of another namespace: $(from web calls "$OTHER:8080")"
+        echo "  its status says 10.244.1.251: $(tell calls 10.244.1.251) | $(from web calls "$OTHER:8080")"; sleep 3; echo "  3 s later: $(from web calls "$OTHER:8080") | the status is $(ip web calls)"
+        $K -n web delete networkpolicy calls-nobody > /dev/null
+        say "a Service of a program's that takes an address which is not its own"
+        role '[{ apiGroups: [""], resources: [services, services/status], verbs: [get, create, patch] }]'
+        $K -n web delete networkpolicy nobody > /dev/null; sleep 3
+        echo "  203.0.113.7 before: $(from default near 203.0.113.7:80)"
+        printf '{apiVersion: v1, kind: Service, metadata: {name: taker, namespace: web}, spec: {selector: {app: mine}, externalIPs: ["203.0.113.7", "%s"], ports: [{port: 80, targetPort: 8080}, {name: more, port: 8080, targetPort: 8080}]}}' "$OTHER" | as_a create -f -; sleep 4
+        echo "  203.0.113.7 now: $(from default near 203.0.113.7:80) | another pod's own address, from a third: $(from default near "$OTHER:8080")"
+        printf '{apiVersion: v1, kind: Service, metadata: {name: balanced, namespace: web}, spec: {type: LoadBalancer, selector: {app: mine}, ports: [{port: 80, targetPort: 8080}]}}' | as_a create -f -
+        echo "  by its status: $(as_a patch service balanced -n web --subresource=status --type=merge -p '{"status":{"loadBalancer":{"ingress":[{"ip":"203.0.113.8"}]}}}')"; sleep 4
+        echo "  203.0.113.8 now: $(from default near 203.0.113.8:80)"
+        say "a rule whose group is null"
+        role '[{ apiGroups: [null], resources: [configmaps], verbs: [create] }]'; echo "  given: $($K -n web get role r -o jsonpath='{.rules}') | $(as_a create configmap c -n web)"
+        say "what goes first with a Namespace that a program deletes"
+        policy nobody web Ingress; sleep 6; STAYS=$(ip web stays)
+        echo "  before, a pod that is nobody's calls stays: $(from default near "$STAYS:8080")"
         role '[{ apiGroups: [""], resources: [namespaces], verbs: [delete] }]'
         echo "  $(as_a delete namespace web --wait=false)"
-        for n in 1 2 3; do sleep 4; echo "  $((n * 4)) s after: policies: [$($K -n web get networkpolicy -o name 2>&1 | tr '\n' ' ')] stays: $($K -n web get pod stays -o jsonpath='{.status.phase}, asked to stop at {.metadata.deletionTimestamp}' 2>&1 | cut -c1-120) | the same call: $(from default caller "$STAYS")"; done
+        for n in 1 2 3; do sleep 4; echo "  $((n * 4)) s after: policies: [$($K -n web get networkpolicy -o name 2>&1 | tr '\n' ' ')] stays: $($K -n web get pod stays -o jsonpath='{.status.phase}, asked to stop by {.metadata.deletionTimestamp}' 2>&1 | cut -c1-120) | the same call: $(from default near "$STAYS:8080")"; done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/past.sh
+        bash /tmp/hold.sh
+  older:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - name: file
+      run: |
+        cat > /tmp/hold.sh <<'END_OF_FILE'
+        # Whether a pod that says it has another address is still held by the policies that select it, whom a Service of a program's may answer for, and what is deleted first with a Namespace.
+        # bash hold.sh [node image]
+        set +e
+        say() { echo "== $*"; }
+        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
+        printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes: [{ role: control-plane }, { role: worker }]\n' > /tmp/two.yaml
+        for node in "$@" ""; do kind create cluster --name past --config /tmp/two.yaml --wait 150s ${node:+--image "$node"} > /tmp/kind.log 2>&1 && break; tail -3 /tmp/kind.log; kind delete cluster --name past > /dev/null 2>&1; done
+        K="kubectl --context kind-past"
+        say "the server is $($K version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')"
+        $K create namespace web; $K create namespace other; sleep 4
+        $K -n web create serviceaccount a > /dev/null
+        SERVER=$($K config view --minify --raw -o jsonpath='{.clusters[0].cluster.server}')
+        CA=$($K config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
+        umask 077
+        printf 'apiVersion: v1\nkind: Config\nclusters: [{ name: c, cluster: { server: "%s", certificate-authority-data: "%s" } }]\nusers: [{ name: u, user: { token: "%s" } }]\ncontexts: [{ name: x, context: { cluster: c, user: u } }]\ncurrent-context: x\n' "$SERVER" "$CA" "$($K -n web create token a --duration=1h)" > /tmp/as-a.conf
+        as_a() { kubectl --kubeconfig /tmp/as-a.conf "$@" 2>&1 | head -2 | cut -c1-260; }
+        RBAC='apiVersion: rbac.authorization.k8s.io/v1'
+        role() { # <rules as YAML flow>
+          $K -n web delete rolebinding r --ignore-not-found > /dev/null 2>&1; $K -n web delete role r --ignore-not-found > /dev/null 2>&1
+          printf '%s\nkind: Role\nmetadata: { name: r, namespace: web }\nrules: %s\n---\n%s\nkind: RoleBinding\nmetadata: { name: r, namespace: web }\nroleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: r }\nsubjects: [{ kind: ServiceAccount, name: a, namespace: web }]\n' "$RBAC" "$1" "$RBAC" | $K apply -f - 2>&1 | grep -v "created$"
+          sleep 1
+        }
+        pod() { # <namespace> <name> <node> <more args>
+          printf '{apiVersion: v1, kind: Pod, metadata: {name: %s, namespace: %s, labels: {app: %s}}, spec: {nodeName: %s, tolerations: [{operator: Exists}], terminationGracePeriodSeconds: 90, containers: [{name: main, image: "%s", args: [netexec, "--http-port=8080"%s]}]}}' "$2" "$1" "$2" "$3" "$IMAGE" "$4" | $K apply -f - > /dev/null
+        }
+        pod web mine past-worker; pod web calls past-worker; pod default near past-worker; pod default far past-control-plane; pod other server past-control-plane; pod web stays past-worker ', "--delay-shutdown=60"'
+        for one in web/mine web/calls web/stays default/near default/far other/server; do $K -n "${one%/*}" wait --for=condition=Ready "pod/${one#*/}" --timeout=120s > /dev/null || echo "NOT READY $one"; done
+        policy() { printf '{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: %s, namespace: %s}, spec: {podSelector: {}, policyTypes: [%s]}}' "$1" "$2" "$3" | $K apply -f - > /dev/null; }
+        policy nobody web Ingress; sleep 6
+        ip() { $K -n "$1" get pod "$2" -o jsonpath='{.status.podIP}'; }
+        from() { # <namespace> <pod> <address:port>
+          $K -n "$1" exec "$2" -- curl -s -m 3 "http://$3/hostname" 2> /dev/null || echo "no answer"
+        }
+        MINE=$(ip web mine); CALLS=$(ip web calls); OTHER=$(ip other server)
+        tell() { as_a patch pod "$1" -n web --subresource=status --type=merge -p "{\"status\":{\"podIP\":\"$2\",\"podIPs\":[{\"ip\":\"$2\"}]}}" | cut -c1-120; }
+        role '[{ apiGroups: [""], resources: [pods], verbs: [get] }, { apiGroups: [""], resources: [pods/status], verbs: [patch] }]'
+        say "a pod that no policy lets anybody call, called by a pod of another namespace"
+        echo "  by one on its node: $(from default near "$MINE:8080") | by one on another node: $(from default far "$MINE:8080")"
+        echo "  its status says 10.244.1.250: $(tell mine 10.244.1.250) | by one on its node: $(from default near "$MINE:8080") | by one on another: $(from default far "$MINE:8080") | the status is now $(ip web mine)"
+        sleep 3; echo "  3 s later: by one on its node: $(from default near "$MINE:8080") | the status is now $(ip web mine)"
+        for n in 1 2 3 4; do sleep 15; now=$(ip web mine); echo "  $((3 + n * 15)) s later the status is $now: $(from default near "$MINE:8080")"; [ "$now" = "$MINE" ] && break; done
+        say "a pod that may call nobody"
+        policy calls-nobody web Egress; sleep 6
+        echo "  it calls a pod of another namespace: $(from web calls "$OTHER:8080")"
+        echo "  its status says 10.244.1.251: $(tell calls 10.244.1.251) | $(from web calls "$OTHER:8080")"; sleep 3; echo "  3 s later: $(from web calls "$OTHER:8080") | the status is $(ip web calls)"
+        $K -n web delete networkpolicy calls-nobody > /dev/null
+        say "a Service of a program's that takes an address which is not its own"
+        role '[{ apiGroups: [""], resources: [services, services/status], verbs: [get, create, patch] }]'
+        $K -n web delete networkpolicy nobody > /dev/null; sleep 3
+        echo "  203.0.113.7 before: $(from default near 203.0.113.7:80)"
+        printf '{apiVersion: v1, kind: Service, metadata: {name: taker, namespace: web}, spec: {selector: {app: mine}, externalIPs: ["203.0.113.7", "%s"], ports: [{port: 80, targetPort: 8080}, {name: more, port: 8080, targetPort: 8080}]}}' "$OTHER" | as_a create -f -; sleep 4
+        echo "  203.0.113.7 now: $(from default near 203.0.113.7:80) | another pod's own address, from a third: $(from default near "$OTHER:8080")"
+        printf '{apiVersion: v1, kind: Service, metadata: {name: balanced, namespace: web}, spec: {type: LoadBalancer, selector: {app: mine}, ports: [{port: 80, targetPort: 8080}]}}' | as_a create -f -
+        echo "  by its status: $(as_a patch service balanced -n web --subresource=status --type=merge -p '{"status":{"loadBalancer":{"ingress":[{"ip":"203.0.113.8"}]}}}')"; sleep 4
+        echo "  203.0.113.8 now: $(from default near 203.0.113.8:80)"
+        say "a rule whose group is null"
+        role '[{ apiGroups: [null], resources: [configmaps], verbs: [create] }]'; echo "  given: $($K -n web get role r -o jsonpath='{.rules}') | $(as_a create configmap c -n web)"
+        say "what goes first with a Namespace that a program deletes"
+        policy nobody web Ingress; sleep 6; STAYS=$(ip web stays)
+        echo "  before, a pod that is nobody's calls stays: $(from default near "$STAYS:8080")"
+        role '[{ apiGroups: [""], resources: [namespaces], verbs: [delete] }]'
+        echo "  $(as_a delete namespace web --wait=false)"
+        for n in 1 2 3; do sleep 4; echo "  $((n * 4)) s after: policies: [$($K -n web get networkpolicy -o name 2>&1 | tr '\n' ' ')] stays: $($K -n web get pod stays -o jsonpath='{.status.phase}, asked to stop by {.metadata.deletionTimestamp}' 2>&1 | cut -c1-120) | the same call: $(from default near "$STAYS:8080")"; done
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        bash /tmp/hold.sh kindest/node:v1.32.2 kindest/node:v1.32.0 kindest/node:v1.31.4
