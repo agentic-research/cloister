@@ -31,6 +31,7 @@ import { declaredOrigin, serializeOrigins } from "../../src/wire/origin.ts";
 import {
   attestationOf, beadDigest, stagedBeads, storeToolCall, storeToolValue, storedBead as heldBead, storedBeads,
 } from "../helpers/bead-store.ts";
+import { heldToTheEnd } from "../helpers/after-answer.ts";
 import { REFUSED, refuseRows, takeRows } from "../helpers/refuse-rows.ts";
 import { runAlarmAfter } from "../helpers/trust-store.ts";
 import { watchedStores } from "../helpers/watched-stores.ts";
@@ -427,12 +428,6 @@ describe("bead_create's bead is shown once the trust store has its attestation",
 });
 
 describe("bead_create's run ends, whether its caller waits or not", () => {
-  /** What a request's `waitUntil` was given: the work the runtime is to see to its end. */
-  function heldToTheEnd(): { afterAnswer: AfterAnswer; held: Promise<unknown>[] } {
-    const held: Promise<unknown>[] = [];
-    return { afterAnswer: { waitUntil: (promise) => { held.push(promise); } }, held };
-  }
-
   it("gives the runtime the run to hold as it begins, and what it is given ends once the bead is shown", async () => {
     const repoPath = repo();
     const { afterAnswer, held } = heldToTheEnd();

@@ -1465,6 +1465,27 @@ function mcpServer(names, called = async () => ({ content: [] })) {
 }
 
 /**
+ * An MCP server as `mcpServer` makes one, but that it answers no message of the
+ * method `method` until `answer` is called. `asked` counts those it got, and
+ * `got` settles once it has `count` of them.
+ */
+function holding(method, names, count) {
+  const [all, may] = [Promise.withResolvers(), Promise.withResolvers()];
+  const server = mcpServer(names, async ({ name }) => ({ content: [{ type: "text", text: `${name} is answered` }] }));
+  const held = { server, asked: 0, got: all.promise, answer: may.resolve };
+  const [answered] = server.listeners("request");
+  server.removeListener("request", answered).on("request", async (req, res) => {
+    if (req.headers["mcp-method"] === method) {
+      held.asked += 1;
+      if (held.asked === count) all.resolve();
+      await may.promise;
+    }
+    answered(req, res);
+  });
+  return held;
+}
+
+/**
  * What the gateway of a cluster directory (this checkout's own, unless `from`
  * names another) answers a caller that lists its tools: `listed`, to one a
  * lease admits, and `unsigned`, to one with no lease. Each MCP server its host
@@ -1559,6 +1580,62 @@ test("the tools of a server whose server.json names none are listed under its in
       assert.deepEqual((await ask("tools/call", { name, arguments: {} })).content, [{ type: "text", text: `${own} is answered` }], name);
     }
     assert.deepEqual(asked.map(({ name }) => name), ["get", "crumb_get"]);
+  } finally {
+    await stopWorkerd(workerd);
+  }
+});
+
+test("a client that leaves while an MCP server is asked what every client needs keeps no other client waiting (ADR-0006, amended 2026-12-31)", { timeout: 180_000 }, async (t) => {
+  const dir = join(work, "a-client-that-leaves");
+  mkdirSync(dir);
+  const { run, start, certified } = await admitting(t, dir);
+  const proxies = DECLARATION.routes.flatMap(({ kind }) => kind.mcp?.backends ?? []).flatMap(({ kind }) => kind.mcpProxy ?? []);
+  const asks = (binding, method) => {
+    const its = proxies.filter(({ serviceBinding }) => serviceBinding === binding);
+    return holding(method, its.flatMap(({ claims }) => claims), its.length);
+  };
+  // What each server is asked when the client leaves: to open a session for its
+  // call, to open one for its listing, and to list its tools.
+  const [hours, mache, rosary] = [asks("CANONICAL_HOURS_MCP", "initialize"), asks("MACHE_MCP", "initialize"), asks("ROSARY_BUNDLE", "tools/list")];
+  const servers = { CANONICAL_HOURS_MCP: hours, MACHE_MCP: mache, ROSARY_BUNDLE: rosary, LSP_MCP: asks("LSP_MCP") };
+  const addresses = {};
+  for (const [binding, { server }] of Object.entries(servers)) addresses[binding] = await listening(t, server, join(dir, `${binding}.sock`));
+
+  const [socket] = run.sockets;
+  const certB64 = await certified("*");
+  const ask = async (method, params) =>
+    asking(socket, await signedMcpRequest({ url: "http://localhost/mcp", tsMs: Date.now(), nonce: randomBytes(16), certB64, method, params }));
+  const workerd = await start(addresses);
+  /**
+   * What a client is answered that asks what another, which has left, asked
+   * before it. The servers `asked` had that one's messages and answer once it
+   * has gone.
+   */
+  const next = async (method, params, ...asked) => {
+    const leaving = await ask(method, params);
+    leaving.on("error", () => {}); // It is told that it left before its answer.
+    await Promise.all(asked.map(({ got }) => got));
+    const messages = asked.map((server) => server.asked);
+    await new Promise((gone) => leaving.on("close", gone).destroy());
+    // The gateway hears that it has gone before it answers what comes after.
+    assert.equal((await getAs(socket, "/health", "localhost")).status, 200);
+    const staying = await ask(method, params);
+    for (const { answer } of asked) answer();
+    try {
+      const answered = wholeAnswer(staying).then(({ text }) => JSON.parse(text).result);
+      return await Promise.race([answered, delay(20_000, "no answer in 20 s")]);
+    } finally {
+      staying.destroy();
+      // Each was asked once: what the first client's request asked went on.
+      assert.deepEqual(asked.map((server) => server.asked), messages);
+    }
+  };
+  try {
+    const [claim] = proxies.find(({ serviceBinding }) => serviceBinding === "CANONICAL_HOURS_MCP").claims;
+    assert.deepEqual(await next("tools/call", { name: claim, arguments: {} }, hours), { content: [{ type: "text", text: `${claim} is answered` }] });
+    const listed = await next("tools/list", {}, mache, rosary);
+    const names = listed.tools?.map(({ name }) => name) ?? listed;
+    for (const { stripPrefix = "", claims } of proxies) for (const name of claims) assert.ok(names.includes(`${stripPrefix}${name}`), `${stripPrefix}${name} of ${names}`);
   } finally {
     await stopWorkerd(workerd);
   }

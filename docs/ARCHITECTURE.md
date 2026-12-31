@@ -351,9 +351,9 @@ gives no answer
 ([ADR-0002](adr/0002-edge-router-protocol-agnostic-backends.md), amended
 four times 2026-12-25 and twice 2026-12-26). Routes never see one another and
 never call back into the Router. `afterAnswer` holds the request's
-`waitUntil` alone, which keeps work a route starts running after it answers
-(`AfterAnswer`, `src/router.ts`); a route reads no identity from it, and
-derives the caller's from the lease.
+`waitUntil` alone, which keeps work a route starts running after it answers,
+or though its client leaves (`AfterAnswer`, `src/router.ts`); a route reads no
+identity from it, and derives the caller's from the lease.
 
 ### ToolBackend — MCP tool dispatch
 

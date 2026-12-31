@@ -25,6 +25,7 @@ see [`docs/reference/backend-kinds.md`](../../../docs/reference/backend-kinds.md
 | `leyline-net.ts` | `leylineNet` | capnp over loopback HTTP → companion | The cloister↔companion IPC seam: encode `ToolCall` via `src/wire/tool-call.ts`, POST it to the companion its declaration names (`companion.ts`), decode `ToolResult` via `src/wire/tool-result.ts`. AEAD / signing live at companion's egress face — see [ADR-0005](../../../docs/adr/0005-internal-wire-leyline-net.md). |
 | `companion.ts` | — | — | The one call the two kinds above make: which companion a backend goes through (`companionOf`), and the `ToolCall` it takes and the `ToolResult` it answers (`callThroughCompanion`). Per ADR-0005, amended 2026-12-27. |
 | `event-stream.ts` | — | — | An event stream (`text/event-stream`) read as HTML says to read one, for the answers an MCP upstream sends in one (`src/mcp-client.ts`). |
+| `shared-ask.ts` | — | — | What several requests need of an upstream at once, asked for once: `mcpProxy`'s listing of its tools, and a session with it. It goes on though the client whose request began it leaves, and nobody waits for it longer than 30 seconds (`SharedAsk`). Per ADR-0006, amended 2026-12-31. |
 | `upstream.ts` | — | — | How `mcpProxy` finds its upstream and the two kinds above their companion: the service binding the declaration names, where it is bound, else the URL its variable holds (`boundUpstream`). |
 
 ## How they fit

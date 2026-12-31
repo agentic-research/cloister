@@ -95,7 +95,7 @@ return {
 
 The router hands each route the request and its environment, and an object
 that holds the request's `waitUntil` alone (`AfterAnswer`, `router.ts`), which
-keeps work a route starts running after it answers.
+keeps work a route starts running after it answers, or though its client leaves.
 
 - `src/index.ts`, the entry the image builds, is the composition root on
   workerd. The declaration is its cluster directory's: the config

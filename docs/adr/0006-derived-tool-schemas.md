@@ -57,7 +57,9 @@ Semantics:
   POSTs `tools/list` to `urlBinding`'s URL. Each returned tool is advertised
   as `${handlesPrefix}${upstream_name}` (amended 2026-12-23, below: as
   `${stripPrefix}${upstream_name}`). Result is cached with a 60-second
-  TTL; concurrent first-fetches share one inflight Promise.
+  TTL; concurrent first-fetches share one inflight Promise (amended
+  2026-12-31, below: one the runtime sees through, and nobody waits for without
+  end).
 - **`stripPrefix`.** Applied to tool names before forwarding `tools/call`.
   For mache: advertised `mache_get_overview` → wire `get_overview`. For LLO
   whose upstream already prefixes with `lsp_`, leave `stripPrefix = ""`.
@@ -110,6 +112,8 @@ ships and a `signed-by-cloister` token can wrap the cached manifest.
   signing pass.
 - **Concurrent first-fetch thundering herd.** Single inflight Promise per
   cache slot; secondary callers await the same fetch. Standard pattern.
+  Amended 2026-12-31, below: the fetch goes on though the client whose request
+  began it leaves.
 - **Tool name collision with another backend.** Build-time validator in
   `scripts/build-manifest.mjs` already rejects duplicate tool names across
   backends; with `dynamicTools = true` we cannot validate at build time
@@ -327,3 +331,62 @@ for nested prefixes. `test/contracts.test.ts` calls `find_callers` and
 `mache_find_callers` through the edge with the `callgraph`-shaped backend
 named first, and each reaches the upstream that lists it.
 `test/manifest/runtime.test.ts` holds each refusal.
+
+## Amendment 2026-12-31 — what several requests wait for is seen through (cloister-ca2582)
+
+The Decision has the first fetches that come at once share one promise in
+flight, and a session with an upstream that asks for one is opened so too. One
+client's request begins the ask, and the others' requests wait for what it comes
+to. The runtime cancels what a request started once its client leaves, and a
+promise of that then settles for nobody, so whoever waited for it would wait on.
+
+Such an ask is a `SharedAsk` (`src/manifest/backends/shared-ask.ts`), with two
+rules:
+
+- **It is seen through.** The request that begins an ask hands the runtime its
+  own wait for it (`AfterAnswer`, ADR-0002, amended 2026-12-23), so the ask goes
+  on when that client leaves. No more than the ask is kept: what a request asks
+  for its own client, a call of a tool above all, still ends when that client
+  leaves, as a call through the vault does (ADR-0082, amended 2026-12-23).
+- **Nobody waits for it without end.** Each request waits by a timer of its own,
+  until 30 seconds after the ask began, and is then told that the upstream did
+  not answer. A request that comes later begins another. So what the others are
+  given rests neither on the upstream nor on how long a platform keeps what a
+  request left behind.
+
+Nothing bounded that wait before. An upstream that does not answer is now left
+out of a listing after 30 seconds, which is half of what a client on MCP's
+TypeScript SDK waits for an answer unless it is told otherwise
+(`DEFAULT_REQUEST_TIMEOUT_MSEC` of version 1.32.3), so the client is given the
+other upstreams' tools while it still waits. A call of a tool takes as long as
+the tool does, and nothing here bounds it.
+
+A session is held for other requests once the upstream has taken its whole
+handshake, `notifications/initialized` included. It was held from the answer to
+`initialize`, so a call that came between the two was sent in a session the
+upstream did not serve yet, and one whose handshake failed there stayed held.
+
+A Durable Object needs neither rule. What it starts runs on when the caller of
+the RPC that had it start goes away, so the vault keeps the promise of its key
+itself (`kekPromise`, `src/vault-store.ts`).
+
+Considered:
+
+- *Each request asks for itself.* None waits for another's, and the upstream
+  gets a listing for each client that comes at once, which the Decision set out
+  to avoid, and a session for each, of which the backend holds one.
+- *The runtime sees the ask through, with no limit.* What the others are given
+  would rest on the upstream's answer, and on the platform's keeping what it was
+  handed for as long as that takes.
+- *A limit, with nothing seen through.* Each client that leaves would cost the
+  others up to 30 seconds.
+
+`gen/test/emit-workerd-code.test.mjs` has a client leave the gateway the image
+runs while three upstreams hold their answers, and has the next one be given
+what the first one's request asked for, each upstream asked once.
+`test/manifest/shared-ask.test.ts` holds both rules, and
+`test/manifest/mcp-proxy-dynamic.test.ts` what of a listing and of a call the
+runtime is handed. `lint/test/kept-promises.test.mjs` refuses a promise the
+gateway's Worker keeps between requests anywhere else, and
+`lint/test/workerd-caller-departure.test.mjs` holds the pinned workerd to what a
+Durable Object keeps.
