@@ -540,7 +540,7 @@ test("a secret is compared by its name and key, never its value", async () => {
     // A row that names no key reads "latest", as every placement lowers it.
     [{ secret: "db-password" }, ["contradicted", 'it reads another key or version of its secret, and no [[bundles.placements.secrets]] row says another is read in "prod"']],
     [{ secret: "db-password", secretKey: "4" }, ["contradicted", 'it reads another key or version of its secret, and no [[bundles.placements.secrets]] row says another is read in "prod"']],
-    [{ value: "text" }, ["contradicted", "the bundle sets it as text, and the workload reads it from a secret"]],
+    [{ value: "text" }, ["contradicted", 'the bundle sets it as text, the workload reads it from a secret, and no [[bundles.placements.secrets]] row says it is read from one in "prod"']],
   ]) {
     const declared = await clusterOf(doc, (file) => setEnv(file, "caller", "DB_PASSWORD", row));
     assert.deepEqual(one(check(doc, declared), "caller", "env", "DB_PASSWORD"), expected, JSON.stringify(row));
@@ -605,6 +605,32 @@ test("a secret named differently in one environment is held to what its placemen
   for (const text of [renderReport(report), JSON.stringify(declaredReport(report))]) {
     assert.ok(!text.includes(GCP) && !text.includes("db-password"), text);
   }
+});
+
+test("a variable its placement here reads from a secret is held to that secret, whatever its env row gives it elsewhere (ADR-0074 §4)", async () => {
+  const doc = plan();
+  const c = container(doc, CALLER);
+  c.planned.env.push({ name: "DB_PASSWORD", value: "", value_source: [{ secret_key_ref: [{ secret: "db-password", version: "3" }] }] });
+  c.sensitive.env.push({});
+  c.unknown.env.push({});
+  c.written.env.push({ name: { constant_value: "DB_PASSWORD" }, value_source: [{ secret_key_ref: [{ secret: { constant_value: "db-password" }, version: { constant_value: "3" } }] }] });
+  const connection = (await clusterOf(doc)).connections.find((x) => x.from === "caller").name;
+  const finding = async (row, secrets, name = "DB_PASSWORD") => one(check(doc, await clusterOf(doc, (file) => {
+    setEnv(file, "caller", name, row);
+    if (secrets) prodRowIn(file, "caller").secrets = [{ variable: name, ...secrets }];
+  })), "caller", "env", name);
+
+  for (const [row, declares] of [
+    [{ value: "not-a-secret" }, "the bundle sets it as text"],
+    [{ connection, path: "/v1" }, `the bundle binds it to connection "${connection}"`],
+  ]) {
+    assert.deepEqual(await finding(row), ["contradicted", `${declares}, the workload reads it from a secret, and no [[bundles.placements.secrets]] row says it is read from one in "prod"`]);
+    assert.deepEqual(await finding(row, { secret: "db-password", secretKey: "3" }), ["evidenced", "the secret its placement here names, at the key or version its placement here names"]);
+    assert.deepEqual(await finding(row, { secret: "other", secretKey: "3" }), ["contradicted", "it reads another secret than its placement here names"]);
+    assert.deepEqual(await finding(row, { secret: "db-password" }), ["contradicted", 'it reads another key or version of its secret, and no [[bundles.placements.secrets]] row says another is read in "prod"']);
+  }
+  // A workload that sets as text what is a secret there.
+  assert.deepEqual(await finding({ value: "info" }, { secret: "log-level" }, "LOG_LEVEL"), ["contradicted", "its placement here reads it from a secret, and the workload sets it as text"]);
 });
 
 test("a secret whose name the configuration takes from elsewhere is unknown, and is not drafted", async () => {

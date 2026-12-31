@@ -1692,16 +1692,19 @@ function compareEnv(b, shown, join, cluster, env, say) {
       continue;
     }
     if (variable.unknown) { one("unknown", { reason: variable.unknown }); continue; }
-    const source = envSource(row);
+    const source = envSource(row, b, env);
+    const unsaid = (what) => `, and no [[bundles.placements.secrets]] row says ${what} in "${env}"`;
     if (source === "secret") {
-      if (variable.secret === undefined) { one("contradicted", { reason: "the bundle reads it from a secret, and the workload sets it as text" }); continue; }
       // The secret as this environment calls it, and the key or version read
       // there: its placement's, where a secrets row gives them, else the
       // row's (secretIn). A row that names no key reads the one every
       // placement reads for it (secretKeyOf). A workload that names none
       // reads its platform's, which Cloud Run's reference does not state.
       const want = secretIn(row, b, env);
-      const unsaid = (what) => `, and no [[bundles.placements.secrets]] row says ${what} in "${env}"`;
+      if (variable.secret === undefined) {
+        one("contradicted", { reason: `${want.placed.secret ? "its placement here" : "the bundle"} reads it from a secret, and the workload sets it as text` });
+        continue;
+      }
       if (variable.secret !== want.secret) {
         one("contradicted", { reason: want.placed.secret ? "it reads another secret than its placement here names" : `it reads another secret${unsaid("its secret goes by another name")}` });
         continue;
@@ -1717,7 +1720,8 @@ function compareEnv(b, shown, join, cluster, env, say) {
       continue;
     }
     if (variable.secret !== undefined) {
-      one("contradicted", { reason: source === "connection" ? `the bundle binds it to connection "${row.connection}", and the workload reads it from a secret` : "the bundle sets it as text, and the workload reads it from a secret" });
+      const declares = source === "connection" ? `the bundle binds it to connection "${row.connection}"` : "the bundle sets it as text";
+      one("contradicted", { reason: `${declares}, the workload reads it from a secret${unsaid("it is read from one")}` });
       continue;
     }
     if (source === "value") {

@@ -480,6 +480,22 @@ test("a host's own row that is no binding is refused when the file is read, as a
   assert.deepEqual(workerConnections(cluster).map((r) => [r.bundle, r.name, r.service, r.external]), [["edge", "API", "edge.API", true]]);
 });
 
+test("no placement of a host reads its Worker's binding from a secret (ADR-0075 §14)", async () => {
+  const placed = (secrets) => parse(
+    host({ env: [["API", "api"]], placed: [["local", "kubernetes", "edge.yaml"]] }) + secrets,
+    api({ placed: [["local", "kubernetes", "api.yaml"]] }),
+    connection("edge", "api", [["local", "api", "http"]]),
+  );
+  await placed("");
+  await assert.rejects(
+    placed('\n[[bundles.placements.secrets]]\nvariable = "API"\nsecret = "api-url"\n'),
+    literal(
+      'bundle "edge" placement env "local": secrets row for variable "API": env API is a binding of the Worker "edge", which takes ' +
+        "its address from the placement that runs it, so no secret can hold it (ADR-0075 §14)",
+    ),
+  );
+});
+
 test("a host with a binding that leaves its workerd declares the command it starts workerd with", async () => {
   // Every placement appends the binding's address to the host's args, and
   // a placement's arguments replace the image's command, so a host with none

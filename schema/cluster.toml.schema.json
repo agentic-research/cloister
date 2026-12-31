@@ -666,7 +666,7 @@
           "items": {
             "$ref": "#/$defs/PlacementSecret"
           },
-          "description": "Secrets the bundle reads under another name, or at another key or version, in this environment. Under compose a name is the variable that holds the secret, with no key or version. Not for a microVM."
+          "description": "Variables the bundle reads from a secret in this environment, where its env row reads the secret under another name, key or version, or, on a forwarded kind, reads none. Under compose a name is the variable that holds the secret, with no key or version. Not for a microVM."
         },
         "extraManifests": {
           "type": "array",
@@ -704,16 +704,16 @@
     },
     "PlacementSecret": {
       "type": "object",
-      "description": "What one secret the bundle reads is called in one placement, and the key or version read there.",
+      "description": "The secret one of the bundle's variables is read from in one placement, and the key or version read there.",
       "additionalProperties": false,
       "properties": {
         "variable": {
           "type": "string",
-          "description": "The name of one of the bundle's env rows that reads a secret. Once per placement."
+          "description": "The name of one of the bundle's env rows. Once per placement. Under compose, one that reads a secret."
         },
         "secret": {
           "type": "string",
-          "description": "What that secret is called in this environment; under compose, the variable that holds it. Empty means the name its env row gives."
+          "description": "What the secret is called in this environment; under compose, the variable that holds it. Empty means the name its env row gives, so a variable whose env row reads no secret needs it."
         },
         "secretKey": {
           "type": "string",

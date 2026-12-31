@@ -349,8 +349,11 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # reads a secret of the gateway's host from a variable of the environment
   # it runs in, and a row names that variable, which holds one value, with no
   # key or version (amendment of 2026-12-09). A microVM lowers no secret.
+  # On a forwarded placement a row may also name a variable that is text, or a
+  # connection's address, everywhere else: a password that is text on a
+  # developer's machine is a secret in the cloud (amendment of 2026-12-31).
   # Append-only ordinal per ADR-0004.
-  secrets @7 :List(PlacementSecret) $Traits.doc("Secrets the bundle reads under another name, or at another key or version, in this environment. Under compose a name is the variable that holds the secret, with no key or version. Not for a microVM.");
+  secrets @7 :List(PlacementSecret) $Traits.doc("Variables the bundle reads from a secret in this environment, where its env row reads the secret under another name, key or version, or, on a forwarded kind, reads none. Under compose a name is the variable that holds the secret, with no key or version. Not for a microVM.");
   # More files of this placement's manifest, each a path relative to the
   # cluster directory (ADR-0070 §2, amendment of 2026-12-08). Objects a
   # workload needs are often kept in files of their own: a ConfigMap, a
@@ -366,9 +369,9 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   extraManifests @8 :List(Text) $Traits.doc("More rendered manifest files that are part of this placement, each a path relative to the cluster directory: objects kept in files of their own, such as a ConfigMap or a Secret the workload reads. They are read, checked and copied with 'manifest', which the row must also name.");
 }
 
-struct PlacementSecret $Traits.doc("What one secret the bundle reads is called in one placement, and the key or version read there.") {
-  variable @0 :Text $Traits.doc("The name of one of the bundle's env rows that reads a secret. Once per placement.");
-  secret @1 :Text $Traits.doc("What that secret is called in this environment; under compose, the variable that holds it. Empty means the name its env row gives.");
+struct PlacementSecret $Traits.doc("The secret one of the bundle's variables is read from in one placement, and the key or version read there.") {
+  variable @0 :Text $Traits.doc("The name of one of the bundle's env rows. Once per placement. Under compose, one that reads a secret.");
+  secret @1 :Text $Traits.doc("What the secret is called in this environment; under compose, the variable that holds it. Empty means the name its env row gives, so a variable whose env row reads no secret needs it.");
   secretKey @2 :Text $Traits.doc("The key or version read in this environment. Empty means the one its env row reads. Not under compose, where a variable holds one value.");
 }
 
@@ -691,7 +694,9 @@ struct BundleLimits $Traits.doc("The most CPU and memory the bundle may use. Eac
 #   secret      a reference to a named secret. The reference is carried; the
 #               value is never in this file.
 #
-# toml-to-cluster refuses a row that sets more than one of them.
+# toml-to-cluster refuses a row that sets more than one of them. A placement
+# may read a variable from a secret where its row gives text or an address
+# (`PlacementSpec.secrets`).
 # One source for the value: `value`, `connection` or `secret`. `secret` WITH
 # `connection` is not two sources. The value comes from the secret, and
 # `connection` says what it is: the address of that connection, kept in a
