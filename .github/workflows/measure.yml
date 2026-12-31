@@ -5,290 +5,88 @@ name: measure
     - claude/measure-default-cluster
 permissions:
   contents: read
+env:
+  IMG: mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c
 jobs:
-  serves:
+  docker:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 12
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - name: Setup Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - name: Install pnpm (the version package.json pins)
-      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - name: Install Task
-      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: "Install Rust toolchain (1.95.0 \u2014 pinned by rs/rust-toolchain.toml) + wasm32 target"
-      uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
-      with:
-        toolchain: 1.95.0
-        targets: wasm32-unknown-unknown
-    - name: Cache the cargo registry and the Rust build
-      uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
-      with:
-        workspaces: rs
-    - name: Setup Go, for the image's two build tools
-      uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
-      with:
-        go-version: stable
-        cache: false
-    - name: Install melange and apko
+    - name: docker
       run: |
-        task image:tools
-    - name: Parse the image's two recipes
-      run: |
-        task image:check
-    - name: Install Node dependencies
-      run: |
-        task deps:node
-    - name: Show the container tooling
-      run: |
-        docker version
-        docker compose version
-        podman version
-    - name: Build the gateway's image from this checkout
-      run: |
-        task image:load
-    - name: Start the default cluster, have its gateway serve every tool it declares, and start each container again once it is killed
-      run: |
-        task smoke:compose-serves
-    - name: Scaffold each recipe that declares an input, and do the same with it
-      run: |
-        task smoke:compose-serves -- agent-cluster
-        task smoke:compose-serves -- oss-launch-minimal
-        task smoke:compose-serves -- rosary-dev
-    - name: The default cluster again through podman
-      run: |
-        systemctl --user start podman.socket
-        task image:load ENGINE=podman
-        task smoke:compose-serves -- podman
-  hold:
+        set +e
+        echo IyBTdGFuZHMgZm9yIHRoZSBnYXRld2F5OiBsb29rcyBlYWNoIHBlZXIncyBuYW1lIHVwIG9uY2UsIHdoZW4gaXQgc3RhcnRzLCBhbmQgZGlhbHMgdGhhdCBhZGRyZXNzIGZvciBnb29kLCBhcyB3b3JrZXJkIGRvZXMuCmltcG9ydCBodHRwLnNlcnZlciwgb3MsIHNpZ25hbCwgc29ja2V0LCBzeXMsIHVybGxpYi5yZXF1ZXN0CnNpZ25hbC5zaWduYWwoc2lnbmFsLlNJR1RFUk0sIGxhbWJkYSAqXzogb3MuX2V4aXQoMCkpCmF0ID0ge30KZm9yIG5hbWUgaW4gb3MuZW52aXJvblsiUEVFUlMiXS5zcGxpdCgpOgogICAgdHJ5OiBhdFtuYW1lXSA9IHNvY2tldC5nZXRob3N0YnluYW1lKG5hbWUpCiAgICBleGNlcHQgT1NFcnJvciBhcyBlOiBhdFtuYW1lXSA9IE5vbmUKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgc2FpZCA9IFtdCiAgICAgICAgZm9yIG5hbWUsIGFkZHJlc3MgaW4gYXQuaXRlbXMoKToKICAgICAgICAgICAgaWYgYWRkcmVzcyBpcyBOb25lOiBzYWlkLmFwcGVuZChmIntuYW1lfTogbm8gc3VjaCBuYW1lIHdoZW4gaXQgc3RhcnRlZCIpOyBjb250aW51ZQogICAgICAgICAgICB0cnk6IHNhaWQuYXBwZW5kKGYie25hbWV9OiAiICsgdXJsbGliLnJlcXVlc3QudXJsb3BlbihmImh0dHA6Ly97YWRkcmVzc306ODAwMC8iLCB0aW1lb3V0PTIpLnJlYWQoKS5kZWNvZGUoKSkKICAgICAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOiBzYWlkLmFwcGVuZChmIntuYW1lfToge3R5cGUoZSkuX19uYW1lX199IikKICAgICAgICBib2R5ID0gIjsgIi5qb2luKHNhaWQpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MTAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > gw.py
+        echo aW1wb3J0IGh0dHAuc2VydmVyLCBvcywgc2lnbmFsLCBzeXMKc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSkKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgYm9keSA9IGIib2sgIiArIG9zLmVudmlyb24uZ2V0KCJTQVlTIiwgIiIpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MDAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > peer.py
+        echo IyBXaGljaCBhZGRyZXNzIGEgY29udGFpbmVyIHRoYXQgaXMgbWFkZSBhbmV3IGhhcywgYW5kIHdoZXRoZXIgYSBnYXRld2F5IHRoYXQgbG9va2VkIGl0cyBuYW1lIHVwIG9uY2Ugc3RpbGwgcmVhY2hlcyBpdDoKIyBhZGRyLnB5IDxsYWJlbD4gPGRvY2tlciBjb21tYW5kLi4uPi4gRWFjaCBwcm9ncmFtIGlzIGFza2VkIGJ5IGl0cyBvd24gbG9vcGJhY2sgZmlyc3QsIHNvICJkb2VzIG5vdCBsaXN0ZW4geWV0IiBpcyB0b2xkIGZyb20gImlzIG5vdCB0aGVyZSIuCmltcG9ydCBqc29uLCBvcywgc3VicHJvY2Vzcywgc3lzLCB0aW1lCmxhYmVsLCBkb2NrZXIgPSBzeXMuYXJndlsxXSwgc3lzLmFyZ3ZbMjpdCklNRyA9IG9zLmVudmlyb25bIklNRyJdOyBoZXJlID0gb3MuZ2V0Y3dkKCkKcHJvamVjdCA9ICJhZGRyIiArICIiLmpvaW4oYyBmb3IgYyBpbiBsYWJlbCBpZiBjLmlzYWxudW0oKSkubG93ZXIoKQpkZWYgcnVuKGFyZ3MsIHRpbWVvdXQ9OTApOgogICAgdHJ5OiByID0gc3VicHJvY2Vzcy5ydW4oYXJncywgY2FwdHVyZV9vdXRwdXQ9VHJ1ZSwgdGV4dD1UcnVlLCB0aW1lb3V0PXRpbWVvdXQpOyByZXR1cm4gci5yZXR1cm5jb2RlLCByLnN0ZG91dCwgci5zdGRlcnIKICAgIGV4Y2VwdCBzdWJwcm9jZXNzLlRpbWVvdXRFeHBpcmVkOiByZXR1cm4gInRpbWVvdXQiLCAiIiwgIiIKZGVmIHdyaXRlKHBlZXI9IjEiLCBndz0iMSIsIHByb2c9IjEiLCBwcm9ncmFtPSIvcGVlci5weSIpOgogICAgdm9sID0gbGFtYmRhIGY6IGYnICAgIHZvbHVtZXM6IFsie2hlcmV9L3tmfTove2Z9OnJvIl1cbicKICAgIG9wZW4oZiJ7cHJvamVjdH0ueWFtbCIsICJ3Iikud3JpdGUoZiIiIm5hbWU6IHtwcm9qZWN0fQpzZXJ2aWNlczoKICBndzoKICAgIGltYWdlOiAie0lNR30iCiAgICBjb21tYW5kOiBbInB5dGhvbjMiLCAiL2d3LnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBQRUVSUzogInBlZXIgcHJvZyIsIFY6ICJ7Z3d9IiB9fQp7dm9sKCJndy5weSIpfSAgICBuZXR3b3JrczogWyJiZXR3ZWVuLmd3LnBlZXIiLCAiYmV0d2Vlbi5ndy5wcm9nIl0KICBwZWVyOgogICAgaW1hZ2U6ICJ7SU1HfSIKICAgIGNvbW1hbmQ6IFsicHl0aG9uMyIsICJ7cHJvZ3JhbX0iXQogICAgZW52aXJvbm1lbnQ6IHt7IFNBWVM6ICJ7cGVlcn0iIH19Cnt2b2woInBlZXIucHkiKX0gICAgbmV0d29ya3M6IFsiYmV0d2Vlbi5ndy5wZWVyIl0KICBwcm9nLmh0dHA6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi1jIiwgImltcG9ydCBzaWduYWwsb3MsdGltZTsgc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSk7IHRpbWUuc2xlZXAoMWU2KSJdCiAgICBuZXR3b3JrczoKICAgICAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBhbGlhc2VzOiBbInByb2ciXSB9fQogIHByb2c6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi9wZWVyLnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBTQVlTOiAie3Byb2d9IiB9fQp7dm9sKCJwZWVyLnB5Iil9ICAgIG5ldHdvcmtfbW9kZTogInNlcnZpY2U6cHJvZy5odHRwIgpuZXR3b3JrczoKICBiZXR3ZWVuLmd3LnBlZXI6IHt7IGludGVybmFsOiB0cnVlIH19CiAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBpbnRlcm5hbDogdHJ1ZSB9fQoiIiIpCmRlZiBzdGF0ZSgpOgogICAgcm93cyA9IHt9CiAgICBfLCBvdXQsIF8gPSBydW4oZG9ja2VyICsgWyJwcyIsICItYXEiLCAiLS1uby10cnVuYyIsICItLWZpbHRlciIsIGYibGFiZWw9Y29tLmRvY2tlci5jb21wb3NlLnByb2plY3Q9e3Byb2plY3R9Il0pCiAgICBmb3IgaSBpbiBvdXQuc3BsaXQoKToKICAgICAgICBjb2RlLCBvLCBfID0gcnVuKGRvY2tlciArIFsiaW5zcGVjdCIsIGldKQogICAgICAgIGlmIGNvZGUgIT0gMDogY29udGludWUKICAgICAgICBkID0ganNvbi5sb2FkcyhvKVswXQogICAgICAgIG5ldHMgPSB7ay5zcGxpdCgiXyIsIDEpWy0xXTogdiBmb3IgaywgdiBpbiAoZFsiTmV0d29ya1NldHRpbmdzIl1bIk5ldHdvcmtzIl0gb3Ige30pLml0ZW1zKCl9CiAgICAgICAgcm93c1tkWyJDb25maWciXVsiTGFiZWxzIl1bImNvbS5kb2NrZXIuY29tcG9zZS5zZXJ2aWNlIl1dID0gZGljdChpZD1kWyJJZCJdLCBhdD1kWyJTdGF0ZSJdWyJTdGFydGVkQXQiXSwgcnVucz1kWyJTdGF0ZSJdWyJTdGF0dXMiXSwKICAgICAgICAgICAgaXA9e2s6IHYuZ2V0KCJJUEFkZHJlc3MiKSBvciAiLSIgZm9yIGssIHYgaW4gbmV0cy5pdGVtcygpfSwgbWFjPXtrOiB2LmdldCgiTWFjQWRkcmVzcyIpIG9yICItIiBmb3IgaywgdiBpbiBuZXRzLml0ZW1zKCl9KQogICAgcmV0dXJuIHJvd3MKZGVmIGh0dHAoaWQsIHBvcnQsIHdhaXQpOgogICAgY29kZSwgbywgZSA9IHJ1bihkb2NrZXIgKyBbImV4ZWMiLCBpZCwgInB5dGhvbjMiLCAiLWMiLCBmImltcG9ydCB1cmxsaWIucmVxdWVzdCBhcyB1OyBwcmludCh1LnVybG9wZW4oJ2h0dHA6Ly8xMjcuMC4wLjE6e3BvcnR9LycsIHRpbWVvdXQ9e3dhaXR9KS5yZWFkKCkuZGVjb2RlKCkpIl0sIDYwKQogICAgcmV0dXJuIG8uc3RyaXAoKSBpZiBjb2RlID09IDAgZWxzZSBOb25lCmJlZm9yZSA9IHt9CmRlZiBzdGVwKG5hbWUpOgogICAgZ2xvYmFsIGJlZm9yZQogICAgdCA9IHRpbWUudGltZSgpOyBjb2RlLCBvLCBlID0gcnVuKGRvY2tlciArIFsiY29tcG9zZSIsICItZiIsIGYie3Byb2plY3R9LnlhbWwiLCAidXAiLCAiLWQiXSk7IG5vdyA9IHN0YXRlKCk7IGRpZCA9IFtdCiAgICBmb3IgcywgbmV0IGluICgoInBlZXIiLCAiYmV0d2Vlbi5ndy5wZWVyIiksICgicHJvZy5odHRwIiwgImJldHdlZW4uZ3cucHJvZyIpLCAoImd3IiwgTm9uZSkpOgogICAgICAgIGEsIGIgPSBiZWZvcmUuZ2V0KHMpLCBub3cuZ2V0KHMpCiAgICAgICAgaWYgYiBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IGFic2VudCIpOyBjb250aW51ZQogICAgICAgIGhvdyA9ICJuZXciIGlmIGEgaXMgTm9uZSBvciBhWyJpZCJdICE9IGJbImlkIl0gZWxzZSAicmVzdGFydGVkIiBpZiBhWyJhdCJdICE9IGJbImF0Il0gZWxzZSAiYXMgaXQgd2FzIgogICAgICAgIGlmIG5ldCBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IHtob3d9Iik7IGNvbnRpbnVlCiAgICAgICAgd2FzLCB0aGVuID0gKGFbImlwIl0uZ2V0KG5ldCwgIi0iKSBpZiBhIGVsc2UgIi0iKSwgYlsiaXAiXS5nZXQobmV0LCAiLSIpCiAgICAgICAgbWFjID0gIiIgaWYgYSBpcyBOb25lIGVsc2UgIiwgdGhlIHNhbWUgTUFDIiBpZiBhWyJtYWMiXS5nZXQobmV0KSA9PSBiWyJtYWMiXS5nZXQobmV0KSBlbHNlICIsIGFub3RoZXIgTUFDIgogICAgICAgIGRpZC5hcHBlbmQoZiJ7c30ge2hvd30sIHt0aGVuIGlmIHdhcyBpbiAoJy0nLCB0aGVuKSBlbHNlIHdhcyArICcgLT4gJyArIHRoZW59IiArICgiIFRIRSBTQU1FIiBpZiBhIGFuZCB3YXMgPT0gdGhlbiBhbmQgaG93ICE9ICJhcyBpdCB3YXMiIGVsc2UgIiBBTk9USEVSIiBpZiBhIGFuZCB3YXMgIT0gdGhlbiBlbHNlICIiKSArIChtYWMgaWYgaG93ICE9ICJhcyBpdCB3YXMiIGFuZCBhIGVsc2UgIiIpKQogICAgZm9yIHMgaW4gKCJwZWVyIiwgInByb2ciKToKICAgICAgICByID0gbm93LmdldChzKQogICAgICAgIGlmIHIgYW5kIHJbInJ1bnMiXSA9PSAicnVubmluZyI6CiAgICAgICAgICAgIGZvciBfIGluIHJhbmdlKDQwKToKICAgICAgICAgICAgICAgIGlmIGh0dHAoclsiaWQiXSwgODAwMCwgMyk6IGJyZWFrCiAgICAgICAgICAgICAgICB0aW1lLnNsZWVwKDAuMjUpCiAgICBzYWlkLCBzaW5jZSA9IE5vbmUsIHRpbWUudGltZSgpCiAgICBpZiBub3cuZ2V0KCJndyIsIHt9KS5nZXQoInJ1bnMiKSA9PSAicnVubmluZyI6CiAgICAgICAgd2hpbGUgVHJ1ZToKICAgICAgICAgICAgc2FpZCA9IGh0dHAobm93WyJndyJdWyJpZCJdLCA4MTAwLCAxNSkKICAgICAgICAgICAgaWYgc2FpZCBhbmQgc2FpZC5jb3VudCgib2siKSA9PSAyIG9yIHRpbWUudGltZSgpIC0gc2luY2UgPiAyNTogYnJlYWsKICAgICAgICAgICAgdGltZS5zbGVlcCgwLjUpCiAgICBwcmludChmIntsYWJlbH0gfCB7bmFtZX06IHVwIHtjb2RlfSB8IHsnOyAnLmpvaW4oZGlkKX0gfCBndzoge3NhaWR9IChhZnRlciB7dGltZS50aW1lKCkgLSBzaW5jZTouMWZ9IHMpIiwgZmx1c2g9VHJ1ZSkKICAgIGlmIGNvZGUgIT0gMDogcHJpbnQoIiAgICAgIiArICgoZSBvciBvKS5zdHJpcCgpLnNwbGl0bGluZXMoKSBvciBbIi0iXSlbLTFdWzozMDBdLCBmbHVzaD1UcnVlKQogICAgYmVmb3JlID0gbm93CmRlZiBsb3NlKCpzZXJ2aWNlcyk6CiAgICBmb3IgcyBpbiBzZXJ2aWNlczogcnVuKGRvY2tlciArIFsia2lsbCIsIGJlZm9yZVtzXVsiaWQiXV0pCmRlZiBybSgqc2VydmljZXMpOgogICAgZm9yIHMgaW4gc2VydmljZXM6IHJ1bihkb2NrZXIgKyBbInJtIiwgIi1mIiwgYmVmb3JlW3NdWyJpZCJdXSkKd3JpdGUoKTsgc3RlcCgidGhlIGZpcnN0IHN0YXJ0IikKd3JpdGUocGVlcj0iMiIpOyBzdGVwKCJ0aGUgcGVlcidzIGVudmlyb25tZW50IGNoYW5nZWQiKQp3cml0ZShwZWVyPSIyYiIpOyBzdGVwKCJhbmQgYWdhaW4iKQpsb3NlKCJwZWVyIik7IHJtKCJwZWVyIik7IHN0ZXAoInRoZSBwZWVyIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCmxvc2UoInBlZXIiKTsgc3RlcCgidGhlIHBlZXIga2lsbGVkLCBpdHMgY29udGFpbmVyIGxlZnQiKQpsb3NlKCJwcm9nLmh0dHAiKTsgbG9zZSgicHJvZyIpOyBybSgicHJvZyIsICJwcm9nLmh0dHAiKTsgc3RlcCgidGhlIHJlbGF5IGFuZCBpdHMgcHJvZ3JhbSBraWxsZWQgYW5kIHJlbW92ZWQiKQpsb3NlKCJndyIpOyBybSgiZ3ciKTsgc3RlcCgidGhlIGdhdGV3YXkga2lsbGVkIGFuZCByZW1vdmVkIikKbG9zZSgiZ3ciKTsgbG9zZSgicGVlciIpOyBybSgiZ3ciLCAicGVlciIpOyBzdGVwKCJib3RoIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCnJ1bihkb2NrZXIgKyBbImNvbXBvc2UiLCAiLWYiLCBmIntwcm9qZWN0fS55YW1sIiwgImRvd24iLCAiLXQiLCAiMiJdKQpiZWZvcmUgPSB7fQp3cml0ZShwcm9ncmFtPSIvbm8tc3VjaC5weSIpOyBzdGVwKCJhIGZpcnN0IHN0YXJ0IHdpdGggYSBwZWVyIHRoYXQgZW5kcyBhdCBvbmNlIikKd3JpdGUocGVlcj0iNCIpOyBzdGVwKCJhbmQgdGhlbiB0aGF0IHBlZXIgbWVuZGVkIikKcm0oInBlZXIiKTsgc3RlcCgiYW5kIG1hZGUgYW5ldyBvbmNlIG1vcmUiKQpydW4oZG9ja2VyICsgWyJjb21wb3NlIiwgIi1mIiwgZiJ7cHJvamVjdH0ueWFtbCIsICJkb3duIiwgIi10IiwgIjIiXSkK | base64 -d > addr.py
+        D="docker"
+        for i in 1 2 3; do $D pull -q $IMG > /dev/null 2>&1 && break; sleep 2; done
+
+        echo "engine: $($D version --format '{{.Server.Version}}') compose $($D compose version --short)"
+        timeout 400 python3 addr.py runner $D
+        true
+  podman:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 12
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - name: Setup Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - name: Install pnpm (the version package.json pins)
-      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - name: Install Task
-      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Install Node dependencies
+    - name: podman
       run: |
-        task deps:node
-    - name: Show the container tooling
+        set +e
+        echo IyBTdGFuZHMgZm9yIHRoZSBnYXRld2F5OiBsb29rcyBlYWNoIHBlZXIncyBuYW1lIHVwIG9uY2UsIHdoZW4gaXQgc3RhcnRzLCBhbmQgZGlhbHMgdGhhdCBhZGRyZXNzIGZvciBnb29kLCBhcyB3b3JrZXJkIGRvZXMuCmltcG9ydCBodHRwLnNlcnZlciwgb3MsIHNpZ25hbCwgc29ja2V0LCBzeXMsIHVybGxpYi5yZXF1ZXN0CnNpZ25hbC5zaWduYWwoc2lnbmFsLlNJR1RFUk0sIGxhbWJkYSAqXzogb3MuX2V4aXQoMCkpCmF0ID0ge30KZm9yIG5hbWUgaW4gb3MuZW52aXJvblsiUEVFUlMiXS5zcGxpdCgpOgogICAgdHJ5OiBhdFtuYW1lXSA9IHNvY2tldC5nZXRob3N0YnluYW1lKG5hbWUpCiAgICBleGNlcHQgT1NFcnJvciBhcyBlOiBhdFtuYW1lXSA9IE5vbmUKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgc2FpZCA9IFtdCiAgICAgICAgZm9yIG5hbWUsIGFkZHJlc3MgaW4gYXQuaXRlbXMoKToKICAgICAgICAgICAgaWYgYWRkcmVzcyBpcyBOb25lOiBzYWlkLmFwcGVuZChmIntuYW1lfTogbm8gc3VjaCBuYW1lIHdoZW4gaXQgc3RhcnRlZCIpOyBjb250aW51ZQogICAgICAgICAgICB0cnk6IHNhaWQuYXBwZW5kKGYie25hbWV9OiAiICsgdXJsbGliLnJlcXVlc3QudXJsb3BlbihmImh0dHA6Ly97YWRkcmVzc306ODAwMC8iLCB0aW1lb3V0PTIpLnJlYWQoKS5kZWNvZGUoKSkKICAgICAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOiBzYWlkLmFwcGVuZChmIntuYW1lfToge3R5cGUoZSkuX19uYW1lX199IikKICAgICAgICBib2R5ID0gIjsgIi5qb2luKHNhaWQpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MTAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > gw.py
+        echo aW1wb3J0IGh0dHAuc2VydmVyLCBvcywgc2lnbmFsLCBzeXMKc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSkKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgYm9keSA9IGIib2sgIiArIG9zLmVudmlyb24uZ2V0KCJTQVlTIiwgIiIpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MDAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > peer.py
+        echo IyBXaGljaCBhZGRyZXNzIGEgY29udGFpbmVyIHRoYXQgaXMgbWFkZSBhbmV3IGhhcywgYW5kIHdoZXRoZXIgYSBnYXRld2F5IHRoYXQgbG9va2VkIGl0cyBuYW1lIHVwIG9uY2Ugc3RpbGwgcmVhY2hlcyBpdDoKIyBhZGRyLnB5IDxsYWJlbD4gPGRvY2tlciBjb21tYW5kLi4uPi4gRWFjaCBwcm9ncmFtIGlzIGFza2VkIGJ5IGl0cyBvd24gbG9vcGJhY2sgZmlyc3QsIHNvICJkb2VzIG5vdCBsaXN0ZW4geWV0IiBpcyB0b2xkIGZyb20gImlzIG5vdCB0aGVyZSIuCmltcG9ydCBqc29uLCBvcywgc3VicHJvY2Vzcywgc3lzLCB0aW1lCmxhYmVsLCBkb2NrZXIgPSBzeXMuYXJndlsxXSwgc3lzLmFyZ3ZbMjpdCklNRyA9IG9zLmVudmlyb25bIklNRyJdOyBoZXJlID0gb3MuZ2V0Y3dkKCkKcHJvamVjdCA9ICJhZGRyIiArICIiLmpvaW4oYyBmb3IgYyBpbiBsYWJlbCBpZiBjLmlzYWxudW0oKSkubG93ZXIoKQpkZWYgcnVuKGFyZ3MsIHRpbWVvdXQ9OTApOgogICAgdHJ5OiByID0gc3VicHJvY2Vzcy5ydW4oYXJncywgY2FwdHVyZV9vdXRwdXQ9VHJ1ZSwgdGV4dD1UcnVlLCB0aW1lb3V0PXRpbWVvdXQpOyByZXR1cm4gci5yZXR1cm5jb2RlLCByLnN0ZG91dCwgci5zdGRlcnIKICAgIGV4Y2VwdCBzdWJwcm9jZXNzLlRpbWVvdXRFeHBpcmVkOiByZXR1cm4gInRpbWVvdXQiLCAiIiwgIiIKZGVmIHdyaXRlKHBlZXI9IjEiLCBndz0iMSIsIHByb2c9IjEiLCBwcm9ncmFtPSIvcGVlci5weSIpOgogICAgdm9sID0gbGFtYmRhIGY6IGYnICAgIHZvbHVtZXM6IFsie2hlcmV9L3tmfTove2Z9OnJvIl1cbicKICAgIG9wZW4oZiJ7cHJvamVjdH0ueWFtbCIsICJ3Iikud3JpdGUoZiIiIm5hbWU6IHtwcm9qZWN0fQpzZXJ2aWNlczoKICBndzoKICAgIGltYWdlOiAie0lNR30iCiAgICBjb21tYW5kOiBbInB5dGhvbjMiLCAiL2d3LnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBQRUVSUzogInBlZXIgcHJvZyIsIFY6ICJ7Z3d9IiB9fQp7dm9sKCJndy5weSIpfSAgICBuZXR3b3JrczogWyJiZXR3ZWVuLmd3LnBlZXIiLCAiYmV0d2Vlbi5ndy5wcm9nIl0KICBwZWVyOgogICAgaW1hZ2U6ICJ7SU1HfSIKICAgIGNvbW1hbmQ6IFsicHl0aG9uMyIsICJ7cHJvZ3JhbX0iXQogICAgZW52aXJvbm1lbnQ6IHt7IFNBWVM6ICJ7cGVlcn0iIH19Cnt2b2woInBlZXIucHkiKX0gICAgbmV0d29ya3M6IFsiYmV0d2Vlbi5ndy5wZWVyIl0KICBwcm9nLmh0dHA6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi1jIiwgImltcG9ydCBzaWduYWwsb3MsdGltZTsgc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSk7IHRpbWUuc2xlZXAoMWU2KSJdCiAgICBuZXR3b3JrczoKICAgICAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBhbGlhc2VzOiBbInByb2ciXSB9fQogIHByb2c6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi9wZWVyLnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBTQVlTOiAie3Byb2d9IiB9fQp7dm9sKCJwZWVyLnB5Iil9ICAgIG5ldHdvcmtfbW9kZTogInNlcnZpY2U6cHJvZy5odHRwIgpuZXR3b3JrczoKICBiZXR3ZWVuLmd3LnBlZXI6IHt7IGludGVybmFsOiB0cnVlIH19CiAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBpbnRlcm5hbDogdHJ1ZSB9fQoiIiIpCmRlZiBzdGF0ZSgpOgogICAgcm93cyA9IHt9CiAgICBfLCBvdXQsIF8gPSBydW4oZG9ja2VyICsgWyJwcyIsICItYXEiLCAiLS1uby10cnVuYyIsICItLWZpbHRlciIsIGYibGFiZWw9Y29tLmRvY2tlci5jb21wb3NlLnByb2plY3Q9e3Byb2plY3R9Il0pCiAgICBmb3IgaSBpbiBvdXQuc3BsaXQoKToKICAgICAgICBjb2RlLCBvLCBfID0gcnVuKGRvY2tlciArIFsiaW5zcGVjdCIsIGldKQogICAgICAgIGlmIGNvZGUgIT0gMDogY29udGludWUKICAgICAgICBkID0ganNvbi5sb2FkcyhvKVswXQogICAgICAgIG5ldHMgPSB7ay5zcGxpdCgiXyIsIDEpWy0xXTogdiBmb3IgaywgdiBpbiAoZFsiTmV0d29ya1NldHRpbmdzIl1bIk5ldHdvcmtzIl0gb3Ige30pLml0ZW1zKCl9CiAgICAgICAgcm93c1tkWyJDb25maWciXVsiTGFiZWxzIl1bImNvbS5kb2NrZXIuY29tcG9zZS5zZXJ2aWNlIl1dID0gZGljdChpZD1kWyJJZCJdLCBhdD1kWyJTdGF0ZSJdWyJTdGFydGVkQXQiXSwgcnVucz1kWyJTdGF0ZSJdWyJTdGF0dXMiXSwKICAgICAgICAgICAgaXA9e2s6IHYuZ2V0KCJJUEFkZHJlc3MiKSBvciAiLSIgZm9yIGssIHYgaW4gbmV0cy5pdGVtcygpfSwgbWFjPXtrOiB2LmdldCgiTWFjQWRkcmVzcyIpIG9yICItIiBmb3IgaywgdiBpbiBuZXRzLml0ZW1zKCl9KQogICAgcmV0dXJuIHJvd3MKZGVmIGh0dHAoaWQsIHBvcnQsIHdhaXQpOgogICAgY29kZSwgbywgZSA9IHJ1bihkb2NrZXIgKyBbImV4ZWMiLCBpZCwgInB5dGhvbjMiLCAiLWMiLCBmImltcG9ydCB1cmxsaWIucmVxdWVzdCBhcyB1OyBwcmludCh1LnVybG9wZW4oJ2h0dHA6Ly8xMjcuMC4wLjE6e3BvcnR9LycsIHRpbWVvdXQ9e3dhaXR9KS5yZWFkKCkuZGVjb2RlKCkpIl0sIDYwKQogICAgcmV0dXJuIG8uc3RyaXAoKSBpZiBjb2RlID09IDAgZWxzZSBOb25lCmJlZm9yZSA9IHt9CmRlZiBzdGVwKG5hbWUpOgogICAgZ2xvYmFsIGJlZm9yZQogICAgdCA9IHRpbWUudGltZSgpOyBjb2RlLCBvLCBlID0gcnVuKGRvY2tlciArIFsiY29tcG9zZSIsICItZiIsIGYie3Byb2plY3R9LnlhbWwiLCAidXAiLCAiLWQiXSk7IG5vdyA9IHN0YXRlKCk7IGRpZCA9IFtdCiAgICBmb3IgcywgbmV0IGluICgoInBlZXIiLCAiYmV0d2Vlbi5ndy5wZWVyIiksICgicHJvZy5odHRwIiwgImJldHdlZW4uZ3cucHJvZyIpLCAoImd3IiwgTm9uZSkpOgogICAgICAgIGEsIGIgPSBiZWZvcmUuZ2V0KHMpLCBub3cuZ2V0KHMpCiAgICAgICAgaWYgYiBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IGFic2VudCIpOyBjb250aW51ZQogICAgICAgIGhvdyA9ICJuZXciIGlmIGEgaXMgTm9uZSBvciBhWyJpZCJdICE9IGJbImlkIl0gZWxzZSAicmVzdGFydGVkIiBpZiBhWyJhdCJdICE9IGJbImF0Il0gZWxzZSAiYXMgaXQgd2FzIgogICAgICAgIGlmIG5ldCBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IHtob3d9Iik7IGNvbnRpbnVlCiAgICAgICAgd2FzLCB0aGVuID0gKGFbImlwIl0uZ2V0KG5ldCwgIi0iKSBpZiBhIGVsc2UgIi0iKSwgYlsiaXAiXS5nZXQobmV0LCAiLSIpCiAgICAgICAgbWFjID0gIiIgaWYgYSBpcyBOb25lIGVsc2UgIiwgdGhlIHNhbWUgTUFDIiBpZiBhWyJtYWMiXS5nZXQobmV0KSA9PSBiWyJtYWMiXS5nZXQobmV0KSBlbHNlICIsIGFub3RoZXIgTUFDIgogICAgICAgIGRpZC5hcHBlbmQoZiJ7c30ge2hvd30sIHt0aGVuIGlmIHdhcyBpbiAoJy0nLCB0aGVuKSBlbHNlIHdhcyArICcgLT4gJyArIHRoZW59IiArICgiIFRIRSBTQU1FIiBpZiBhIGFuZCB3YXMgPT0gdGhlbiBhbmQgaG93ICE9ICJhcyBpdCB3YXMiIGVsc2UgIiBBTk9USEVSIiBpZiBhIGFuZCB3YXMgIT0gdGhlbiBlbHNlICIiKSArIChtYWMgaWYgaG93ICE9ICJhcyBpdCB3YXMiIGFuZCBhIGVsc2UgIiIpKQogICAgZm9yIHMgaW4gKCJwZWVyIiwgInByb2ciKToKICAgICAgICByID0gbm93LmdldChzKQogICAgICAgIGlmIHIgYW5kIHJbInJ1bnMiXSA9PSAicnVubmluZyI6CiAgICAgICAgICAgIGZvciBfIGluIHJhbmdlKDQwKToKICAgICAgICAgICAgICAgIGlmIGh0dHAoclsiaWQiXSwgODAwMCwgMyk6IGJyZWFrCiAgICAgICAgICAgICAgICB0aW1lLnNsZWVwKDAuMjUpCiAgICBzYWlkLCBzaW5jZSA9IE5vbmUsIHRpbWUudGltZSgpCiAgICBpZiBub3cuZ2V0KCJndyIsIHt9KS5nZXQoInJ1bnMiKSA9PSAicnVubmluZyI6CiAgICAgICAgd2hpbGUgVHJ1ZToKICAgICAgICAgICAgc2FpZCA9IGh0dHAobm93WyJndyJdWyJpZCJdLCA4MTAwLCAxNSkKICAgICAgICAgICAgaWYgc2FpZCBhbmQgc2FpZC5jb3VudCgib2siKSA9PSAyIG9yIHRpbWUudGltZSgpIC0gc2luY2UgPiAyNTogYnJlYWsKICAgICAgICAgICAgdGltZS5zbGVlcCgwLjUpCiAgICBwcmludChmIntsYWJlbH0gfCB7bmFtZX06IHVwIHtjb2RlfSB8IHsnOyAnLmpvaW4oZGlkKX0gfCBndzoge3NhaWR9IChhZnRlciB7dGltZS50aW1lKCkgLSBzaW5jZTouMWZ9IHMpIiwgZmx1c2g9VHJ1ZSkKICAgIGlmIGNvZGUgIT0gMDogcHJpbnQoIiAgICAgIiArICgoZSBvciBvKS5zdHJpcCgpLnNwbGl0bGluZXMoKSBvciBbIi0iXSlbLTFdWzozMDBdLCBmbHVzaD1UcnVlKQogICAgYmVmb3JlID0gbm93CmRlZiBsb3NlKCpzZXJ2aWNlcyk6CiAgICBmb3IgcyBpbiBzZXJ2aWNlczogcnVuKGRvY2tlciArIFsia2lsbCIsIGJlZm9yZVtzXVsiaWQiXV0pCmRlZiBybSgqc2VydmljZXMpOgogICAgZm9yIHMgaW4gc2VydmljZXM6IHJ1bihkb2NrZXIgKyBbInJtIiwgIi1mIiwgYmVmb3JlW3NdWyJpZCJdXSkKd3JpdGUoKTsgc3RlcCgidGhlIGZpcnN0IHN0YXJ0IikKd3JpdGUocGVlcj0iMiIpOyBzdGVwKCJ0aGUgcGVlcidzIGVudmlyb25tZW50IGNoYW5nZWQiKQp3cml0ZShwZWVyPSIyYiIpOyBzdGVwKCJhbmQgYWdhaW4iKQpsb3NlKCJwZWVyIik7IHJtKCJwZWVyIik7IHN0ZXAoInRoZSBwZWVyIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCmxvc2UoInBlZXIiKTsgc3RlcCgidGhlIHBlZXIga2lsbGVkLCBpdHMgY29udGFpbmVyIGxlZnQiKQpsb3NlKCJwcm9nLmh0dHAiKTsgbG9zZSgicHJvZyIpOyBybSgicHJvZyIsICJwcm9nLmh0dHAiKTsgc3RlcCgidGhlIHJlbGF5IGFuZCBpdHMgcHJvZ3JhbSBraWxsZWQgYW5kIHJlbW92ZWQiKQpsb3NlKCJndyIpOyBybSgiZ3ciKTsgc3RlcCgidGhlIGdhdGV3YXkga2lsbGVkIGFuZCByZW1vdmVkIikKbG9zZSgiZ3ciKTsgbG9zZSgicGVlciIpOyBybSgiZ3ciLCAicGVlciIpOyBzdGVwKCJib3RoIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCnJ1bihkb2NrZXIgKyBbImNvbXBvc2UiLCAiLWYiLCBmIntwcm9qZWN0fS55YW1sIiwgImRvd24iLCAiLXQiLCAiMiJdKQpiZWZvcmUgPSB7fQp3cml0ZShwcm9ncmFtPSIvbm8tc3VjaC5weSIpOyBzdGVwKCJhIGZpcnN0IHN0YXJ0IHdpdGggYSBwZWVyIHRoYXQgZW5kcyBhdCBvbmNlIikKd3JpdGUocGVlcj0iNCIpOyBzdGVwKCJhbmQgdGhlbiB0aGF0IHBlZXIgbWVuZGVkIikKcm0oInBlZXIiKTsgc3RlcCgiYW5kIG1hZGUgYW5ldyBvbmNlIG1vcmUiKQpydW4oZG9ja2VyICsgWyJjb21wb3NlIiwgIi1mIiwgZiJ7cHJvamVjdH0ueWFtbCIsICJkb3duIiwgIi10IiwgIjIiXSkK | base64 -d > addr.py
+
+        systemctl --user start podman.socket; export DOCKER_HOST=unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock
+        D="docker"
+        for i in 1 2 3; do $D pull -q $IMG > /dev/null 2>&1 && break; sleep 2; done
+
+        echo "engine: $(podman --version) compose $($D compose version --short)"
+        timeout 400 python3 addr.py podman $D
+        true
+    - name: podman as root
       run: |
-        docker version
-        docker compose version
-        podman version
-    - name: Emit, start, and have every bundle try every wired socket, every port, and a host outside the cluster
-      run: |
-        task smoke:compose-hold
-    - name: "cluster up starts only what cluster.toml renders, each image by what it resolved when it started it, stops what it started, and removes what is no longer declared (ADR-0083 \xA74, ADR-0087, ADR-0071)"
-      run: |
-        task smoke:compose-up-images
-    - name: Both again through podman
-      run: |
-        systemctl --user start podman.socket
-        task smoke:compose-hold -- podman
-        task smoke:compose-up-images -- podman
-  old-docker:
+        set +e
+        echo IyBTdGFuZHMgZm9yIHRoZSBnYXRld2F5OiBsb29rcyBlYWNoIHBlZXIncyBuYW1lIHVwIG9uY2UsIHdoZW4gaXQgc3RhcnRzLCBhbmQgZGlhbHMgdGhhdCBhZGRyZXNzIGZvciBnb29kLCBhcyB3b3JrZXJkIGRvZXMuCmltcG9ydCBodHRwLnNlcnZlciwgb3MsIHNpZ25hbCwgc29ja2V0LCBzeXMsIHVybGxpYi5yZXF1ZXN0CnNpZ25hbC5zaWduYWwoc2lnbmFsLlNJR1RFUk0sIGxhbWJkYSAqXzogb3MuX2V4aXQoMCkpCmF0ID0ge30KZm9yIG5hbWUgaW4gb3MuZW52aXJvblsiUEVFUlMiXS5zcGxpdCgpOgogICAgdHJ5OiBhdFtuYW1lXSA9IHNvY2tldC5nZXRob3N0YnluYW1lKG5hbWUpCiAgICBleGNlcHQgT1NFcnJvciBhcyBlOiBhdFtuYW1lXSA9IE5vbmUKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgc2FpZCA9IFtdCiAgICAgICAgZm9yIG5hbWUsIGFkZHJlc3MgaW4gYXQuaXRlbXMoKToKICAgICAgICAgICAgaWYgYWRkcmVzcyBpcyBOb25lOiBzYWlkLmFwcGVuZChmIntuYW1lfTogbm8gc3VjaCBuYW1lIHdoZW4gaXQgc3RhcnRlZCIpOyBjb250aW51ZQogICAgICAgICAgICB0cnk6IHNhaWQuYXBwZW5kKGYie25hbWV9OiAiICsgdXJsbGliLnJlcXVlc3QudXJsb3BlbihmImh0dHA6Ly97YWRkcmVzc306ODAwMC8iLCB0aW1lb3V0PTIpLnJlYWQoKS5kZWNvZGUoKSkKICAgICAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOiBzYWlkLmFwcGVuZChmIntuYW1lfToge3R5cGUoZSkuX19uYW1lX199IikKICAgICAgICBib2R5ID0gIjsgIi5qb2luKHNhaWQpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MTAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > gw.py
+        echo aW1wb3J0IGh0dHAuc2VydmVyLCBvcywgc2lnbmFsLCBzeXMKc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSkKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgYm9keSA9IGIib2sgIiArIG9zLmVudmlyb24uZ2V0KCJTQVlTIiwgIiIpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MDAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > peer.py
+        echo IyBXaGljaCBhZGRyZXNzIGEgY29udGFpbmVyIHRoYXQgaXMgbWFkZSBhbmV3IGhhcywgYW5kIHdoZXRoZXIgYSBnYXRld2F5IHRoYXQgbG9va2VkIGl0cyBuYW1lIHVwIG9uY2Ugc3RpbGwgcmVhY2hlcyBpdDoKIyBhZGRyLnB5IDxsYWJlbD4gPGRvY2tlciBjb21tYW5kLi4uPi4gRWFjaCBwcm9ncmFtIGlzIGFza2VkIGJ5IGl0cyBvd24gbG9vcGJhY2sgZmlyc3QsIHNvICJkb2VzIG5vdCBsaXN0ZW4geWV0IiBpcyB0b2xkIGZyb20gImlzIG5vdCB0aGVyZSIuCmltcG9ydCBqc29uLCBvcywgc3VicHJvY2Vzcywgc3lzLCB0aW1lCmxhYmVsLCBkb2NrZXIgPSBzeXMuYXJndlsxXSwgc3lzLmFyZ3ZbMjpdCklNRyA9IG9zLmVudmlyb25bIklNRyJdOyBoZXJlID0gb3MuZ2V0Y3dkKCkKcHJvamVjdCA9ICJhZGRyIiArICIiLmpvaW4oYyBmb3IgYyBpbiBsYWJlbCBpZiBjLmlzYWxudW0oKSkubG93ZXIoKQpkZWYgcnVuKGFyZ3MsIHRpbWVvdXQ9OTApOgogICAgdHJ5OiByID0gc3VicHJvY2Vzcy5ydW4oYXJncywgY2FwdHVyZV9vdXRwdXQ9VHJ1ZSwgdGV4dD1UcnVlLCB0aW1lb3V0PXRpbWVvdXQpOyByZXR1cm4gci5yZXR1cm5jb2RlLCByLnN0ZG91dCwgci5zdGRlcnIKICAgIGV4Y2VwdCBzdWJwcm9jZXNzLlRpbWVvdXRFeHBpcmVkOiByZXR1cm4gInRpbWVvdXQiLCAiIiwgIiIKZGVmIHdyaXRlKHBlZXI9IjEiLCBndz0iMSIsIHByb2c9IjEiLCBwcm9ncmFtPSIvcGVlci5weSIpOgogICAgdm9sID0gbGFtYmRhIGY6IGYnICAgIHZvbHVtZXM6IFsie2hlcmV9L3tmfTove2Z9OnJvIl1cbicKICAgIG9wZW4oZiJ7cHJvamVjdH0ueWFtbCIsICJ3Iikud3JpdGUoZiIiIm5hbWU6IHtwcm9qZWN0fQpzZXJ2aWNlczoKICBndzoKICAgIGltYWdlOiAie0lNR30iCiAgICBjb21tYW5kOiBbInB5dGhvbjMiLCAiL2d3LnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBQRUVSUzogInBlZXIgcHJvZyIsIFY6ICJ7Z3d9IiB9fQp7dm9sKCJndy5weSIpfSAgICBuZXR3b3JrczogWyJiZXR3ZWVuLmd3LnBlZXIiLCAiYmV0d2Vlbi5ndy5wcm9nIl0KICBwZWVyOgogICAgaW1hZ2U6ICJ7SU1HfSIKICAgIGNvbW1hbmQ6IFsicHl0aG9uMyIsICJ7cHJvZ3JhbX0iXQogICAgZW52aXJvbm1lbnQ6IHt7IFNBWVM6ICJ7cGVlcn0iIH19Cnt2b2woInBlZXIucHkiKX0gICAgbmV0d29ya3M6IFsiYmV0d2Vlbi5ndy5wZWVyIl0KICBwcm9nLmh0dHA6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi1jIiwgImltcG9ydCBzaWduYWwsb3MsdGltZTsgc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSk7IHRpbWUuc2xlZXAoMWU2KSJdCiAgICBuZXR3b3JrczoKICAgICAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBhbGlhc2VzOiBbInByb2ciXSB9fQogIHByb2c6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi9wZWVyLnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBTQVlTOiAie3Byb2d9IiB9fQp7dm9sKCJwZWVyLnB5Iil9ICAgIG5ldHdvcmtfbW9kZTogInNlcnZpY2U6cHJvZy5odHRwIgpuZXR3b3JrczoKICBiZXR3ZWVuLmd3LnBlZXI6IHt7IGludGVybmFsOiB0cnVlIH19CiAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBpbnRlcm5hbDogdHJ1ZSB9fQoiIiIpCmRlZiBzdGF0ZSgpOgogICAgcm93cyA9IHt9CiAgICBfLCBvdXQsIF8gPSBydW4oZG9ja2VyICsgWyJwcyIsICItYXEiLCAiLS1uby10cnVuYyIsICItLWZpbHRlciIsIGYibGFiZWw9Y29tLmRvY2tlci5jb21wb3NlLnByb2plY3Q9e3Byb2plY3R9Il0pCiAgICBmb3IgaSBpbiBvdXQuc3BsaXQoKToKICAgICAgICBjb2RlLCBvLCBfID0gcnVuKGRvY2tlciArIFsiaW5zcGVjdCIsIGldKQogICAgICAgIGlmIGNvZGUgIT0gMDogY29udGludWUKICAgICAgICBkID0ganNvbi5sb2FkcyhvKVswXQogICAgICAgIG5ldHMgPSB7ay5zcGxpdCgiXyIsIDEpWy0xXTogdiBmb3IgaywgdiBpbiAoZFsiTmV0d29ya1NldHRpbmdzIl1bIk5ldHdvcmtzIl0gb3Ige30pLml0ZW1zKCl9CiAgICAgICAgcm93c1tkWyJDb25maWciXVsiTGFiZWxzIl1bImNvbS5kb2NrZXIuY29tcG9zZS5zZXJ2aWNlIl1dID0gZGljdChpZD1kWyJJZCJdLCBhdD1kWyJTdGF0ZSJdWyJTdGFydGVkQXQiXSwgcnVucz1kWyJTdGF0ZSJdWyJTdGF0dXMiXSwKICAgICAgICAgICAgaXA9e2s6IHYuZ2V0KCJJUEFkZHJlc3MiKSBvciAiLSIgZm9yIGssIHYgaW4gbmV0cy5pdGVtcygpfSwgbWFjPXtrOiB2LmdldCgiTWFjQWRkcmVzcyIpIG9yICItIiBmb3IgaywgdiBpbiBuZXRzLml0ZW1zKCl9KQogICAgcmV0dXJuIHJvd3MKZGVmIGh0dHAoaWQsIHBvcnQsIHdhaXQpOgogICAgY29kZSwgbywgZSA9IHJ1bihkb2NrZXIgKyBbImV4ZWMiLCBpZCwgInB5dGhvbjMiLCAiLWMiLCBmImltcG9ydCB1cmxsaWIucmVxdWVzdCBhcyB1OyBwcmludCh1LnVybG9wZW4oJ2h0dHA6Ly8xMjcuMC4wLjE6e3BvcnR9LycsIHRpbWVvdXQ9e3dhaXR9KS5yZWFkKCkuZGVjb2RlKCkpIl0sIDYwKQogICAgcmV0dXJuIG8uc3RyaXAoKSBpZiBjb2RlID09IDAgZWxzZSBOb25lCmJlZm9yZSA9IHt9CmRlZiBzdGVwKG5hbWUpOgogICAgZ2xvYmFsIGJlZm9yZQogICAgdCA9IHRpbWUudGltZSgpOyBjb2RlLCBvLCBlID0gcnVuKGRvY2tlciArIFsiY29tcG9zZSIsICItZiIsIGYie3Byb2plY3R9LnlhbWwiLCAidXAiLCAiLWQiXSk7IG5vdyA9IHN0YXRlKCk7IGRpZCA9IFtdCiAgICBmb3IgcywgbmV0IGluICgoInBlZXIiLCAiYmV0d2Vlbi5ndy5wZWVyIiksICgicHJvZy5odHRwIiwgImJldHdlZW4uZ3cucHJvZyIpLCAoImd3IiwgTm9uZSkpOgogICAgICAgIGEsIGIgPSBiZWZvcmUuZ2V0KHMpLCBub3cuZ2V0KHMpCiAgICAgICAgaWYgYiBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IGFic2VudCIpOyBjb250aW51ZQogICAgICAgIGhvdyA9ICJuZXciIGlmIGEgaXMgTm9uZSBvciBhWyJpZCJdICE9IGJbImlkIl0gZWxzZSAicmVzdGFydGVkIiBpZiBhWyJhdCJdICE9IGJbImF0Il0gZWxzZSAiYXMgaXQgd2FzIgogICAgICAgIGlmIG5ldCBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IHtob3d9Iik7IGNvbnRpbnVlCiAgICAgICAgd2FzLCB0aGVuID0gKGFbImlwIl0uZ2V0KG5ldCwgIi0iKSBpZiBhIGVsc2UgIi0iKSwgYlsiaXAiXS5nZXQobmV0LCAiLSIpCiAgICAgICAgbWFjID0gIiIgaWYgYSBpcyBOb25lIGVsc2UgIiwgdGhlIHNhbWUgTUFDIiBpZiBhWyJtYWMiXS5nZXQobmV0KSA9PSBiWyJtYWMiXS5nZXQobmV0KSBlbHNlICIsIGFub3RoZXIgTUFDIgogICAgICAgIGRpZC5hcHBlbmQoZiJ7c30ge2hvd30sIHt0aGVuIGlmIHdhcyBpbiAoJy0nLCB0aGVuKSBlbHNlIHdhcyArICcgLT4gJyArIHRoZW59IiArICgiIFRIRSBTQU1FIiBpZiBhIGFuZCB3YXMgPT0gdGhlbiBhbmQgaG93ICE9ICJhcyBpdCB3YXMiIGVsc2UgIiBBTk9USEVSIiBpZiBhIGFuZCB3YXMgIT0gdGhlbiBlbHNlICIiKSArIChtYWMgaWYgaG93ICE9ICJhcyBpdCB3YXMiIGFuZCBhIGVsc2UgIiIpKQogICAgZm9yIHMgaW4gKCJwZWVyIiwgInByb2ciKToKICAgICAgICByID0gbm93LmdldChzKQogICAgICAgIGlmIHIgYW5kIHJbInJ1bnMiXSA9PSAicnVubmluZyI6CiAgICAgICAgICAgIGZvciBfIGluIHJhbmdlKDQwKToKICAgICAgICAgICAgICAgIGlmIGh0dHAoclsiaWQiXSwgODAwMCwgMyk6IGJyZWFrCiAgICAgICAgICAgICAgICB0aW1lLnNsZWVwKDAuMjUpCiAgICBzYWlkLCBzaW5jZSA9IE5vbmUsIHRpbWUudGltZSgpCiAgICBpZiBub3cuZ2V0KCJndyIsIHt9KS5nZXQoInJ1bnMiKSA9PSAicnVubmluZyI6CiAgICAgICAgd2hpbGUgVHJ1ZToKICAgICAgICAgICAgc2FpZCA9IGh0dHAobm93WyJndyJdWyJpZCJdLCA4MTAwLCAxNSkKICAgICAgICAgICAgaWYgc2FpZCBhbmQgc2FpZC5jb3VudCgib2siKSA9PSAyIG9yIHRpbWUudGltZSgpIC0gc2luY2UgPiAyNTogYnJlYWsKICAgICAgICAgICAgdGltZS5zbGVlcCgwLjUpCiAgICBwcmludChmIntsYWJlbH0gfCB7bmFtZX06IHVwIHtjb2RlfSB8IHsnOyAnLmpvaW4oZGlkKX0gfCBndzoge3NhaWR9IChhZnRlciB7dGltZS50aW1lKCkgLSBzaW5jZTouMWZ9IHMpIiwgZmx1c2g9VHJ1ZSkKICAgIGlmIGNvZGUgIT0gMDogcHJpbnQoIiAgICAgIiArICgoZSBvciBvKS5zdHJpcCgpLnNwbGl0bGluZXMoKSBvciBbIi0iXSlbLTFdWzozMDBdLCBmbHVzaD1UcnVlKQogICAgYmVmb3JlID0gbm93CmRlZiBsb3NlKCpzZXJ2aWNlcyk6CiAgICBmb3IgcyBpbiBzZXJ2aWNlczogcnVuKGRvY2tlciArIFsia2lsbCIsIGJlZm9yZVtzXVsiaWQiXV0pCmRlZiBybSgqc2VydmljZXMpOgogICAgZm9yIHMgaW4gc2VydmljZXM6IHJ1bihkb2NrZXIgKyBbInJtIiwgIi1mIiwgYmVmb3JlW3NdWyJpZCJdXSkKd3JpdGUoKTsgc3RlcCgidGhlIGZpcnN0IHN0YXJ0IikKd3JpdGUocGVlcj0iMiIpOyBzdGVwKCJ0aGUgcGVlcidzIGVudmlyb25tZW50IGNoYW5nZWQiKQp3cml0ZShwZWVyPSIyYiIpOyBzdGVwKCJhbmQgYWdhaW4iKQpsb3NlKCJwZWVyIik7IHJtKCJwZWVyIik7IHN0ZXAoInRoZSBwZWVyIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCmxvc2UoInBlZXIiKTsgc3RlcCgidGhlIHBlZXIga2lsbGVkLCBpdHMgY29udGFpbmVyIGxlZnQiKQpsb3NlKCJwcm9nLmh0dHAiKTsgbG9zZSgicHJvZyIpOyBybSgicHJvZyIsICJwcm9nLmh0dHAiKTsgc3RlcCgidGhlIHJlbGF5IGFuZCBpdHMgcHJvZ3JhbSBraWxsZWQgYW5kIHJlbW92ZWQiKQpsb3NlKCJndyIpOyBybSgiZ3ciKTsgc3RlcCgidGhlIGdhdGV3YXkga2lsbGVkIGFuZCByZW1vdmVkIikKbG9zZSgiZ3ciKTsgbG9zZSgicGVlciIpOyBybSgiZ3ciLCAicGVlciIpOyBzdGVwKCJib3RoIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCnJ1bihkb2NrZXIgKyBbImNvbXBvc2UiLCAiLWYiLCBmIntwcm9qZWN0fS55YW1sIiwgImRvd24iLCAiLXQiLCAiMiJdKQpiZWZvcmUgPSB7fQp3cml0ZShwcm9ncmFtPSIvbm8tc3VjaC5weSIpOyBzdGVwKCJhIGZpcnN0IHN0YXJ0IHdpdGggYSBwZWVyIHRoYXQgZW5kcyBhdCBvbmNlIikKd3JpdGUocGVlcj0iNCIpOyBzdGVwKCJhbmQgdGhlbiB0aGF0IHBlZXIgbWVuZGVkIikKcm0oInBlZXIiKTsgc3RlcCgiYW5kIG1hZGUgYW5ldyBvbmNlIG1vcmUiKQpydW4oZG9ja2VyICsgWyJjb21wb3NlIiwgIi1mIiwgZiJ7cHJvamVjdH0ueWFtbCIsICJkb3duIiwgIi10IiwgIjIiXSkK | base64 -d > addr.py
+
+        sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock; export DOCKER_HOST=unix:///run/podman/podman.sock
+        D="docker"
+        for i in 1 2 3; do $D pull -q $IMG > /dev/null 2>&1 && break; sleep 2; done
+
+        echo "engine: $(sudo podman --version) as root, compose $($D compose version --short)"
+        timeout 400 python3 addr.py podmanroot $D
+        true
+  dind:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        v:
+        - 20.10.24
+        - 24.0.9
+        - 27.5.1
+        - 28.5.2
+        - 29.10.2
     env:
-      KIND: docker
+      V: ${{ matrix.v }}
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - name: Setup Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - name: Install pnpm (the version package.json pins)
-      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - name: Install Task
-      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: "Install Rust toolchain (1.95.0 \u2014 pinned by rs/rust-toolchain.toml) + wasm32 target"
-      uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
-      with:
-        toolchain: 1.95.0
-        targets: wasm32-unknown-unknown
-    - name: Cache the cargo registry and the Rust build
-      uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
-      with:
-        workspaces: rs
-    - name: Setup Go, for the image's two build tools
-      uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
-      with:
-        go-version: stable
-        cache: false
-    - name: Install melange and apko
+    - name: dind
       run: |
-        task image:tools
-    - name: Parse the image's two recipes
-      run: |
-        task image:check
-    - name: Install Node dependencies
-      run: |
-        task deps:node
-    - name: Show the container tooling
-      run: |
-        docker version
-        docker compose version
-        podman version
-    - name: Build the gateway's image from this checkout
-      run: |
-        task image:load
-    - name: over main's code
-      run: "set +e\n[ \"$KIND\" = podman ] && { systemctl --user start podman.socket; docker save cloister:0.1.0 | podman load; podman images; podman image inspect --format '{{.Id}} {{.RepoTags}}' cloister:0.1.0; }\ngit fetch -q --depth 1 origin main &&\
-        \ git checkout -q FETCH_HEAD -- cli/lib cli/commands cluster.compose.yaml recipes gateway\ngit log -1 --format='main is %h %s' FETCH_HEAD\ngit diff --stat HEAD -- cli | tail -8\nSECONDS=0\nnode dev/compose-serves.mjs \"$KIND\" > /tmp/s.txt 2>&1\n\
-        status=$?\necho \"\u2550\u2550 the new check over main's code on $KIND: ended $status after $SECONDS s\"\ngrep -E \"compose-serves: |stopping|cloister cluster up: (removed|cleared)\" /tmp/s.txt | cut -c1-420\n[ $status -ne 0 ]\n"
-  old-podman:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      KIND: podman
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - name: Setup Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - name: Install pnpm (the version package.json pins)
-      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - name: Install Task
-      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: "Install Rust toolchain (1.95.0 \u2014 pinned by rs/rust-toolchain.toml) + wasm32 target"
-      uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
-      with:
-        toolchain: 1.95.0
-        targets: wasm32-unknown-unknown
-    - name: Cache the cargo registry and the Rust build
-      uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
-      with:
-        workspaces: rs
-    - name: Setup Go, for the image's two build tools
-      uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
-      with:
-        go-version: stable
-        cache: false
-    - name: Install melange and apko
-      run: |
-        task image:tools
-    - name: Parse the image's two recipes
-      run: |
-        task image:check
-    - name: Install Node dependencies
-      run: |
-        task deps:node
-    - name: Show the container tooling
-      run: |
-        docker version
-        docker compose version
-        podman version
-    - name: Build the gateway's image from this checkout
-      run: |
-        task image:load
-    - name: over main's code
-      run: "set +e\n[ \"$KIND\" = podman ] && { systemctl --user start podman.socket; docker save cloister:0.1.0 | podman load; podman images; podman image inspect --format '{{.Id}} {{.RepoTags}}' cloister:0.1.0; }\ngit fetch -q --depth 1 origin main &&\
-        \ git checkout -q FETCH_HEAD -- cli/lib cli/commands cluster.compose.yaml recipes gateway\ngit log -1 --format='main is %h %s' FETCH_HEAD\ngit diff --stat HEAD -- cli | tail -8\nSECONDS=0\nnode dev/compose-serves.mjs \"$KIND\" > /tmp/s.txt 2>&1\n\
-        status=$?\necho \"\u2550\u2550 the new check over main's code on $KIND: ended $status after $SECONDS s\"\ngrep -E \"compose-serves: |stopping|cloister cluster up: (removed|cleared)\" /tmp/s.txt | cut -c1-420\n[ $status -ne 0 ]\n"
-  releases:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - name: Setup Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - name: Install pnpm (the version package.json pins)
-      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - name: Install Task
-      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: "Install Rust toolchain (1.95.0 \u2014 pinned by rs/rust-toolchain.toml) + wasm32 target"
-      uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
-      with:
-        toolchain: 1.95.0
-        targets: wasm32-unknown-unknown
-    - name: Cache the cargo registry and the Rust build
-      uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
-      with:
-        workspaces: rs
-    - name: Setup Go, for the image's two build tools
-      uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
-      with:
-        go-version: stable
-        cache: false
-    - name: Install melange and apko
-      run: |
-        task image:tools
-    - name: Parse the image's two recipes
-      run: |
-        task image:check
-    - name: Install Node dependencies
-      run: |
-        task deps:node
-    - name: Show the container tooling
-      run: |
-        docker version
-        docker compose version
-        podman version
-    - name: Build the gateway's image from this checkout
-      run: |
-        task image:load
-    - name: older releases
-      run: "set +e\nmkdir -p ~/.docker/cli-plugins\ngit fetch -q --depth 1 origin main\ngit worktree add -q /tmp/old FETCH_HEAD && ln -s \"$PWD/node_modules\" /tmp/old/node_modules\nids() { docker ps --all --no-trunc --filter label=com.docker.compose.project=art-default\
-        \ --format '{{.Label \"com.docker.compose.service\"}} {{.ID}} {{.State}}' | sort; }\nanew() { diff <(echo \"$1\") <(echo \"$2\") | grep '^>' | cut -d' ' -f2,4 | tr '\\n' ' '; echo; }\nsaid() { grep -E \"stopping|removed|exit |nothing was started|Error|error\"\
-        \ | cut -c1-260; }\nfor v in 2.20.3 2.27.3 2.30.3 2.33.1 2.39.4 5.1.3; do\n  for t in 1 2 3; do curl -fsSL -o ~/.docker/cli-plugins/docker-compose \"https://github.com/docker/compose/releases/download/v$v/docker-compose-linux-x86_64\" && break;\
-        \ done\n  chmod +x ~/.docker/cli-plugins/docker-compose\n  echo \"\u2550\u2550 $(docker compose version)\"\n  work=$(mktemp -d); mkdir \"$work/ws\"; cp cluster.toml cluster.lock.toml \"$work\"\n  export CLOISTER_WORKSPACE=$work/ws COMPOSE_CMD=\"\
-        docker compose\"\n  node /tmp/old/bin/cloister.mjs cluster generate --dir \"$work\" > /dev/null 2>&1\n  node bin/cloister.mjs artifacts pull --dir \"$work\" --yes > /tmp/p.txt 2>&1 || tail -5 /tmp/p.txt\n  node /tmp/old/bin/cloister.mjs cluster\
-        \ up --dir \"$work\" -d > /tmp/u.txt 2>&1 || tail -20 /tmp/u.txt\n  a=$(ids); echo \"main's: $(echo \"$a\" | wc -l) containers, $(echo \"$a\" | grep -c running) running\"\n  node bin/cloister.mjs cluster generate --dir \"$work\" > /dev/null 2>&1\n\
-        \  SECONDS=0; node bin/cloister.mjs cluster up --dir \"$work\" -d > /tmp/u.txt 2>&1; echo \"the upgrade: exit $? after $SECONDS s\"; said < /tmp/u.txt\n  b=$(ids); echo \"  made anew: $(anew \"$a\" \"$b\")\"\n  for t in $(seq 30); do s=$(curl -s\
-        \ -o /dev/null -w '%{http_code}' --max-time 5 http://localhost:8787/identity/health); [ \"$s\" = 200 ] && break; sleep 1; done; echo \"  the gateway answers for notme: $s\"\n  SECONDS=0; node bin/cloister.mjs cluster up --dir \"$work\" -d > /tmp/u.txt\
-        \ 2>&1; echo \"again, nothing changed: exit $? after $SECONDS s\"; said < /tmp/u.txt\n  c=$(ids); echo \"  made anew: $(anew \"$b\" \"$c\")\"\n  docker kill \"$(docker ps -q --filter label=com.docker.compose.service=notme-identity)\" > /dev/null\n\
-        \  node bin/cloister.mjs cluster up --dir \"$work\" -d > /tmp/u.txt 2>&1; echo \"notme killed: exit $?\"; said < /tmp/u.txt\n  d=$(ids); echo \"  made anew: $(anew \"$c\" \"$d\")\"\n  for t in $(seq 30); do s=$(curl -s -o /dev/null -w '%{http_code}'\
-        \ --max-time 5 http://localhost:8787/identity/health); [ \"$s\" = 200 ] && break; sleep 1; done; echo \"  the gateway answers for notme: $s\"\n  node bin/cloister.mjs cluster down --dir \"$work\" --destroy > /tmp/u.txt 2>&1 || tail -5 /tmp/u.txt\n\
-        \  SECONDS=0; node dev/compose-serves.mjs > /tmp/s.txt 2>&1; echo \"compose-serves: exit $? after $SECONDS s\"\n  grep -E \"made anew|FAIL|PASS|checks failed\" /tmp/s.txt | cut -c1-300\ndone\n"
+        set +e
+        echo IyBTdGFuZHMgZm9yIHRoZSBnYXRld2F5OiBsb29rcyBlYWNoIHBlZXIncyBuYW1lIHVwIG9uY2UsIHdoZW4gaXQgc3RhcnRzLCBhbmQgZGlhbHMgdGhhdCBhZGRyZXNzIGZvciBnb29kLCBhcyB3b3JrZXJkIGRvZXMuCmltcG9ydCBodHRwLnNlcnZlciwgb3MsIHNpZ25hbCwgc29ja2V0LCBzeXMsIHVybGxpYi5yZXF1ZXN0CnNpZ25hbC5zaWduYWwoc2lnbmFsLlNJR1RFUk0sIGxhbWJkYSAqXzogb3MuX2V4aXQoMCkpCmF0ID0ge30KZm9yIG5hbWUgaW4gb3MuZW52aXJvblsiUEVFUlMiXS5zcGxpdCgpOgogICAgdHJ5OiBhdFtuYW1lXSA9IHNvY2tldC5nZXRob3N0YnluYW1lKG5hbWUpCiAgICBleGNlcHQgT1NFcnJvciBhcyBlOiBhdFtuYW1lXSA9IE5vbmUKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgc2FpZCA9IFtdCiAgICAgICAgZm9yIG5hbWUsIGFkZHJlc3MgaW4gYXQuaXRlbXMoKToKICAgICAgICAgICAgaWYgYWRkcmVzcyBpcyBOb25lOiBzYWlkLmFwcGVuZChmIntuYW1lfTogbm8gc3VjaCBuYW1lIHdoZW4gaXQgc3RhcnRlZCIpOyBjb250aW51ZQogICAgICAgICAgICB0cnk6IHNhaWQuYXBwZW5kKGYie25hbWV9OiAiICsgdXJsbGliLnJlcXVlc3QudXJsb3BlbihmImh0dHA6Ly97YWRkcmVzc306ODAwMC8iLCB0aW1lb3V0PTIpLnJlYWQoKS5kZWNvZGUoKSkKICAgICAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOiBzYWlkLmFwcGVuZChmIntuYW1lfToge3R5cGUoZSkuX19uYW1lX199IikKICAgICAgICBib2R5ID0gIjsgIi5qb2luKHNhaWQpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MTAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > gw.py
+        echo aW1wb3J0IGh0dHAuc2VydmVyLCBvcywgc2lnbmFsLCBzeXMKc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSkKY2xhc3MgSChodHRwLnNlcnZlci5CYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIGRlZiBsb2dfbWVzc2FnZShzZWxmLCAqYSk6IHBhc3MKICAgIGRlZiBkb19HRVQoc2VsZik6CiAgICAgICAgYm9keSA9IGIib2sgIiArIG9zLmVudmlyb24uZ2V0KCJTQVlTIiwgIiIpLmVuY29kZSgpCiAgICAgICAgc2VsZi5zZW5kX3Jlc3BvbnNlKDIwMCk7IHNlbGYuc2VuZF9oZWFkZXIoImNvbnRlbnQtbGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpOyBzZWxmLmVuZF9oZWFkZXJzKCk7IHNlbGYud2ZpbGUud3JpdGUoYm9keSkKaHR0cC5zZXJ2ZXIuVGhyZWFkaW5nSFRUUFNlcnZlcigoIjAuMC4wLjAiLCA4MDAwKSwgSCkuc2VydmVfZm9yZXZlcigpCg== | base64 -d > peer.py
+        echo IyBXaGljaCBhZGRyZXNzIGEgY29udGFpbmVyIHRoYXQgaXMgbWFkZSBhbmV3IGhhcywgYW5kIHdoZXRoZXIgYSBnYXRld2F5IHRoYXQgbG9va2VkIGl0cyBuYW1lIHVwIG9uY2Ugc3RpbGwgcmVhY2hlcyBpdDoKIyBhZGRyLnB5IDxsYWJlbD4gPGRvY2tlciBjb21tYW5kLi4uPi4gRWFjaCBwcm9ncmFtIGlzIGFza2VkIGJ5IGl0cyBvd24gbG9vcGJhY2sgZmlyc3QsIHNvICJkb2VzIG5vdCBsaXN0ZW4geWV0IiBpcyB0b2xkIGZyb20gImlzIG5vdCB0aGVyZSIuCmltcG9ydCBqc29uLCBvcywgc3VicHJvY2Vzcywgc3lzLCB0aW1lCmxhYmVsLCBkb2NrZXIgPSBzeXMuYXJndlsxXSwgc3lzLmFyZ3ZbMjpdCklNRyA9IG9zLmVudmlyb25bIklNRyJdOyBoZXJlID0gb3MuZ2V0Y3dkKCkKcHJvamVjdCA9ICJhZGRyIiArICIiLmpvaW4oYyBmb3IgYyBpbiBsYWJlbCBpZiBjLmlzYWxudW0oKSkubG93ZXIoKQpkZWYgcnVuKGFyZ3MsIHRpbWVvdXQ9OTApOgogICAgdHJ5OiByID0gc3VicHJvY2Vzcy5ydW4oYXJncywgY2FwdHVyZV9vdXRwdXQ9VHJ1ZSwgdGV4dD1UcnVlLCB0aW1lb3V0PXRpbWVvdXQpOyByZXR1cm4gci5yZXR1cm5jb2RlLCByLnN0ZG91dCwgci5zdGRlcnIKICAgIGV4Y2VwdCBzdWJwcm9jZXNzLlRpbWVvdXRFeHBpcmVkOiByZXR1cm4gInRpbWVvdXQiLCAiIiwgIiIKZGVmIHdyaXRlKHBlZXI9IjEiLCBndz0iMSIsIHByb2c9IjEiLCBwcm9ncmFtPSIvcGVlci5weSIpOgogICAgdm9sID0gbGFtYmRhIGY6IGYnICAgIHZvbHVtZXM6IFsie2hlcmV9L3tmfTove2Z9OnJvIl1cbicKICAgIG9wZW4oZiJ7cHJvamVjdH0ueWFtbCIsICJ3Iikud3JpdGUoZiIiIm5hbWU6IHtwcm9qZWN0fQpzZXJ2aWNlczoKICBndzoKICAgIGltYWdlOiAie0lNR30iCiAgICBjb21tYW5kOiBbInB5dGhvbjMiLCAiL2d3LnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBQRUVSUzogInBlZXIgcHJvZyIsIFY6ICJ7Z3d9IiB9fQp7dm9sKCJndy5weSIpfSAgICBuZXR3b3JrczogWyJiZXR3ZWVuLmd3LnBlZXIiLCAiYmV0d2Vlbi5ndy5wcm9nIl0KICBwZWVyOgogICAgaW1hZ2U6ICJ7SU1HfSIKICAgIGNvbW1hbmQ6IFsicHl0aG9uMyIsICJ7cHJvZ3JhbX0iXQogICAgZW52aXJvbm1lbnQ6IHt7IFNBWVM6ICJ7cGVlcn0iIH19Cnt2b2woInBlZXIucHkiKX0gICAgbmV0d29ya3M6IFsiYmV0d2Vlbi5ndy5wZWVyIl0KICBwcm9nLmh0dHA6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi1jIiwgImltcG9ydCBzaWduYWwsb3MsdGltZTsgc2lnbmFsLnNpZ25hbChzaWduYWwuU0lHVEVSTSwgbGFtYmRhICpfOiBvcy5fZXhpdCgwKSk7IHRpbWUuc2xlZXAoMWU2KSJdCiAgICBuZXR3b3JrczoKICAgICAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBhbGlhc2VzOiBbInByb2ciXSB9fQogIHByb2c6CiAgICBpbWFnZTogIntJTUd9IgogICAgY29tbWFuZDogWyJweXRob24zIiwgIi9wZWVyLnB5Il0KICAgIGVudmlyb25tZW50OiB7eyBTQVlTOiAie3Byb2d9IiB9fQp7dm9sKCJwZWVyLnB5Iil9ICAgIG5ldHdvcmtfbW9kZTogInNlcnZpY2U6cHJvZy5odHRwIgpuZXR3b3JrczoKICBiZXR3ZWVuLmd3LnBlZXI6IHt7IGludGVybmFsOiB0cnVlIH19CiAgYmV0d2Vlbi5ndy5wcm9nOiB7eyBpbnRlcm5hbDogdHJ1ZSB9fQoiIiIpCmRlZiBzdGF0ZSgpOgogICAgcm93cyA9IHt9CiAgICBfLCBvdXQsIF8gPSBydW4oZG9ja2VyICsgWyJwcyIsICItYXEiLCAiLS1uby10cnVuYyIsICItLWZpbHRlciIsIGYibGFiZWw9Y29tLmRvY2tlci5jb21wb3NlLnByb2plY3Q9e3Byb2plY3R9Il0pCiAgICBmb3IgaSBpbiBvdXQuc3BsaXQoKToKICAgICAgICBjb2RlLCBvLCBfID0gcnVuKGRvY2tlciArIFsiaW5zcGVjdCIsIGldKQogICAgICAgIGlmIGNvZGUgIT0gMDogY29udGludWUKICAgICAgICBkID0ganNvbi5sb2FkcyhvKVswXQogICAgICAgIG5ldHMgPSB7ay5zcGxpdCgiXyIsIDEpWy0xXTogdiBmb3IgaywgdiBpbiAoZFsiTmV0d29ya1NldHRpbmdzIl1bIk5ldHdvcmtzIl0gb3Ige30pLml0ZW1zKCl9CiAgICAgICAgcm93c1tkWyJDb25maWciXVsiTGFiZWxzIl1bImNvbS5kb2NrZXIuY29tcG9zZS5zZXJ2aWNlIl1dID0gZGljdChpZD1kWyJJZCJdLCBhdD1kWyJTdGF0ZSJdWyJTdGFydGVkQXQiXSwgcnVucz1kWyJTdGF0ZSJdWyJTdGF0dXMiXSwKICAgICAgICAgICAgaXA9e2s6IHYuZ2V0KCJJUEFkZHJlc3MiKSBvciAiLSIgZm9yIGssIHYgaW4gbmV0cy5pdGVtcygpfSwgbWFjPXtrOiB2LmdldCgiTWFjQWRkcmVzcyIpIG9yICItIiBmb3IgaywgdiBpbiBuZXRzLml0ZW1zKCl9KQogICAgcmV0dXJuIHJvd3MKZGVmIGh0dHAoaWQsIHBvcnQsIHdhaXQpOgogICAgY29kZSwgbywgZSA9IHJ1bihkb2NrZXIgKyBbImV4ZWMiLCBpZCwgInB5dGhvbjMiLCAiLWMiLCBmImltcG9ydCB1cmxsaWIucmVxdWVzdCBhcyB1OyBwcmludCh1LnVybG9wZW4oJ2h0dHA6Ly8xMjcuMC4wLjE6e3BvcnR9LycsIHRpbWVvdXQ9e3dhaXR9KS5yZWFkKCkuZGVjb2RlKCkpIl0sIDYwKQogICAgcmV0dXJuIG8uc3RyaXAoKSBpZiBjb2RlID09IDAgZWxzZSBOb25lCmJlZm9yZSA9IHt9CmRlZiBzdGVwKG5hbWUpOgogICAgZ2xvYmFsIGJlZm9yZQogICAgdCA9IHRpbWUudGltZSgpOyBjb2RlLCBvLCBlID0gcnVuKGRvY2tlciArIFsiY29tcG9zZSIsICItZiIsIGYie3Byb2plY3R9LnlhbWwiLCAidXAiLCAiLWQiXSk7IG5vdyA9IHN0YXRlKCk7IGRpZCA9IFtdCiAgICBmb3IgcywgbmV0IGluICgoInBlZXIiLCAiYmV0d2Vlbi5ndy5wZWVyIiksICgicHJvZy5odHRwIiwgImJldHdlZW4uZ3cucHJvZyIpLCAoImd3IiwgTm9uZSkpOgogICAgICAgIGEsIGIgPSBiZWZvcmUuZ2V0KHMpLCBub3cuZ2V0KHMpCiAgICAgICAgaWYgYiBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IGFic2VudCIpOyBjb250aW51ZQogICAgICAgIGhvdyA9ICJuZXciIGlmIGEgaXMgTm9uZSBvciBhWyJpZCJdICE9IGJbImlkIl0gZWxzZSAicmVzdGFydGVkIiBpZiBhWyJhdCJdICE9IGJbImF0Il0gZWxzZSAiYXMgaXQgd2FzIgogICAgICAgIGlmIG5ldCBpcyBOb25lOiBkaWQuYXBwZW5kKGYie3N9IHtob3d9Iik7IGNvbnRpbnVlCiAgICAgICAgd2FzLCB0aGVuID0gKGFbImlwIl0uZ2V0KG5ldCwgIi0iKSBpZiBhIGVsc2UgIi0iKSwgYlsiaXAiXS5nZXQobmV0LCAiLSIpCiAgICAgICAgbWFjID0gIiIgaWYgYSBpcyBOb25lIGVsc2UgIiwgdGhlIHNhbWUgTUFDIiBpZiBhWyJtYWMiXS5nZXQobmV0KSA9PSBiWyJtYWMiXS5nZXQobmV0KSBlbHNlICIsIGFub3RoZXIgTUFDIgogICAgICAgIGRpZC5hcHBlbmQoZiJ7c30ge2hvd30sIHt0aGVuIGlmIHdhcyBpbiAoJy0nLCB0aGVuKSBlbHNlIHdhcyArICcgLT4gJyArIHRoZW59IiArICgiIFRIRSBTQU1FIiBpZiBhIGFuZCB3YXMgPT0gdGhlbiBhbmQgaG93ICE9ICJhcyBpdCB3YXMiIGVsc2UgIiBBTk9USEVSIiBpZiBhIGFuZCB3YXMgIT0gdGhlbiBlbHNlICIiKSArIChtYWMgaWYgaG93ICE9ICJhcyBpdCB3YXMiIGFuZCBhIGVsc2UgIiIpKQogICAgZm9yIHMgaW4gKCJwZWVyIiwgInByb2ciKToKICAgICAgICByID0gbm93LmdldChzKQogICAgICAgIGlmIHIgYW5kIHJbInJ1bnMiXSA9PSAicnVubmluZyI6CiAgICAgICAgICAgIGZvciBfIGluIHJhbmdlKDQwKToKICAgICAgICAgICAgICAgIGlmIGh0dHAoclsiaWQiXSwgODAwMCwgMyk6IGJyZWFrCiAgICAgICAgICAgICAgICB0aW1lLnNsZWVwKDAuMjUpCiAgICBzYWlkLCBzaW5jZSA9IE5vbmUsIHRpbWUudGltZSgpCiAgICBpZiBub3cuZ2V0KCJndyIsIHt9KS5nZXQoInJ1bnMiKSA9PSAicnVubmluZyI6CiAgICAgICAgd2hpbGUgVHJ1ZToKICAgICAgICAgICAgc2FpZCA9IGh0dHAobm93WyJndyJdWyJpZCJdLCA4MTAwLCAxNSkKICAgICAgICAgICAgaWYgc2FpZCBhbmQgc2FpZC5jb3VudCgib2siKSA9PSAyIG9yIHRpbWUudGltZSgpIC0gc2luY2UgPiAyNTogYnJlYWsKICAgICAgICAgICAgdGltZS5zbGVlcCgwLjUpCiAgICBwcmludChmIntsYWJlbH0gfCB7bmFtZX06IHVwIHtjb2RlfSB8IHsnOyAnLmpvaW4oZGlkKX0gfCBndzoge3NhaWR9IChhZnRlciB7dGltZS50aW1lKCkgLSBzaW5jZTouMWZ9IHMpIiwgZmx1c2g9VHJ1ZSkKICAgIGlmIGNvZGUgIT0gMDogcHJpbnQoIiAgICAgIiArICgoZSBvciBvKS5zdHJpcCgpLnNwbGl0bGluZXMoKSBvciBbIi0iXSlbLTFdWzozMDBdLCBmbHVzaD1UcnVlKQogICAgYmVmb3JlID0gbm93CmRlZiBsb3NlKCpzZXJ2aWNlcyk6CiAgICBmb3IgcyBpbiBzZXJ2aWNlczogcnVuKGRvY2tlciArIFsia2lsbCIsIGJlZm9yZVtzXVsiaWQiXV0pCmRlZiBybSgqc2VydmljZXMpOgogICAgZm9yIHMgaW4gc2VydmljZXM6IHJ1bihkb2NrZXIgKyBbInJtIiwgIi1mIiwgYmVmb3JlW3NdWyJpZCJdXSkKd3JpdGUoKTsgc3RlcCgidGhlIGZpcnN0IHN0YXJ0IikKd3JpdGUocGVlcj0iMiIpOyBzdGVwKCJ0aGUgcGVlcidzIGVudmlyb25tZW50IGNoYW5nZWQiKQp3cml0ZShwZWVyPSIyYiIpOyBzdGVwKCJhbmQgYWdhaW4iKQpsb3NlKCJwZWVyIik7IHJtKCJwZWVyIik7IHN0ZXAoInRoZSBwZWVyIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCmxvc2UoInBlZXIiKTsgc3RlcCgidGhlIHBlZXIga2lsbGVkLCBpdHMgY29udGFpbmVyIGxlZnQiKQpsb3NlKCJwcm9nLmh0dHAiKTsgbG9zZSgicHJvZyIpOyBybSgicHJvZyIsICJwcm9nLmh0dHAiKTsgc3RlcCgidGhlIHJlbGF5IGFuZCBpdHMgcHJvZ3JhbSBraWxsZWQgYW5kIHJlbW92ZWQiKQpsb3NlKCJndyIpOyBybSgiZ3ciKTsgc3RlcCgidGhlIGdhdGV3YXkga2lsbGVkIGFuZCByZW1vdmVkIikKbG9zZSgiZ3ciKTsgbG9zZSgicGVlciIpOyBybSgiZ3ciLCAicGVlciIpOyBzdGVwKCJib3RoIGtpbGxlZCBhbmQgcmVtb3ZlZCIpCnJ1bihkb2NrZXIgKyBbImNvbXBvc2UiLCAiLWYiLCBmIntwcm9qZWN0fS55YW1sIiwgImRvd24iLCAiLXQiLCAiMiJdKQpiZWZvcmUgPSB7fQp3cml0ZShwcm9ncmFtPSIvbm8tc3VjaC5weSIpOyBzdGVwKCJhIGZpcnN0IHN0YXJ0IHdpdGggYSBwZWVyIHRoYXQgZW5kcyBhdCBvbmNlIikKd3JpdGUocGVlcj0iNCIpOyBzdGVwKCJhbmQgdGhlbiB0aGF0IHBlZXIgbWVuZGVkIikKcm0oInBlZXIiKTsgc3RlcCgiYW5kIG1hZGUgYW5ldyBvbmNlIG1vcmUiKQpydW4oZG9ja2VyICsgWyJjb21wb3NlIiwgIi1mIiwgZiJ7cHJvamVjdH0ueWFtbCIsICJkb3duIiwgIi10IiwgIjIiXSkK | base64 -d > addr.py
+
+        docker run -d --privileged --name engine -v $PWD:$PWD docker:$V-dind > /dev/null
+        for i in $(seq 90); do docker exec engine docker info > /dev/null 2>&1 && break; sleep 1; done
+        D="docker exec -w $PWD engine docker"
+        if ! $D compose version > /dev/null 2>&1; then
+          curl -sSfL -o compose https://github.com/docker/compose/releases/download/v2.27.3/docker-compose-linux-x86_64 && chmod +x compose
+          docker exec engine mkdir -p /usr/local/libexec/docker/cli-plugins && docker cp compose engine:/usr/local/libexec/docker/cli-plugins/docker-compose > /dev/null
+        fi
+        for i in 1 2 3; do $D pull -q $IMG > /dev/null 2>&1 && break; sleep 2; done
+
+        echo "engine: $($D version --format '{{.Server.Version}}') compose $($D compose version --short)"
+        timeout 400 python3 addr.py $V $D
+        true

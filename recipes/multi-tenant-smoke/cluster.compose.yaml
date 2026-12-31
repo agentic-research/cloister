@@ -25,9 +25,6 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    depends_on:
-      - alice-tenant
-      - bob-tenant
     command:
       - "serve"
       - "--experimental"

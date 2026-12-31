@@ -11,8 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
-import { WORK, askedOf, declaredTools, heldEdges, madeAnewWith, withAuthority } from "../compose-serves.mjs";
-import { COMPOSE_RUNTIMES } from "../../cli/commands/cluster.mjs";
+import { WORK, declaredTools, heldEdges, withAuthority } from "../compose-serves.mjs";
 import { listRecipes } from "../../cli/commands/init.mjs";
 import { readCluster } from "../../cli/lib/cluster/cluster-directory.mjs";
 import { readCompose } from "../../cli/lib/cluster/compose-file.mjs";
@@ -63,35 +62,12 @@ test("each edge of this checkout's cluster is held, and is dialled where its tar
   ]);
 });
 
-test("what keeps the network namespace or the address of a container that is made anew is made anew with it, and nothing else of this checkout's cluster (ADR-0091 §3, ADR-0075 §23)", () => {
-  const { services } = readCompose(readFileSync(join(ROOT, "cluster.compose.yaml"), "utf8"));
-  const with_ = (...names) => madeAnewWith(names, services);
-  assert.deepEqual(with_(), []);
-  assert.deepEqual(with_(HOST), [HOST]);
-  assert.deepEqual(with_("rosary"), [HOST, "rosary"]);
-  assert.deepEqual(with_("mache"), ["mache"], "the gateway dials its relay");
-  assert.deepEqual(with_("mache.mcp"), [HOST, "mache", "mache.mcp"]);
-  // However many are between.
-  assert.deepEqual(madeAnewWith(["db"], { gw: { depends_on: ["api.http"] }, api: { network_mode: "service:api.http" }, "api.http": { depends_on: ["db"] }, db: {}, web: {} }), ["api", "api.http", "db", "gw"]);
-});
-
-test("the script runs a recipe, or none, on the engine named before it, or on docker", () => {
-  const asked = (...argv) => {
-    const { engine: { bin }, recipe } = askedOf(argv);
-    return [bin, recipe];
-  };
-  assert.deepEqual([asked(), asked("agent-cluster"), asked("podman"), asked("podman", "agent-cluster"), asked("docker", "rosary-dev")], [
-    ["docker", undefined], ["docker", "agent-cluster"], ["podman", undefined], ["podman", "agent-cluster"], ["docker", "rosary-dev"],
-  ]);
-});
-
-test("CI starts this repository's cluster on each engine `cluster up` runs a compose of, and a scaffold of each recipe whose lock pins images", () => {
+test("CI starts this repository's cluster, and a scaffold of each recipe whose lock pins images", () => {
   const { steps } = parse(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")).jobs["compose-serves"];
   const started = steps.flatMap(({ run = "" }) => run.split("\n")).filter((line) => line.startsWith("task smoke:compose-serves"));
   const pinned = listRecipes(join(ROOT, "recipes")).filter((name) => existsSync(join(ROOT, "recipes", name, "cluster.lock.toml")));
-  const others = COMPOSE_RUNTIMES.map(({ bin }) => bin).filter((bin) => bin !== "docker");
-  assert.ok(pinned.length > 0 && others.length > 0);
-  assert.deepEqual(started, ["task smoke:compose-serves", ...[...pinned, ...others].map((name) => `task smoke:compose-serves -- ${name}`)]);
+  assert.ok(pinned.length > 0);
+  assert.deepEqual(started, ["task smoke:compose-serves", ...pinned.map((name) => `task smoke:compose-serves -- ${name}`)]);
 });
 
 test("the cluster with the script's authority in notme's place is one `cluster generate` takes, and its gateway is given the authority's key", async (t) => {

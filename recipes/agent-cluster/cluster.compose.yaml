@@ -26,10 +26,6 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    depends_on:
-      - mache.mcp
-      - notme-identity
-      - rosary
     command:
       - "serve"
       - "--experimental"

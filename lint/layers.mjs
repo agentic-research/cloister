@@ -78,7 +78,6 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/connections.mjs": "core/declaration",
   // Which env rows of a Worker's bundle are its service bindings (ADR-0075 §14).
   "cli/lib/cluster/worker-connections.mjs": "core/declaration",
-  "cli/lib/cluster/start-order.mjs": "core/declaration",
   // The host link: which bundle's workerd a Worker runs in (ADR-0089 §3).
   "cli/lib/cluster/hosts.mjs": "core/declaration",
   // How cloister reaches an input: the socket a uds connection dials, one

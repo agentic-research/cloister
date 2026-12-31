@@ -223,23 +223,23 @@ export function composeNames(text) {
 export const composeArgs = (project, file) => [...(project === null ? [] : ["-p", project]), "-f", file];
 
 /**
- * The services cluster.compose.yaml starts, with each one's image, the user
- * the file names for it, null where that is the image's, and the services it is
- * started after, and its project name, as compose reads them.
+ * The services cluster.compose.yaml starts, with each one's image and the user
+ * the file names for it, null where that is the image's, and its project name,
+ * as compose reads them.
  *
- * Only those are read, and the file writes no variable in any: an image is
+ * Only those are read, and the file writes no variable in either: an image is
  * held to that (`literalText`), and a cluster's name holds no `$`
  * (`clusterNameProblem`). A variable the file requires holds a secret of the
  * gateway's host, in its environment (emit-compose.mjs), and compose, which
  * reads the environment it runs in and the `.env` file beside it, refuses to
  * start the service without it.
  *
- * @returns {{project: string|null, services: Array<{service: string, image: string, user: string | null, after: string[]}>}}
+ * @returns {{project: string|null, services: Array<{service: string, image: string, user: string | null}>}}
  */
 export function composeServices(text) {
   const doc = readYaml(text) ?? {};
   const services = Object.entries(doc.services ?? {})
-    .map(([service, spec]) => ({ service, image: typeof spec?.image === "string" ? literalText(spec.image) : "", user: spec?.user ?? null, after: spec?.depends_on ?? [] }))
+    .map(([service, spec]) => ({ service, image: typeof spec?.image === "string" ? literalText(spec.image) : "", user: spec?.user ?? null }))
     .filter(({ image }) => image !== "")
     .sort((a, b) => (a.service < b.service ? -1 : a.service > b.service ? 1 : 0));
   return { project: composeNames(text).project, services };
@@ -757,13 +757,12 @@ export async function composeUp({ root, file, compose, detach, locked = false },
         override = join(runDir, "images.compose.yaml");
         writeFileSync(override, runOverride(resolved), { mode: 0o600 });
         as = workspace?.user === undefined ? {} : { [WORKSPACE_USER_VARIABLE]: workspace.user };
-        const given = { ...env, ...as };
-        /** Ask compose of the files it is started with, in the environment it is started in. */
-        const ofFiles = (/** @type {string[]} */ args, more = {}) => query(compose[0], [...compose.slice(1), ...ofCluster, "-f", override, ...args], { cwd: root, env: given, ...more });
+        /** Ask compose of the files it is started with. */
+        const ofFiles = (/** @type {string[]} */ args, more) => query(compose[0], [...compose.slice(1), ...ofCluster, "-f", override, ...args], { cwd: root, ...more });
         // Given the run's environment, secrets included, it answers with each
         // value it reads, so its answer is dropped: it reads the files, or says
         // why it does not.
-        const read = await ofFiles(["config"], { stdout: "ignore" });
+        const read = await ofFiles(["config"], { env: { ...env, ...as }, stdout: "ignore" });
         const last = read.status === 0 ? await projectContainers(asked) : { refusal: `compose does not read the compose file${said(read)}` };
         if ("refusal" in last) {
           failures = [last.refusal];
@@ -773,9 +772,9 @@ export async function composeUp({ root, file, compose, detach, locked = false },
           ({ rows, failures } = await removeStrays(last.rows, named.services, asked));
           if (failures.length === 0) {
             const going = await strayNetworks(rows, named.networks, asked);
-            // It asks for the hash of each service, which is of every value
-            // compose reads, and holds none.
-            failures = await clearLastRun(rows, services, going.map(({ network }) => network), { ...asked, compose: ofFiles });
+            // This answer holds no value of the files', and compose is given no
+            // secret for it all the same.
+            failures = await clearLastRun(rows, services, going.map(({ network }) => network), { ...asked, compose: (/** @type {string[]} */ args) => ofFiles(args, { env: quiet.env }) });
             if (failures.length === 0) await removeNetworks(going, asked);
           }
         }
