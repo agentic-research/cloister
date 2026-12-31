@@ -6,269 +6,55 @@ name: measure
 permissions:
   contents: read
 jobs:
-  count:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: files
-      run: |
-        cat > /tmp/count.mjs <<'END_OF_FILE'
-        // What published manifests' containers say of their node and of root's rights: node count.mjs <dir of manifests> <checkout>
-        import { readFileSync, readdirSync } from "node:fs";
-        import { join } from "node:path";
-        const [dir, root] = process.argv.slice(2);
-        const { manifestObjects } = await import(join(root, "cli/lib/cluster/manifest-objects.mjs"));
-        const list = (v) => (Array.isArray(v) ? v : []);
-        const PATHS = { Pod: ["spec"], CronJob: ["spec", "jobTemplate", "spec", "template", "spec"], PodTemplate: ["template", "spec"] };
-        const KINDS = new Set(["Deployment", "DaemonSet", "StatefulSet", "ReplicaSet", "Job", "ReplicationController", "Pod", "CronJob", "PodTemplate"]);
-        const at = (o, path) => path.reduce((v, k) => v?.[k], o);
-        const total = { files: 0, apps: 0, workloads: 0, containers: 0, all3: 0, none3: 0, dropAll: 0, ape: 0, seccomp: 0, nonRoot: 0, reach: 0, reachFiles: 0 };
-        const added = {}, reaches = {};
-        for (const f of readdirSync(dir).sort()) {
-          let objects;
-          try { objects = manifestObjects(readFileSync(join(dir, f), "utf8"), f); } catch (e) { console.log(`${f}: not read: ${String(e.message).slice(0, 160)}`); continue; }
-          const row = { workloads: 0, containers: 0, all3: 0, dropAll: 0, ape: 0, seccomp: 0, nonRoot: 0, services: 0 };
-          const why = new Set();
-          for (const o of objects) {
-            if (o.kind === "Service" && o.apiVersion === "v1") row.services++;
-            if (!KINDS.has(o.kind)) continue;
-            const pod = at(o, PATHS[o.kind] ?? ["spec", "template", "spec"]);
-            if (!pod) continue;
-            row.workloads++;
-            for (const k of ["hostNetwork", "hostPID", "hostIPC"]) if (pod[k]) why.add(k);
-            for (const v of list(pod.volumes)) if (v?.hostPath) why.add("hostPath");
-            if (list(pod.securityContext?.sysctls).length) why.add("sysctls");
-            if (pod.securityContext?.seccompProfile?.type === "Unconfined") why.add("seccomp Unconfined");
-            const notes = at(o, [...(PATHS[o.kind] ?? ["spec", "template", "spec"]).slice(0, -1), "metadata", "annotations"]) ?? {};
-            for (const [k, v] of Object.entries(notes)) if (k.startsWith("container.apparmor.security.beta.kubernetes.io/") && v === "unconfined") why.add("AppArmor unconfined");
-            for (const c of [...list(pod.initContainers), ...list(pod.containers)]) {
-              row.containers++;
-              const s = c.securityContext ?? {};
-              if (s.privileged) why.add("privileged");
-              if (s.procMount === "Unmasked") why.add("procMount");
-              if (s.seccompProfile?.type === "Unconfined") why.add("seccomp Unconfined");
-              if (s.appArmorProfile?.type === "Unconfined") why.add("AppArmor unconfined");
-              for (const p of list(c.ports)) if (p?.hostPort) why.add("hostPort");
-              for (const a of list(s.capabilities?.add)) { why.add(`+${a}`); added[a] = (added[a] ?? 0) + 1; }
-              const d = list(s.capabilities?.drop).some((x) => String(x).toUpperCase() === "ALL");
-              const e = s.allowPrivilegeEscalation === false;
-              const p = ["RuntimeDefault", "Localhost"].includes(s.seccompProfile?.type ?? pod.securityContext?.seccompProfile?.type);
-              if (d) row.dropAll++; if (e) row.ape++; if (p) row.seccomp++;
-              if ((s.runAsNonRoot ?? pod.securityContext?.runAsNonRoot) === true) row.nonRoot++;
-              if (d && e && p) row.all3++;
-              if (!d && !e && !p) total.none3++;
-            }
-          }
-          total.files++;
-          if (row.workloads === 0) continue;
-          total.apps++;
-          for (const k of ["workloads", "containers", "all3", "dropAll", "ape", "seccomp", "nonRoot"]) total[k] += row[k];
-          if (why.size) total.reachFiles++;
-          for (const w of why) reaches[w] = (reaches[w] ?? 0) + 1;
-          console.log(`${f.replace(".yaml", "")}: ${row.workloads} workloads, ${row.services} Services, ${row.containers} containers: all three ${row.all3}, drop ALL ${row.dropAll}, no escalation ${row.ape}, seccomp ${row.seccomp}, runAsNonRoot ${row.nonRoot} | ${[...why].join(", ") || "-"}`);
-        }
-        console.log("TOTAL", JSON.stringify(total));
-        console.log("reaching, by files", JSON.stringify(reaches));
-        console.log("added", JSON.stringify(added));
-        END_OF_FILE
-        cat > /tmp/real.txt <<'END_OF_FILE'
-        knative-crds https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-crds.yaml
-        knative-core https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-core.yaml
-        kourier https://github.com/knative-extensions/net-kourier/releases/download/knative-v1.24.0/kourier.yaml
-        cert-manager https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml
-        ingress-nginx https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.12.0/deploy/static/provider/kind/deploy.yaml
-        metallb https://raw.githubusercontent.com/metallb/metallb/v0.14.9/config/manifests/metallb-native.yaml
-        calico https://raw.githubusercontent.com/projectcalico/calico/v3.29.1/manifests/calico.yaml
-        argo-cd https://raw.githubusercontent.com/argoproj/argo-cd/v2.13.2/manifests/install.yaml
-        flux https://github.com/fluxcd/flux2/releases/download/v2.4.0/install.yaml
-        prometheus-operator https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.79.2/bundle.yaml
-        metrics-server https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
-        strimzi https://github.com/strimzi/strimzi-kafka-operator/releases/download/0.45.0/strimzi-cluster-operator-0.45.0.yaml
-        bookinfo https://raw.githubusercontent.com/istio/istio/1.24.2/samples/bookinfo/platform/kube/bookinfo.yaml
-        guestbook https://raw.githubusercontent.com/kubernetes/examples/master/guestbook/all-in-one/guestbook-all-in-one.yaml
-        online-boutique https://raw.githubusercontent.com/GoogleCloudPlatform/microservices-demo/v0.10.2/release/kubernetes-manifests.yaml
-        longhorn https://raw.githubusercontent.com/longhorn/longhorn/v1.7.2/deploy/longhorn.yaml
-        gateway-api https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.2.1/experimental-install.yaml
-        contour https://raw.githubusercontent.com/projectcontour/contour/v1.30.1/examples/render/contour.yaml
-        keda https://github.com/kedacore/keda/releases/download/v2.16.1/keda-2.16.1.yaml
-        rook-crds https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/crds.yaml
-        rook-operator https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/operator.yaml
-        cnpg https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.25/releases/cnpg-1.25.0.yaml
-        tekton https://storage.googleapis.com/tekton-releases/pipeline/previous/v0.66.0/release.yaml
-        emojivoto https://run.linkerd.io/emojivoto.yml
-        cassandra https://raw.githubusercontent.com/kubernetes/examples/master/cassandra/cassandra-statefulset.yaml
-        flannel https://github.com/flannel-io/flannel/releases/download/v0.26.2/kube-flannel.yml
-        kured https://github.com/kubereboot/kured/releases/download/1.17.0/kured-1.17.0-dockerhub.yaml
-        sealed-secrets https://github.com/bitnami-labs/sealed-secrets/releases/download/v0.27.3/controller.yaml
-        external-secrets-crds https://raw.githubusercontent.com/external-secrets/external-secrets/v0.12.1/deploy/crds/bundle.yaml
-        dashboard https://raw.githubusercontent.com/kubernetes/dashboard/v2.7.0/aio/deploy/recommended.yaml
-        argo-workflows https://github.com/argoproj/argo-workflows/releases/download/v3.6.2/install.yaml
-        node-problem https://raw.githubusercontent.com/kubernetes/node-problem-detector/v0.8.20/deployment/node-problem-detector.yaml
-        nvidia-plugin https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.0/deployments/static/nvidia-device-plugin.yml
-        local-path https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.30/deploy/local-path-storage.yaml
-        kyverno https://github.com/kyverno/kyverno/releases/download/v1.13.2/install.yaml
-        gatekeeper https://raw.githubusercontent.com/open-policy-agent/gatekeeper/v3.18.1/deploy/gatekeeper.yaml
-        vitess https://raw.githubusercontent.com/vitessio/vitess/v21.0.1/examples/operator/operator.yaml
-        elastic https://download.elastic.co/downloads/eck/2.16.0/crds.yaml
-        END_OF_FILE
-    - name: fetch
-      run: |
-        mkdir -p /tmp/real
-        while read -r name url; do
-          [ -n "$name" ] || continue
-          curl -fsSL --retry 2 -m 60 -o "/tmp/real/$name.yaml" "$url" || { echo "not fetched: $name"; rm -f "/tmp/real/$name.yaml"; }
-        done < /tmp/real.txt
-        ls /tmp/real | wc -l
-    - name: count
-      run: |
-        node /tmp/count.mjs /tmp/real "$PWD"
-  admits:
+  words:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
     - name: files
       run: |
-        cat > /tmp/admits.mjs <<'END_OF_FILE'
-        // What a namespace labelled for a Pod Security level refuses, one field at a time: node admits.mjs <kubectl context>
-        import { spawnSync } from "node:child_process";
-        const kubectl = (args, input) => spawnSync("kubectl", args, { input, encoding: "utf8", timeout: 30000 });
-        for (const level of ["baseline", "restricted"]) {
-          kubectl(["create", "namespace", `is-${level}`]);
-          kubectl(["label", "namespace", `is-${level}`, `pod-security.kubernetes.io/enforce=${level}`]);
+        cat > /tmp/words.sh <<'END_OF_FILE'
+        set +e
+        for f in pod.spec.hostPID pod.spec.hostIPC pod.spec.hostNetwork pod.spec.hostUsers pod.spec.shareProcessNamespace pod.spec.ephemeralContainers pod.spec.volumes.hostPath pod.spec.volumes.hostPath.path pod.spec.volumes.nfs pod.spec.volumes.image pod.spec.volumes.csi pod.spec.securityContext.sysctls pod.spec.securityContext.windowsOptions.hostProcess pod.spec.securityContext.seccompProfile pod.spec.securityContext.appArmorProfile pod.spec.containers.securityContext.privileged pod.spec.containers.securityContext.allowPrivilegeEscalation pod.spec.containers.securityContext.capabilities pod.spec.containers.securityContext.capabilities.add pod.spec.containers.securityContext.capabilities.drop pod.spec.containers.securityContext.procMount pod.spec.containers.securityContext.seccompProfile pod.spec.containers.securityContext.seccompProfile.type pod.spec.containers.securityContext.appArmorProfile pod.spec.containers.securityContext.appArmorProfile.type pod.spec.containers.securityContext.seLinuxOptions pod.spec.containers.securityContext.runAsNonRoot pod.spec.containers.securityContext.runAsUser pod.spec.containers.livenessProbe.httpGet.host pod.spec.containers.livenessProbe.tcpSocket.host pod.spec.containers.lifecycle.postStart.httpGet.host pod.spec.containers.lifecycle.postStart.tcpSocket pod.spec.automountServiceAccountToken persistentvolume.spec.hostPath persistentvolume.spec.local namespace.metadata.labels; do
+          echo "EXPLAIN $f"; kubectl explain "$f" 2>&1 | sed -n '/^DESCRIPTION/,/^FIELDS/p' | sed '/^FIELDS/d' | sed 's/^/  | /'
+        done
+        kubectl get --raw /openapi/v3/api/v1 > /tmp/core.json
+        node - <<'JS'
+        const { components: { schemas } } = JSON.parse(require("fs").readFileSync("/tmp/core.json", "utf8"));
+        for (const n of ["PodSpec", "Container", "EphemeralContainer", "SecurityContext", "PodSecurityContext", "Volume", "PersistentVolumeSpec", "Probe", "Lifecycle", "LifecycleHandler", "HTTPGetAction", "TCPSocketAction", "GRPCAction", "ExecAction", "ResourceRequirements", "VolumeMount", "VolumeDevice", "SELinuxOptions", "SeccompProfile", "AppArmorProfile", "WindowsSecurityContextOptions", "ContainerPort", "ObjectMeta"]) {
+          const s = schemas[`io.k8s.api.core.v1.${n}`] ?? schemas[`io.k8s.apimachinery.pkg.apis.meta.v1.${n}`];
+          console.log(`FIELDS ${n}: ${Object.keys(s?.properties ?? {}).join(" ")}`);
         }
-        console.log(kubectl(["version"]).stdout.trim().replace(/\n/g, " | "));
-        const HELD = { allowPrivilegeEscalation: false, runAsNonRoot: true, capabilities: { drop: ["ALL"] }, seccompProfile: { type: "RuntimeDefault" } };
-        const c = (securityContext, more = {}) => ({ spec: { containers: [{ name: "c", image: "x.invalid/y:1", securityContext, ...more }] } });
-        const p = (spec, metadata = {}) => ({ metadata, spec: { containers: [{ name: "c", image: "x.invalid/y:1", securityContext: HELD }], ...spec } });
-        const held = (more) => c({ ...HELD, ...more });
-        const CAPS = ["AUDIT_CONTROL", "AUDIT_READ", "AUDIT_WRITE", "BLOCK_SUSPEND", "BPF", "CHECKPOINT_RESTORE", "CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH", "FOWNER", "FSETID", "IPC_LOCK", "IPC_OWNER", "KILL", "LEASE", "LINUX_IMMUTABLE", "MAC_ADMIN", "MAC_OVERRIDE", "MKNOD", "NET_ADMIN", "NET_BIND_SERVICE", "NET_BROADCAST", "NET_RAW", "PERFMON", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYSLOG", "SYS_ADMIN", "SYS_BOOT", "SYS_CHROOT", "SYS_MODULE", "SYS_NICE", "SYS_PACCT", "SYS_PTRACE", "SYS_RAWIO", "SYS_RESOURCE", "SYS_TIME", "SYS_TTY_CONFIG", "WAKE_ALARM"];
-        const VOLUMES = { emptyDir: {}, hostPath: { path: "/" }, configMap: { name: "a" }, secret: { secretName: "a" }, downwardAPI: { items: [] }, projected: { sources: [] }, persistentVolumeClaim: { claimName: "a" }, ephemeral: { volumeClaimTemplate: { spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: "1Gi" } } } } }, csi: { driver: "x.example" }, nfs: { server: "a", path: "/" }, iscsi: { targetPortal: "1.2.3.4:3260", iqn: "iqn.a", lun: 0 }, image: { reference: "x.invalid/y:1" } };
-        const cases = {
-          "says nothing": c(undefined), "held": c(HELD),
-          privileged: held({ privileged: true, allowPrivilegeEscalation: undefined }), "privileged: false": held({ privileged: false }),
-          hostPID: p({ hostPID: true }), hostIPC: p({ hostIPC: true }), hostNetwork: p({ hostNetwork: true }), "hostUsers: false": p({ hostUsers: false }), "hostUsers: true": p({ hostUsers: true }),
-          shareProcessNamespace: p({ shareProcessNamespace: true }),
-          hostPort: held({}), "host IP of a port": held({}),
-          ...Object.fromEntries(CAPS.map((name) => [`+${name}`, held({ capabilities: { drop: ["ALL"], add: [name] } })])),
-          "+CAP_NET_ADMIN": held({ capabilities: { drop: ["ALL"], add: ["CAP_NET_ADMIN"] } }), "+net_admin": held({ capabilities: { drop: ["ALL"], add: ["net_admin"] } }), "+ALL": held({ capabilities: { drop: ["ALL"], add: ["ALL"] } }), "+all": held({ capabilities: { drop: ["ALL"], add: ["all"] } }), "+an unknown one": held({ capabilities: { drop: ["ALL"], add: ["NO_SUCH"] } }),
-          "drops nothing": held({ capabilities: undefined }), "drops all": held({ capabilities: { drop: ["all"] } }), "drops CAP_ALL": held({ capabilities: { drop: ["CAP_ALL"] } }), "drops NET_RAW alone": held({ capabilities: { drop: ["NET_RAW"] } }),
-          "escalation true": held({ allowPrivilegeEscalation: true }), "escalation unset": held({ allowPrivilegeEscalation: undefined }),
-          "seccomp unset": held({ seccompProfile: undefined }), "seccomp Unconfined": held({ seccompProfile: { type: "Unconfined" } }), "seccomp Localhost": held({ seccompProfile: { type: "Localhost", localhostProfile: "a.json" } }),
-          "seccomp Unconfined of the pod, the container's RuntimeDefault": p({ securityContext: { seccompProfile: { type: "Unconfined" } } }), "seccomp of the pod alone": { spec: { securityContext: { seccompProfile: { type: "RuntimeDefault" } }, containers: [{ name: "c", image: "x.invalid/y:1", securityContext: { ...HELD, seccompProfile: undefined } }] } },
-          "procMount Unmasked": held({ procMount: "Unmasked" }), "procMount Unmasked, in a user namespace": { spec: { hostUsers: false, containers: [{ name: "c", image: "x.invalid/y:1", securityContext: { ...HELD, procMount: "Unmasked" } }] } },
-          "AppArmor Unconfined": held({ appArmorProfile: { type: "Unconfined" } }), "AppArmor RuntimeDefault": held({ appArmorProfile: { type: "RuntimeDefault" } }), "AppArmor Localhost": held({ appArmorProfile: { type: "Localhost", localhostProfile: "a" } }),
-          "AppArmor by annotation": p({}, { annotations: { "container.apparmor.security.beta.kubernetes.io/c": "unconfined" } }), "seccomp by annotation": p({}, { annotations: { "seccomp.security.alpha.kubernetes.io/pod": "unconfined" } }),
-          "SELinux type spc_t": held({ seLinuxOptions: { type: "spc_t" } }), "SELinux type container_t": held({ seLinuxOptions: { type: "container_t" } }), "SELinux user": held({ seLinuxOptions: { user: "system_u" } }), "SELinux role": held({ seLinuxOptions: { role: "system_r" } }), "SELinux level": held({ seLinuxOptions: { level: "s0:c1,c2" } }),
-          "sysctl kernel.shm_rmid_forced": p({ securityContext: { sysctls: [{ name: "kernel.shm_rmid_forced", value: "1" }] } }), "sysctl net.ipv4.ip_unprivileged_port_start": p({ securityContext: { sysctls: [{ name: "net.ipv4.ip_unprivileged_port_start", value: "0" }] } }), "sysctl kernel.msgmax": p({ securityContext: { sysctls: [{ name: "kernel.msgmax", value: "1" }] } }), "sysctl net.core.somaxconn": p({ securityContext: { sysctls: [{ name: "net.core.somaxconn", value: "1" }] } }),
-          "runs as root": held({ runAsNonRoot: undefined, runAsUser: 0 }), "runAsNonRoot unset": held({ runAsNonRoot: undefined }), "runAsUser 0 of the pod": p({ securityContext: { runAsUser: 0 } }),
-          hostProcess: { spec: { hostNetwork: true, securityContext: { windowsOptions: { hostProcess: true, runAsUserName: "NT AUTHORITY\\SYSTEM" } }, containers: [{ name: "c", image: "x.invalid/y:1", securityContext: { runAsNonRoot: true } }] } },
-          "a probe of another host": held({}), "a hook of another host": held({}), "a probe with no host": held({}),
-          ...Object.fromEntries(Object.entries(VOLUMES).map(([kind, v]) => [`volume ${kind}`, p({ volumes: [{ name: "v", [kind]: v }] })])),
-          "an init container privileged": p({ initContainers: [{ name: "i", image: "x.invalid/y:1", securityContext: { privileged: true } }] }),
-          "a mount with propagation": { spec: { volumes: [{ name: "v", emptyDir: {} }], containers: [{ name: "c", image: "x.invalid/y:1", securityContext: HELD, volumeMounts: [{ name: "v", mountPath: "/v", mountPropagation: "Bidirectional" }] }] } },
-          "a service account's token": p({ automountServiceAccountToken: true }),
-          "an ephemeral container": p({ ephemeralContainers: [{ name: "e", image: "x.invalid/y:1", securityContext: { privileged: true } }] }),
-          "a restartable init container privileged": p({ initContainers: [{ name: "i", image: "x.invalid/y:1", restartPolicy: "Always", securityContext: { privileged: true } }] }),
-          "a device by its resource": { spec: { containers: [{ name: "c", image: "x.invalid/y:1", securityContext: HELD, resources: { limits: { "nvidia.com/gpu": "1" } } }] } },
-          "a field the API does not know": p({ hostNetworks: true }),
-          "privileged in another letter case": held({ Privileged: true }),
-          "privileged as a text": held({ privileged: "true" }),
-        };
-        cases.hostPort.spec.containers[0].ports = [{ containerPort: 80, hostPort: 8080 }];
-        cases["host IP of a port"].spec.containers[0].ports = [{ containerPort: 80, hostIP: "0.0.0.0" }];
-        cases["a probe of another host"].spec.containers[0].livenessProbe = { httpGet: { port: 80, host: "10.0.0.1" } };
-        cases["a hook of another host"].spec.containers[0].lifecycle = { postStart: { httpGet: { port: 80, host: "10.0.0.1" } } };
-        cases["a probe with no host"].spec.containers[0].livenessProbe = { httpGet: { port: 80 } };
-        for (const [name, pod] of Object.entries(cases)) {
-          const said = ["default", "is-baseline", "is-restricted"].map((ns) => {
-            const body = JSON.stringify({ apiVersion: "v1", kind: "Pod", ...pod, metadata: { ...pod.metadata, name: "t", namespace: ns } });
-            const r = kubectl(["create", "--dry-run=server", "-o", "name", "-f", "-"], body);
-            if (r.status === 0) return `taken${r.stderr.trim() ? ` (${r.stderr.trim().slice(0, 160)})` : ""}`;
-            return r.stderr.trim().replace(/^Error from server( \(\w+\))?: error when creating "STDIN": /, "").replace(/^Error from server( \(\w+\))?: /, "").replace(/^pods "t" is forbidden: violates PodSecurity /, "REFUSED ").slice(0, 330);
-          });
-          console.log(`CASE ${name}: none=${said[0]} || baseline=${said[1]} || restricted=${said[2]}`);
+        JS
+        kubectl create namespace held; kubectl label namespace held pod-security.kubernetes.io/enforce=baseline
+        ask() { # <name> <json of a container's more fields> [<json of the pod's more fields>]
+          local answer
+          answer=$(printf '{"apiVersion":"v1","kind":"Pod","metadata":{"name":"t","namespace":"held"},"spec":%s}' "$(node -e 'const [c, p] = process.argv.slice(1); console.log(JSON.stringify({ containers: [{ name: "c", image: "x.invalid/y:1", ...JSON.parse(c) }], ...JSON.parse(p || "{}") }))' "$2" "${3:-}")" | kubectl create --dry-run=server -o name -f - 2>&1 | tr '\n' ' ' | cut -c1-330)
+          echo "ASK $1: $answer"
         }
+        ask "a TCP probe of another host" '{"readinessProbe":{"tcpSocket":{"port":80,"host":"10.0.0.1"}}}'
+        ask "a start probe of another host" '{"startupProbe":{"httpGet":{"port":80,"host":"10.0.0.1"}}}'
+        ask "a probe of its own address by name" '{"startupProbe":{"httpGet":{"port":80,"host":"127.0.0.1"}}}'
+        ask "a probe of an empty host" '{"startupProbe":{"httpGet":{"port":80,"host":""}}}'
+        ask "a stop hook of another host" '{"lifecycle":{"preStop":{"httpGet":{"port":80,"host":"10.0.0.1"}}}}'
+        ask "a stop hook over TCP" '{"lifecycle":{"preStop":{"tcpSocket":{"port":80,"host":"10.0.0.1"}}}}'
+        ask "a probe with a Host header" '{"startupProbe":{"httpGet":{"port":80,"httpHeaders":[{"name":"Host","value":"x"}]}}}'
+        ask "an init container's probe" '{}' '{"initContainers":[{"name":"i","image":"x.invalid/y:1","restartPolicy":"Always","startupProbe":{"httpGet":{"port":80,"host":"10.0.0.1"}}}]}'
+        for t in container_init_t container_kvm_t container_engine_t "" ; do ask "SELinux type $t" "{\"securityContext\":{\"seLinuxOptions\":{\"type\":\"$t\"}}}"; done
+        for s in kernel.shm_rmid_forced net.ipv4.ip_local_port_range net.ipv4.tcp_syncookies net.ipv4.ping_group_range net.ipv4.ip_unprivileged_port_start net.ipv4.ip_local_reserved_ports net.ipv4.tcp_keepalive_time net.ipv4.tcp_fin_timeout net.ipv4.tcp_keepalive_intvl net.ipv4.tcp_keepalive_probes net.ipv4.tcp_rmem net.ipv4.tcp_wmem net.ipv4.tcp_slow_start_after_idle net.ipv4.tcp_notsent_lowat net.ipv4.ip_forward fs.mqueue.msg_max; do ask "sysctl $s" '{}' "{\"securityContext\":{\"sysctls\":[{\"name\":\"$s\",\"value\":\"1\"}]}}"; done
+        ask "hostPort 0" '{"ports":[{"containerPort":80,"hostPort":0}]}'
+        ask "a hostPath that is null" '{}' '{"volumes":[{"name":"v","hostPath":null,"emptyDir":{}}]}'
+        ask "two sources" '{}' '{"volumes":[{"name":"v","hostPath":{"path":"/"},"emptyDir":{}}]}'
+        ask "a volume of no source" '{}' '{"volumes":[{"name":"v"}]}'
+        printf '%s' '{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"d","namespace":"held"},"spec":{"selector":{"matchLabels":{"a":"b"}},"template":{"metadata":{"labels":{"a":"b"}},"spec":{"hostPID":true,"containers":[{"name":"c","image":"x.invalid/y:1"}],"ephemeralContainers":[{"name":"e","image":"x.invalid/y:1"}]}}}}' | kubectl create --dry-run=server -o name -f - 2>&1 | sed 's/^/ASK a Deployment with an ephemeral container: /'
+        printf '%s' '{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"d","namespace":"held"},"spec":{"selector":{"matchLabels":{"a":"b"}},"template":{"metadata":{"labels":{"a":"b"}},"spec":{"hostPID":true,"containers":[{"name":"c","image":"x.invalid/y:1"}]}}}}' | kubectl create --dry-run=server -o name -f - 2>&1 | sed 's/^/ASK a Deployment with hostPID: /'
+        for level in "" none Baseline baselin; do kubectl label --overwrite namespace held "pod-security.kubernetes.io/enforce=$level" 2>&1 | sed "s/^/ASK the label '$level': /"; done
+        kubectl label --overwrite namespace held pod-security.kubernetes.io/enforce-version=v1.24 pod-security.kubernetes.io/enforce=baseline 2>&1 | sed 's/^/ASK a version: /'
+        ask "a probe of another host, by the rules of 1.24" '{"startupProbe":{"httpGet":{"port":80,"host":"10.0.0.1"}}}'
+        true
         END_OF_FILE
     - name: cluster
       run: |
-        kind version
-        kind create cluster --name admits --wait 120s
+        kind create cluster --name words --wait 120s
     - name: ask
       run: |
-        node /tmp/admits.mjs
-  rights:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-    - name: files
-      run: |
-        cat > /tmp/rights.mjs <<'END_OF_FILE'
-        // What each way of writing a container's rights gives its first process, on a real cluster: node rights.mjs
-        import { spawnSync } from "node:child_process";
-        const kubectl = (args, input) => spawnSync("kubectl", args, { input, encoding: "utf8", timeout: 60000, maxBuffer: 64 * 1024 * 1024 });
-        kubectl(["create", "namespace", "rights"]);
-        const IMAGE = "busybox:1.37";
-        const READ = ["sh", "-c", "grep -E '^(Uid|CapEff|CapBnd|CapPrm|NoNewPrivs|Seccomp):' /proc/self/status | tr -s '\\t ' ' ' | tr '\\n' ' '; echo; cat /proc/self/attr/current 2>/dev/null; echo"];
-        const caps = (add, drop) => ({ capabilities: { ...(drop && { drop }), ...(add && { add }) } });
-        const CASES = {
-          "says nothing": [undefined],
-          "drop ALL": [caps(null, ["ALL"])], "drop all": [caps(null, ["all"])], "drop CAP_ALL": [caps(null, ["CAP_ALL"])], "drop cap_all": [caps(null, ["cap_all"])], "drop All": [caps(null, ["All"])],
-          "drop NET_RAW": [caps(null, ["NET_RAW"])], "drop CAP_NET_RAW": [caps(null, ["CAP_NET_RAW"])], "drop net_raw": [caps(null, ["net_raw"])], "drop an unknown one": [caps(null, ["NO_SUCH"])],
-          "add NET_ADMIN": [caps(["NET_ADMIN"], ["ALL"])], "add CAP_NET_ADMIN": [caps(["CAP_NET_ADMIN"], ["ALL"])], "add net_admin": [caps(["net_admin"], ["ALL"])], "add cap_net_admin": [caps(["cap_net_admin"], ["ALL"])],
-          "add an unknown one": [caps(["NO_SUCH"], ["ALL"])], "add ALL drop ALL": [caps(["ALL"], ["ALL"])], "add ALL": [caps(["ALL"], null)], "add all": [caps(["all"], null)], "add ALL drop NET_ADMIN": [caps(["ALL"], ["NET_ADMIN"])],
-          "add and drop the same": [caps(["NET_ADMIN"], ["NET_ADMIN"])], "add CHOWN drop CHOWN": [caps(["CHOWN"], ["CHOWN"])], "add CHOWN drop ALL, CHOWN": [caps(["CHOWN"], ["ALL", "CHOWN"])],
-          "no escalation": [{ allowPrivilegeEscalation: false }], "escalation": [{ allowPrivilegeEscalation: true, ...caps(null, ["ALL"]) }],
-          "privileged": [{ privileged: true }], "privileged, drop ALL": [{ privileged: true, ...caps(null, ["ALL"]) }], "privileged, RuntimeDefault": [{ privileged: true, seccompProfile: { type: "RuntimeDefault" } }],
-          "user 1000": [{ runAsUser: 1000 }], "user 1000, add NET_ADMIN": [{ runAsUser: 1000, ...caps(["NET_ADMIN"], ["ALL"]) }],
-          "seccomp of the pod": [undefined, { seccompProfile: { type: "RuntimeDefault" } }], "seccomp Unconfined over the pod's": [{ seccompProfile: { type: "Unconfined" } }, { seccompProfile: { type: "RuntimeDefault" } }], "seccomp RuntimeDefault over the pod's Unconfined": [{ seccompProfile: { type: "RuntimeDefault" } }, { seccompProfile: { type: "Unconfined" } }],
-          "capabilities of the pod": [undefined, { capabilities: { drop: ["ALL"] } }],
-          "runAsNonRoot, an image of a named user": [{ runAsNonRoot: true }, undefined, "memcached:1.6-alpine"], "runAsNonRoot, an image that names none": [{ runAsNonRoot: true }],
-          "in a user namespace": [undefined, undefined, undefined, { hostUsers: false }], "in a user namespace, privileged": [{ privileged: true }, undefined, undefined, { hostUsers: false }],
-        };
-        const name = (i) => `c${i}`;
-        const said = new Map();
-        for (const [i, [title, [context, pod, image, more]]] of Object.entries(CASES).entries()) {
-          const body = { apiVersion: "v1", kind: "Pod", metadata: { name: name(i), namespace: "rights" }, spec: { restartPolicy: "Never", terminationGracePeriodSeconds: 0, ...more, ...(pod && { securityContext: pod }), containers: [{ name: "c", image: image ?? IMAGE, command: READ, ...(context && { securityContext: context }) }] } };
-          const r = kubectl(["create", "--validate=ignore", "-f", "-"], JSON.stringify(body));
-          if (r.status !== 0) said.set(title, `REFUSED by the API: ${r.stderr.trim().replace(/\s+/g, " ").slice(0, 300)}`);
-        }
-        for (const deadline = Date.now() + 100000; Date.now() < deadline;) {
-          const { items } = JSON.parse(kubectl(["get", "pods", "-n", "rights", "-o", "json"]).stdout);
-          const waits = items.filter(({ status }) => !["Succeeded", "Failed"].includes(status.phase) && !/Error|BackOff/.test(status.containerStatuses?.[0]?.state?.waiting?.reason ?? ""));
-          if (waits.length === 0) break;
-          spawnSync("sleep", ["2"]);
-        }
-        const { items } = JSON.parse(kubectl(["get", "pods", "-n", "rights", "-o", "json"]).stdout);
-        for (const [i, title] of Object.keys(CASES).entries()) {
-          if (said.has(title)) { console.log(`RIGHTS ${title}: ${said.get(title)}`); continue; }
-          const row = items.find(({ metadata }) => metadata.name === name(i));
-          const state = row?.status.containerStatuses?.[0]?.state ?? {};
-          const why = state.waiting ? `waiting: ${state.waiting.reason}: ${state.waiting.message ?? ""}` : "";
-          const log = kubectl(["logs", "-n", "rights", name(i)]).stdout.trim().replace(/\s+/g, " ");
-          console.log(`RIGHTS ${title}: ${row?.status.phase} ${why.slice(0, 300)} ${log}`);
-        }
-        console.log(kubectl(["get", "nodes", "-o", "wide", "--no-headers"]).stdout.trim());
-        END_OF_FILE
-    - name: cluster
-      run: |
-        kind version
-        kind create cluster --name rights --wait 120s
-    - name: ask
-      run: |
-        node /tmp/rights.mjs
+        bash /tmp/words.sh
