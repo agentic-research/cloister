@@ -168,7 +168,8 @@ securityContext:
 A pod is a guest of its node, so `cluster k8s` refuses one that asks for its
 node's network, processes or files, or for a privileged container. To give a
 bundle a directory of a node's, apply a PersistentVolume for it apart from these
-manifests, and claim it in the bundle's own (`persistentVolumeClaim`). What runs
+manifests, and claim it in the bundle's own (`persistentVolumeClaim`). Name that
+claim in the volume (`claimRef`), or the first that fits takes it. What runs
 the node itself, such as a network plugin or a storage driver, is no bundle:
 apply it apart, and declare a connection to its Service where a bundle calls it.
 The namespace `cluster k8s` writes for a bundle placed `kubernetes` is held to
@@ -199,11 +200,55 @@ kubernetesService = { name = "kubernetes", namespace = "default", port = 443 }
 ```
 
 Then leave that line out of a manifest of yours. `true` says the same, but
-Knative refuses it. What the program may do at that server is what its service
-account may: bind a Role to the account in a file of your own, and list the file
-in the placement row's `extraManifests`
+Knative refuses it
 ([ADR-0078](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)
 §14).
+
+What the program may do at that server is what its service account may. Say it
+by a Role and a RoleBinding, in a file of your own that the placement row lists
+in `extraManifests`:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dashboard
+  namespace: dashboard
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, pods]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dashboard
+  namespace: dashboard
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dashboard
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: dashboard
+```
+
+That gives it rights in the bundle's own namespace. `cluster k8s` reads them,
+and refuses one by which the program could undo what holds it there, or reach
+past its bundle. A change of its Namespace, a write of a NetworkPolicy or a
+Service, and the verbs `escalate` and `bind` are such rights, and ADR-0078 §15
+lists the others. A `*` gives them too, so name what the program needs. The
+binding names the bundle's own accounts, or people.
+
+What is the whole cluster's is no bundle's, and `cluster k8s` refuses it in a
+manifest: a ClusterRole or its binding, a CustomResourceDefinition, a webhook's
+configuration, a PersistentVolume, a PriorityClass. Whoever runs the cluster
+applies it before these manifests, and apart from them. A dashboard that reads
+every namespace gets its rights that way. A controller with kinds of its own is
+applied so as a whole
+([ADR-0078](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)
+§15).
 
 If your cluster adds a container to each pod that changes the pod's network, as
 a mesh's may, that level refuses the pod. Declare the bundle's Namespace in its
@@ -299,6 +344,11 @@ spec:
     - port: 80
       targetPort: 8080
 ```
+
+The cluster gives that Service its address, and lists by itself the pods that
+answer for it. `cluster k8s` refuses a manifest that says either: `externalIPs`,
+by which the Service would answer at an address of somebody else's, or an
+EndpointSlice, by which it would send its callers to one.
 
 A caller through a node port may arrive with a node's address. To narrow the
 policy by the caller's own, set `externalTrafficPolicy: Local` on the Service.

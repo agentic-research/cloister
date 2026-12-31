@@ -69,6 +69,10 @@ kept in its cluster reaches nothing of its engine's host either.
 Amended a fourth time 2026-12-31 (§12, §14): a pod holds a token for its
 cluster's API server only where its bundle declares that it calls that server.
 
+Amended a fifth time 2026-12-31 (§12, §14, §15): a bundle's manifest holds
+nothing that is the whole cluster's, and lets no program of its bundle undo what
+holds it.
+
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -917,7 +921,7 @@ refused whose pods ask for:
 | What | By |
 |---|---|
 | their node's network, processes or shared memory | `hostNetwork`, `hostPID`, `hostIPC`, and a Windows pod's `hostProcess` |
-| a directory of their node's | a `hostPath` volume, or a PersistentVolume in the manifest that names one (`hostPath`, `local`) |
+| a directory of their node's | a `hostPath` volume, or a PersistentVolume in the manifest that names one (`hostPath`, `local`) *(since the same date none is in a manifest: §15)* |
 | every right of root's over their node | `privileged` |
 | less to hold them there | a seccomp or AppArmor profile that is `Unconfined`, an unmasked `/proc` (`procMount`), an SELinux user or role of their own, and an SELinux type or a kernel setting (`sysctls`) that the level below admits for no pod |
 | a call that their node makes | a `host` in a probe or a lifecycle hook, which no policy on the bundle's calls holds (§10) |
@@ -929,7 +933,8 @@ A port opened on the node (`hostPort`) is refused as before, unless
 Each has another way:
 
 - A pod claims its node's directory (`persistentVolumeClaim`), from a
-  PersistentVolume that whoever runs the node applies.
+  PersistentVolume that whoever runs the node applies, and that names the claim
+  (§15).
 - A probe that names no `host` asks the pod itself, and its `httpHeaders` may
   name a `Host`.
 - What runs a node, such as a network plugin or a storage driver, is no bundle.
@@ -986,7 +991,8 @@ Namespace in its manifest, at `privileged`.
   cluster has put there;
 - what a pod may do through the cluster's API, by its service account. *Amended
   2026-12-31:* a pod holds a token for that API only where its bundle declares
-  that it calls it (§14);
+  that it calls it (§14), and what a manifest lets its program do there is held
+  to its bundle (§15);
 - a cluster whose API server is older than 1.37, which goes by its own rules;
 - what a plan says of any of this, which `inspect` does not compare.
 
@@ -1180,7 +1186,9 @@ refuses (ADR-0070 §2).
 **What is not held yet:**
 
 - what the account may do at that server: the Roles and bindings that a manifest
-  holds are copied as they are;
+  holds are copied as they are. *Amended 2026-12-31:* they are read, and give the
+  program no right by which it could undo what holds it, or reach past its
+  bundle (§15);
 - a pod that no manifest shows, which holds its account's token unless what
   makes it says otherwise. The admission policy that §12 names would hold it
   too;
@@ -1224,6 +1232,147 @@ lowered-knative jobs ask each program of their bundles that keeps running
 whether its pod holds a token. Each cluster has one bundle that declares the
 connection, and the API server knows it by its token. In the first, once that
 bundle declares the connection no more, its new pod holds none.
+
+### 15. Amendment (2026-12-31): a manifest keeps to its bundle's namespace, and lets no program undo what holds it there
+
+§12 and §14 hold the pods of a manifest, and ADR-0070 its Services and
+NetworkPolicies. It may hold other objects too, and `cluster k8s` copied those
+as they were. Some are the whole cluster's, such as a role over every namespace.
+Others are the bundle's own, and give its program rights at the cluster's API
+server, in the namespace where what holds the bundle is kept: the Namespace, by
+whose level the cluster refuses a pod (§12), and the NetworkPolicies that say
+who calls whom ([ADR-0070](0070-placements-and-channel-strength.md) §4).
+`cluster k8s` now reads both.
+
+**A manifest holds what is in its bundle's namespace.** An object's kind says
+whether it is, since the API server takes one of a kind that is in none whatever
+namespace it states. `cluster k8s` refuses each of those by name, in a
+kubernetes bundle's manifest and in a Knative one's, but for the bundle's own
+Namespace. A Knative bundle's is the one that its Service states. The kinds are
+Kubernetes' own: 39 of them, as the API server of kind 0.33.0, which is release
+1.37.0, lists them with all of its APIs turned on
+(`cli/lib/cluster/manifest-scope.mjs`).
+
+Whoever runs the cluster applies such an object, before these manifests and
+apart from them. What a bundle wants of one has a way of its own in a manifest:
+
+- A pod takes a PersistentVolume by a claim. The volume names that claim
+  (`claimRef`), or the first claim that fits takes it, another bundle's too.
+- What a program may do at the API server is for a Role and a RoleBinding,
+  below.
+- What answers for the whole cluster, such as a controller with kinds of its
+  own, is no bundle. All of it is applied apart, and a bundle that calls it
+  names its Service ([ADR-0069](0069-declared-connections.md) §1).
+
+**A manifest lists no address for a Service.** The addresses of the cluster's
+network are no namespace's either. A Service that listed another namespace's pod
+in `externalIPs` answered the calls made to that pod. One for which an
+EndpointSlice listed such a pod sent it part of its own. The cluster gives a
+Service of type `LoadBalancer` its address and one of type `NodePort` a port of
+each node, and lists by itself the pods that answer for it. So a manifest says
+none of that, whoever is declared to call the Service. Nor does it hold a
+CSIStorageCapacity, which says what room a storage driver has: the scheduler
+goes by it for every bundle's pod.
+
+**What a program may do leaves what holds it as it is.** Its operator says what
+it may do by a Role, and by a RoleBinding of that Role to the bundle's account.
+A Role that a program is bound to is refused where it lets the program do any of
+these. Each was tried, on kind 0.33.0 or on the release named.
+
+| What | By | What came of it |
+|---|---|---|
+| change its Namespace | `update`, `patch` or `delete` of it, or a write of its `status` or `finalize` | A program that was refused a pod in its node's process namespace set its Namespace's level to `privileged`, and was given one. On release 1.32.2 a Namespace that is deleted loses its policies before its pods have ended |
+| change the NetworkPolicies there | a new one, or a change or removal of one | Policies add up, so one more admits what the others don't. With none left, nothing is refused |
+| change the ResourceQuotas and LimitRanges there | a new ResourceQuota, or a change or removal of either | A program lifted a quota of one pod, and a limit of 64 MiB a container. A new LimitRange only holds more. A cluster may admit a pod of some priority only where a quota says so, and a new quota had it admit one |
+| change the address its pods are known by | a write of a pod's `status` | The cluster's network knows a pod by the address that its status states. While that was another, until its node put the right one back, a pod that nobody may call was called, and one that may call nobody called another namespace's |
+| take an address that is not its bundle's | a new or changed Service, or a write of its `status` | As above. A Service answers at an address that its status states, too |
+| send its callers to an address that is not its bundle's | a new or changed EndpointSlice or Endpoints | As above, and a host outside the cluster was sent part of the calls as well, where the caller may call one. A Knative bundle's calls all went where its revision's Endpoints said |
+| publish its bundle outside the cluster | a new or changed Knative Service, Route or DomainMapping | A port's `expose` says whether a Knative bundle answers outside, and its Service's label holds that (ADR-0070 §2). A program took the label off, and its bundle answered there. It did so by a Route that the program wrote too, and by a DomainMapping, where the cluster lets one claim its name |
+| say what room the cluster's storage has | a new or changed CSIStorageCapacity | The scheduler goes by one in any namespace. It chose a node for another bundle's pod on the word of one |
+| take a device that another bundle holds | a write of a ResourceClaim's `status` | On release 1.34.0 a claim whose status named the device of another's was given it. Release 1.37.0 asks for a right that no Role gives |
+| take rights that it was not given | `escalate` on a Role, `bind` on one or on a ClusterRole | The API server lets an account give no more than it has, but for these two |
+
+A `*` gives each of these, so a rule names what its program needs. A name
+spelled in another way gives nothing, and is not refused.
+
+**A manifest gives rights to its bundle's own programs.** A RoleBinding is
+refused that takes in another bundle's account, or everybody's, such as
+`system:authenticated`. So is one that binds a program to a role whose rules the
+manifest does not hold: a ClusterRole, or a Role that somebody applies apart.
+The cluster's own `edit`, for one, may change its namespace's policies. And a
+program is given no rights in a namespace that it shares with another bundle, as
+a Knative one may, since a Role is over everything there. People, and groups of
+them, may be given what their operator says.
+
+Rights beyond all of this are for whoever runs the cluster to give, apart from
+these manifests.
+
+**What is not held yet:**
+
+- what §12 and §14 leave open of a pod that no manifest shows, which a program
+  makes by its rights too;
+- another way in to a Knative bundle that its manifest holds beside its Service,
+  such as a Route, whatever its port's `expose` says (ADR-0070 §2);
+- the name of a host that an Ingress states, which another bundle's may state
+  too, in a manifest or as a program writes one;
+- a kind that is not Kubernetes' own. Its CustomResourceDefinition says whether
+  it is in a namespace, and no bundle's manifest holds one. Nor is a rule read
+  that names a network plugin's own policies (ADR-0070 §4);
+- rights that somebody gives a bundle's account apart from these manifests;
+- a kind that a later release adds, until the list has it. CI asks the API
+  server it runs;
+- what a plan says of any of this, which `inspect` does not compare.
+
+Prior art: the cluster's own role `admin` writes none of what the table names in
+Kubernetes' own API groups but a NetworkPolicy and a Service, and may neither
+`escalate` nor `bind` (release 1.37.0). Config Sync keeps the two scopes apart
+as well. Of a root source of truth, which holds "cluster-scoped and
+namespace-scoped configs", it says that a "central administrator typically
+governs" it. A namespace's own holds "namespace-scoped configs", and may be left
+to "non-administrative users" ([configuring more than one source of
+truth](https://docs.cloud.google.com/kubernetes-engine/config-sync/docs/how-to/multiple-repositories)).
+GKE's guide asks for "a Role with a RoleBinding" where the resources are in one
+namespace, and that no account is bound to a role with `escalate` or `bind`, nor
+any role to `system:authenticated` ([best practices for GKE
+RBAC](https://docs.cloud.google.com/kubernetes-engine/docs/best-practices/rbac)).
+GKE refuses a Service that lists `externalIPs`, by default in clusters created
+since 1.21 ([hardening your cluster's
+security](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/hardening-your-cluster);
+each read on 2026-12-31), and release 1.37.0 warns that the field is deprecated.
+Of 36 published manifests read that day 31 have workloads, and 25 of those hold
+something of the whole cluster's beside a Namespace. Of the 36 Roles in all of
+them one gives a right refused here: every verb on Services and Endpoints.
+
+Rejected:
+
+- **Go by the namespace an object states.** The API server does not.
+- **Take the kinds that only name a choice**, such as a PriorityClass or a
+  StorageClass. Its name is the cluster's, so where two bundles bring one of the
+  same name, the last applied is both's.
+- **A field, or a directory of its own, for what a bundle wants of the whole
+  cluster.** Every bundle is a guest
+  ([ADR-0080](0080-the-host-runs-the-platform-every-bundle-is-a-guest.md)), and
+  what is there for all of them is the platform's.
+- **Ask the cluster which kinds are in no namespace.** `cluster k8s` runs with
+  none at hand, and what it refuses is to be the same everywhere.
+- **Say in `cluster.toml` which rights a program has.** A Role says it in the
+  API's own words, and a field would be a grant (§9).
+- **Let a program have what the cluster's own `admin` has.** That role changes
+  the policies there, and lacks much that undoes nothing, such as writes of a
+  Deployment's `status`.
+- **Take a binding to the cluster's own `view`,** which only reads. Its rules
+  are the cluster's to change.
+- **Refuse any write of a Role or a binding,** as GKE's guide asks. It gives a
+  program nothing that it has not (above).
+- **Take a write of a Service, and leave its addresses to the cluster.** Some
+  clusters refuse a Service that lists any, and kind does not.
+
+Held by `cli/test/cluster/manifest-scope.test.mjs` and
+`cli/test/cluster/manifest-rights.test.mjs`. CI's lowered-kind job asks the API
+server it runs which kinds are in no namespace (`dev/cluster-kinds.mjs`). It
+also has a program that may write Roles and bindings there ask to change its
+Namespace, the policies and quotas there and its pod's address, to write a
+Service and an EndpointSlice, and to give itself more. It is refused each.
 
 ## Consequences
 

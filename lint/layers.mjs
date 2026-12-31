@@ -283,6 +283,8 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/manifest-objects.mjs": "driver/kubernetes",
   "cli/lib/cluster/manifest-pods.mjs": "driver/kubernetes",
   "cli/lib/cluster/manifest-policies.mjs": "driver/kubernetes",
+  "cli/lib/cluster/manifest-rights.mjs": "driver/kubernetes",
+  "cli/lib/cluster/manifest-scope.mjs": "driver/kubernetes",
   "cli/lib/cluster/manifest-services.mjs": "driver/kubernetes",
   "cli/lib/cluster/manifest-tokens.mjs": "driver/kubernetes",
   // What kubelet starts a container with: its expansion of `$(NAME)` in a

@@ -176,6 +176,11 @@ See [`tenancy-model.md`](tenancy-model.md) and
   any other hold no token for that server: `cloister cluster lower` writes that
   they don't, and `cloister cluster k8s` refuses a manifest that does not say
   it.
+- **What holds a bundle is not the bundle's to change** (ADR-0078 §15) — what
+  its program may do at that server is what a Role in its manifest says.
+  `cloister cluster k8s` refuses one by which the program could change its
+  Namespace or the policies there, or reach past its bundle. It refuses what is
+  the whole cluster's too: whoever runs the cluster applies that.
 
 ### What's forthcoming
 

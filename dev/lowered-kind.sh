@@ -73,6 +73,10 @@
 #         and the cluster's API server, which it declares a connection to and
 #         which knows it by its token. One that declares none reaches neither,
 #         but for a host's port 53, as `cluster graph` says
+#       - that bundle's program does there what its operator's Role lets it. It may
+#         write Roles and bindings, and none of those lets it change its
+#         Namespace, or the policies and quotas there, or have calls sent to an
+#         address that is not its bundle's (ADR-0078 §15)
 #       - what cluster.toml declares no more is refused once its directories are
 #         applied again, at the end that admitted it, with nothing deleted from
 #         the cluster (ADR-0070 §4). The bundle that calls the API server no more
@@ -86,6 +90,8 @@
 #         reads it, or `cluster k8s` refuses it: each recorded one, with lists,
 #         merges and YAML 1.1's values among them, and ones made by chance
 #         (ADR-0070 §2)
+#       - and each kind the cluster has whose objects are in no namespace is one
+#         that `cluster k8s` refuses in a bundle's manifest (ADR-0078 §15)
 #
 #   knative                test/e2e/lowered-knative/cluster.toml
 #       Knative Serving and Kourier are installed first.
@@ -318,6 +324,21 @@ must_be_known() { # <bundle> <pod or deployment/name> [container]
   [ "$answers" = "200 with it, 403 with none" ] || fail "the API server does not know $1 by its token: it answers $answers"
   echo "ok: $1 is known to the API server by its token: $answers"
 }
+# What the API server answers a bundle's program that asks it for something with the
+# token its pod holds. It is asked from inside the pod, which the token does not
+# leave, and to keep nothing of what it is sent.
+must_be_answered() { # <what> <bundle> <pod or deployment/name> <status> <method> <path> [body]
+  local answer type=application/json
+  [ "$5" != "PATCH" ] || type=application/merge-patch+json
+  # shellcheck disable=SC2016 # what the quotes hold is for the container's own shell
+  answer="$(k exec -n "$2" "$3" -- sh -c '
+    cd /var/run/secrets/kubernetes.io/serviceaccount || exit 1
+    printf "Authorization: Bearer %s" "$(cat token)" | curl -sS -o /dev/null -w "%{http_code}" --max-time 20 --cacert ca.crt \
+      -X "$1" -H @- -H "Content-Type: $2" ${4:+--data "$4"} "https://$3?dryRun=All"' sh "$5" "$type" "$API_SERVER$6" "${7:-}" 2>&1)" \
+    || fail "$2 could not ask the cluster's API server: $answer"
+  [ "$answer" = "$4" ] || fail "the API server answers $2 $answer, not $4, where it asks to $1 ($5 $6)"
+  echo "ok: $2 asks to $1: $answer"
+}
 # The bundles the leftovers.sh beside the directories lists on the cluster: those
 # given, one on a line, and no other.
 must_be_left() { # <directory> <lines, or nothing>
@@ -512,6 +533,11 @@ if [ "$SCENARIO" != "knative" ]; then
     # (ADR-0078 §12). The API server is asked of each kind of pod that cluster
     # k8s is tested with, so what it refuses by takes in what the level does.
     node "$ROOT/dev/pod-levels.mjs" "$CONTEXT" server
+
+    say "each kind here whose objects are in no namespace is one that cluster k8s refuses in a bundle's manifest"
+    # Such an object is the whole cluster's (ADR-0078 §15). Which kinds they are
+    # is the API server's to say, and a release of Kubernetes may add one.
+    node "$ROOT/dev/cluster-kinds.mjs" "$CONTEXT"
   fi
 
   say "no program holds a token for the cluster's API server, where its bundle does not declare that it calls that server"
@@ -651,6 +677,34 @@ if [ "$SCENARIO" != "knative" ]; then
     # account's token, by which the server knows it (ADR-0078 §14).
     must_hold reader deployment/reader "a token"
     must_be_known reader deployment/reader
+
+    say "what a bundle's program may do at the API server leaves what holds it as it is"
+    # reader's operator gives its program rights in its own Namespace, writing Roles
+    # and bindings among them, and none that `cluster k8s` refuses in a manifest
+    # (ADR-0078 §15). With all of those it changes neither its Namespace nor the
+    # policies and quotas there, has no call sent to an address that is not its
+    # bundle's, and gives itself no right to.
+    can() { must_be_answered "$2" reader deployment/reader "$1" "${@:3}"; }
+    NAMESPACED="/api/v1/namespaces/reader"
+    RBAC_API="/apis/rbac.authorization.k8s.io/v1/namespaces/reader"
+    can 200 "list the ConfigMaps of its Namespace" GET "$NAMESPACED/configmaps"
+    can 403 "list another bundle's" GET /api/v1/namespaces/server/configmaps
+    can 403 "relabel its Namespace" PATCH "$NAMESPACED" '{"metadata":{"labels":{"pod-security.kubernetes.io/enforce":"privileged"}}}'
+    can 403 "write a policy there" POST /apis/networking.k8s.io/v1/namespaces/reader/networkpolicies \
+      '{"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"name":"all"},"spec":{"podSelector":{},"ingress":[{}]}}'
+    can 403 "delete the policies there" DELETE /apis/networking.k8s.io/v1/namespaces/reader/networkpolicies
+    can 403 "write a quota there" POST "$NAMESPACED/resourcequotas" '{"apiVersion":"v1","kind":"ResourceQuota","metadata":{"name":"more"},"spec":{"hard":{"pods":"100"}}}'
+    can 403 "say that its pod has another address" PATCH "$NAMESPACED/pods/reader/status" '{"status":{"podIP":"10.0.0.1"}}'
+    can 403 "take an address by a Service" POST "$NAMESPACED/services" \
+      '{"apiVersion":"v1","kind":"Service","metadata":{"name":"more"},"spec":{"externalIPs":["203.0.113.7"],"ports":[{"port":80}]}}'
+    can 403 "send its Service's callers elsewhere" POST /apis/discovery.k8s.io/v1/namespaces/reader/endpointslices \
+      '{"apiVersion":"discovery.k8s.io/v1","kind":"EndpointSlice","metadata":{"name":"more"},"addressType":"IPv4","endpoints":[{"addresses":["203.0.113.7"]}],"ports":[]}'
+    role_giving() { printf '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"Role","metadata":{"name":"more"},"rules":[{"apiGroups":["%s"],"resources":["%s"],"verbs":["create"]}]}' "$1" "$2"; }
+    can 201 "write a Role that gives a right it has" POST "$RBAC_API/roles" "$(role_giving "" configmaps)"
+    can 403 "write one that gives a right it has not" POST "$RBAC_API/roles" "$(role_giving networking.k8s.io networkpolicies)"
+    binding_to() { printf '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"RoleBinding","metadata":{"name":"more"},"roleRef":{"apiGroup":"rbac.authorization.k8s.io","kind":"%s","name":"%s"},"subjects":[{"kind":"ServiceAccount","name":"default","namespace":"reader"}]}' "$1" "$2"; }
+    can 201 "bind the Role it has" POST "$RBAC_API/rolebindings" "$(binding_to Role reader)"
+    can 403 "bind the cluster's own admin" POST "$RBAC_API/rolebindings" "$(binding_to ClusterRole cluster-admin)"
 
     say "a process holds every value its bundle declares, as declared"
     # values declares arguments and variables that a reader would take for
