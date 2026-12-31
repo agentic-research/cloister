@@ -11,11 +11,13 @@ import {
   boundedQuote,
   definitionProblems,
   valueResult,
+  type CallContext,
   type CallToolResult,
   type ToolBackend,
 } from "../src/backends.ts";
 import mcpSchema from "../src/generated/mcp/protocol.2026-07-28.json";
 import type { Env, JsonRpcResponse, McpTool } from "../src/types.ts";
+import { heldToTheEnd } from "./helpers/after-answer.ts";
 import { GOLDEN_GATEWAY } from "./helpers/signed-request.ts";
 import { declaredProxy } from "./helpers/declared.ts";
 
@@ -108,6 +110,27 @@ describe("McpEdgeRoute tools/list aggregation", () => {
     const route = new McpEdgeRoute([], GOLDEN_GATEWAY);
     const res = await postMcp(route, { jsonrpc: "2.0", method: "tools/list", id: 1 });
     expect((res.result as { tools: McpTool[] }).tools).toEqual([]);
+  });
+
+  it("gives each backend the request's own waitUntil, for a listing and for a call, to see through what other clients wait for", async () => {
+    const given: unknown[] = [];
+    class Asking extends FakeBackend {
+      async refreshTools(_env: Env, ctx: AfterAnswer): Promise<void> { given.push(ctx); }
+      override async invoke(name: string, args: Record<string, unknown>, _env?: Env, context?: CallContext): Promise<CallToolResult> {
+        given.push(context?.ctx);
+        return super.invoke(name, args);
+      }
+    }
+    const route = new McpEdgeRoute([new Asking("a_", [tool("a_one")]), new Asking("b_", [tool("b_one")])], GOLDEN_GATEWAY);
+    const { afterAnswer } = heldToTheEnd();
+    for (const [message, times] of [[{ method: "tools/list" }, 2], [{ method: "tools/call", params: { name: "b_one", arguments: {} } }, 1]] as const) {
+      given.length = 0;
+      await route.handle(new Request("http://x/mcp", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...message }),
+      }), fakeEnv(), afterAnswer);
+      expect(given, message.method).toHaveLength(times);
+      for (const ctx of given) expect(ctx, message.method).toBe(afterAnswer);
+    }
   });
 
   it("rejects construction when two backends advertise the same tool name", () => {
@@ -975,11 +998,6 @@ describe("a notification is accepted with 202 and no body", () => {
       env,
       afterAnswer,
     );
-  // The work the edge hands the request's context, to keep running after it answers.
-  const recording = () => {
-    const handed: Promise<unknown>[] = [];
-    return { handed, afterAnswer: { waitUntil: (promise: Promise<unknown>) => { handed.push(promise); } } };
-  };
 
   afterEach(() => resetRootsStateForTests());
 
@@ -1056,17 +1074,17 @@ describe("a notification is accepted with 202 and no body", () => {
   it("forgets the peer's roots when a legacy client says they changed, and tells each proxied upstream after it answers", async () => {
     setRoots(ANONYMOUS_PEER, [{ uri: "file:///work" }]);
     const upstreams = [proxied("p_"), proxied("q_")];
-    const { handed, afterAnswer } = recording();
+    const { held, afterAnswer } = heldToTheEnd();
     const res = await post({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }, {}, new McpEdgeRoute(upstreams, GOLDEN_GATEWAY), fakeEnv(), afterAnswer);
     expect(res.status).toBe(202);
     expect(await res.text()).toBe("");
     expect(getRoots(ANONYMOUS_PEER)).toBeUndefined();
     // The 202 does not wait for the upstreams: each is told under the
     // request's waitUntil, which keeps it running after the answer.
-    expect(handed).toHaveLength(2);
+    expect(held).toHaveLength(2);
     expect(upstreams.map((u) => u.told)).toEqual([0, 0]);
     for (const u of upstreams) u.release();
-    await Promise.all(handed);
+    await Promise.all(held);
     expect(upstreams.map((u) => u.told)).toEqual([1, 1]);
   });
 
@@ -1074,12 +1092,12 @@ describe("a notification is accepted with 202 and no body", () => {
   // in answer to a request for them, so the gateway keeps what it holds.
   it("keeps the peer's roots when a sessionless client sends notifications/roots/list_changed, which its revision does not define", async () => {
     setRoots(ANONYMOUS_PEER, [{ uri: "file:///work" }]);
-    const { handed, afterAnswer } = recording();
+    const { held, afterAnswer } = heldToTheEnd();
     const res = await post({ jsonrpc: "2.0", method: "notifications/roots/list_changed" }, SESSIONLESS, new McpEdgeRoute([proxied("p_")], GOLDEN_GATEWAY), fakeEnv(), afterAnswer);
     expect(res.status).toBe(202);
     expect(await res.text()).toBe("");
     expect(getRoots(ANONYMOUS_PEER)?.roots).toEqual([{ uri: "file:///work" }]);
-    expect(handed).toEqual([]);
+    expect(held).toEqual([]);
   });
 
   // A notification is gated as a request is, so one the gate refuses is

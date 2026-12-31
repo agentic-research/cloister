@@ -30,8 +30,9 @@ import { parsedUrl } from "./wire/url.ts";
 
 /**
  * What a route is handed of the request's execution context: a way to keep
- * work it starts running after it answers, since the runtime may cancel what
- * a request started once it is answered (`ExecutionContext.waitUntil`).
+ * work it starts running after it answers, or though its client leaves, since
+ * the runtime may cancel what a request started once it is answered, and does
+ * once its client has gone (`ExecutionContext.waitUntil`).
  *
  * It is that alone, so no value reaches a route through it: `waitUntil` takes
  * a promise and returns nothing. A route has no slot for an identity a caller

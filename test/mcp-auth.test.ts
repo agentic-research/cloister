@@ -3,6 +3,7 @@ import { env, runInDurableObject, createExecutionContext } from "cloudflare:test
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MAX_REQUEST_BODY_BYTES, McpEdgeRoute } from "../src/routes/mcp.ts";
 import type { Env } from "../src/types.ts";
+import { heldToTheEnd } from "./helpers/after-answer.ts";
 import { signedMcpRequest, signedRequest, DEFAULT_NOW_MS, GOLDEN_GATEWAY } from "./helpers/signed-request.ts";
 import { shippedGateway, shippedMcpRoute } from "./helpers/shipped-gateway.ts";
 import { testAuthority, windowAt, type TestAuthority } from "./helpers/lease-cert.ts";
@@ -218,11 +219,11 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
       tsMs: nowMs,
       certB64: await shippedCert(authority, nowMs),
     });
-    const held: Promise<unknown>[] = [];
+    const { afterAnswer, held } = heldToTheEnd();
     const res = await shippedMcpRoute().handle(request, envWith(
       { INTERLACE_ROOT_PUBKEY: authority.masterPubkeyB64Std },
       async () => Response.json(bundle),
-    ), { waitUntil: (promise) => { held.push(promise); } });
+    ), afterAnswer);
     expect(res.status).toBe(200);
     expect(await Promise.all(held)).toEqual([undefined]);
   });

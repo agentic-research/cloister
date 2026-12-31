@@ -23,6 +23,7 @@ import * as z from "zod";
 
 import mcpSchema from "./generated/mcp/protocol.2026-07-28.json";
 import { fixedCodes } from "./mcp-error-codes.ts";
+import type { AfterAnswer } from "./router.ts";
 import type { Env, McpTool } from "./types.ts";
 import { isRecord } from "./wire/json-object.ts";
 import type { OriginSet } from "./wire/origin.ts";
@@ -31,11 +32,10 @@ export interface ToolBackend {
   tools(): McpTool[];
   handles(toolName: string): boolean;
   /**
-   * Invoke a tool. `context` is who calls and what else the call brings,
-   * which the edge always gives; an `mcpProxy` backend reads it, and the
-   * other kinds have no use for it.
+   * Invoke a tool. `context` is who calls and what else the call brings: an
+   * `mcpProxy` backend reads it, and the other kinds have no use for it.
    */
-  invoke(toolName: string, args: Record<string, unknown>, env: Env, context?: CallContext): Promise<ToolResult>;
+  invoke(toolName: string, args: Record<string, unknown>, env: Env, context: CallContext): Promise<ToolResult>;
   /**
    * Whether the backend carries a tool's request for input to the client and
    * its answers back (`CallContext.input`; ADR-0015, amended 2026-12-26). One
@@ -48,9 +48,11 @@ export interface ToolBackend {
    * (ADR-0006). The MCP edge calls this on every backend before
    * aggregating `tools/list`; static backends omit it. Should be cheap on
    * the hot path: implementations cache with a TTL and dedupe concurrent
-   * calls. Errors are swallowed — Asserted catalog stays as fallback.
+   * calls. Errors are swallowed — Asserted catalog stays as fallback. `ctx`
+   * is the request's, which sees through what other clients' requests wait
+   * for too.
    */
-  refreshTools?(env: Env): Promise<void>;
+  refreshTools?(env: Env, ctx: AfterAnswer): Promise<void>;
   /**
    * Optional cache metadata from the backend's last refresh (SEP-2549 /
    * cloister-db6ac8). For proxy backends this is whatever the UPSTREAM's
@@ -103,6 +105,8 @@ export interface CallContext {
    * from this peer's cache.
    */
   readonly peerFp: string;
+  /** What sees through the work of the call that other clients' calls wait for too, though this one's client leaves. */
+  readonly ctx: AfterAnswer;
   /** What the client can be asked for, and what it answers. Absent for a client on the legacy revision, which has neither. */
   readonly input?: ClientInput;
 }

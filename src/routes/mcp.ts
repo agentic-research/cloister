@@ -693,7 +693,7 @@ export class McpEdgeRoute implements EdgeRoute {
         });
 
       case "tools/list": {
-        await Promise.all(this.backends.map(b => b.refreshTools?.(env)));
+        await Promise.all(this.backends.map(b => b.refreshTools?.(env, ctx)));
         const tools = this.allTools();
         if (!sessionless) return okResponse(req.id, { tools: tools.map(legacyTool) });
         // CacheableResult (SEP-2549, required on the 2026-07-28 surface).
@@ -874,7 +874,7 @@ export class McpEdgeRoute implements EdgeRoute {
       // to MCP's schema first, so cloister never writes a result MCP does not
       // define (`writtenToolResult`), and seals the state in one that asks
       // for input.
-      const result = writtenToolResult(await backend.invoke(name, args, env, { peerFp, input }), input);
+      const result = writtenToolResult(await backend.invoke(name, args, env, { peerFp, ctx, input }), input);
       return okResponse(req.id, asksForInput(result) && result.requestState !== undefined
         ? { ...result, requestState: await sealedText(env, result.requestState, state) }
         : result);
@@ -944,7 +944,7 @@ export class McpEdgeRoute implements EdgeRoute {
    */
   private fanOutRootsListChanged(env: Env, ctx: AfterAnswer): void {
     for (const b of this.backends) {
-      if (b instanceof McpProxyToolBackend) ctx.waitUntil(b.notifyRootsChanged(env));
+      if (b instanceof McpProxyToolBackend) ctx.waitUntil(b.notifyRootsChanged(env, ctx));
     }
   }
 }

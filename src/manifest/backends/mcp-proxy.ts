@@ -109,9 +109,11 @@ import {
   type UpstreamRecord,
 } from "../../mcp-client.ts";
 import { logEvent } from "../../obs/log.ts";
+import type { AfterAnswer } from "../../router.ts";
 import type { HttpForwardBackend, ProtocolMode } from "../types.ts";
 import { ProxyToolNames, toolsFromSpecs } from "../spec.ts";
 import { ANONYMOUS_PEER, getRoots } from "../../routes/roots-state.ts";
+import { SharedAsk } from "./shared-ask.ts";
 import { boundUpstream, unboundUpstream } from "./upstream.ts";
 
 type FetchFn = typeof fetch;
@@ -264,7 +266,8 @@ export class McpProxyToolBackend implements ToolBackend {
 
   private fetchedAt = 0;
 
-  private toolsInflight: Promise<void> | null = null;
+  /** The listing of the upstream's tools, which each client's `tools/list` needs. */
+  private readonly listing = new SharedAsk<void>("the upstream listed no tools");
 
   /**
    * Captured session-id from the upstream's `initialize` response, when
@@ -276,7 +279,8 @@ export class McpProxyToolBackend implements ToolBackend {
    */
   private sessionId: string | null = null;
 
-  private sessionInflight: Promise<void> | null = null;
+  /** The opening of a session, which each client's calls need. */
+  private readonly opening = new SharedAsk<void>("the upstream opened no session");
 
   /**
    * The backend's mode, as its declaration states it. `"current"` keeps the
@@ -368,20 +372,18 @@ export class McpProxyToolBackend implements ToolBackend {
     return this.names.handles(toolName);
   }
 
-  async refreshTools(env: Env): Promise<void> {
+  async refreshTools(env: Env, ctx: AfterAnswer): Promise<void> {
     if (!this.spec.dynamicTools) return;
     if (Date.now() - this.fetchedAt < DERIVED_TTL_MS) return;
-    if (this.toolsInflight) return this.toolsInflight;
 
     // A listing that fails leaves the tools as they were (the asserted ones
     // alone, until one succeeds), and is recorded with why: the client's
     // tools/list is answered all the same, so nothing else says it failed.
-    this.toolsInflight = this.fetchUpstreamTools(env)
-      .catch((error: unknown) => {
-        logEvent("warn", { target: "mcp_proxy", op: "list_tools", outcome: "failed", ...this.upstreamFields(), err: error });
-      })
-      .finally(() => { this.toolsInflight = null; });
-    return this.toolsInflight;
+    try {
+      await this.listing.outcome(() => this.fetchUpstreamTools(env, ctx), ctx);
+    } catch (error) {
+      logEvent("warn", { target: "mcp_proxy", op: "list_tools", outcome: "failed", ...this.upstreamFields(), err: error });
+    }
   }
 
   /**
@@ -466,7 +468,7 @@ export class McpProxyToolBackend implements ToolBackend {
    * answer, a refusal (`upstreamHttpRefusal`, `upstreamRpcRefusal`), or an
    * answer that is not a JSON-RPC response with a list of tools.
    */
-  private async fetchUpstreamTools(env: Env): Promise<void> {
+  private async fetchUpstreamTools(env: Env, ctx: AfterAnswer): Promise<void> {
     const up = this.resolveUpstream(env);
     if (!up) throw this.noUpstream(`list ${this.handlesPrefix}* tools`);
 
@@ -480,7 +482,7 @@ export class McpProxyToolBackend implements ToolBackend {
       if (!(await this.doDiscover(up))) {
         // `auto` alone: a sticky downgrade. Re-enter via the current-spec path.
         this.sessionlessDowngraded = true;
-        return this.fetchUpstreamTools(env);
+        return this.fetchUpstreamTools(env, ctx);
       }
 
       const res = await this.postJson(up, "next", {
@@ -494,7 +496,7 @@ export class McpProxyToolBackend implements ToolBackend {
     // Legacy path — initialize handshake (when requiresSession set), then
     // tools/list.
     const list = async (): Promise<Response> => {
-      if (this.spec.requiresSession) await this.ensureSession(up);
+      if (this.spec.requiresSession) await this.ensureSession(up, ctx);
       return this.postJson(up, "current", { jsonrpc: "2.0", id: REQUEST_ID, method: "tools/list" });
     };
     let res = await list();
@@ -629,18 +631,15 @@ export class McpProxyToolBackend implements ToolBackend {
 
   /**
    * MCP Streamable HTTP `initialize` handshake. Captures the
-   * `Mcp-Session-Id` response header and stores it for subsequent calls.
-   * Concurrent callers share an in-flight Promise.
+   * `Mcp-Session-Id` response header and, once the upstream has taken the
+   * whole handshake, holds it for subsequent calls. Requests that need it at
+   * once share one handshake (`SharedAsk`).
    *
    * Legacy-only — sessionless mode skips this entirely.
    */
-  private async ensureSession(up: Upstream): Promise<void> {
+  private async ensureSession(up: Upstream, ctx: AfterAnswer): Promise<void> {
     if (this.sessionId !== null) return;
-    if (this.sessionInflight) return this.sessionInflight;
-
-    this.sessionInflight = this.doInitialize(up)
-      .finally(() => { this.sessionInflight = null; });
-    return this.sessionInflight;
+    await this.opening.outcome(() => this.doInitialize(up), ctx);
   }
 
   private async doInitialize(up: Upstream): Promise<void> {
@@ -689,9 +688,6 @@ export class McpProxyToolBackend implements ToolBackend {
       );
     }
 
-    const sid = res.headers.get("mcp-session-id");
-    if (sid) this.sessionId = sid;
-
     // ── Step 3: notifications/initialized ───────────────────────────────
     //
     // MCP Lifecycle §3.1 step 3: after the initialize response, the
@@ -706,8 +702,9 @@ export class McpProxyToolBackend implements ToolBackend {
     // can't accept the notification, subsequent calls will fail anyway
     // and we want to fail fast at the lifecycle boundary, not later in
     // a `tools/list` retry loop.
+    const sid = res.headers.get("mcp-session-id");
     const initializedHeaders = messageHeaders();
-    if (this.sessionId) initializedHeaders["Mcp-Session-Id"] = this.sessionId;
+    if (sid) initializedHeaders["Mcp-Session-Id"] = sid;
     // No `id` field — this is a notification, not a request. Notifications
     // in MCP carry params (optional) but no id. mark3labs/mcp-go and the
     // spec both treat presence of `id` as marking a request, not a
@@ -723,6 +720,9 @@ export class McpProxyToolBackend implements ToolBackend {
     // is freed.
     if (!notifyRes.ok) throw await upstreamHttpRefusal("upstream notifications/initialized", notifyRes);
     await notifyRes.body?.cancel();
+    // The upstream has the whole handshake, so other requests may be sent in
+    // the session.
+    if (sid) this.sessionId = sid;
   }
 
   /** Carried where the upstream is spoken to on the sessionless revision, which defines the result that asks (`invoke`). */
@@ -732,7 +732,7 @@ export class McpProxyToolBackend implements ToolBackend {
     toolName: string,
     args: Record<string, unknown>,
     env: Env,
-    { peerFp, input }: CallContext = { peerFp: ANONYMOUS_PEER },
+    { peerFp, ctx, input }: CallContext,
   ): Promise<ToolResult> {
     const up = this.resolveUpstream(env);
     if (!up) throw this.noUpstream(`route ${this.handlesPrefix}* calls`);
@@ -748,7 +748,7 @@ export class McpProxyToolBackend implements ToolBackend {
         "upstream is spoken to on the legacy revision of MCP, where no call answers a request for input",
       );
     }
-    let res = await this.sendCall(up, mode, call, input);
+    let res = await this.sendCall(up, mode, call, input, ctx);
     if (mode === "next" && res.status >= 400) {
       const text = await upstreamBodyText(res);
       const missing = missingClientCapability(res.status, text);
@@ -761,7 +761,7 @@ export class McpProxyToolBackend implements ToolBackend {
       if (this.protocolMode !== "auto" || answersInput(input)) throw httpRefusal("upstream", res.status, text);
       this.sessionlessDowngraded = true;
       mode = "current";
-      res = await this.sendCall(up, mode, call, input);
+      res = await this.sendCall(up, mode, call, input, ctx);
     }
     if (res.status >= 400 && this.spec.requiresSession) {
       // Only the legacy revision's refusal gets here. Let go of its body,
@@ -769,7 +769,7 @@ export class McpProxyToolBackend implements ToolBackend {
       // session-table evictions without surfacing the blip.
       await res.body?.cancel();
       this.sessionId = null;
-      res = await this.sendCall(up, mode, call, input);
+      res = await this.sendCall(up, mode, call, input, ctx);
     }
 
     if (!res.ok) throw await upstreamHttpRefusal("upstream", res);
@@ -794,11 +794,12 @@ export class McpProxyToolBackend implements ToolBackend {
     mode: Revision,
     call: { name: string; arguments: Record<string, unknown> },
     input: ClientInput | undefined,
+    ctx: AfterAnswer,
   ): Promise<Response> {
     const { capabilities, ...answers } = input ?? { capabilities: {} };
     const params = mode === "next" ? { ...call, ...answers, _meta: this.sessionlessMeta(capabilities) } : call;
     try {
-      if (mode === "current" && this.spec.requiresSession) await this.ensureSession(up);
+      if (mode === "current" && this.spec.requiresSession) await this.ensureSession(up, ctx);
       return await this.postJson(up, mode, { jsonrpc: "2.0", id: REQUEST_ID, method: "tools/call", params });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -861,7 +862,7 @@ export class McpProxyToolBackend implements ToolBackend {
    * asks for the roots in a call that needs them, so an upstream the proxy
    * speaks that revision to is told nothing.
    */
-  async notifyRootsChanged(env: Env): Promise<void> {
+  async notifyRootsChanged(env: Env, ctx: AfterAnswer): Promise<void> {
     if (this.effectiveMode() === "next") return;
     const up = this.resolveUpstream(env);
     if (!up) {
@@ -877,7 +878,7 @@ export class McpProxyToolBackend implements ToolBackend {
       // ensure a session, and when even that fails the upstream cannot be
       // told, which is recorded.
       try {
-        await this.ensureSession(up);
+        await this.ensureSession(up, ctx);
       } catch (error) {
         logEvent("warn", {
           target: "mcp_proxy", op: "notify_roots_changed", outcome: "failed", ...this.upstreamFields(), err: error,
