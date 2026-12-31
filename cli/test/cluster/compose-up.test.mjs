@@ -66,9 +66,9 @@ test("a local build runs under a tag made from its image ID", () => {
 });
 
 test("the compose file's services and project are read from it", () => {
-  const { project, services } = composeServices("name: shop\nservices:\n  web:\n    image: web:1\n  db:\n    image: \"db@sha256:" + hex("d") + "\"\n  built:\n    build: .\n");
+  const { project, services } = composeServices("name: shop\nservices:\n  web:\n    image: web:1\n  db:\n    image: \"db@sha256:" + hex("d") + "\"\n    user: \"0\"\n  built:\n    build: .\n");
   assert.equal(project, "shop");
-  assert.deepEqual(services, [{ service: "db", image: `db@sha256:${hex("d")}` }, { service: "web", image: "web:1" }]);
+  assert.deepEqual(services, [{ service: "db", image: `db@sha256:${hex("d")}`, user: "0" }, { service: "web", image: "web:1", user: null }]);
 });
 
 test("the services and project are read without a secret the file requires, and a variable in an image is refused", () => {
@@ -76,7 +76,7 @@ test("the services and project are read without a secret the file requires, and 
   // compose takes from the environment it runs in or the .env file beside the
   // file: cloister reads the images it resolves without it.
   const text = 'name: shop\nservices:\n  gw:\n    image: "cloister:0.1"\n    environment:\n      - "KEY=${KEY_V:?set it}"\n';
-  assert.deepEqual(composeServices(text), { project: "shop", services: [{ service: "gw", image: "cloister:0.1" }] });
+  assert.deepEqual(composeServices(text), { project: "shop", services: [{ service: "gw", image: "cloister:0.1", user: null }] });
   assert.throws(() => composeServices('services:\n  a:\n    image: "app:${TAG:-1}"\n'), /takes \$\{TAG\} from compose's environment/);
 });
 
@@ -253,6 +253,34 @@ test("up starts the committed file with an override that pins and records each i
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("up says which services their image starts as root with none of its rights, and what to declare for one that needs them (ADR-0078 §11)", async (t) => {
+  // Each guest's image names the user after it. One that names none starts its program as root.
+  const users = { zero: "0", none: "", named: "root", grouped: "root:root", numbered: "0:0", own: "65532", byname: "memcache:memcache", pulled: "", declared: "" };
+  const run = async (names) => {
+    const root = await clusterDir("cloister:0.1.0", {
+      extra: names.map((name) => `\n[[bundles]]\nname = "${name}"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\nimage = "example.com/${name}:1"\n${name === "declared" ? "needsRoot = true\n" : ""}`).join(""),
+    });
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const image = (name) => [`example.com/${name}:1`, { Id: ID_A, RepoDigests: [], Config: { User: users[name] } }];
+    const e = engine({
+      images: { "cloister:0.1.0": { Id: ID_B, RepoDigests: [] }, ...Object.fromEntries(names.filter((name) => name !== "pulled").map(image)) },
+      pulls: Object.fromEntries([image("pulled")]),
+    });
+    const said = [];
+    const code = await composeUp({ root, file: join(root, "cluster.compose.yaml"), compose: ["docker", "compose"], detach: true }, {
+      exec: e.exec, spawn: fakeCompose(0).spawn, log: (line) => said.push(line), errLog: (line) => said.push(line), env: {},
+    });
+    assert.equal(code, 0, said.join("\n"));
+    return said.filter((line) => line.includes("needsRoot"));
+  };
+  // The bundle that needs root says so in cluster.toml.
+  assert.deepEqual(await run(Object.keys(users)), [
+    "cloister cluster up: grouped, named, none, numbered, pulled, zero: started as root, as the image says, with none of root's rights that " +
+      "cluster.toml does not ask for. A program that changes a file's owner, or goes on as another user, needs needsRoot = true there (ADR-0078 §11)",
+  ]);
+  assert.deepEqual(await run(["own", "byname", "declared"]), [], "nothing is said where no image starts one so");
 });
 
 test("up starts a cluster with Docker Compose alone: another is refused by what it says it is, and nothing more is asked (ADR-0009)", async (t) => {

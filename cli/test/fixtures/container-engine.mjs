@@ -17,7 +17,8 @@ const CONFIG_HASH = "com.docker.compose.config-hash";
 const serviceOf = (row) => row.Config.Labels["com.docker.compose.service"];
 
 /**
- * An engine that holds `images` (ref → inspect row), can pull `pulls`
+ * An engine that holds `images` (ref → inspect row, whose image has a user of
+ * its own unless its `Config` names another), can pull `pulls`
  * (ref → the row it then holds), has `containers` (inspect rows; see
  * `container`), and the `networks` of their project, by name, of which another
  * compose than Docker Compose made `others`. It records every
@@ -39,7 +40,7 @@ export function engine({ images = {}, pulls = {}, containers = [], networks = []
     calls.push([bin, ...args].join(" "));
     if (args[0] === "image" && args[1] === "inspect") {
       const row = held.get(args[2]);
-      return row ? ok(JSON.stringify([row])) : no(`Error: No such image: ${args[2]}`);
+      return row ? ok(JSON.stringify([{ Config: { User: "65532" }, ...row }])) : no(`Error: No such image: ${args[2]}`);
     }
     if (args[0] === "pull") {
       const ref = args.at(-1);

@@ -6,7 +6,401 @@ name: measure
 permissions:
   contents: read
 jobs:
-  kube:
+  hold-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KIND: docker
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: connections
+      run: "case \"$KIND\" in\n  podman) systemctl --user start podman.socket ;;\n  podman-root)\n    sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;\nesac\nset +e\nSECONDS=0\ncase \"$KIND\" in\n\
+        \  docker) node dev/compose-hold.mjs docker > /tmp/h.txt 2>&1 ;;\n  podman) node dev/compose-hold.mjs podman > /tmp/h.txt 2>&1 ;;\n  podman-root) sudo env \"PATH=$PATH\" node dev/compose-hold.mjs podman > /tmp/h.txt 2>&1 ;;\nesac\nstatus=$?\necho\
+        \ \"\u2550\u2550 compose-hold on $KIND: ended $status after $SECONDS s\"\ncut -c1-330 /tmp/h.txt\nexit $status\n"
+  hold-podman:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KIND: podman
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: connections
+      run: "case \"$KIND\" in\n  podman) systemctl --user start podman.socket ;;\n  podman-root)\n    sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;\nesac\nset +e\nSECONDS=0\ncase \"$KIND\" in\n\
+        \  docker) node dev/compose-hold.mjs docker > /tmp/h.txt 2>&1 ;;\n  podman) node dev/compose-hold.mjs podman > /tmp/h.txt 2>&1 ;;\n  podman-root) sudo env \"PATH=$PATH\" node dev/compose-hold.mjs podman > /tmp/h.txt 2>&1 ;;\nesac\nstatus=$?\necho\
+        \ \"\u2550\u2550 compose-hold on $KIND: ended $status after $SECONDS s\"\ncut -c1-330 /tmp/h.txt\nexit $status\n"
+  hold-podman-root:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KIND: podman-root
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: connections
+      run: "case \"$KIND\" in\n  podman) systemctl --user start podman.socket ;;\n  podman-root)\n    sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;\nesac\nset +e\nSECONDS=0\ncase \"$KIND\" in\n\
+        \  docker) node dev/compose-hold.mjs docker > /tmp/h.txt 2>&1 ;;\n  podman) node dev/compose-hold.mjs podman > /tmp/h.txt 2>&1 ;;\n  podman-root) sudo env \"PATH=$PATH\" node dev/compose-hold.mjs podman > /tmp/h.txt 2>&1 ;;\nesac\nstatus=$?\necho\
+        \ \"\u2550\u2550 compose-hold on $KIND: ended $status after $SECONDS s\"\ncut -c1-330 /tmp/h.txt\nexit $status\n"
+  images-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KIND: docker
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: images
+      run: "case \"$KIND\" in\n  podman) systemctl --user start podman.socket ;;\n  podman-root)\n    sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;\nesac\nset +e\nSECONDS=0\ncase \"$KIND\" in\n\
+        \  podman-root) sudo env \"PATH=$PATH\" node dev/compose-up-images.mjs podman > /tmp/i.txt 2>&1 ;;\n  *) node dev/compose-up-images.mjs \"$KIND\" > /tmp/i.txt 2>&1 ;;\nesac\nstatus=$?\necho \"\u2550\u2550 compose-up-images on $KIND: ended $status\
+        \ after $SECONDS s\"\ncut -c1-330 /tmp/i.txt\nexit $status\n"
+  images-podman:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KIND: podman
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: images
+      run: "case \"$KIND\" in\n  podman) systemctl --user start podman.socket ;;\n  podman-root)\n    sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;\nesac\nset +e\nSECONDS=0\ncase \"$KIND\" in\n\
+        \  podman-root) sudo env \"PATH=$PATH\" node dev/compose-up-images.mjs podman > /tmp/i.txt 2>&1 ;;\n  *) node dev/compose-up-images.mjs \"$KIND\" > /tmp/i.txt 2>&1 ;;\nesac\nstatus=$?\necho \"\u2550\u2550 compose-up-images on $KIND: ended $status\
+        \ after $SECONDS s\"\ncut -c1-330 /tmp/i.txt\nexit $status\n"
+  images-podman-root:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KIND: podman-root
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: images
+      run: "case \"$KIND\" in\n  podman) systemctl --user start podman.socket ;;\n  podman-root)\n    sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;\nesac\nset +e\nSECONDS=0\ncase \"$KIND\" in\n\
+        \  podman-root) sudo env \"PATH=$PATH\" node dev/compose-up-images.mjs podman > /tmp/i.txt 2>&1 ;;\n  *) node dev/compose-up-images.mjs \"$KIND\" > /tmp/i.txt 2>&1 ;;\nesac\nstatus=$?\necho \"\u2550\u2550 compose-up-images on $KIND: ended $status\
+        \ after $SECONDS s\"\ncut -c1-330 /tmp/i.txt\nexit $status\n"
+  serves-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KIND: docker
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - name: Setup Node
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - name: Install pnpm (the version package.json pins)
+      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - name: Install Task
+      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: "Install Rust toolchain (1.95.0 \u2014 pinned by rs/rust-toolchain.toml) + wasm32 target"
+      uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
+      with:
+        toolchain: 1.95.0
+        targets: wasm32-unknown-unknown
+    - name: Cache the cargo registry and the Rust build
+      uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
+      with:
+        workspaces: rs
+    - name: Setup Go, for the image's two build tools
+      uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+      with:
+        go-version: stable
+        cache: false
+    - name: Install melange and apko
+      run: |
+        task image:tools
+    - name: Parse the image's two recipes
+      run: |
+        task image:check
+    - name: Install Node dependencies
+      run: |
+        task deps:node
+    - name: Show the container tooling
+      run: |
+        docker version
+        docker compose version
+    - name: Build the gateway's image from this checkout
+      run: |
+        task image:load
+    - name: the default cluster
+      run: "case \"$KIND\" in\n  podman) systemctl --user start podman.socket ;;\n  podman-root)\n    sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;\nesac\nset +e\nif [ \"$KIND\" = podman ]; then\n\
+        \  docker save cloister:0.1.0 | podman load\n  podman tag docker.io/library/cloister:0.1.0 localhost/cloister:0.1.0\n  sed -i 's/\"docker\"/\"podman\"/g; s/COMPOSE_CMD: \"docker compose\"/COMPOSE_CMD: \"podman compose\"/' dev/compose-serves.mjs\n\
+        \  git diff --stat -- dev/compose-serves.mjs\nfi\nSECONDS=0\nKEEP_CLUSTER=1 node dev/compose-serves.mjs > /tmp/s.txt 2>&1\nstatus=$?\necho \"\u2550\u2550 compose-serves on $KIND: ended $status after $SECONDS s\"\ncut -c1-420 /tmp/s.txt\necho \"\
+        \u2550\u2550 what the kernel says of each container's first process\"\nE=$KIND\nfor id in $($E ps -q --filter label=cloister.bundle); do\n  pid=$($E inspect --format '{{.State.Pid}}' $id)\n  echo \"$($E inspect --format '{{.Name}}' $id) $(sudo\
+        \ grep -E '^(Uid|CapEff|CapBnd|NoNewPrivs|Seccomp):' /proc/$pid/status | tr -s '\\t\\n' '  ')\"\ndone\nexit $status\n"
+  serves-podman:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KIND: podman
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - name: Setup Node
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - name: Install pnpm (the version package.json pins)
+      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - name: Install Task
+      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: "Install Rust toolchain (1.95.0 \u2014 pinned by rs/rust-toolchain.toml) + wasm32 target"
+      uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
+      with:
+        toolchain: 1.95.0
+        targets: wasm32-unknown-unknown
+    - name: Cache the cargo registry and the Rust build
+      uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
+      with:
+        workspaces: rs
+    - name: Setup Go, for the image's two build tools
+      uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+      with:
+        go-version: stable
+        cache: false
+    - name: Install melange and apko
+      run: |
+        task image:tools
+    - name: Parse the image's two recipes
+      run: |
+        task image:check
+    - name: Install Node dependencies
+      run: |
+        task deps:node
+    - name: Show the container tooling
+      run: |
+        docker version
+        docker compose version
+    - name: Build the gateway's image from this checkout
+      run: |
+        task image:load
+    - name: the default cluster
+      run: "case \"$KIND\" in\n  podman) systemctl --user start podman.socket ;;\n  podman-root)\n    sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;\nesac\nset +e\nif [ \"$KIND\" = podman ]; then\n\
+        \  docker save cloister:0.1.0 | podman load\n  podman tag docker.io/library/cloister:0.1.0 localhost/cloister:0.1.0\n  sed -i 's/\"docker\"/\"podman\"/g; s/COMPOSE_CMD: \"docker compose\"/COMPOSE_CMD: \"podman compose\"/' dev/compose-serves.mjs\n\
+        \  git diff --stat -- dev/compose-serves.mjs\nfi\nSECONDS=0\nKEEP_CLUSTER=1 node dev/compose-serves.mjs > /tmp/s.txt 2>&1\nstatus=$?\necho \"\u2550\u2550 compose-serves on $KIND: ended $status after $SECONDS s\"\ncut -c1-420 /tmp/s.txt\necho \"\
+        \u2550\u2550 what the kernel says of each container's first process\"\nE=$KIND\nfor id in $($E ps -q --filter label=cloister.bundle); do\n  pid=$($E inspect --format '{{.State.Pid}}' $id)\n  echo \"$($E inspect --format '{{.Name}}' $id) $(sudo\
+        \ grep -E '^(Uid|CapEff|CapBnd|NoNewPrivs|Seccomp):' /proc/$pid/status | tr -s '\\t\\n' '  ')\"\ndone\nexit $status\n"
+  official-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KIND: docker
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: The cluster of official images
+      run: |
+        cat > /tmp/make.mjs <<'EOF'
+        // make.mjs <dir> <compose|kubernetes> <with|without>: a cluster of official images, as an operator declares one.
+        import { mkdirSync, writeFileSync } from "node:fs";
+        import { join } from "node:path";
+        const [dir, kind, root] = process.argv.slice(2);
+        mkdirSync(dir, { recursive: true });
+        const env = (rows) => rows.map(([name, value]) => `[[bundles.external.env]]\nname = "${name}"\nvalue = "${value}"\n`).join("");
+        const port = (name, number, protocol) => `[[bundles.ports]]\nname = "${name}"\nport = ${number}\nappProtocol = "${protocol}"\nexpose = "cluster"\n`;
+        const bundle = (name, image, { needs = true, state = "", args = null, rows = [], ports = "" } = {}) => `[[bundles]]
+        name = "${name}"
+        kind = "external"
+        tier = "cluster"
+        [bundles.external]
+        image = "${image}"
+        ${args === null ? "" : `args = ${JSON.stringify(args)}\n`}${needs && root === "with" ? "needsRoot = true\n" : ""}${state && kind === "compose" ? `state = "${state}"\n` : ""}${env(rows)}${ports}${kind === "kubernetes" ? `[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "${name}.yaml"\n` : ""}`;
+        writeFileSync(join(dir, "cluster.toml"), [
+          `[metadata]\nname = "official"\nversion = "0.1.0"\n`,
+          bundle("postgres", "docker.io/library/postgres:16-alpine", { state: "pgdata", rows: [["POSTGRES_HOST_AUTH_METHOD", "trust"], ["PGDATA", "/data/pg"]] }),
+          bundle("redis", "docker.io/library/redis:7-alpine", { state: "redis" }),
+          bundle("mariadb", "docker.io/library/mariadb:11", { state: "maria", args: ["--datadir=/data/maria"], rows: [["MARIADB_ALLOW_EMPTY_ROOT_PASSWORD", "1"]] }),
+          bundle("nginx", "docker.io/library/nginx:alpine", { ports: port("http", 80, "art.http") }),
+          bundle("rabbitmq", "docker.io/library/rabbitmq:4-alpine", {}),
+          bundle("memcached", "docker.io/library/memcached:alpine", { needs: false }),
+        ].join("\n"));
+        EOF
+    - name: official images
+      run: "case \"$KIND\" in\n  podman) systemctl --user start podman.socket ;;\n  podman-root)\n    sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;\nesac\nset +e\nE=$KIND\nfor root in without\
+        \ with; do\n  d=/tmp/official-$root\n  node /tmp/make.mjs $d compose $root\n  node bin/cloister.mjs cluster generate --dir $d > /tmp/g.txt 2>&1 || cat /tmp/g.txt\n  export COMPOSE_CMD=\"$E compose\"\n  node bin/cloister.mjs artifacts pull --dir\
+        \ $d --yes > /tmp/p.txt 2>&1 || node bin/cloister.mjs artifacts pull --dir $d --yes > /tmp/p.txt 2>&1 || tail -20 /tmp/p.txt\n  for image in $(node -e 'console.log([...require(\"fs\").readFileSync(process.argv[1],\"utf8\").matchAll(/^image = \"\
+        (.*)\"$/gm)].map((m)=>m[1]).join(\"\\n\"))' $d/cluster.toml); do $E image inspect $image > /dev/null 2>&1 || $E pull -q $image > /dev/null 2>&1 || $E pull -q $image > /dev/null; done\n  SECONDS=0\n  node bin/cloister.mjs cluster up --detach --dir\
+        \ $d > /tmp/u.txt 2>&1\n  echo \"\u2550\u2550 $root needsRoot on $E: cluster up ended $? after $SECONDS s\"\n  grep -E \"started as root|needsRoot|rror\" /tmp/u.txt | cut -c1-400\n  sleep 25\n  for service in postgres redis mariadb nginx rabbitmq\
+        \ memcached; do\n    id=$($E ps -a -q --filter label=com.docker.compose.project=official --filter label=com.docker.compose.service=$service)\n    state=$($E inspect --format '{{.State.Status}} {{.State.ExitCode}}' $id)\n    case $service in\n \
+        \     postgres) ask=\"psql -U postgres -tAc 'select 40+2'\" ;;\n      redis) ask=\"redis-cli ping\" ;;\n      mariadb) ask=\"mariadb -uroot -N -e 'select 40+2'\" ;;\n      nginx) ask=\"wget -qO- http://127.0.0.1:80/ | head -c 15\" ;;\n      rabbitmq)\
+        \ ask=\"rabbitmqctl -q status | head -3 | tr '\\n' ' '\" ;;\n      memcached) ask=\"grep -c . /proc/1/status\" ;;\n    esac\n    answer=\"\"; [ \"${state%% *}\" = running ] && answer=$($E exec $id sh -c \"$ask\" 2>&1 | head -c 200)\n    user=\"\
+        \"; [ \"${state%% *}\" = running ] && user=$($E exec $id grep -E '^(Uid|CapBnd|NoNewPrivs):' /proc/1/status | tr -s '\\t\\n' '  ')\n    echo \"$service: $state | $user| $answer\"\n    [ \"${state%% *}\" = running ] || $E logs $id 2>&1 | tail -2\
+        \ | cut -c1-200 | sed 's/^/     /'\n  done\n  node bin/cloister.mjs cluster down --destroy --yes --dir $d > /tmp/d.txt 2>&1 || node bin/cloister.mjs cluster down --destroy --dir $d > /tmp/d.txt 2>&1 || tail -5 /tmp/d.txt\ndone\nexit 0\n"
+  official-podman:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KIND: podman
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: The cluster of official images
+      run: |
+        cat > /tmp/make.mjs <<'EOF'
+        // make.mjs <dir> <compose|kubernetes> <with|without>: a cluster of official images, as an operator declares one.
+        import { mkdirSync, writeFileSync } from "node:fs";
+        import { join } from "node:path";
+        const [dir, kind, root] = process.argv.slice(2);
+        mkdirSync(dir, { recursive: true });
+        const env = (rows) => rows.map(([name, value]) => `[[bundles.external.env]]\nname = "${name}"\nvalue = "${value}"\n`).join("");
+        const port = (name, number, protocol) => `[[bundles.ports]]\nname = "${name}"\nport = ${number}\nappProtocol = "${protocol}"\nexpose = "cluster"\n`;
+        const bundle = (name, image, { needs = true, state = "", args = null, rows = [], ports = "" } = {}) => `[[bundles]]
+        name = "${name}"
+        kind = "external"
+        tier = "cluster"
+        [bundles.external]
+        image = "${image}"
+        ${args === null ? "" : `args = ${JSON.stringify(args)}\n`}${needs && root === "with" ? "needsRoot = true\n" : ""}${state && kind === "compose" ? `state = "${state}"\n` : ""}${env(rows)}${ports}${kind === "kubernetes" ? `[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "${name}.yaml"\n` : ""}`;
+        writeFileSync(join(dir, "cluster.toml"), [
+          `[metadata]\nname = "official"\nversion = "0.1.0"\n`,
+          bundle("postgres", "docker.io/library/postgres:16-alpine", { state: "pgdata", rows: [["POSTGRES_HOST_AUTH_METHOD", "trust"], ["PGDATA", "/data/pg"]] }),
+          bundle("redis", "docker.io/library/redis:7-alpine", { state: "redis" }),
+          bundle("mariadb", "docker.io/library/mariadb:11", { state: "maria", args: ["--datadir=/data/maria"], rows: [["MARIADB_ALLOW_EMPTY_ROOT_PASSWORD", "1"]] }),
+          bundle("nginx", "docker.io/library/nginx:alpine", { ports: port("http", 80, "art.http") }),
+          bundle("rabbitmq", "docker.io/library/rabbitmq:4-alpine", {}),
+          bundle("memcached", "docker.io/library/memcached:alpine", { needs: false }),
+        ].join("\n"));
+        EOF
+    - name: official images
+      run: "case \"$KIND\" in\n  podman) systemctl --user start podman.socket ;;\n  podman-root)\n    sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock ;;\nesac\nset +e\nE=$KIND\nfor root in without\
+        \ with; do\n  d=/tmp/official-$root\n  node /tmp/make.mjs $d compose $root\n  node bin/cloister.mjs cluster generate --dir $d > /tmp/g.txt 2>&1 || cat /tmp/g.txt\n  export COMPOSE_CMD=\"$E compose\"\n  node bin/cloister.mjs artifacts pull --dir\
+        \ $d --yes > /tmp/p.txt 2>&1 || node bin/cloister.mjs artifacts pull --dir $d --yes > /tmp/p.txt 2>&1 || tail -20 /tmp/p.txt\n  for image in $(node -e 'console.log([...require(\"fs\").readFileSync(process.argv[1],\"utf8\").matchAll(/^image = \"\
+        (.*)\"$/gm)].map((m)=>m[1]).join(\"\\n\"))' $d/cluster.toml); do $E image inspect $image > /dev/null 2>&1 || $E pull -q $image > /dev/null 2>&1 || $E pull -q $image > /dev/null; done\n  SECONDS=0\n  node bin/cloister.mjs cluster up --detach --dir\
+        \ $d > /tmp/u.txt 2>&1\n  echo \"\u2550\u2550 $root needsRoot on $E: cluster up ended $? after $SECONDS s\"\n  grep -E \"started as root|needsRoot|rror\" /tmp/u.txt | cut -c1-400\n  sleep 25\n  for service in postgres redis mariadb nginx rabbitmq\
+        \ memcached; do\n    id=$($E ps -a -q --filter label=com.docker.compose.project=official --filter label=com.docker.compose.service=$service)\n    state=$($E inspect --format '{{.State.Status}} {{.State.ExitCode}}' $id)\n    case $service in\n \
+        \     postgres) ask=\"psql -U postgres -tAc 'select 40+2'\" ;;\n      redis) ask=\"redis-cli ping\" ;;\n      mariadb) ask=\"mariadb -uroot -N -e 'select 40+2'\" ;;\n      nginx) ask=\"wget -qO- http://127.0.0.1:80/ | head -c 15\" ;;\n      rabbitmq)\
+        \ ask=\"rabbitmqctl -q status | head -3 | tr '\\n' ' '\" ;;\n      memcached) ask=\"grep -c . /proc/1/status\" ;;\n    esac\n    answer=\"\"; [ \"${state%% *}\" = running ] && answer=$($E exec $id sh -c \"$ask\" 2>&1 | head -c 200)\n    user=\"\
+        \"; [ \"${state%% *}\" = running ] && user=$($E exec $id grep -E '^(Uid|CapBnd|NoNewPrivs):' /proc/1/status | tr -s '\\t\\n' '  ')\n    echo \"$service: $state | $user| $answer\"\n    [ \"${state%% *}\" = running ] || $E logs $id 2>&1 | tail -2\
+        \ | cut -c1-200 | sed 's/^/     /'\n  done\n  node bin/cloister.mjs cluster down --destroy --yes --dir $d > /tmp/d.txt 2>&1 || node bin/cloister.mjs cluster down --destroy --dir $d > /tmp/d.txt 2>&1 || tail -5 /tmp/d.txt\ndone\nexit 0\n"
+  official-kind:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -25,66 +419,115 @@ jobs:
         version: 3.55.0
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: The cluster of official images
       run: |
-        task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: Kubernetes and Knative
-      run: "set +e\nKEEP_CLUSTER=1 task smoke:lowered-knative > /tmp/kn.log 2>&1; echo \"knative scenario: $?\"; tail -3 /tmp/kn.log | head -1\nCTX=$(kubectl config get-contexts -o name | grep kind | head -1); k() { kubectl --context \"$CTX\" \"$@\"; }\nIMG=registry.k8s.io/e2e-test-images/agnhost:2.53\nk create namespace sec > /dev/null\nksvc() { cat <<YAML\napiVersion: serving.knative.dev/v1\nkind: Service\nmetadata: { name: $1, namespace: sec }\nspec:\n  template:\n    spec:\n      containers:\n        - image: ${4:-$IMG}\n          ${5:-args: [\"netexec\", \"--http-port=$3\"]}\n          ports: [{ containerPort: $3 }]\n          securityContext: $2\nYAML\n}\nROOT='{ runAsUser: 0, allowPrivilegeEscalation: false, capabilities: { drop: [AUDIT_WRITE, MKNOD, NET_BIND_SERVICE, NET_RAW, SETFCAP, SETPCAP, SYS_CHROOT] }, seccompProfile: { type: RuntimeDefault } }'\nLOW='{ allowPrivilegeEscalation: false, capabilities: { drop: [AUDIT_WRITE, CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, MKNOD, NET_RAW, SETFCAP, SETGID, SETPCAP, SETUID, SYS_CHROOT] }, seccompProfile: { type: RuntimeDefault } }'\nBOTH='{ runAsUser: 0, allowPrivilegeEscalation: false, capabilities: { drop: [AUDIT_WRITE, MKNOD, NET_RAW, SETFCAP, SETPCAP, SYS_CHROOT] }, seccompProfile: { type: RuntimeDefault } }'\nNONE='{ allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }'\necho \"root: $(ksvc root \"$ROOT\" 8080 | k apply -f - 2>&1 | tr '\\n' ' ' | sed 's/Warning: Kubernetes default value is insecure, Knative may default this to secure in a future release: /W: /g' | cut -c1-600)\"\necho \"low: $(ksvc low \"$LOW\" 80 | k apply -f - 2>&1 | tr '\\n' ' ' | cut -c1-600)\"\necho \"nginx: $(ksvc nginx \"$BOTH\" 80 docker.io/library/nginx:alpine 'env: []' | k apply -f - 2>&1 | tr '\\n' ' ' | cut -c1-600)\"\necho \"nginx-none: $(ksvc nginx-none \"$NONE\" 80 docker.io/library/nginx:alpine 'env: []' | k apply -f - 2>&1 | tr '\\n' ' ' | cut -c1-600)\"\nfor s in root low nginx; do k -n sec wait --for=condition=Ready ksvc/$s --timeout=90s 2>&1 | tail -1; done\nk -n sec wait --for=condition=Ready ksvc/nginx-none --timeout=20s 2>&1 | tail -1\nfor s in root low nginx; do\n  p=$(k -n sec get pod -l serving.knative.dev/service=$s -o name | head -1)\n  echo \"$s $p: $(k -n sec exec $p -c user-container -- sh -c 'grep -E \"^Uid|Cap(Eff|Bnd)|NoNewPrivs|Seccomp:\" /proc/1/status | tr \"\\n\\t\" \"  \"; cat /proc/sys/net/ipv4/ip_unprivileged_port_start' 2>&1 | tr '\\n' ' ')\"\ndone\nk -n sec logs -l serving.knative.dev/service=nginx-none -c user-container --tail=2 2>&1 | cut -c1-200\nk -n sec get ksvc nginx -o jsonpath='{.spec.template.spec.containers[0].securityContext}'; echo\necho \"\u2500\u2500 on Kubernetes: a user the pod names over the image's own\"\npod() { cat <<YAML\napiVersion: v1\nkind: Pod\nmetadata: { name: $1, namespace: sec }\nspec:\n  restartPolicy: Never\n  containers:\n    - name: c\n      image: $2\n      command: [\"sh\", \"-c\", \"id; grep -E 'Cap(Eff|Bnd)|NoNewPrivs|Seccomp:' /proc/self/status | tr '\\\\\\\\n\\\\\\\\t' '  '\"]\n      securityContext: $3\nYAML\n}\nA='{ runAsUser: 0, allowPrivilegeEscalation: false, capabilities: { drop: [ALL], add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, SETGID, SETUID] }, seccompProfile: { type: RuntimeDefault } }'\npod memcached docker.io/library/memcached:alpine \"$A\" | k apply -f - > /dev/null; pod postgres docker.io/library/postgres:16-alpine \"$A\" | k apply -f - > /dev/null\nfor p in memcached postgres; do k -n sec wait --for=jsonpath='{.status.phase}'=Succeeded pod/$p --timeout=60s > /dev/null 2>&1; echo \"$p: $(k -n sec logs $p 2>&1 | tr '\\n' ' ')\"; done\nk explain pod.spec.containers.securityContext.runAsUser | tail -8\n"
-  podman:
+        cat > /tmp/make.mjs <<'EOF'
+        // make.mjs <dir> <compose|kubernetes> <with|without>: a cluster of official images, as an operator declares one.
+        import { mkdirSync, writeFileSync } from "node:fs";
+        import { join } from "node:path";
+        const [dir, kind, root] = process.argv.slice(2);
+        mkdirSync(dir, { recursive: true });
+        const env = (rows) => rows.map(([name, value]) => `[[bundles.external.env]]\nname = "${name}"\nvalue = "${value}"\n`).join("");
+        const port = (name, number, protocol) => `[[bundles.ports]]\nname = "${name}"\nport = ${number}\nappProtocol = "${protocol}"\nexpose = "cluster"\n`;
+        const bundle = (name, image, { needs = true, state = "", args = null, rows = [], ports = "" } = {}) => `[[bundles]]
+        name = "${name}"
+        kind = "external"
+        tier = "cluster"
+        [bundles.external]
+        image = "${image}"
+        ${args === null ? "" : `args = ${JSON.stringify(args)}\n`}${needs && root === "with" ? "needsRoot = true\n" : ""}${state && kind === "compose" ? `state = "${state}"\n` : ""}${env(rows)}${ports}${kind === "kubernetes" ? `[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "${name}.yaml"\n` : ""}`;
+        writeFileSync(join(dir, "cluster.toml"), [
+          `[metadata]\nname = "official"\nversion = "0.1.0"\n`,
+          bundle("postgres", "docker.io/library/postgres:16-alpine", { state: "pgdata", rows: [["POSTGRES_HOST_AUTH_METHOD", "trust"], ["PGDATA", "/data/pg"]] }),
+          bundle("redis", "docker.io/library/redis:7-alpine", { state: "redis" }),
+          bundle("mariadb", "docker.io/library/mariadb:11", { state: "maria", args: ["--datadir=/data/maria"], rows: [["MARIADB_ALLOW_EMPTY_ROOT_PASSWORD", "1"]] }),
+          bundle("nginx", "docker.io/library/nginx:alpine", { ports: port("http", 80, "art.http") }),
+          bundle("rabbitmq", "docker.io/library/rabbitmq:4-alpine", {}),
+          bundle("memcached", "docker.io/library/memcached:alpine", { needs: false }),
+        ].join("\n"));
+        EOF
+    - name: official images
+      run: "set +e\nfor root in without with; do\n  d=/tmp/official-$root\n  node /tmp/make.mjs $d kubernetes $root\n  node bin/cloister.mjs cluster lower --dir $d --env local > /dev/null || exit 1\n  node bin/cloister.mjs cluster k8s --dir $d --env local\
+        \ --out $d/k8s --fail-on unknown > /tmp/k.txt 2>&1 || cat /tmp/k.txt\n  if [ $root = without ]; then kind create cluster --name official --config $d/k8s/kind.conf 2>&1 | tail -3; fi\n  echo \"\u2550\u2550 $root needsRoot on kind\"\n  sh $d/k8s/apply.sh\
+        \ --context kind-official > /tmp/a.txt 2>&1 || tail -5 /tmp/a.txt\n  sleep 90\n  for b in postgres redis mariadb nginx rabbitmq memcached; do\n    pod=$(kubectl --context kind-official get pods -n $b --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1:].metadata.name}')\n\
+        \    phase=$(kubectl --context kind-official get pod $pod -n $b -o jsonpath='{.status.phase} ready={.status.containerStatuses[0].ready} restarts={.status.containerStatuses[0].restartCount}')\n    case $b in\n      postgres) ask=\"psql -U postgres\
+        \ -tAc 'select 40+2'\" ;;\n      redis) ask=\"redis-cli ping\" ;;\n      mariadb) ask=\"mariadb -uroot -N -e 'select 40+2'\" ;;\n      nginx) ask=\"wget -qO- http://127.0.0.1:80/ | head -c 15\" ;;\n      rabbitmq) ask=\"rabbitmqctl -q status |\
+        \ head -3 | tr '\\n' ' '\" ;;\n      memcached) ask=\"grep -c . /proc/1/status\" ;;\n    esac\n    answer=$(kubectl --context kind-official exec -n $b $pod -- sh -c \"$ask\" 2>&1 | head -c 200)\n    user=$(kubectl --context kind-official exec -n\
+        \ $b $pod -- grep -E '^(Uid|CapBnd|NoNewPrivs|Seccomp):' /proc/1/status 2>/dev/null | tr -s '\\t\\n' '  ')\n    echo \"$b: $phase | $user| $answer\"\n    [ $root = with ] || kubectl --context kind-official logs -n $b $pod --tail 2 2>&1 | cut -c1-200\
+        \ | sed 's/^/     /'\n  done\ndone\nexit 0\n"
+  kind:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
-    - name: The questions
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-kind
       run: |
-        mkdir -p ask
-        cat > ask/dial.py <<'PY'
-        import socket, sys, urllib.request
-        def ask(ip, port=8123):
-            s = socket.socket(); s.settimeout(3)
-            try: s.connect((ip, port)); return "connected"
-            except OSError as e: return e.strerror or str(e)
-        me = socket.gethostbyname(socket.gethostname()); first = ".".join(me.split(".")[:3] + ["1"])
-        try: peer = str(urllib.request.urlopen("http://peer:8000/", timeout=4).status)
-        except Exception as e: peer = str(e)
-        print("me", me, "peer", peer, "first", first, "=", ask(first) if first != me else "is me", "|", " ".join(ip + "=" + ask(ip) for ip in sys.argv[1:]))
-        PY
-        cat > ask/l2.py <<'PY'
-        # A container's root asks the host by frames of its own: is a frame for one of the host's addresses answered?
-        import fcntl, os, socket, struct, sys, time
-        dev = [d for d in os.listdir("/sys/class/net") if d != "lo"][0]
-        mac = bytes.fromhex(open(f"/sys/class/net/{dev}/address").read().strip().replace(":", ""))
-        me = socket.inet_aton(socket.gethostbyname(socket.gethostname()))
-        try: s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
-        except PermissionError: print("no raw socket"); sys.exit()
-        s.bind((dev, 3)); s.settimeout(0.5)
-        def ask(ip):
-            want = socket.inet_aton(ip)
-            s.send(b"\xff" * 6 + mac + b"\x08\x06" + struct.pack("!HHBBH", 1, 0x800, 6, 4, 1) + mac + me + b"\0" * 6 + want)
-            end = time.time() + 2
-            while time.time() < end:
-                try: f = s.recv(2048)
-                except (TimeoutError, socket.timeout): continue
-                if f[12:14] == b"\x08\x06" and f[20:22] == b"\0\x02" and f[28:32] == want: return f[22:28]
-        def csum(b):
-            if len(b) % 2: b += b"\0"
-            t = sum(struct.unpack("!%dH" % (len(b) // 2), b)); t = (t >> 16) + (t & 0xffff); return ~(t + (t >> 16)) & 0xffff
-        def syn(ip, to):
-            dst = socket.inet_aton(ip); port = 8123
-            tcp = struct.pack("!HHIIBBHHH", 40001, port, 1, 0, 5 << 4, 2, 1024, 0, 0)
-            pseudo = me + dst + struct.pack("!BBH", 0, 6, len(tcp))
-            tcp = tcp[:16] + struct.pack("!H", csum(pseudo + tcp)) + tcp[18:]
-            head = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(tcp), 1, 0, 64, 6, 0, me, dst)
-            head = head[:10] + struct.pack("!H", csum(head)) + head[12:]
-            s.send(to + mac + b"\x08\0" + head + tcp)
-            end = time.time() + 2
-            while time.time() < end:
-                try: f = s.recv(2048)
-                except (TimeoutError, socket.timeout): continue
-                if f[12:14] == b"\x08\0" and f[23] == 6 and f[26:30] == dst: return "SYN-ACK" if f[47] & 0x12 == 0x12 else "RST"
-            return "no answer"
-        for ip in sys.argv[1:]:
-            to = ask(ip)
-            print(ip, "ARP", "no answer" if to is None else "answered,", "" if to is None else syn(ip, to), end=" | ")
-        print()
-        PY
-    - name: podman and the option
-      run: "set +e\nIMG=mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c\nsystemctl --user start podman.socket; sudo systemctl start podman.socket; sudo chmod 755 /run/podman; sudo chmod 666 /run/podman/podman.sock\n(python3 -m http.server 8123 --bind 0.0.0.0 > /dev/null 2>&1 &)\nADDR=$(ip -o -4 addr | awk '{print $4}' | cut -d/ -f1 | grep -v '^127' | tr '\\n' ' ')\nfor kind in rootless root docker-rootful; do\n  case $kind in rootless) export DOCKER_HOST=unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock ;; root) export DOCKER_HOST=unix:///run/podman/podman.sock ;; *) unset DOCKER_HOST ;; esac\n  for i in 1 2 3; do docker pull -q $IMG > /dev/null 2>&1 && break; sleep 2; done\n  docker network create --internal plain > /dev/null; docker network create --internal -o com.docker.network.bridge.inhibit_ipv4=true inh > /dev/null\n  echo \"\u2500\u2500 $kind $(docker version --format '{{.Server.Version}}') inh: $(docker network inspect inh --format '{{.Internal}} {{json .IPAM.Config}} {{json .Options}}')\"\n  for n in plain inh; do\n    docker run -d --name peer$n --network $n $IMG python3 -m http.server 8000 > /dev/null; sleep 1\n    echo \"$n dial: $(docker run --rm --network $n -v $PWD/ask:/ask:ro $IMG python3 /ask/dial.py $ADDR 2>&1 | tail -1 | cut -c1-500)\"\n  done\n  echo \"host: $(ip -o -4 addr | awk '{print $2, $4}' | grep -v '^lo ' | tr '\\n' ';')\"\n  docker rm -f peerplain peerinh > /dev/null 2>&1; docker network rm plain inh > /dev/null\ndone\necho \"\u2500\u2500 the user an image names\"\npodman image inspect $IMG docker.io/library/memcached:alpine 2> /dev/null | python3 -c 'import json,sys; print([(d.get(\"User\"), d[\"Config\"].get(\"User\")) for d in json.load(sys.stdin)])'\nfor i in memcached:alpine postgres:16-alpine; do podman pull -q docker.io/library/$i > /dev/null; docker pull -q $i > /dev/null; done\npodman image inspect docker.io/library/memcached:alpine docker.io/library/postgres:16-alpine | python3 -c 'import json,sys; print(\"podman\", [(d.get(\"User\"), d[\"Config\"].get(\"User\"), sorted(d[\"Config\"])) for d in json.load(sys.stdin)])'\ndocker image inspect memcached:alpine postgres:16-alpine | python3 -c 'import json,sys; print(\"docker\", [(d.get(\"User\"), d[\"Config\"].get(\"User\"), sorted(d[\"Config\"])) for d in json.load(sys.stdin)])'\necho \"\u2500\u2500 a user named over the image's own\"\nfor e in podman docker; do for i in docker.io/library/memcached:alpine docker.io/library/postgres:16-alpine; do echo \"$e $i: $($e run --rm --user 0 --cap-drop ALL --cap-add CHOWN --cap-add SETUID --security-opt no-new-privileges --entrypoint sh $i -c 'id; grep -E \"Cap(Eff|Bnd)|NoNewPrivs\" /proc/self/status; echo $HOME' 2>&1 | tr '\\n\\t' '  ')\"; echo \"$e $i as it is: $($e run --rm --cap-drop ALL --cap-add CHOWN --cap-add SETUID --security-opt no-new-privileges --entrypoint sh $i -c 'id; grep -E \"Cap(Eff|Bnd)|NoNewPrivs\" /proc/self/status; echo $HOME' 2>&1 | tr '\\n\\t' '  ')\"; done; done\n"
+        SECONDS=0
+        task smoke:lowered-kind
+        echo "took $SECONDS s"
+  knative:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-knative
+      run: |
+        SECONDS=0
+        task smoke:lowered-knative
+        echo "took $SECONDS s"
+  drafted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-drafted
+      run: |
+        SECONDS=0
+        task smoke:lowered-drafted
+        echo "took $SECONDS s"

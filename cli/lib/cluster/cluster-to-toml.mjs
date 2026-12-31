@@ -496,13 +496,13 @@ function canonicalizeBundleKindPayload(payload) {
     return sorted;
   }
 
-  // A field at its capnp default ("", 0, an empty list) was never written by
+  // A field at its capnp default ("", 0, false, an empty list) was never written by
   // the operator, so it is not written back. One rule, not a list of fields:
   // a list let a new field (executionModeRationale, then workspace) come back
   // as `= ""` in every bundle until someone added it here.
   // A table (limits) is held to the same rule, field by field, and is not
   // written when none of its fields is.
-  const atDefault = (value) => value === "" || value === 0 || (Array.isArray(value) && value.length === 0);
+  const atDefault = (value) => value === "" || value === 0 || value === false || (Array.isArray(value) && value.length === 0);
   const pruned = { ...sorted };
   for (const [key, value] of Object.entries(pruned)) {
     if (isRecord(value)) {
