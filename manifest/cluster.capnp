@@ -652,20 +652,6 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a proces
   # refused there when cluster.toml is parsed. `cloister cluster graph` says
   # what holds each bundle of an environment.
   outside @12 :Text $Traits.doc("The hosts outside the cluster the bundle calls: 'any'. Empty means it calls none, and a placement that can hold it to that does.");
-
-  # Root, as a need the bundle declares once (ADR-0078 §11). Its program is
-  # started as root, whatever user its image names, and keeps root's rights
-  # over the files and users of its own container: it may change a file's
-  # owner, read and write what another user owns, and go on as another user. An
-  # official database image does so with its data. It is given no other right of
-  # root's: no raw socket, no device, no change to a network or a mount.
-  #
-  # Left out, the program runs as the user its image names, with none of root's
-  # rights, and gains none. Compose and the manifest `cloister cluster lower`
-  # writes hold it to that; a microVM's guest is root of a kernel of its own,
-  # which cloister takes nothing from. The right to listen at a port below 1024
-  # is its port row's to give, and no part of this.
-  needsRoot @13 :Bool $Traits.doc("Whether the bundle's program needs root. It is then started as root, with root's rights over the files and users of its own container alone. False means it runs with none of root's rights.");
 }
 
 # Each value is a Kubernetes quantity, read as one exact number: a CPU limit

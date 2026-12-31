@@ -386,8 +386,6 @@ type ExternalBundle struct {
 	State string `json:"state"`
 	// The hosts outside the cluster the bundle calls: 'any'. Empty means it calls none, and a placement that can hold it to that does.
 	Outside string `json:"outside"`
-	// Whether the bundle's program needs root. It is then started as root, with root's rights over the files and users of its own container alone. False means it runs with none of root's rights.
-	NeedsRoot bool `json:"needsRoot"`
 }
 
 // Retired: a bundle declares what it needs, not what it may touch (ADR-0078 §9).

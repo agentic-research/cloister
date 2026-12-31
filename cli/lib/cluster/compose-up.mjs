@@ -75,7 +75,6 @@ import { readYaml } from "../yaml-text.mjs";
 import { SERVICE_LABEL, clearLastRun, jsonOf, labelsOf, projectContainers, removeNetworks, removeStrays, said, strayNetworks } from "./compose-containers.mjs";
 import { ComposeMap, composeText, literalText, quoted, readCompose, withoutSecrets } from "./compose-file.mjs";
 import { composeView } from "./compose-placement.mjs";
-import { startsAsRoot, withoutRoot } from "./compose-privileges.mjs";
 import { COMPOSE_ENV } from "./connections.mjs";
 import { generatedCompose } from "./emit-compose.mjs";
 import { clusterNameProblem } from "./names.mjs";
@@ -170,9 +169,8 @@ export async function engineExec(bin, args, { stop, cwd, env, stdout = "capture"
 }
 
 /**
- * What the engine holds under `ref`: its image ID, and the user it starts its
- * program as, empty where it names none. Null, with the engine's words, when it
- * holds nothing by that name or cannot be asked.
+ * What the engine holds under `ref`: its image ID. Null, with the engine's
+ * words, when it holds nothing by that name or cannot be asked.
  */
 export async function inspectImage(exec, engine, ref) {
   const r = await exec(engine, ["image", "inspect", ref]);
@@ -186,7 +184,7 @@ export async function inspectImage(exec, engine, ref) {
   const row = Array.isArray(rows) ? rows[0] : null;
   const id = imageId(row?.Id ?? row?.ID);
   if (!id) return { held: null, said: ` (it reported no sha256 image ID for ${ref})` };
-  return { held: { id, user: row.Config?.User ?? "" }, said: "" };
+  return { held: { id }, said: "" };
 }
 
 /**
@@ -223,9 +221,8 @@ export function composeNames(text) {
 export const composeArgs = (project, file) => [...(project === null ? [] : ["-p", project]), "-f", file];
 
 /**
- * The services cluster.compose.yaml starts, with each one's image and the user
- * the file names for it, null where that is the image's, and its project name,
- * as compose reads them.
+ * The services cluster.compose.yaml starts, with each one's image, and its
+ * project name, as compose reads them.
  *
  * Only those are read, and the file writes no variable in either: an image is
  * held to that (`literalText`), and a cluster's name holds no `$`
@@ -234,12 +231,12 @@ export const composeArgs = (project, file) => [...(project === null ? [] : ["-p"
  * reads the environment it runs in and the `.env` file beside it, refuses to
  * start the service without it.
  *
- * @returns {{project: string|null, services: Array<{service: string, image: string, user: string | null}>}}
+ * @returns {{project: string|null, services: Array<{service: string, image: string}>}}
  */
 export function composeServices(text) {
   const doc = readYaml(text) ?? {};
   const services = Object.entries(doc.services ?? {})
-    .map(([service, spec]) => ({ service, image: typeof spec?.image === "string" ? literalText(spec.image) : "", user: spec?.user ?? null }))
+    .map(([service, spec]) => ({ service, image: typeof spec?.image === "string" ? literalText(spec.image) : "" }))
     .filter(({ image }) => image !== "")
     .sort((a, b) => (a.service < b.service ? -1 : a.service > b.service ? 1 : 0));
   return { project: composeNames(text).project, services };
@@ -266,20 +263,17 @@ function byDigest(image) {
  * does not hold is refused by name, and then nothing is pulled or tagged for
  * any service. Pulls come next, and last each local build is tagged by its ID.
  *
- * `asRoot` is each service its image starts as root, where the file names no
- * user for it (`withoutRoot`).
- *
- * @returns {{resolved: Array<{service, image, run, digest, by}>, failures: string[], asRoot: string[]}}
+ * @returns {{resolved: Array<{service, image, run, digest, by}>, failures: string[]}}
  */
 export async function resolveRunImages(services, { exec, engine }) {
   const failures = [];
   const plan = [];
-  for (const { service, image, user } of services) {
+  for (const { service, image } of services) {
     const ref = parseImageRef(image);
     const asked = ref.digest ? byDigest(image) : image;
     const { held, said: why } = await inspectImage(exec, engine, asked);
     if (held || ref.digest || ref.registry) {
-      plan.push({ service, image, user, ref, asked, held });
+      plan.push({ service, image, ref, asked, held });
       continue;
     }
     const hub = ref.repository.includes("/") ? ref.repository : `library/${ref.repository}`;
@@ -289,7 +283,7 @@ export async function resolveRunImages(services, { exec, engine }) {
       `Build it here, or name the registry it comes from (ADR-0083 §4)`,
     );
   }
-  if (failures.length > 0) return { resolved: [], failures, asRoot: [] };
+  if (failures.length > 0) return { resolved: [], failures };
 
   const pulled = new Map();
   for (const step of plan) {
@@ -302,7 +296,7 @@ export async function resolveRunImages(services, { exec, engine }) {
     if (after.held) step.held = after.held;
     else failures.push(`image ${step.image} (service ${step.service}) could not be pulled as ${step.asked}${after.said}`);
   }
-  if (failures.length > 0) return { resolved: [], failures, asRoot: [] };
+  if (failures.length > 0) return { resolved: [], failures };
 
   const resolved = [];
   for (const { service, image, ref, held } of plan) {
@@ -318,8 +312,7 @@ export async function resolveRunImages(services, { exec, engine }) {
     }
     resolved.push({ service, image, run: tag, digest: held.id, by: "id" });
   }
-  if (failures.length > 0) return { resolved: [], failures, asRoot: [] };
-  return { resolved, failures, asRoot: plan.filter(({ user, held }) => user === null && startsAsRoot(held.user)).map(({ service }) => service) };
+  return failures.length > 0 ? { resolved: [], failures } : { resolved, failures };
 }
 
 /**
@@ -733,7 +726,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
 
     const exec = deps.exec ?? engineExec;
     const query = (/** @type {string} */ bin, /** @type {string[]} */ args, more = {}) => exec(bin, args, { stop: engineStop.signal, ...more });
-    let previous, resolved, failures, asRoot, workspace, override;
+    let previous, resolved, failures, workspace, override;
     /** The user of the bundles given the workspace, for compose to read. */
     let as = {};
     const asked = { exec: query, engine, project, command: /** @type {const} */ ("up"), log };
@@ -750,7 +743,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
         if (workspace !== null && "refusal" in workspace) failures = [workspace.refusal];
       }
       if (failures.length === 0) {
-        ({ resolved, failures, asRoot } = await resolveRunImages(services, { exec: query, engine }));
+        ({ resolved, failures } = await resolveRunImages(services, { exec: query, engine }));
       }
       if (failures.length === 0) {
         runDir = mkdtempSync(join(deps.tmpdir ?? tmpdir(), "cloister-up-"));
@@ -795,7 +788,6 @@ export async function composeUp({ root, file, compose, detach, locked = false },
       const upArgs = [...ofCluster, "-f", override, "up", ...(detach ? ["-d"] : [])];
       log("cloister cluster up: images, resolved now (ADR-0083 §4):");
       for (const line of describeRun(resolved, previous)) log(line);
-      if (asRoot.length > 0) log(`cloister cluster up: ${withoutRoot(asRoot)}`);
       if (workspace) log(`cloister cluster up: ${workspace.says} (ADR-0078 §3)`);
       log(`cloister cluster up: ${[...Object.entries(as).map(([name, value]) => `${name}=${value}`), ...compose, ...upArgs].join(" ")}`);
 

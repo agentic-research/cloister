@@ -38,11 +38,6 @@
 //   - where the engine runs as root, a container that is kept in still
 //     reaches what its host serves on every address, and where it does not,
 //     none does, as the graph says
-//   - each program has the rights of root's that its bundle declares, and no
-//     others, though its image starts it as root (ADR-0078 §11): by what the
-//     kernel says of it, and by what a program there is refused. One that
-//     needs root gives a directory to a user of its own and goes on as that
-//     user, and one that keeps the right its port asks for listens below 1024
 //   - each container is given the command, entrypoint, environment and
 //     labels the file says, as compose reads it (compose-file.mjs), with the
 //     fixture's `$` values among them: compose interpolates every value, and
@@ -72,7 +67,6 @@ import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkPlan } from "../
 import { bundleServices, connectionSocketExposure, socketPlan } from "../cli/lib/cluster/socket-dirs.mjs";
 import { COMPOSE_ENV, normalizeConnections } from "../cli/lib/cluster/connections.mjs";
 import { placedEnvRows } from "../cli/lib/cluster/hosts.mjs";
-import { needsRoot, rightsOf } from "../cli/lib/cluster/privileges.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { containerUsers } from "../cli/lib/cluster/workspace-user.mjs";
 import { engineAsked } from "./container-engine.mjs";
@@ -149,13 +143,6 @@ function hostAddresses(service) {
 // A host outside the cluster: a connection to one's address, and a look-up of
 // its name.
 const LEAVE = 'import errno,socket,sys\nname,address=sys.argv[1:]\ns=socket.socket()\ns.settimeout(5)\ntry:\n    s.connect((address,443))\n    at="connected"\nexcept OSError as e:\n    at=errno.errorcode.get(e.errno,type(e).__name__)\ntry:\n    socket.getaddrinfo(name,443)\n    by="found"\nexcept socket.gaierror:\n    by="not found"\nprint(at+", "+by)\n';
-// What the kernel says a container's first process may do as root: the rights
-// it or anything it starts could ever have, and whether one could be gained.
-// Then what a program there comes to that opens a raw socket, changes a file's
-// owner, and goes on as another user.
-const RIGHTS = 'import json,os,socket,tempfile\nsaid=dict(line.split(":",1) for line in open("/proc/1/status"))\nmade=tempfile.mkstemp()[1]\ndef tried(what):\n    try:\n        what()\n        return "done"\n    except PermissionError:\n        return "refused"\nprint(json.dumps({"user":int(said["Uid"].split()[1]),"rights":int(said["CapBnd"],16),"gains":int(said["NoNewPrivs"])==0,"raw":tried(lambda:socket.socket(socket.AF_PACKET,socket.SOCK_RAW)),"chown":tried(lambda:os.chown(made,1,1)),"setuid":tried(lambda:os.setuid(1))}))\n';
-/** The kernel's number for each of root's rights that a bundle may keep. */
-const RIGHT = { CHOWN: 0, DAC_OVERRIDE: 1, FOWNER: 3, FSETID: 4, KILL: 5, SETGID: 6, SETUID: 7, NET_BIND_SERVICE: 10 };
 /** What the engine's host serves on every address, for a container that asks for it: a process of its own, since each attempt blocks this one. */
 async function serveOnHost() {
   const child = spawn(process.execPath, ["-e", 'const s = require("node:http").createServer((_, r) => r.end("host")).listen(0, "0.0.0.0", () => console.log(s.address().port))'], { stdio: ["ignore", "pipe", "inherit"] });
@@ -183,9 +170,6 @@ let bothWays = 0;
 let keptIn = 0;
 let calledOut = 0;
 let notKept = 0;
-let ofRoot = 0;
-let ofAPort = 0;
-let ofNone = 0;
 try {
   compose("up", "--detach", "--wait");
   const services = compose("config", "--services").split("\n").filter(Boolean).sort();
@@ -337,25 +321,6 @@ try {
       }
     }
   }
-  // ── Root's rights ────────────────────────────────────────────────────────
-  // The image starts each program as root. The one that needs root gives its
-  // directory to user 1000, and goes on as that user.
-  for (const b of cluster.bundles.filter((each) => each.kind.external)) {
-    const kept = rightsOf(b, COMPOSE_ENV);
-    const may = needsRoot(b) ? "done" : "refused";
-    const want = JSON.stringify({ user: needsRoot(b) ? 1000 : 0, rights: kept.reduce((all, right) => all + 2 ** RIGHT[right], 0), gains: false, raw: "refused", chown: may, setuid: may });
-    for (const service of serviceMap.get(b.name)) {
-      if (needsRoot(b)) ofRoot += 1;
-      else if (kept.length > 0) ofAPort += 1;
-      else ofNone += 1;
-      const got = JSON.stringify(JSON.parse(inside(service, RIGHTS)));
-      if (got === want) say(`ok    root's rights      ${service} keeps ${kept.join(", ") || "none"}: ${got}`);
-      else fail(`"${service}" may do ${got} as root, and cluster.toml gives it ${want}`);
-    }
-  }
-  if (ofRoot === 0) fail("no bundle of the fixture needs root, so what one keeps was not tried");
-  if (ofAPort === 0) fail("no bundle of the fixture listens below port 1024, so the right to was not tried");
-  if (ofNone === 0) fail("every bundle of the fixture keeps some of root's rights, so none that keeps none was tried");
   // ── Hosts outside the cluster ────────────────────────────────────────────
   // Each container tries one, and comes out the way the graph says. It is the
   // registry the images came from, which this run has already reached. What is
@@ -448,6 +413,5 @@ try {
 }
 if (process.exitCode !== 1) {
   say(`passed: ${declaredOk} declared, ${refusals} refused, ${namedEntries} open as the graph states; of hosts outside, ` +
-    `${keptIn} kept in, ${calledOut} calling out and ${notKept} not kept; of root's rights, ${ofNone} keep none, ` +
-    `${ofRoot} those it needs and ${ofAPort} its port's`);
+    `${keptIn} kept in, ${calledOut} calling out and ${notKept} not kept`);
 }

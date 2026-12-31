@@ -968,8 +968,6 @@ test("emitCompose: a relay presents a port its program serves on loopback alone,
       "cloister.relay=http",
       'cloister.description=cloister:0.1 — presents port "http" of "tool", which its program serves on loopback alone (ADR-0091)',
     ],
-    cap_drop: ["ALL"],
-    security_opt: ["no-new-privileges:true"],
     command: ["serve", RELAY_CONFIG, "--socket-addr=port=0.0.0.0:7532", "--external-addr=program=127.0.0.1:7533"],
     networks: { "between.api.tool": { aliases: ["tool"] }, "between.gw.tool": { aliases: ["tool"] } },
   });

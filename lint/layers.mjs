@@ -90,7 +90,6 @@ export const LAYERS = Object.freeze({
   // say so that a placement can give it its rendered config (ADR-0090 §4).
   "cli/lib/cluster/gateway-host.mjs": "core/declaration",
   "cli/lib/cluster/compose-state.mjs": "driver/compose",
-  "cli/lib/cluster/compose-privileges.mjs": "driver/compose",
   "cli/lib/cluster/workspace.mjs": "core/declaration",
   // What a declared CPU or memory limit is, as one exact number every
   // placement applies (ADR-0088).
@@ -151,13 +150,12 @@ export const LAYERS = Object.freeze({
 
   // ── core: confinement policy, content addressing ───────────────────────
   // Confinement policy as core applies it: what a bundle declares of its
-  // isolation, whether it calls hosts outside the cluster, whether its program
-  // needs root, and that it is granted nothing beside what it needs. The digest
+  // isolation, whether it calls hosts outside the cluster, and that it is
+  // granted nothing beside what it needs. The digest
   // a run is held to is computed and checked where the run is: the microVM
   // driver's grant, the harness runner, and LLO.
   "cli/lib/cluster/isolation.mjs": "core/confinement",
   "cli/lib/cluster/outside.mjs": "core/confinement",
-  "cli/lib/cluster/privileges.mjs": "core/confinement",
   "src/wire/cas-hash.ts": "core/content-addressing",
   "src/wire/cas-wasm.ts": "core/content-addressing",
   "src/wire/partition.ts": "core/content-addressing",

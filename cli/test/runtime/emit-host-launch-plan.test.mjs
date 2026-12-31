@@ -213,21 +213,6 @@ test("planFromToml is the cluster.toml entry point and applies the full schema",
   );
 });
 
-test("a bundle that needs root has it in a guest, whose kernel is its own, and is refused as a process of the host's (ADR-0078 §11)", async () => {
-  const options = { bundle: "mache", workspace: "/workspace", controlSocket: "/tmp/mache.sock", rootfsInCas: inCas, guestPlatform: () => "linux/arm64", platformAdmits: ADMITS };
-  const needing = CLUSTER_TOML.replace("[bundles.external]\n", "[bundles.external]\nneedsRoot = true\n");
-  assert.notEqual(needing, CLUSTER_TOML);
-  // Root is what a guest's program is: the plan gives it nothing, and takes nothing away.
-  assert.deepEqual(await planFromToml(needing, lock, options), await planFromToml(CLUSTER_TOML, lock, options));
-  await assert.rejects(
-    planFromToml(needing.replace('executionMode = "microvm"', 'executionMode = "process"\nexecutionModeRationale = "a fixture"'), lock, options),
-    new Error(
-      'bundle "mache" declares needsRoot = true, and a process the host runtime starts runs as whoever started it. ' +
-        "Refusing rather than starting it without root (ADR-0078 §11)",
-    ),
-  );
-});
-
 // cloister-2af426: a bundle's declared environment reaches the plan.
 const planOptions = {
   bundle: "mache",

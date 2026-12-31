@@ -43,7 +43,6 @@ import {
 } from "../lib/cluster/connections.mjs";
 import { workspaceAccess } from "../lib/cluster/workspace.mjs";
 import { STATE_PATH, stateName } from "../lib/cluster/state.mjs";
-import { needsRoot } from "../lib/cluster/privileges.mjs";
 import { EXECUTION_MODES, NO_GRANT } from "../lib/cluster/isolation.mjs";
 import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "../lib/cluster/limits.mjs";
 
@@ -129,13 +128,6 @@ export function buildLaunchPlan(cluster, lock, options) {
   // (ADR-0078 §4), and the host runtime cannot give one yet.
   const stateRefusal = stateRefusalForPlan(bundle, external.executionMode);
   if (stateRefusal !== null) throw new Error(stateRefusal);
-  // A guest is root of a kernel of its own, so one that needs root has it.
-  if (needsRoot(bundle) && external.executionMode !== "microvm") {
-    throw new Error(
-      `bundle ${JSON.stringify(options.bundle)} declares needsRoot = true, and a process the host runtime starts runs as ` +
-        "whoever started it. Refusing rather than starting it without root (ADR-0078 §11)",
-    );
-  }
   // A bundle that runs once per tenant is given an instance per tenant where
   // its placement can (ADR-0078 §6), and a launch plan starts one.
   if (bundle.perTenant === true) throw new Error(perTenantRefusal(bundle.name, "a launch plan runs it once"));

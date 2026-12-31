@@ -26,7 +26,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
-import { readCompose } from "../../cli/lib/cluster/compose-file.mjs";
 import { hostAddresses } from "../../cli/lib/cluster/connections.mjs";
 import { GATEWAY_BINDINGS, GATEWAY_DIRECTORY, GATEWAY_MOUNT, gatewayHost } from "../../cli/lib/cluster/gateway-host.mjs";
 import { publishedPort } from "../../cli/lib/cluster/http-networks.mjs";
@@ -35,19 +34,14 @@ import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-test("task image:run gives the image the checkout's gateway/, read-only, its state and no authority, holds it to the rights compose does, and publishes the gateway's ports on this host's loopback, as compose does, and nothing else", async () => {
+test("task image:run gives the image the checkout's gateway/, read-only, its state and no authority, and publishes the gateway's ports on this host's loopback, as compose does, and nothing else", async () => {
   const task = parseYaml(readFileSync(join(REPO, "dev", "Taskfile.yml"), "utf8")).tasks["image:run"];
   const host = gatewayHost(await parseTomlToCluster(readFileSync(join(REPO, "cluster.toml"), "utf8")));
   const ports = [...hostAddresses(host).ports.values()];
   assert.ok(ports.length > 0, "the gateway's host declares no TCP port, so none was compared");
-  // What compose drops of root's rights, gives back and forbids (ADR-0078 §11).
-  const { cap_drop, cap_add = [], security_opt } = readCompose(readFileSync(join(REPO, "cluster.compose.yaml"), "utf8")).services[host.name];
   assert.deepEqual(task.cmds, [
     [
       "docker run --rm",
-      ...cap_drop.map((right) => `--cap-drop ${right}`),
-      ...cap_add.map((right) => `--cap-add ${right}`),
-      ...security_opt.map((option) => `--security-opt ${option}`),
       ...ports.map((at) => `-p ${publishedPort(at.number, at.number)}`),
       `-v cloister-do:${STATE_PATH}`,
       `-v "{{.ROOT_DIR}}/${GATEWAY_DIRECTORY}:${GATEWAY_MOUNT}:ro"`,

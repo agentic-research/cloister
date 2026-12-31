@@ -21,10 +21,7 @@
 #   4. then the graph is observed, not assumed. In every scenario a pod that is
 #      no bundle's, which nothing holds, is refused by the bundle it calls, and
 #      a bundle that declares no call to hosts outside the cluster does not
-#      reach one that pod does reach (ADR-0078 §10). And each program has the
-#      rights of root's that its bundle asks for, by what the kernel says of its
-#      process, and no others, though its image starts it as root (ADR-0078
-#      §11): one that needs root may change a file's owner, and no other may
+#      reach one that pod does reach (ADR-0078 §10)
 #
 # Three scenarios, chosen by the first argument:
 #
@@ -253,28 +250,6 @@ must_answer_on_loopback() { # <bundle> <node port>
   done
   fail "$1 did not answer at 127.0.0.1:$2, its Service's node port: ${served:-no response}"
 }
-# The rights of root's a program keeps, as the kernel writes them: none, those
-# over its container's files and users, and the one to listen below port 1024.
-NO_RIGHTS=0000000000000000
-ROOTS_RIGHTS=00000000000000fb
-LOW_PORT_RIGHT=0000000000000400
-# What a bundle's program may do as root, by what the kernel says of process 1 in
-# its container: the rights it or anything it starts could ever have, that it can
-# gain none, and that its system calls are filtered. Then by an attempt to change
-# a file's owner, which takes one of those rights.
-must_keep() { # <bundle> <pod or deployment/name> <its rights> <what the attempt comes to: allowed | refused> [container]
-  local said expected="CapBnd: $3, NoNewPrivs: 1, Seccomp: 2, chown $4"
-  # shellcheck disable=SC2016 # $name and $value are the container's, for its own shell
-  said="$(k exec -n "$1" "$2" ${5:+-c "$5"} -- sh -c '
-    while read -r name value; do
-      case "$name" in CapBnd: | NoNewPrivs: | Seccomp:) printf "%s %s, " "$name" "$value" ;; esac
-    done < /proc/1/status
-    touch /tmp/owned || exit 1
-    if chown 1000 /tmp/owned 2>/dev/null; then printf "chown allowed"; else printf "chown refused"; fi' 2>&1)" \
-    || fail "$1 could not be asked what its program may do as root: $said"
-  [ "$said" = "$expected" ] || fail "$1's program may do otherwise as root than cluster.toml says: \"$said\", not \"$expected\""
-  echo "ok: $1 — $said"
-}
 # The bundles the leftovers.sh beside the directories lists on the cluster: those
 # given, one on a line, and no other.
 must_be_left() { # <directory> <lines, or nothing>
@@ -449,13 +424,6 @@ if [ "$SCENARIO" != "knative" ]; then
     k rollout status "deployment/$bundle" -n "$bundle" --timeout=180s
   done
   hostport="$(given_hostport caller deployment/caller SERVER_URL .spec.template.spec)"
-
-  say "each program keeps the rights of root's that its bundle asks for, and no others"
-  for bundle in server caller stranger; do must_keep "$bundle" "deployment/$bundle" "$NO_RIGHTS" refused; done
-  if [ "$SCENARIO" = "kubernetes" ]; then
-    must_keep front deployment/front "$NO_RIGHTS" refused
-    must_keep published deployment/published "$ROOTS_RIGHTS" allowed
-  fi
 
   if [ "$SCENARIO" = "drafted" ]; then
     say "the server runs with the CPU and memory the plan gives it in GCP"
@@ -699,13 +667,6 @@ else
   pod="${pods%% *}"
   [ -n "$pod" ] || fail "no running pod carries serving.knative.dev/service=web, the label the NetworkPolicy admits"
   must_connect "web → api" web "pod/$pod" "$api_hostport" web
-
-  say "each program keeps the rights of root's that its bundle asks for, and no others"
-  # Knative refuses a Service that gives its container a right, so web's has the
-  # runtime's others taken from it, by name.
-  must_keep web "pod/$pod" "$ROOTS_RIGHTS" allowed web
-  must_keep api deployment/api "$LOW_PORT_RIGHT" refused
-  for bundle in client outsider; do must_keep "$bundle" "deployment/$bundle" "$NO_RIGHTS" refused; done
 
   say "a pod that is no bundle's reaches the Knative Service, as cluster graph says"
   # Knative's ingress answers for web, and nothing cloister writes says who may

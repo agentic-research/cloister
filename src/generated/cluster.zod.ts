@@ -345,8 +345,6 @@ export const ExternalBundleSchema: z.ZodType<ExternalBundle> = z.lazy(() =>
     state: z.string().default(""),
     /** The hosts outside the cluster the bundle calls: 'any'. Empty means it calls none, and a placement that can hold it to that does. */
     outside: z.string().default(""),
-    /** Whether the bundle's program needs root. It is then started as root, with root's rights over the files and users of its own container alone. False means it runs with none of root's rights. */
-    needsRoot: z.boolean().default(false),
   }).strict());
 
 export interface ExternalBundle {
@@ -363,7 +361,6 @@ export interface ExternalBundle {
   limits: BundleLimits;
   state: string;
   outside: string;
-  needsRoot: boolean;
 }
 
 /** Retired: a bundle declares what it needs, not what it may touch (ADR-0078 §9). */

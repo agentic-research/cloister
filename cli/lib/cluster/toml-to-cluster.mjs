@@ -50,7 +50,6 @@ import { assertHosts, inputHosts } from "./hosts.mjs";
 import { assertCapabilityNames, matchCapabilities, MatchError } from "./capability-matchmaker.mjs";
 import { assertIsolation } from "./isolation.mjs";
 import { assertOutside } from "./outside.mjs";
-import { assertRoot } from "./privileges.mjs";
 import { assertWorkerHosts } from "./worker-connections.mjs";
 import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
   assertNoNamespaceByName,
@@ -278,9 +277,6 @@ async function checkCluster(validated) {
   //        it, or the file is refused (ADR-0078): no placement starts a
   //        bundle without a need it declared.
   assertWorkspaces(validated.bundles);
-  //    4c-1c-i. A bundle that needs root is not given the workspace, which a
-  //        bundle has as its owner (ADR-0078 §11).
-  assertRoot(validated.bundles);
   //    4c-1d-i. Declared state is one every placement of the bundle gives it
   //        at /data, under a name no other bundle keeps (ADR-0078 §4).
   assertStates(validated.bundles);

@@ -71,15 +71,6 @@
 #   every other               has no route to one, and finds no address for
 #                             one's name
 #
-# Root's rights (ADR-0078 §11). The image starts each program as root:
-#
-#   keeper                    needs root: it gives a directory to a user of its
-#                             own and goes on as that user, as an official
-#                             database image does with its data
-#   store                     listens at a port below 1024, and keeps the right
-#                             to that and no other
-#   every other               keeps none: it may not change a file's owner
-#
 # Values: compose interpolates every value in a compose file, and `idle`
 # declares a description, an argument and a variable with `$` in them. Its
 # other arguments are strings that compose's YAML reader, Go's yaml.v3, would
@@ -329,11 +320,11 @@ tier = "cluster"
 
 [bundles.external]
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
-args = ["python3", "-m", "http.server", "82"]
+args = ["python3", "-m", "http.server", "18082"]
 
 [[bundles.ports]]
 name = "main"
-port = 82
+port = 18082
 appProtocol = "art.http"
 expose = "cluster"
 
@@ -351,16 +342,6 @@ name = "rpc"
 socket = "/run/hold/sockstore/s.sock"
 appProtocol = "x-cloister-hold"
 expose = "cluster"
-
-[[bundles]]
-name = "keeper"
-kind = "external"
-tier = "cluster"
-
-[bundles.external]
-image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
-args = ["python3", "-c", "import os,time\nos.mkdir(\"/var/lib/keeper\",0o700)\nos.chown(\"/var/lib/keeper\",1000,1000)\nos.setgroups([])\nos.setgid(1000)\nos.setuid(1000)\nopen(\"/var/lib/keeper/kept\",\"w\").close()\ntime.sleep(10**9)\n"]
-needsRoot = true
 
 [[bundles]]
 name = "reader"

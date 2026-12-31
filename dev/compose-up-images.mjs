@@ -8,8 +8,7 @@
 //
 //   1. a local build runs by the image ID the engine holds when `up` starts
 //      it, and its container records that ID beside the labels the committed
-//      compose file gives it. `up` names each service its image starts as
-//      root, which keeps none of root's rights here (ADR-0078 §11);
+//      compose file gives it;
 //   2. an image written `name:tag@sha256:…`, the form §1 writes a pin in,
 //      runs by its digest;
 //   3. a rebuild under the same tag is what the next `up` runs. `up` prints
@@ -252,7 +251,6 @@ try {
   let r = cluster("up", "-d");
   check(r.status === 0, `up starts the cluster (exit ${r.status})${r.status === 0 ? "" : `\n${r.stdout}${r.stderr}`}`);
   check(r.stdout.includes(`app: ${LOCAL} runs as ${short(first)} (image ID)`), `up names the local build's ID, ${short(first)}`);
-  check(r.stdout.includes("cloister cluster up: app, pinned: started as root, as the image says, with none of root's rights"), "up says which services their image starts as root");
   let app = running("app");
   check(app?.up && app.image === first, `app runs the ID the engine held when up started it (${app?.image})`);
   check(app?.labels["cloister.image.digest"] === first && app?.labels["cloister.image"] === LOCAL && app?.labels["cloister.image.by"] === "id",

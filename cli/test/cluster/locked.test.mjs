@@ -220,9 +220,6 @@ test("a bundle whose image its input names is lowered by the lock's digest, and 
       "at [inputs.orders.oci] (ADR-0038, ADR-0089 §5).",
       "Its image runs by the digest cluster.lock.toml pins (ADR-0083).",
       "",
-      "Its program has none of root's rights that cluster.toml does not ask for (ADR-0078 §11). One",
-      "that changes a file's owner, or goes on as another user, needs needsRoot = true there.",
-      "",
       "`cloister cluster k8s` admits only its declared callers: none.",
     ].join("\n")), manifest);
     const out = join(dir, "out");
