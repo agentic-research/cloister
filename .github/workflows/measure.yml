@@ -6,85 +6,184 @@ name: measure
 permissions:
   contents: read
 jobs:
-  ask:
+  upgrade:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - name: file
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: file ways/cluster.toml
       run: |
-        cat > /tmp/ask2.sh <<'END_OF_FILE'
-        # How a caller through a node port looks to a pod, and to the policy that holds it, on one node and on two.
+        mkdir -p $(dirname /tmp/ways/cluster.toml)
+        cat > /tmp/ways/cluster.toml <<'END_OF_FILE'
+        [metadata]
+        name = "ways"
+        version = "0.1.0"
+
+        # vm dials web's port http through a node port, and ops its port admin.
+        [[bundles]]
+        name = "web"
+        description = "Answers a microVM at one port, and ops at another."
+        tier = "cluster"
+        kind = "external"
+
+        [[bundles.ports]]
+        name = "http"
+        port = 8080
+        appProtocol = "art.http"
+        expose = "cluster"
+
+        [[bundles.ports]]
+        name = "admin"
+        port = 9090
+        appProtocol = "art.http"
+        expose = "cluster"
+
+        [[bundles.placements]]
+        env = "local"
+        kind = "kubernetes"
+        manifest = "web.yaml"
+
+        [bundles.external]
+        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        entryPoint = "/bin/sh"
+        args = ["-c", "/agnhost netexec --http-port=9090 --udp-port=-1 & exec /agnhost netexec --http-port=8080 --udp-port=-1"]
+
+        [[bundles]]
+        name = "ops"
+        description = "Calls web at its admin port."
+        tier = "cluster"
+        kind = "external"
+
+        [[bundles.placements]]
+        env = "local"
+        kind = "kubernetes"
+        manifest = "ops.yaml"
+
+        [bundles.external]
+        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        entryPoint = "/agnhost"
+        args = ["pause"]
+
+        [[bundles.external.env]]
+        name = "WEB_ADMIN"
+        connection = "web-admin"
+
+        [[bundles]]
+        name = "vm"
+        description = "A guest on this machine that dials web."
+        tier = "cluster"
+        kind = "external"
+
+        [[bundles.placements]]
+        env = "local"
+        kind = "microvm"
+
+        [bundles.external]
+        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        executionMode = "microvm"
+
+        [[connections]]
+        from = "ops"
+        name = "web-admin"
+        appProtocol = "art.http"
+
+        [[connections.targets]]
+        env = "local"
+        bundle = "web"
+        port = "admin"
+
+        [[connections]]
+        from = "vm"
+        name = "web"
+        appProtocol = "art.http"
+
+        [[connections.targets]]
+        env = "local"
+        bundle = "web"
+        port = "http"
+        END_OF_FILE
+    - name: file edit.mjs
+      run: |
+        mkdir -p $(dirname /tmp/edit.mjs)
+        cat > /tmp/edit.mjs <<'END_OF_FILE'
+        // The operator's edits of web's manifest: as it stood before the upgrade, and as the upgrade note has it, in either order.
+        import { readFileSync, writeFileSync } from "node:fs";
+        import { createRequire } from "node:module";
+        const { parseAllDocuments, stringify } = createRequire(process.argv[2] + "/package.json")("yaml");
+        const [from, to, step] = process.argv.slice(3);
+        const docs = parseAllDocuments(readFileSync(from, "utf8")).map((d) => d.toJS());
+        const at = docs.findIndex((d) => d.kind === "Service" && d.metadata.name === "web");
+        const service = docs[at];
+        const http = service.spec.ports.find((p) => p.name === "http");
+        const second = () => ({ apiVersion: "v1", kind: "Service", metadata: { name: "web-http" }, spec: { type: "NodePort", selector: service.spec.selector, ports: [{ ...http, nodePort: 30080 }] } });
+        const inside = () => { delete service.spec.type; for (const p of service.spec.ports) delete p.nodePort; };
+        const steps = {
+          before() { service.spec.type = "NodePort"; http.nodePort = 30080; },
+          after() { const other = second(); inside(); docs.push(other); },
+          first() { const other = second(); inside(); docs.splice(at, 0, other); },
+        };
+        steps[step]();
+        writeFileSync(to, docs.map((d) => stringify(d)).join("---\n"));
+        END_OF_FILE
+    - name: file upgrade.sh
+      run: |
+        mkdir -p $(dirname /tmp/upgrade.sh)
+        cat > /tmp/upgrade.sh <<'END_OF_FILE'
+        # What the upgrade note says, on a cluster that runs what the code before wrote. $1: the new checkout, $2: the old one, $3: the cluster directory.
         set +e
         say() { echo "== $*"; }
-        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
-        cat > /tmp/two.conf <<'END'
-        kind: Cluster
-        apiVersion: kind.x-k8s.io/v1alpha4
-        nodes:
-          - role: control-plane
-          - role: worker
-          - role: worker
-        END
-        cat > /tmp/web.yaml <<END
-        apiVersion: v1
-        kind: Namespace
-        metadata: { name: web }
-        ---
-        apiVersion: apps/v1
-        kind: Deployment
-        metadata: { name: web, namespace: web }
-        spec:
-          replicas: 1
-          selector: { matchLabels: { app: web } }
-          template:
-            metadata: { labels: { app: web } }
-            spec:
-              containers:
-                - { name: web, image: "$IMAGE", args: [netexec, --http-port=9090, --udp-port=-1] }
-        ---
-        apiVersion: v1
-        kind: Service
-        metadata: { name: web, namespace: web }
-        spec:
-          type: NodePort
-          selector: { app: web }
-          ports: [{ name: admin, port: 9090, nodePort: 30090 }]
-        END
-        cat > /tmp/policy.yaml <<'END'
-        apiVersion: networking.k8s.io/v1
-        kind: NetworkPolicy
-        metadata: { name: own, namespace: web }
-        spec: { podSelector: {}, policyTypes: [Ingress], ingress: [{ from: [{ podSelector: {} }] }] }
-        END
-        try() {
-          for row in $(docker ps --filter "label=io.x-k8s.kind.cluster=$1" --format '{{.Names}}'); do
-            at=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $row)
-            echo "  the host → $row ($at):30090: $(curl -s -m 5 http://$at:30090/clientip) (exit $?)"
-            echo "  $row itself → $at:30090: $(docker exec $row curl -s -m 5 http://$at:30090/clientip) (exit $?)"
-          done
-        }
-        docker pull -q $IMAGE
-        for name in one two; do
-          say "cluster $name"
-          if [ $name = one ]; then kind create cluster --name one --wait 120s > /tmp/made 2>&1; else kind create cluster --name two --config /tmp/two.conf --wait 180s > /tmp/made 2>&1; fi
-          echo "made: $?"
-          K="kubectl --context kind-$name"
-          $K apply -f /tmp/web.yaml > /dev/null; $K -n web rollout status deployment/web --timeout=180s | tail -1
-          $K -n web get pods -o custom-columns=POD:.metadata.name,IP:.status.podIP,NODE:.spec.nodeName --no-headers
-          sleep 5
-          say "$name: no policy"; try $name
-          $K apply -f /tmp/policy.yaml; sleep 5
-          say "$name: a policy that admits the bundle's own pods alone"; try $name
-          $K delete -f /tmp/policy.yaml; sleep 5
-          say "$name: the policy gone again"; try $name
-          kind delete cluster --name $name 2>/dev/null
+        NEW="node $1/bin/cloister.mjs"; OLD="node $2/bin/cloister.mjs"; D=$3; T=/tmp/up; H=$(dirname "$0")
+        mkdir -p $T
+        $OLD cluster lower --dir $D --env local; echo "  the old code's lower ended $?"
+        node $H/edit.mjs $1 $D/web.yaml $D/web.yaml before; cp $D/web.yaml $T/before.yaml
+        $OLD cluster k8s --dir $D --env local --out $T/out-before --fail-on unknown > $T/said 2>&1; echo "== the old code, one Service that publishes both ports: ended $?"
+        $NEW cluster k8s --dir $D --env local --out $T/out-refused --fail-on unknown > $T/said 2>&1; echo "== the new code, the same manifest: ended $?"; tail -n 1 $T/said | cut -c1-200
+        for order in after first; do
+          node $H/edit.mjs $1 $T/before.yaml $D/web.yaml $order
+          $NEW cluster k8s --dir $D --env local --out $T/out-$order --fail-on unknown > $T/said 2>&1; echo "== the new code, the dialled port's Service $order: ended $?"
+          grep -hE "^kind:|^  name:|type:|nodePort" $T/out-$order/web/10-web.yaml | tr '\n' ' '; echo
         done
-        say "the API's own words"
-        kind create cluster --name words --wait 60s > /dev/null 2>&1
-        kubectl --context kind-words explain service.spec.externalTrafficPolicy | tail -n +5
-        kubectl --context kind-words explain networkpolicy.spec.ingress | tail -n +5 | head -12
+        [ "$4" = only-files ] && exit 0
+        K="kubectl --context kind-up"
+        kind create cluster --name up --config $T/out-before/kind.conf --wait 120s 2>&1 | tail -1
+        node=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' up-control-plane)
+        services() { $K get services -n web -o custom-columns=NAME:.metadata.name,TYPE:.spec.type,PORTS:.spec.ports[*].port,NODEPORTS:.spec.ports[*].nodePort; }
+        ask() { out=$($K exec -n "$2" "$3" -- /agnhost connect --timeout=3s "$4" 2>&1); echo "  $1 → $4: ${out:-connected}" | head -1; }
+        host() { echo "  the host → $1: $(curl -s -m 5 http://$1/hostname) (exit $?)"; }
+        apply() { sh $T/out-$1/apply.sh --context kind-up > $T/applied 2>&1; echo "  apply ended $?"; grep -hiE "error|invalid|service/" $T/applied | cut -c1-300; }
+        all() { services; sleep 4; host 127.0.0.1:30080; a=$($K -n ops get deployment ops -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="WEB_ADMIN")].value}'); ask ops ops deployment/ops "${a#http://}"; ask passer-by default pod/passer-by web.web.svc.cluster.local:9090; }
+        say "what the old code wrote, applied"; apply before
+        for b in web ops; do $K -n $b rollout status deployment/$b --timeout=150s | tail -1; done
+        $K run passer-by -n default --image=registry.k8s.io/e2e-test-images/agnhost:2.53 --restart=Never --command -- /agnhost pause
+        $K wait pod/passer-by -n default --for=condition=Ready --timeout=120s
+        sleep 4; all
+        say "the upgrade, the new Service after the one that has the others"; apply after; all
+        say "back to what the old code wrote"; $K -n web delete service web-http; apply before; services
+        say "the upgrade, the new Service before the one that has the others"; apply first; all
+        say "the same directory applied once more"; apply first; all
         true
         END_OF_FILE
+    - name: old
+      run: |
+        git fetch -q --depth=1 origin 2a6ddfa7c8a8ad0f9fafe9ec930e5dc7bd3f494f
+        mkdir -p /tmp/old
+        git archive 2a6ddfa7c8a8ad0f9fafe9ec930e5dc7bd3f494f | tar -x -C /tmp/old
+        ln -s $PWD/node_modules /tmp/old/node_modules
     - name: ask
       run: |
-        bash /tmp/ask2.sh
+        bash /tmp/upgrade.sh $PWD /tmp/old /tmp/ways
