@@ -453,7 +453,7 @@ retired, and the parser refuses it, printing the connection to write
    that binds a socket in it and each bundle with a connection to one,
    and into no other (ADR-0075 §5, §11). A port on a number is reached
    over a network that attaches A and B and nothing else,
-   `between.<A>.<B>` (ADR-0075 §6, §7). Where B's program serves the port on
+   `inside.<A>.<B>` (ADR-0075 §6, §7). Where B's program serves the port on
    loopback alone, whatever address it is told, B's `[[bundles.ports]]` row
    says `loopbackOnly = true`, and compose runs a relay beside B, named
    `<B>.<port name>`, that presents the port on that network (ADR-0091).
@@ -468,7 +468,10 @@ A connection is directional. Two bundles that each call the other
 declare two.
 
 The network of a connection is internal: no container leaves the cluster
-by it. A bundle that calls hosts outside says so, `outside = "any"` under
+by it, and none reaches Docker's own host there. One does reach the host of
+podman run as root, at what that host serves on every address
+([ADR-0078 §13](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
+A bundle that calls hosts outside says so, `outside = "any"` under
 its `[bundles.external]`, and is given a network of its own with a way out,
 `outside.<A>`
 ([ADR-0078 §10](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).

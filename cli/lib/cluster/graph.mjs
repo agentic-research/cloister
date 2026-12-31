@@ -228,8 +228,8 @@ function processOutside(bundle, kind, whose, { env, nets, services }) {
       strength: "capability",
       why:
         `every network ${whose} ${one ? "container is" : "containers are"} on is internal: the engine gives ${one ? "it" : "them"} no route out of the ` +
-        `cluster, and looks up no name outside for ${one ? "it" : "them"}. An engine run as root still lets ${one ? "it" : "them"} reach ` +
-        `what the engine's host serves on every address, at the network's own address there`,
+        `cluster, and looks up no name outside for ${one ? "it" : "them"}. Docker's own host is not reached there. The host of podman run ` +
+        "as root is, at what it serves on every address",
     };
   }
   const out = one ? `${whose} container is on network ${open}, which has a way out` : `each of ${whose} containers is on a network of its own that has a way out`;
