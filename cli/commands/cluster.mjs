@@ -428,8 +428,8 @@ export async function main(argv, deps = {}) {
     try {
       const graph = await graphDir({ root: selectedRoot, env });
       if (args.json) {
-        const { declaredOutput } = await import("../lib/output-format.mjs");
-        log(JSON.stringify(await declaredOutput("Graph", graph), null, 2));
+        const { printedOutput } = await import("../lib/output-format.mjs");
+        log(await printedOutput("Graph", graph));
       }
       else {
         const { renderGraph } = await import("../lib/cluster/graph.mjs");

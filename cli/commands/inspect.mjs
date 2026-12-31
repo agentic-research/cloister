@@ -15,6 +15,7 @@ import { checkoutRows, readWithCheckout } from "../lib/facts/checkout.mjs";
 import { DraftChoiceError, draftCluster } from "../lib/facts/draft.mjs";
 import { importFacts } from "../lib/facts/import.mjs";
 import { buildReport, renderReport } from "../lib/facts/report.mjs";
+import { parseShowJson } from "../lib/facts/terraform.mjs";
 import { importWrangler } from "../lib/facts/wrangler.mjs";
 import { EXIT_FINDINGS, FailOnError, failingCounts, parseFailOn } from "../lib/fail-on.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
@@ -197,7 +198,7 @@ export async function main(argv, deps = {}) {
   };
   const read = (path) => readFileSync(path, "utf8");
   try {
-    const document = file ? JSON.parse(readFileSync(file, "utf8")) : null;
+    const document = file ? parseShowJson(readFileSync(file, "utf8")) : null;
     if (opts.draft) {
       // The draft is printed, never written: the operator chooses where it
       // goes, and an existing cluster.toml is not read and cannot be replaced.
@@ -240,9 +241,9 @@ export async function main(argv, deps = {}) {
     const report = buildReport(imported, cluster, { env: opts.env, checkout, lock, locked: opts.locked === true });
     if (opts.json) {
       // The declared projection, checked against its schema (ADR-0077).
-      const { declaredOutput } = await import("../lib/output-format.mjs");
+      const { printedOutput } = await import("../lib/output-format.mjs");
       const { declaredReport } = await import("../lib/facts/report-json.mjs");
-      log(JSON.stringify(await declaredOutput("InspectReport", declaredReport(report)), null, 2));
+      log(await printedOutput("InspectReport", declaredReport(report)));
     } else {
       log(renderReport(report));
     }

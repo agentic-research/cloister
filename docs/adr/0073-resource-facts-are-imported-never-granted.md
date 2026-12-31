@@ -162,6 +162,8 @@ are not printed.
 - Committed fixtures are synthetic. A test holds them to reserved example
   names and ids made of one repeated digit.
 - Nothing from a run against real infrastructure is written anywhere.
+- A document that is no JSON is refused with nothing of it repeated (added
+  2026-12-31).
 
 ### 5. The first consumer is a report with three findings
 
@@ -175,6 +177,16 @@ a `cluster.toml`, it compares each declared wire against the document:
 | `undeclared` | the document binds one workload to another and no wire declares it | that the edge is now allowed; it is reported and nothing else |
 
 The report changes neither input.
+
+*Amended 2026-12-31:* a fact keeps each text as its document has it, since a
+value is compared and drafted as it is written
+([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4, §7). The
+document is someone else's, though. A name in it may hold a line break, by which
+it would start a line that reads as a finding, or a terminal's escape, by which
+it would repaint the screen. So what is printed of a document, in a report, a
+draft or a refusal, is made one line where it is printed: each control character
+in it is written as its `\u` escape. What `--json` prints, and a draft, read
+back as the document has it.
 
 ### 6. Cloudflare first
 

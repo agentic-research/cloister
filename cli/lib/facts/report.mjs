@@ -55,6 +55,7 @@ import { KUBELET_KINDS, kubeletExpand } from "../cluster/kubelet-values.mjs";
 import { addressesIn, clusterService, schemePort } from "../cluster/manifest-addresses.mjs";
 import { LIMIT_FIELDS, limitUnit, limitValue } from "../cluster/limits.mjs";
 import { decidedImage, imageRefProblem, parseImageRef } from "../oci-artifact.mjs";
+import { printedLine } from "../printed-text.mjs";
 import { SHIPPED, WITHHELD_FIELDS, bindingTarget, isWorkloadBinding, pathWithheld, reasonOf, resolveBinding, resolveRelations, withheldSpots } from "./cloudflare.mjs";
 import { AFTER_APPLY, SENSITIVE, entryOf, pairedRow, rowAt, within } from "./facts.mjs";
 
@@ -2392,5 +2393,5 @@ export function renderReport(report) {
     lines.push("", "Not read (no mapping for these resource types):");
     for (const [type, count] of skipped) lines.push(`  ${count}  ${type}`);
   }
-  return lines.join("\n");
+  return lines.map(printedLine).join("\n");
 }
