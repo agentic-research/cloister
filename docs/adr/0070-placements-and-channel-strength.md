@@ -776,10 +776,11 @@ It may hold as many as its operator runs, and each is held to this:
      that name as the `targetPort` of each Service that presents it.
 6. **What may be published is asked of each Service** (§3). One of type
    `NodePort` or `LoadBalancer`, or with `externalIPs`, is taken where each of
-   its ports goes, in every pod it selects, to one with `expose = "edge"`. So a
-   bundle that has other ports too publishes that one by a second Service, as
-   the header `cluster lower` writes says. An `edge` port and another that go to
-   one port of a pod are refused, whichever Services send there.
+   its ports goes, in every pod it selects, to one with `expose = "edge"`, or to
+   one a microvm bundle dials (§3, amendment of the same date). So a bundle that
+   has other ports too publishes that one by a second Service, as the header
+   `cluster lower` writes says. Such a port and another that go to one port of a
+   pod are refused, whichever Services send there.
 7. **An address names a Service that presents the port it is for.** The name of
    any Service of a manifest is an address of that bundle. The build fails where
    no declared connection reaches a port that this Service presents.
@@ -814,11 +815,6 @@ job runs a bundle of two workloads behind four Services (`store`, in
 reaches the three that present the port, and is refused at the fourth, which is
 for the bundle's own pods. A pod that is no bundle's is refused at the three.
 Before this amendment `cluster k8s` refused that manifest.
-
-**Next:** a bundle that a microvm bundle dials. Every edge into one is `none`,
-since the Service that publishes the dialled port may publish the others too
-(§3, amendment of 2026-12-08). Now that the dialled port can have a Service of
-its own, the others can be kept off the nodes, and an edge into them held.
 
 ### 3. Channel strength is a property of the placement, and it is ordered
 
@@ -911,16 +907,17 @@ the meet of its ends, `policy`, and every other edge into the target as
   admits what comes from "the pod's local node" (`NetworkPolicySpec.ingress`),
   and the API promises a caller through a node port its own address only under
   `externalTrafficPolicy: Local` (`ServiceSpec`), which `cluster.toml` does not
-  state. *(Since 2026-12-31 it may have several Services. The one that publishes
-  the dialled port may publish others too: §2.)*
+  state. *(Since 2026-12-31 the dialled port may have a Service of its own, and
+  one that publishes the others is refused: below.)*
 
-So every edge into such a bundle is `none`, and a `minStrength` above that
-fails the build with this reason. One function gives each edge between two
-placed bundles its strength, `strengthsIn` (`cli/lib/cluster/connections.mjs`),
-and the parser's floor, `cluster graph` and `cluster k8s` all read it. The
-header `cluster lower` writes on the bundle's manifest says so, and says the
-node port is the operator's to write there (§2: no `cluster.toml` field states
-it).
+So every edge into such a bundle is `none`, and a `minStrength` above that fails
+the build with this reason. *(Since 2026-12-31 every edge into the dialled port
+is, and one into another port is held: below.)* One function gives each edge
+between two placed bundles its strength, `strengthsIn`
+(`cli/lib/cluster/connections.mjs`), and the parser's floor, `cluster graph` and
+`cluster k8s` all read it. The header `cluster lower` writes on the bundle's
+manifest says so, and says the node port is the operator's to write there (§2:
+no `cluster.toml` field states it).
 
 The same bound is what `policy` rests on for every other kubernetes bundle: it
 holds for a caller inside the cluster's network. So on a bundle no microvm
@@ -929,11 +926,11 @@ it: type `NodePort`, "exposed on one port of every node" (`ServiceType`,
 `core/v1`); type `LoadBalancer`, which "builds on NodePort"
 (`ServiceSpec.type`); and any `externalIPs`, addresses "for which nodes in the
 cluster will also accept traffic for this service" (`ServiceSpec`). *(Since
-2026-12-30 not one whose every port has `expose = "edge"`: below.)* On every
-kubernetes bundle it refuses type `ExternalName`, which "consists of only a
-reference to an external name", with "no exposing or proxying of any pods
-involved" (`ServiceType`), so a caller that dials it never reaches the
-bundle's pods, and a type the API does not define.
+2026-12-31 on any bundle, unless each of its ports has `expose = "edge"` or is
+one a microvm bundle dials: below.)* On every kubernetes bundle it refuses type
+`ExternalName`, which "consists of only a reference to an external name", with
+"no exposing or proxying of any pods involved" (`ServiceType`), so a caller that
+dials it never reaches the bundle's pods, and a type the API does not define.
 
 The kind job runs one bridged edge (`test/e2e/lowered-kind/cluster.toml`). Its
 microvm end is declared and not started, and a dial from the host stands in
@@ -953,10 +950,10 @@ template of each workload in a bundle's manifest, of the kinds it knows
   its `kubernetes.podspec-hostnetwork` flag.
 - A container port with a `hostPort`, a port "to expose on the host"
   (`ContainerPort`), is refused where a node port is: on a kubernetes bundle
-  no microvm bundle dials. *(Since 2026-12-30 not for a port with
-  `expose = "edge"`: below.)* Knative refuses one itself (`ContainerPortMask` in
-  knative/serving's `pkg/apis/serving/fieldmask.go`, read at
-  knative-v1.24.0).
+  no microvm bundle dials. *(Since 2026-12-31 on any, unless its port has
+  `expose = "edge"` or is one a microvm bundle dials: below.)* Knative refuses
+  one itself (`ContainerPortMask` in knative/serving's
+  `pkg/apis/serving/fieldmask.go`, read at knative-v1.24.0).
 
 `policy` still rests on two things `cluster k8s` does not read. Only the
 platform runs in a node's network namespace (the network plugin's and
@@ -1030,8 +1027,8 @@ manifest that opens it:
   So on a bundle no microvm bundle dials, type `NodePort` or `LoadBalancer`, or
   `externalIPs`, is taken where each port of the Service has `expose = "edge"`,
   and a container's `hostPort` where its port is one of those. *(Since
-  2026-12-31 that is asked of each Service a manifest holds, and in each pod:
-  §2.)* `kind.conf`
+  2026-12-31 that is asked of each Service a manifest holds, and in each pod
+  (§2), and of a bundle that a microvm bundle dials too: below.)* `kind.conf`
   publishes the node port that the Service states for such a port on the host's
   loopback, as it does the one a microvm bundle dials.
 - **One port of the pods has one `expose`.** A Service that sends an `edge` port
@@ -1057,6 +1054,48 @@ port `kind.conf` publishes. The same pod is refused a second port the process
 listens on, which `cluster.toml` does not declare. Once the operator narrows the
 policy to one namespace, its pods reach the port and the first pod is refused
 it.
+
+**Amendment (2026-12-31, `cloister-ca2582`): an edge into another port of a
+bundle a microvm bundle dials is held.** Every edge into such a bundle was
+`none` (amendment of 2026-12-08), since the one Service that published the
+dialled port published the bundle's others too. So one guest's connection took
+the hold from every other caller's. A manifest may hold several Services now
+(§2, amendment of the same date), and the dialled port gets one of its own.
+
+- **A port is reached from outside the cluster's network where `cluster.toml`
+  says so:** by `expose = "edge"`, or by the connection of a microvm bundle,
+  which dials it through a node port. An edge into such a port is `none`. One
+  into any other port of the bundle has the strength its two ends give, as if
+  there were no such port. `strengthsIn` reads that of the port, for the
+  parser's floor and for `cluster graph` alike.
+- **`cluster k8s` holds every bundle's manifest to it.** A Service of type
+  `NodePort` or `LoadBalancer`, or with `externalIPs`, is taken where each of
+  its ports goes to a port that is reached from there, and a container's
+  `hostPort` where its port is one. A manifest that publishes another port with
+  the dialled one was taken before, and is refused now. So is one in which the
+  dialled port and another go to one port of the pods, as for an `edge` one. The
+  first refusal asks for a second Service *after* the one that has both.
+  `kubectl apply` takes a file's objects in order, and the API refuses a node
+  port that another Service still has, so the other way round needs a second
+  apply (tried on 2026-12-31).
+- **`cluster lower` says what to add.** Where the bundle has a port that nobody
+  outside the cluster is declared to reach, the header of its manifest asks for
+  a second Service, of `type: NodePort`, for the dialled port alone. Where it
+  has none, the one Service gets the node port, as before.
+
+Rejected: to go on taking a Service that publishes every port, with a note.
+Which edges are held would then follow from the manifest, which neither the
+parser's floor nor `cluster graph` reads. And whether a policy holds a port that
+is published is the network's to decide. On a kind cluster (0.33.0, on
+2026-12-31) a pod saw a caller through its own node's port as that node, which
+NetworkPolicy always admits. That cluster's network refused the call all the
+same, and nothing in the API promises that another does.
+
+`cli/test/cluster/manifest-services.test.mjs` follows the header, and works out
+who gets through to each port with every policy in force. The kind job holds it
+on a cluster (`published`, in `test/e2e/lowered-kind/cluster.toml`). The host
+and a pod that is no bundle's reach the port that `vm` dials. The bundle's
+second port is reached by its declared caller, and that pod is refused it.
 
 ### 4. Each placement lowers edges to its native mechanism
 
@@ -1498,10 +1537,10 @@ answered (tried on 2026-12-30).
     2026-12-30), or lets the bundle's pods call what it does not declare (§4
     amendment of 2026-12-30);
   - refuses a Service that publishes its ports outside the cluster (type
-    `NodePort` or `LoadBalancer`, or `externalIPs`) on a bundle no microvm
-    bundle dials, unless each has `expose = "edge"`, and type `ExternalName` or
-    a type the API does not define on any (§3 amendments of 2026-12-08 and
-    2026-12-30);
+    `NodePort` or `LoadBalancer`, or `externalIPs`), unless each has
+    `expose = "edge"` or is one a microvm bundle dials, and type `ExternalName`
+    or a type the API does not define (§3 amendments of 2026-12-08, 2026-12-30
+    and 2026-12-31);
   - refuses a pod with `hostNetwork` in any bundle, and a container
     `hostPort` where it refuses a node port (the same amendments);
   - refuses a pod in any bundle that asks for anything else of its node's, and a
@@ -1524,8 +1563,9 @@ answered (tried on 2026-12-30).
   grant. `cluster k8s` lowers it to a rule of the target's NetworkPolicy, which
   admits every source on that port, and `kind.conf` publishes the target
   Service's node port on host loopback.
-  Every edge into the target is `none` (§3 amendment of 2026-12-08), and the
-  kind job runs one such edge, with a dial from the host in the broker's place.
+  Every edge into that port is `none` (§3 amendments of 2026-12-08 and
+  2026-12-31), and the kind job runs one such edge, with a dial from the host in
+  the broker's place.
   `cluster up` refuses the edge by name until the host runtime starts a run
   with LLO's broker (`cloister-f40a86`). Any other edge across placements
   is refused by name, except kubernetes with knative, which share a cluster

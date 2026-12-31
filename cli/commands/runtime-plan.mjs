@@ -193,7 +193,8 @@ export function buildLaunchPlan(cluster, lock, options) {
             `kubernetes placement reads, and this caller gave no reader for it. Run \`cloister runtime plan\``,
         );
       }
-      return options.nodePortReader({ bundles, env, readManifest: options.readManifest })(targetName, portName);
+      const { nodePortReader, readManifest } = options;
+      return nodePortReader({ bundles, connections: cluster.connections ?? [], env, readManifest })(targetName, portName);
     },
   });
   // The plan grants what it derives and nothing else (ADR-0078 §9). The key is

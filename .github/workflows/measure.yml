@@ -6,176 +6,52 @@ name: measure
 permissions:
   contents: read
 jobs:
-  count:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: files
-      run: |
-        cat > /tmp/level.mjs <<'END_OF_FILE'
-        // Where published manifests say whether a pod is given its account's token: node level.mjs <dir of manifests> <checkout>
-        import { readFileSync, readdirSync } from "node:fs";
-        import { join } from "node:path";
-        const [dir, root] = process.argv.slice(2);
-        const { manifestObjects } = await import(join(root, "cli/lib/cluster/manifest-objects.mjs"));
-        const { podsIn } = await import(join(root, "cli/lib/cluster/manifest-pods.mjs"));
-        const list = (v) => (Array.isArray(v) ? v : []);
-        const count = {}; const add = (key) => { count[key] = (count[key] ?? 0) + 1; };
-        for (const f of readdirSync(dir).sort()) {
-          let objects;
-          try { objects = manifestObjects(readFileSync(join(dir, f), "utf8"), f); } catch (e) { console.log(`${f}: not read`); continue; }
-          const pods = podsIn(objects);
-          if (pods.length > 0) add("files with pods");
-          for (const { workload, spec } of pods) {
-            const name = spec.serviceAccountName || spec.serviceAccount || "default";
-            const account = objects.find((o) => o.kind === "ServiceAccount" && o.metadata?.name === name);
-            const said = [spec.automountServiceAccountToken, account?.automountServiceAccountToken];
-            add("pods"); add(`the pod says ${said[0]}, its account ${said[1]}`);
-            if (said.some((s) => s !== undefined)) console.log(`   ${f}: ${workload} says ${said[0]}, its account "${name}" ${said[1]}`);
-            for (const v of list(spec.volumes)) for (const s of list(v.projected?.sources)) {
-              if (s.serviceAccountToken) { add("a token by a volume"); console.log(`   ${f}: ${workload} volume ${v.name}, for ${s.serviceAccountToken.audience ?? "the API"}`); }
-              if (s.podCertificate) { add("a certificate by a volume"); console.log(`   ${f}: ${workload} volume ${v.name}, signed by ${s.podCertificate.signerName}`); }
-            }
-          }
-          for (const o of objects) if (o.kind === "Secret" && o.type === "kubernetes.io/service-account-token") { add("a Secret that is an account's token"); console.log(`   ${f}: Secret ${o.metadata?.name}`); }
-        }
-        console.log("== in all"); for (const [k, v] of Object.entries(count)) console.log(`   ${k}: ${v}`);
-        END_OF_FILE
-        cat > /tmp/real.txt <<'END_OF_FILE'
-        knative-crds https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-crds.yaml
-        knative-core https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-core.yaml
-        kourier https://github.com/knative-extensions/net-kourier/releases/download/knative-v1.24.0/kourier.yaml
-        cert-manager https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml
-        ingress-nginx https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.12.0/deploy/static/provider/kind/deploy.yaml
-        metallb https://raw.githubusercontent.com/metallb/metallb/v0.14.9/config/manifests/metallb-native.yaml
-        calico https://raw.githubusercontent.com/projectcalico/calico/v3.29.1/manifests/calico.yaml
-        argo-cd https://raw.githubusercontent.com/argoproj/argo-cd/v2.13.2/manifests/install.yaml
-        flux https://github.com/fluxcd/flux2/releases/download/v2.4.0/install.yaml
-        prometheus-operator https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.79.2/bundle.yaml
-        metrics-server https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
-        strimzi https://github.com/strimzi/strimzi-kafka-operator/releases/download/0.45.0/strimzi-cluster-operator-0.45.0.yaml
-        bookinfo https://raw.githubusercontent.com/istio/istio/1.24.2/samples/bookinfo/platform/kube/bookinfo.yaml
-        guestbook https://raw.githubusercontent.com/kubernetes/examples/master/guestbook/all-in-one/guestbook-all-in-one.yaml
-        online-boutique https://raw.githubusercontent.com/GoogleCloudPlatform/microservices-demo/v0.10.2/release/kubernetes-manifests.yaml
-        longhorn https://raw.githubusercontent.com/longhorn/longhorn/v1.7.2/deploy/longhorn.yaml
-        gateway-api https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.2.1/experimental-install.yaml
-        contour https://raw.githubusercontent.com/projectcontour/contour/v1.30.1/examples/render/contour.yaml
-        keda https://github.com/kedacore/keda/releases/download/v2.16.1/keda-2.16.1.yaml
-        rook-crds https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/crds.yaml
-        rook-operator https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/operator.yaml
-        cnpg https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.25/releases/cnpg-1.25.0.yaml
-        tekton https://storage.googleapis.com/tekton-releases/pipeline/previous/v0.66.0/release.yaml
-        emojivoto https://run.linkerd.io/emojivoto.yml
-        cassandra https://raw.githubusercontent.com/kubernetes/examples/master/cassandra/cassandra-statefulset.yaml
-        flannel https://github.com/flannel-io/flannel/releases/download/v0.26.2/kube-flannel.yml
-        kured https://github.com/kubereboot/kured/releases/download/1.17.0/kured-1.17.0-dockerhub.yaml
-        sealed-secrets https://github.com/bitnami-labs/sealed-secrets/releases/download/v0.27.3/controller.yaml
-        external-secrets-crds https://raw.githubusercontent.com/external-secrets/external-secrets/v0.12.1/deploy/crds/bundle.yaml
-        dashboard https://raw.githubusercontent.com/kubernetes/dashboard/v2.7.0/aio/deploy/recommended.yaml
-        argo-workflows https://github.com/argoproj/argo-workflows/releases/download/v3.6.2/install.yaml
-        node-problem https://raw.githubusercontent.com/kubernetes/node-problem-detector/v0.8.20/deployment/node-problem-detector.yaml
-        nvidia-plugin https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.0/deployments/static/nvidia-device-plugin.yml
-        local-path https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.30/deploy/local-path-storage.yaml
-        kyverno https://github.com/kyverno/kyverno/releases/download/v1.13.2/install.yaml
-        gatekeeper https://raw.githubusercontent.com/open-policy-agent/gatekeeper/v3.18.1/deploy/gatekeeper.yaml
-        vitess https://raw.githubusercontent.com/vitessio/vitess/v21.0.1/examples/operator/operator.yaml
-        elastic https://download.elastic.co/downloads/eck/2.16.0/crds.yaml
-        END_OF_FILE
-    - name: fetch
-      run: |
-        mkdir -p /tmp/real
-        while read -r name url; do
-          [ -n "$name" ] || continue
-          curl -fsSL --retry 2 -m 60 -o "/tmp/real/$name.yaml" "$url" || { echo "not fetched: $name"; rm -f "/tmp/real/$name.yaml"; }
-        done < /tmp/real.txt
-        ls /tmp/real | wc -l
-    - name: count
-      run: |
-        node /tmp/level.mjs /tmp/real "$PWD"
   token:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
     - name: file
       run: |
-        cat > /tmp/token3.sh <<'END_OF_FILE'
-        # Whom a pod's token is for, and which change of a manifest reaches a pod that runs.
+        cat > /tmp/token4.sh <<'END_OF_FILE'
+        # Whether a certificate that a pod's volume asks for lets it in at the API server.
         set +e
         say() { echo "== $*"; }
         IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
         kind create cluster --name token --wait 120s 2>&1 | tail -1
         K="kubectl --context kind-token"
         $K create namespace web; sleep 5
-        say "the API's own words"
-        $K explain pod.spec.volumes.projected.sources.podCertificate.signerName | tail -n +5
-        $K explain pod.spec.volumes.projected.sources.podCertificate --recursive | tail -n +20 | grep "<" | head -20
-        $K explain secret.type | tail -n +5
-        say "how the API server names itself"
-        $K -n kube-system get pod -l component=kube-apiserver -o json | python3 -c 'import json,sys; print("  ", [a for a in json.load(sys.stdin)["items"][0]["spec"]["containers"][0]["command"] if "issuer=" in a or "audiences" in a])'
-        volume() { # name, then the source's other fields
-          printf '    - { name: %s, projected: { sources: [{ serviceAccountToken: { path: token%s } }] } }\n' "$1" "$2"
-        }
-        mount() { printf '{ name: %s, mountPath: /t/%s }' "$1" "$1"; }
-        {
-          printf 'apiVersion: v1\nkind: ServiceAccount\nmetadata: { name: loud, namespace: web }\n---\n'
-          printf 'apiVersion: v1\nkind: Secret\nmetadata: { name: kept, namespace: web, annotations: { kubernetes.io/service-account.name: loud } }\ntype: kubernetes.io/service-account-token\n---\n'
-          printf 'apiVersion: v1\nkind: Pod\nmetadata: { name: asks, namespace: web }\nspec:\n  automountServiceAccountToken: false\n  volumes:\n'
-          volume unsaid ''
-          volume empty ', audience: ""'
-          volume nul ', audience: null'
-          volume vault ', audience: vault'
-          volume issuer ', audience: "https://kubernetes.default.svc.cluster.local"'
-          volume short ', audience: "https://kubernetes.default.svc"'
-          printf '    - { name: kept, secret: { secretName: kept } }\n'
-          printf '  containers:\n    - name: main\n      image: "%s"\n      args: [pause]\n      env: [{ name: KEPT, valueFrom: { secretKeyRef: { name: kept, key: token } } }]\n      volumeMounts: [%s, %s, %s, %s, %s, %s, %s]\n' "$IMAGE" "$(mount unsaid)" "$(mount empty)" "$(mount nul)" "$(mount vault)" "$(mount issuer)" "$(mount short)" "$(mount kept)"
-        } > /tmp/asks.yaml
-        for i in 1 2 3; do $K apply -f /tmp/asks.yaml && break; sleep 5; done
-        $K -n web wait pod/asks --for=condition=Ready --timeout=180s
-        say "a token by a volume, by whom it says it is for: the status of GET /api"
-        for t in unsaid empty nul vault issuer short kept; do
-          echo "  $t: $($K -n web exec asks -- sh -c "printf 'Authorization: Bearer %s' \"\$(cat /t/$t/token)\" | curl -sk -m 20 -o /dev/null -w '%{http_code}' -H @- https://kubernetes.default.svc/api")"
+        say "the signers that the cluster's own roles name"
+        $K get clusterroles -o json | python3 -c 'import json,sys
+        seen=set()
+        for r in json.load(sys.stdin)["items"]:
+          for rule in r.get("rules") or []:
+            if "signers" in (rule.get("resources") or []):
+              for n in rule.get("resourceNames") or ["(any)"]: seen.add((n, r["metadata"]["name"], ",".join(rule["verbs"])))
+        for s in sorted(seen): print("  ", *s)'
+        $K api-resources 2>/dev/null | grep -i certificate
+        for signer in kubernetes.io/kube-apiserver-client-pod kubernetes.io/kube-apiserver-client example.com/other; do
+          name="s-$(echo "$signer" | tr './' '--')"
+          cat > /tmp/$name.yaml <<END
+        apiVersion: v1
+        kind: Pod
+        metadata: { name: $name, namespace: web }
+        spec:
+          automountServiceAccountToken: false
+          volumes:
+            - name: cert
+              projected: { sources: [{ podCertificate: { signerName: $signer, keyType: ED25519, credentialBundlePath: b.pem } }] }
+          containers: [{ name: main, image: "$IMAGE", args: [pause], volumeMounts: [{ name: cert, mountPath: /c }] }]
+        END
+          say "a pod with a certificate of $signer"
+          $K apply -f /tmp/$name.yaml 2>&1 | cut -c1-300
+          $K -n web wait pod/$name --for=condition=Ready --timeout=45s 2>&1 | cut -c1-200
+          $K -n web get events --field-selector involvedObject.name=$name -o jsonpath='{range .items[*]}{.reason}{": "}{.message}{"\n"}{end}' | cut -c1-300 | tail -3
+          echo "  GET /api with it: $($K -n web exec $name -- sh -c "curl -sk -m 20 -o /dev/null -w '%{http_code}' --cert /c/b.pem https://kubernetes.default.svc/api" 2>&1 | tail -1 | cut -c1-200)"
+          echo "  GET /api with none: $($K -n web exec $name -- sh -c "curl -sk -m 20 -o /dev/null -w '%{http_code}' https://kubernetes.default.svc/api" 2>&1 | tail -1 | cut -c1-200)"
         done
-        echo "  a Secret's, read into the environment: $($K -n web exec asks -- sh -c "printf 'Authorization: Bearer %s' \"\$KEPT\" | curl -sk -m 20 -o /dev/null -w '%{http_code}' -H @- https://kubernetes.default.svc/api")"
-        echo "  none: $($K -n web exec asks -- sh -c "curl -sk -m 20 -o /dev/null -w '%{http_code}' https://kubernetes.default.svc/api")"
-        say "an account that turns its token off while a pod of its runs"
-        workload() { # kind, name, the pod's line, the account's line
-          printf 'apiVersion: v1\nkind: ServiceAccount\nmetadata: { name: %s, namespace: web }\n%s\n---\n' "$2" "$4"
-          case $1 in
-            Deployment) printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata: { name: %s, namespace: web }\nspec:\n  selector: { matchLabels: { app: %s } }\n  template:\n    metadata: { labels: { app: %s } }\n    spec:\n      serviceAccountName: %s\n      terminationGracePeriodSeconds: 1\n%s\n      containers: [{ name: main, image: "%s", args: [pause] }]\n---\n' "$2" "$2" "$2" "$2" "$3" "$IMAGE" ;;
-            Job) printf 'apiVersion: batch/v1\nkind: Job\nmetadata: { name: %s, namespace: web }\nspec:\n  template:\n    spec:\n      serviceAccountName: %s\n      restartPolicy: Never\n%s\n      containers: [{ name: main, image: "%s", args: [pause] }]\n---\n' "$2" "$2" "$3" "$IMAGE" ;;
-            Pod) printf 'apiVersion: v1\nkind: Pod\nmetadata: { name: %s, namespace: web }\nspec:\n  serviceAccountName: %s\n%s\n  containers: [{ name: main, image: "%s", args: [pause] }]\n---\n' "$2" "$2" "$3" "$IMAGE" ;;
-          esac
-        }
-        held() { # name: the pods that run now and what each has
-          for p in $($K -n web get pod -l "app=$1" --field-selector=status.phase=Running -o jsonpath='{range .items[?(@.metadata.deletionTimestamp=="")]}{.metadata.name}{" "}{end}') $($K -n web get pod -l "app=$1" -o json | python3 -c 'import json,sys; print(" ".join(i["metadata"]["name"] for i in json.load(sys.stdin)["items"] if "deletionTimestamp" not in i["metadata"]))'); do
-            echo "    $p: $($K -n web exec $p -- sh -c 'ls /var/run/secrets/kubernetes.io/serviceaccount 2>/dev/null' 2>/dev/null | tr '\n' ' ')"
-          done | sort -u
-        }
-        workload Deployment dep "" "" > /tmp/dep.yaml; $K apply -f /tmp/dep.yaml; $K -n web rollout status deployment/dep --timeout=120s; held dep
-        workload Deployment dep "" "automountServiceAccountToken: false" > /tmp/dep.yaml; $K apply -f /tmp/dep.yaml; sleep 8; echo "  the account says false:"; held dep
-        workload Deployment dep "      automountServiceAccountToken: false" "" > /tmp/dep.yaml; $K apply -f /tmp/dep.yaml; $K -n web rollout status deployment/dep --timeout=120s; sleep 3; echo "  the pod says false:"; held dep
-        say "the same change of a Job and of a Pod by itself"
-        { workload Job job "" ""; workload Pod pod "" ""; } > /tmp/fixed.yaml; $K apply -f /tmp/fixed.yaml; sleep 3
-        workload Job job "      automountServiceAccountToken: false" "" > /tmp/job.yaml; $K apply -f /tmp/job.yaml 2>&1 | cut -c1-60; $K apply -f /tmp/job.yaml 2>&1 | grep -o "field is immutable" | head -1
-        workload Pod pod "  automountServiceAccountToken: false" "" > /tmp/pod.yaml; $K apply -f /tmp/pod.yaml 2>&1 | cut -c1-220 | head -4
+        $K -n web get podcertificaterequests 2>&1 | head -5
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/token3.sh
+        bash /tmp/token4.sh

@@ -31,8 +31,9 @@
 // admits more, so the NetworkPolicies in the manifest are held to cluster.toml
 // too, and so are those on what the pods may call (`holdCallers` and
 // `holdCalls`, manifest-policies.mjs). Every edge into a port with
-// `expose = "edge"`, and into a bundle a microvm bundle dials, is "none"
-// (`strengthsIn`, ADR-0070 §3, amendments of 2026-12-08 and 2026-12-30).
+// `expose = "edge"`, or into one a microvm bundle dials, is "none"
+// (`strengthsIn`, ADR-0070 §3, amendments of 2026-12-08, 2026-12-30 and
+// 2026-12-31).
 //
 // No env vars are emitted here. The manifest carries each address itself,
 // written by hand or by `cluster lower` (emit-workload.mjs), and the
@@ -71,7 +72,6 @@ import { needsRoot, rightsKept } from "./privileges.mjs";
 import { imageRefProblem, parseImageRef } from "../oci-artifact.mjs";
 import {
   bridgedConnections,
-  bridgedTargets,
   isBridged,
   isExposed,
   isServiceTarget,
@@ -184,6 +184,9 @@ function copyNames(files) {
   return files.map((file, i) => readByKubectl(`10-${String(i + 1).padStart(width, "0")}-${basename(file.path)}`));
 }
 
+/** The ports of the kubernetes bundle `name` that microvm bundles dial, by name, of a cluster's bridged edges (`bridgedConnections`). */
+const dialledPorts = (name, bridged) => new Set(bridged.filter((e) => e.to === name).map((e) => e.port));
+
 /**
  * Check one kubernetes-placed bundle's manifest against its declarations, and
  * return what the overlay needs: whether it declares its own Namespace, and what
@@ -191,7 +194,7 @@ function copyNames(files) {
  *
  * @param {object} bundle
  * @param {ReturnType<typeof readFiles>} files the manifest, every file of it
- * @param {{bridged: boolean}} reach whether a microvm bundle dials this one (`bridgedTargets`)
+ * @param {{dialled: Set<string>}} reach which of its ports microvm bundles dial, by name
  */
 function inspectManifest(bundle, files, reach) {
   const ns = bundle.name;
@@ -692,9 +695,8 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
   }
 
   const inspected = new Map();
-  const bridgedInto = bridgedTargets(declared, all, env);
   for (const b of placed) {
-    inspected.set(b.name, { name: b.name, ...inspectManifest(b, manifests.get(b.name), { bridged: bridgedInto.has(b.name) }) });
+    inspected.set(b.name, { name: b.name, ...inspectManifest(b, manifests.get(b.name), { dialled: dialledPorts(b.name, bridged) }) });
   }
 
   for (const b of placed) refuseWritten(manifests.get(b.name), { bundle: b.name, kind: "kubernetes" });
@@ -838,7 +840,7 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
   const edgePorts = [];
   for (const b of placed) {
     const info = inspected.get(b.name);
-    const dialled = new Set(bridged.filter((e) => e.to === b.name).map((e) => e.port));
+    const dialled = dialledPorts(b.name, bridged);
     const open = b.ports.filter((p) => p.expose === "edge" || dialled.has(p.name)).map((p) => ({ name: p.name, at: info.podPorts.get(p.name) }));
     const admitted = holdCallers(manifests.get(b.name), { bundle: b.name, env, callers: callersOf(info), open, numbersIn: info.numbersIn });
     edgePorts.push(...open.filter((p) => !dialled.has(p.name)).map((p) => ({ bundle: b.name, port: p.name, admitted: admitted.filter((a) => a.port === p.name) })));
@@ -1096,7 +1098,8 @@ export function lockedManifestProblems({ manifests, decided }) {
  *
  * @returns {(target: string, port: string) => number}
  */
-export function nodePortReader({ bundles, env, readManifest }) {
+export function nodePortReader({ bundles, connections, env, readManifest }) {
+  const bridged = bridgedConnections(bundles, connections, env);
   return (targetName, portName) => {
     const target = bundles.find((b) => b.name === targetName);
     const paths = placementManifests(target, env);
@@ -1106,7 +1109,8 @@ export function nodePortReader({ bundles, env, readManifest }) {
           `microvm bundle dials it on cannot be read. Add \`manifest = "${targetName}.yaml"\` to that placement row`,
       );
     }
-    return publishedHostPort({ ...target, ports: portsFor(target, env) }, readFiles(targetName, paths, readManifest), portName);
+    const files = readFiles(targetName, paths, readManifest);
+    return publishedHostPort({ ...target, ports: portsFor(target, env) }, files, portName, dialledPorts(targetName, bridged));
   };
 }
 
@@ -1117,6 +1121,6 @@ export function nodePortReader({ bundles, env, readManifest }) {
  * @returns {Array<{connection: string, from: string, to: string, port: string, hostPort: number}>}
  */
 export function bridgedEdges({ bundles, connections, env, readManifest }) {
-  const hostPort = nodePortReader({ bundles, env, readManifest });
+  const hostPort = nodePortReader({ bundles, connections, env, readManifest });
   return bridgedConnections(bundles, connections, env).map((e) => ({ ...e, hostPort: hostPort(e.to, e.port) }));
 }
