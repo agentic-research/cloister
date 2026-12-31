@@ -863,9 +863,10 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
   # `serviceBinding` (e.g. "LSP_MCP"), a service binding of the workerd config
   # `cloister cluster generate` renders (gateway/config.capnp), and
   # `urlBinding` (e.g. "LLO_MCP_URL"), the variable that holds its URL on
-  # Cloudflare. HttpForwardBackend, below, says which is asked first. A
-  # generated backend that has neither name is refused (ADR-0005, amended
-  # 2026-12-27).
+  # Cloudflare. HttpForwardBackend, below, says which is asked first. Or the
+  # vault makes its requests, with the credential the input's server asks for:
+  # `vaultService`, below. A generated backend that gives none of the three is
+  # refused (ADR-0005, amended 2026-12-27).
   #
   # A backend cluster.toml declares under a generated row's name gives way to
   # the generated one, with a warning.
@@ -928,6 +929,19 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
   #
   # Append-only ordinal per ADR-0004.
   mutableTagReason @12 :Text;
+
+  # Name of the vault service that asks this input's server for the gateway
+  # (ADR-0092 §6): a row of `[[gateway.vaultProxyServices]]`, which says where
+  # the server is, which secret goes to it and how it is presented. Each backend
+  # the input brings names the service, as one cluster.toml declares may.
+  #
+  # It stands in place of `serviceBinding` and `urlBinding`, and of a uds
+  # connection. The parser refuses an input that gives it and one of those, one
+  # that names a service the gateway does not declare, or that names no
+  # `credentialBinding`, and one that runs in a bundle of the cluster, which the
+  # gateway calls by a connection.
+  # Append-only ordinal per ADR-0004.
+  vaultService @13 :Text $Traits.doc("The name of the vault service that makes the requests to the input's server, with the credential it asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding.");
 }
 
 # ── Connection: how an input is reached (ADR-0051) ────────────────────────
@@ -960,7 +974,9 @@ struct Connection $Traits.doc("How cloister reaches an input: the transport, and
   # (ADR-0051 §5): the published cluster.toml schema leaves it out and the
   # parser refuses it, whatever its value (WITHHELD,
   # cli/lib/cluster/withheld-fields.mjs). The change that adds a transport
-  # carrying a credential reads it, and takes it out of that table.
+  # carrying a credential reads it, and takes it out of that table. An input
+  # whose server asks for a credential names the vault service that sends it
+  # (`InputSpec.vaultService`, ADR-0092 §6).
   vaultSlice @3 :Text $Traits.doc("Unread: a value is refused. No transport cloister dials carries a credential yet.");
 }
 
@@ -1937,13 +1953,16 @@ struct GeneratedBackend {
   claims          @8 :List(Text);
   # The backend the row is (ADR-0051 §3). An input whose connection is a
   # unix socket writes udsForward, with the socket; every other input's row
-  # writes none and is mcpProxy, reached by urlBinding or serviceBinding.
-  # Neither kind's row writes the other's fields (`lockProblems`,
-  # cli/lib/oci-artifact.mjs).
+  # writes none and is mcpProxy, reached by urlBinding or serviceBinding, or
+  # through vaultService. Neither kind's row writes the other's fields
+  # (`lockProblems`, cli/lib/oci-artifact.mjs).
   kind            @9 :GeneratedBackendKind;
   # A udsForward row's socket: the input's connection.socketPath, a
   # canonical absolute path (ADR-0051 §5, §6).
   socketPath      @10 :Text;
+  # The vault service that makes the backend's requests, which the input names
+  # (ADR-0092 §6). A row that has one writes neither binding.
+  vaultService    @11 :Text;
 }
 
 enum GeneratedBackendKind {

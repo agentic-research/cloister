@@ -21,7 +21,7 @@ and the vault makes each of its requests with the credential that service names
   each service that a backend uses and that has no credential.
 
 [GETTING-STARTED §12](GETTING-STARTED.md#12-reference--adding-a-new-mcp-fronted-service)
-has an example. An input (`[inputs.<name>]`) cannot name a vault service yet.
+has an example. An input (`[inputs.<name>]`) can name a vault service too.
 
 A session with an MCP server is held better too, whichever way its backend
 reaches it ([ADR-0015](docs/adr/0015-mcp-spec-alignment.md), amended

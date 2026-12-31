@@ -950,7 +950,7 @@ async function uncredentialedBackends({ root, service, backendServices, auth }, 
     if (binding === own) return auth.mode === "custody" ? null : `a run in audit leaves ${binding} empty, since its harness brings its own`;
     return given.has(binding) ? null : `.env.local gives no ${binding}, the secret that holds its key`;
   };
-  return backendServices.flatMap((asked) => withNoCredential(asked.service, [makesRequestsOf(asked.backends)], lacks));
+  return backendServices.flatMap((asked) => withNoCredential(asked.service, [makesRequestsOf(asked)], lacks));
 }
 
 /**

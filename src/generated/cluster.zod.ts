@@ -140,6 +140,8 @@ export const InputSpecSchema: z.ZodType<InputSpec> = z.lazy(() =>
     requiresSessionRetired: z.boolean().default(false),
     connection: ConnectionSchema,
     mutableTagReason: z.string().default(""),
+    /** The name of the vault service that makes the requests to the input's server, with the credential it asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding. */
+    vaultService: z.string().default(""),
   }).strict());
 
 export interface InputSpec {
@@ -156,6 +158,7 @@ export interface InputSpec {
   requiresSessionRetired: boolean;
   connection: Connection;
   mutableTagReason: string;
+  vaultService: string;
 }
 
 export const RouteSchema: z.ZodType<Route> = z.lazy(() =>
@@ -1023,6 +1026,7 @@ export const GeneratedBackendSchema: z.ZodType<GeneratedBackend> = z.lazy(() =>
     claims: z.array(z.string()).readonly().default([]),
     kind: GeneratedBackendKindSchema.default("mcpProxy"),
     socketPath: z.string().default(""),
+    vaultService: z.string().default(""),
   }).strict());
 
 export interface GeneratedBackend {
@@ -1037,6 +1041,7 @@ export interface GeneratedBackend {
   claims: readonly string[];
   kind: GeneratedBackendKind;
   socketPath: string;
+  vaultService: string;
 }
 
 export const LockedInputEntrySchema: z.ZodType<LockedInputEntry> = z.lazy(() =>

@@ -109,10 +109,11 @@ const lockToml = (...rows) => `schema = "${LOCK_SCHEMA}"\n${rows.join("")}`;
 function locked(parts, rows) {
   const inputs = new Map(parseToml(rows.join("")).generatedBackends.map((row) => [row.input, row]));
   const source = (name) => `file:///${name}/server.json`;
-  const declared = [...inputs].map(([name, { urlBinding = "", serviceBinding = "", socketPath = "" }]) => [
+  const declared = [...inputs].map(([name, { urlBinding = "", serviceBinding = "", vaultService = "", socketPath = "" }]) => [
     `\n[inputs.${name}]`, `ref = "${source(name)}"`,
     ...(urlBinding === "" ? [] : [`urlBinding = "${urlBinding}"`]),
     ...(serviceBinding === "" ? [] : [`serviceBinding = "${serviceBinding}"`]),
+    ...(vaultService === "" ? [] : [`vaultService = "${vaultService}"`]),
     ...(socketPath === "" ? [] : [`[inputs.${name}.connection]`, 'transport = "uds"', `socketPath = "${socketPath}"`]),
     "",
   ].join("\n"));
@@ -328,13 +329,54 @@ test("a row whose input gives no name its tools are reached by is refused by its
   assert.ok(text.endsWith(
     'cluster.toml: cluster.lock.toml generates backend "a-group" for input "tools", which does not say how its tools are ' +
     "reached: it gives neither serviceBinding, the service binding workerd reaches them through, nor urlBinding, the " +
-    "variable that holds their URL on Cloudflare (ADR-0005, amended 2026-12-27)",
+    "variable that holds their URL on Cloudflare (ADR-0005, amended 2026-12-27), nor vaultService, the vault service that " +
+    "makes its requests (ADR-0092 §6)",
   ), text);
   for (const names of [{ urlBinding: "", serviceBinding: "TOOLS" }, { urlBinding: "TOOLS_URL", serviceBinding: "" }]) {
     const { gateway } = await generated(locked([HEALTH, MCP], [row(names)]), t);
     const { urlBinding, serviceBinding } = backendNamed(gateway, "a-group").kind.mcpProxy;
     assert.deepEqual({ urlBinding, serviceBinding }, names);
   }
+});
+
+test("a backend an input brings through a vault service is the one cluster.toml would declare by hand (ADR-0092 §6)", async (t) => {
+  const SERVICE = `
+[[gateway.vaultProxyServices]]
+name = "tickets"
+upstreamBaseUrl = "https://mcp.tickets.example/mcp"
+credentialBinding = "TICKETS_TOKEN"
+injection = "authorizationBearer"
+`;
+  const row = `
+[[generatedBackends]]
+input = "tickets"
+name = "tickets"
+handlesPrefix = "tickets_"
+stripPrefix = "tickets_"
+claims = ["open", "close"]
+dynamicTools = true
+requiresSession = true
+vaultService = "tickets"
+`;
+  const byHand = `
+[[routes.mcp.backends]]
+name = "tickets"
+handlesPrefix = "tickets_"
+kind = "mcpProxy"
+
+[routes.mcp.backends.mcpProxy]
+stripPrefix = "tickets_"
+claims = ["open", "close"]
+dynamicTools = true
+requiresSession = true
+vaultService = "tickets"
+`;
+  const { written, gateway, warnings } = await generated(locked([HEALTH, MCP, SERVICE], [row]), t);
+  assert.deepEqual(warnings, []);
+  const proxy = backendNamed(gateway, "tickets").kind.mcpProxy;
+  assert.equal(proxy.vaultService, "tickets");
+  for (const field of ["serviceBinding", "urlBinding"]) assert.equal(field in proxy, false, field);
+  assert.deepEqual(written, (await generated({ "cluster.toml": clusterToml(HEALTH, MCP, SERVICE, byHand) }, t)).written);
 });
 
 test("one input generating a backend of one name twice is refused", async (t) => {

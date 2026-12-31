@@ -1027,7 +1027,8 @@ changed where the deployment keeps it. A service that admits callers and whose
 key is not given refuses each call with a 404: the gateway's log names the
 binding, and `cloister cluster generate` names the service.
 
-A `/mcp` backend can use a service too, for an MCP server that asks for a token
+A `/mcp` backend can use a service too, for an MCP server that asks for a token,
+and so can an input that brings one
 ([§12](#12-reference--adding-a-new-mcp-fronted-service), step 3). The service
 needs its key then, whether it admits a caller or not.
 
@@ -1497,8 +1498,19 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
      stripPrefix  = "tickets_"
      ```
 
+     Where the server publishes a `server.json`, declare its input in place of
+     the backend. The input names the service, and each backend it brings is
+     reached through it:
+
+     ```toml
+     [inputs.tickets]
+     ref          = "https://mcp.tickets.example/server.json"
+     vaultService = "tickets"
+     ```
+
      - `upstreamBaseUrl` is the server's MCP URL. Each request is POSTed to it
-       as you write it, with nothing appended.
+       as you write it, with nothing appended. The URL a `server.json` gives is
+       not read: where your token goes is yours to say.
      - The token is the service's key: give it to the gateway, and the
        gateway's bundle its way out, as [§10](#a-vault-services-key) says.
      - Leave `defaultAllowedSubs` out. It lists the peers that may call the

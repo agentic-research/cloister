@@ -416,7 +416,8 @@ export const cluster: Cluster = {
           "unset": null
         }
       },
-      "mutableTagReason": ""
+      "mutableTagReason": "",
+      "vaultService": ""
     },
     {
       "name": "notme",
@@ -444,7 +445,8 @@ export const cluster: Cluster = {
           "unset": null
         }
       },
-      "mutableTagReason": ""
+      "mutableTagReason": "",
+      "vaultService": ""
     },
     {
       "name": "mache",
@@ -472,7 +474,8 @@ export const cluster: Cluster = {
           "unset": null
         }
       },
-      "mutableTagReason": ""
+      "mutableTagReason": "",
+      "vaultService": ""
     },
     {
       "name": "rosary",
@@ -500,7 +503,8 @@ export const cluster: Cluster = {
           "unset": null
         }
       },
-      "mutableTagReason": ""
+      "mutableTagReason": "",
+      "vaultService": ""
     },
     {
       "name": "canonical-hours",
@@ -528,7 +532,8 @@ export const cluster: Cluster = {
           "unset": null
         }
       },
-      "mutableTagReason": ""
+      "mutableTagReason": "",
+      "vaultService": ""
     }
   ],
   "routes": [

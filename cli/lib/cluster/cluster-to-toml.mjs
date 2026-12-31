@@ -368,6 +368,7 @@ function canonicalizeInputs(arr) {
     // pass through to [[generatedBackends]] rows in cluster.lock.toml.
     if (typeof inp.urlBinding     === "string" && inp.urlBinding     !== "") body.urlBinding     = inp.urlBinding;
     if (typeof inp.serviceBinding === "string" && inp.serviceBinding !== "") body.serviceBinding = inp.serviceBinding;
+    if (typeof inp.vaultService   === "string" && inp.vaultService   !== "") body.vaultService   = inp.vaultService;
     // requiresSession is NOT rendered back: it was retired as an operator-facing
     // knob (cloister-553c39) and emitting it would reintroduce the second
     // statement of a fact the server's own transport declares.

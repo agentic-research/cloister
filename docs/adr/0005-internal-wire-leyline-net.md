@@ -542,6 +542,9 @@ backend is held to the same rule. What each older declaration needs:
 - An input that brings tools gives its backends' `serviceBinding` and
   `urlBinding` ([ADR-0026](0026-tool-composition-model.md)), and `cloister add`
   writes neither. `cloister cluster generate` names the input that gives none.
+  *Amended 2026-12-31:* an input, or an `mcpProxy` backend `cluster.toml`
+  declares, may name a vault service in place of the two
+  ([ADR-0092](0092-a-backends-credential-is-the-vaults.md)).
 
 **Rejected: an exemption in the rail**, so that no deployment need bind the
 name the code reads. The default cluster could then leave its companion out.

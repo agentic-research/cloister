@@ -159,6 +159,13 @@ const REFUSED = [
   // ADR-0051 §3: a row reached by a binding is mcpProxy, and one at a socket udsForward.
   ["a row reached by a binding writes no socket", { generatedBackends: [{ name: "lsp", urlBinding: "LLO_MCP_URL", socketPath: "/run/lsp.sock" }] },
     '[[generatedBackends]] row 1 (name "lsp"): it writes socketPath, which only a udsForward row reads, and it is an mcpProxy row (it names no kind)'],
+  // ADR-0092 §6: a vault service stands in place of both bindings, on an mcpProxy row.
+  ["a row reached through a vault service writes no binding", { generatedBackends: [{ name: "lsp", urlBinding: "", serviceBinding: "LSP_MCP", vaultService: "lsp" }] },
+    '[[generatedBackends]] row 1 (name "lsp"): it writes vaultService and serviceBinding, and a backend is reached one way (ADR-0092 §6)'],
+  ["neither of them", { generatedBackends: [{ name: "lsp", urlBinding: "LLO_MCP_URL", serviceBinding: "LSP_MCP", vaultService: "lsp" }] },
+    '[[generatedBackends]] row 1 (name "lsp"): it writes vaultService and serviceBinding and urlBinding, and a backend is reached one way (ADR-0092 §6)'],
+  ["a row at a socket writes no vault service", { generatedBackends: [{ name: "local", kind: "udsForward", socketPath: "/run/local.sock", vaultService: "lsp" }] },
+    '[[generatedBackends]] row 1 (name "local"): it writes vaultService, which only an mcpProxy row reads, and it is a udsForward row'],
   ["a row at a socket writes no binding", { generatedBackends: [{ name: "local", kind: "udsForward", socketPath: "/run/local.sock", serviceBinding: "" }] },
     '[[generatedBackends]] row 1 (name "local"): it writes serviceBinding, which only an mcpProxy row reads, and it is a udsForward row'],
   ["a row at a socket names it", { generatedBackends: [{ name: "local", kind: "udsForward" }] },

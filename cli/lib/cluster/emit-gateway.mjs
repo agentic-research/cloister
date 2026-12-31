@@ -268,11 +268,12 @@ function withGeneratedBackends(value, rows, warn) {
         "(ADR-0051, amended 2026-12-22).",
       );
     }
-    if (row.serviceBinding === "" && row.urlBinding === "") {
+    if (row.serviceBinding === "" && row.urlBinding === "" && row.vaultService === "") {
       throw new TypeError(
         `cluster.lock.toml generates backend "${row.name}" for input "${row.input}", which does not say how its tools ` +
         "are reached: it gives neither serviceBinding, the service binding workerd reaches them through, nor " +
-        "urlBinding, the variable that holds their URL on Cloudflare (ADR-0005, amended 2026-12-27)",
+        "urlBinding, the variable that holds their URL on Cloudflare (ADR-0005, amended 2026-12-27), nor vaultService, " +
+        "the vault service that makes its requests (ADR-0092 §6)",
       );
     }
     let name = row.name;
@@ -329,6 +330,7 @@ function backendFromRow(row, name) {
         requiresSession: row.requiresSession,
         claims: [...row.claims],
         stripPrefix: row.stripPrefix,
+        vaultService: row.vaultService,
       },
     },
   };

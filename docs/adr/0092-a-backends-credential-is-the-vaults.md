@@ -8,6 +8,8 @@ threat_model: docs/security/threat-model.md
 relates_to:
   - 0015-mcp-spec-alignment.md
   - 0024-credential-isolation-capability.md
+  - 0026-tool-composition-model.md
+  - 0051-uds-input-transport.md
   - 0053-lease-gate-authority-resolution.md
   - 0058-vault-credential-source.md
   - 0078-needs-are-declared-once-every-placement-provides-them.md
@@ -23,7 +25,8 @@ Accepted (2026-12-31). It gives [ADR-0015](0015-mcp-spec-alignment.md)'s
 `mcpProxy` backend a second way to its server: through the one path
 [ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)
 gives a credential, with a secret given as
-[ADR-0058](0058-vault-credential-source.md) has a deployment give one.
+[ADR-0058](0058-vault-credential-source.md) has a deployment give one. Amended
+the same day: an input names a vault service too (§6).
 
 ## Context
 
@@ -167,6 +170,47 @@ so it writes the metric alone.
 - **No answer came:** the client is told what it is of any server that gives
   none.
 
+### 6. An input names one too (amended 2026-12-31)
+
+```toml
+[inputs.tickets]
+ref = "https://mcp.tickets.example/server.json"
+vaultService = "tickets"
+```
+
+An input's backends come from its `server.json`
+([ADR-0026](0026-tool-composition-model.md)), and the input says how they are
+reached: by a service binding, by a URL, or at a unix socket
+([ADR-0051](0051-uds-input-transport.md)). None of the three gives its server a
+token, so a server outside the cluster that asks for one was declared by hand,
+even where it publishes a `server.json`.
+
+`vaultService` stands in place of an input's `serviceBinding` and `urlBinding`,
+as it does of a backend's. `cloister cluster resolve` writes it into each
+backend the input brings, and each is then the backend `cluster.toml` would
+declare by hand. So all of the above holds of it as it stands.
+
+**Which service it is, is the operator's to say, and nobody else's.** A
+`server.json` is its tool's author's, and a credential is spent on what its
+tools are called for. The resolver reads no service from one, nor the URL it
+gives for its server (`remotes`): the credential goes where the service's row
+says. A lock whose backends name a service that `cluster.toml` does not name for
+their input is refused, as one that names another binding is (ADR-0026, amended
+2026-12-27).
+
+Every command that reads a `cluster.toml` refuses one whose input names a vault
+service and
+
+- gives a `serviceBinding`, a `urlBinding` or a `uds` connection beside it;
+- names one the gateway does not declare, or one with no `credentialBinding`, as
+  a backend that does is refused (§1);
+- runs in a bundle of the cluster. The gateway reaches a bundle by a connection,
+  whose binding is the input's `serviceBinding`, and the vault does not send a
+  credential there ("What is still open").
+
+The refusal names the input, which is what the operator wrote, and comes before
+anything is fetched.
+
 ## What holds it
 
 - `test/manifest/vaulted-upstream.test.ts` runs a backend through the vault's
@@ -184,15 +228,18 @@ so it writes the metric alone.
 - `test/routes/vault-proxy-dev-mode.test.ts` calls a tool of such a backend with
   a run's certificate, and `cli/test/harness/backend-credentials.test.mjs` holds
   what a run says of a service it has no credential for.
+- `cli/test/cluster/input-connection.test.mjs` holds what an input that names a
+  service is refused for, and `cli/test/cluster/resolve-inputs.test.mjs` that
+  its backends name the service and that a `server.json` names none.
+  `cli/test/cluster/cluster-lock.test.mjs` holds that a lock names no other, and
+  `cli/test/cluster/emit-gateway.test.mjs` that the backend rendered for the
+  input is the one `cluster.toml` would declare by hand.
 - `lint:binding-parity` reads the two ways as two types
   (`src/manifest/types.ts`), so a backend that names no vault service is still
   held to a name on each path that serves it.
 
 ## What is still open
 
-- **An input that names a vault service.** `cloister cluster resolve` writes the
-  backends of an `[inputs.<name>]`, which names a service binding or a URL.
-  Until it can name a vault service, such a server is declared by hand.
 - **A server that asks for no credential**, outside the cluster, under workerd.
 - **A server inside the cluster that asks for one**, as ley-line-open's daemon
   does unless it is told not to. The vault sends a credential over TLS alone
@@ -215,6 +262,12 @@ so it writes the metric alone.
   [ADR-0091](0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md)'s
   relay does a loopback port. It is one more holder of the secret, and it knows
   no peer: what the vault counts and records for each would be lost.
+- **The server's URL from its `server.json`** (`remotes`), with an input giving
+  the secret's binding alone. Where the credential goes would then be the tool's
+  author's to say, and the next version of the document could move it.
+- **The credential on an input's connection** (`vaultSlice`, ADR-0051 §1),
+  beside a transport and an endpoint. A service's row says all three already,
+  with the rate its callers are held to, so an input names the row whole.
 - **Counting a session for the backend**, since every peer's calls share it. A
   peer whose calls the server refuses has another opened for each, and would
   spend what the listing, and every other peer's session, is asked for with.

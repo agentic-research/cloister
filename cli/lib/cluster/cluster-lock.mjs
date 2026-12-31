@@ -146,9 +146,10 @@ function inputDifferences(input, row, backends) {
   if (byTag.length > 0 && (input.mutableTagReason ?? "") === "") {
     said.push(`the lock pins ${[...new Set(byTag.map(ociImageRef))].join(", ")} by no digest, and it states no mutableTagReason`);
   }
-  // A row names no kind when it is an mcpProxy's, and holds no field another
-  // kind's row writes (`heldLock`), so the fields compared are all there are.
-  for (const [field, value] of Object.entries({ kind: "mcpProxy", ...declaredTransport(input) })) {
+  // A row names no kind when it is an mcpProxy's, and no vault service when a
+  // binding or a socket reaches its upstream. It holds no field of another way
+  // to reach one (`heldLock`), so the fields compared are all there are.
+  for (const [field, value] of Object.entries({ kind: "mcpProxy", vaultService: "", ...declaredTransport(input) })) {
     const locked = new Set(backends.map((backend) => backend[field] ?? (field === "kind" ? "mcpProxy" : "")));
     locked.delete(value);
     if (locked.size > 0) {

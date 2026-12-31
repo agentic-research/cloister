@@ -238,6 +238,10 @@
         },
         "mutableTagReason": {
           "type": "string"
+        },
+        "vaultService": {
+          "type": "string",
+          "description": "The name of the vault service that makes the requests to the input's server, with the credential it asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding."
         }
       }
     },
@@ -1489,6 +1493,10 @@
         },
         "mutableTagReason": {
           "type": "string"
+        },
+        "vaultService": {
+          "type": "string",
+          "description": "The name of the vault service that makes the requests to the input's server, with the credential it asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding."
         }
       }
     }

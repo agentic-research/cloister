@@ -117,15 +117,18 @@ export function serverJsonDigest(bytes) {
 /**
  * How each backend of an input is reached, which its declaration says and its
  * server.json does not: the socket its connection names (ADR-0051 §3), on a
- * `udsForward` row, or the bindings that hold its upstream, on an `mcpProxy`
- * row, which names no kind. The socket is read by the rule the parser holds
- * every input to (input-connection.mjs, ADR-0051 §5).
+ * `udsForward` row, or, on an `mcpProxy` row, which names no kind, the vault
+ * service that makes its requests (ADR-0092 §6) or else the bindings that hold
+ * its upstream. The three are told apart by the rule the parser holds every
+ * input to (input-connection.mjs).
  */
 export function declaredTransport(spec) {
   const uds = udsSocketPath(spec);
   if (uds !== null) return { kind: "udsForward", socketPath: uds };
-  const binding = (name) => (typeof name === "string" ? name : "");
-  return { urlBinding: binding(spec.urlBinding), serviceBinding: binding(spec.serviceBinding) };
+  const named = (name) => (typeof name === "string" ? name : "");
+  const vaultService = named(spec.vaultService);
+  if (vaultService !== "") return { vaultService };
+  return { urlBinding: named(spec.urlBinding), serviceBinding: named(spec.serviceBinding) };
 }
 
 // ── Resolvers ───────────────────────────────────────────────────────────
@@ -1597,7 +1600,7 @@ export function declaredTransportTypes(doc) {
  * no block), emits one row, whose prefix is the input's name, with no claims.
  *
  * Each row carries `input` so operators can trace back to the source
- * [inputs.<name>] block, plus `urlBinding`/`serviceBinding` inherited
+ * [inputs.<name>] block, plus how it is reached (`declaredTransport`) inherited
  * from the spec when set (downstream manifest emitter wires those to
  * env bindings).
  *

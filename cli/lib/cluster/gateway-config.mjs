@@ -636,7 +636,7 @@ export function renderGatewayConfig(template, cluster, declaration) {
       `gateway.json: ${by}${input === undefined ? "" : `, which input "${input.name}" brings,`} ${says}, so under workerd it would reach nothing. A service is bound by an env row of ` +
         `"${host.name}" that names a connection (ADR-0075 §14), or by the serviceBinding of an input that runs in no bundle ` +
         `(§17). ${peers.length === 0 ? "This cluster declares neither" : `This cluster's are ${peers.join(", ")}`} (ADR-0090 §8)` +
-        (instead === undefined || input !== undefined ? "" : `. A server outside the cluster is asked through the vault service a backend names as its ${instead} (ADR-0092)`),
+        (instead === undefined ? "" : `. A server outside the cluster is asked through the vault service ${input === undefined ? "a backend" : "an input"} names as its ${instead} (ADR-0092)`),
     );
   }
 
