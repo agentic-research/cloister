@@ -570,12 +570,12 @@ export const COMMANDS = [
       "A connection that sets a higher minStrength than its edge has fails the build. " +
       "Across other placements, a microvm bundle may dial a kubernetes one through the " +
       "node port one of its Services states: the target's NetworkPolicy admits that port from every source, " +
-      "since the dial has no pod to select, so every edge into that bundle has strength " +
+      "since the dial has no pod to select, so every edge into that port has strength " +
       "\"none\", and `cluster up` refuses the edge until the host runtime runs LLO's " +
       "broker. Any other edge to another placement is refused. A Service of a " +
-      "kubernetes bundle no microvm bundle dials keeps its ports inside the cluster, unless " +
-      "each of them goes where one with expose = \"edge\" does: type NodePort or LoadBalancer, or externalIPs, is " +
-      "refused there otherwise, and so is the hostPort of any other port of a container. " +
+      "kubernetes bundle keeps its ports inside the cluster, unless each of them goes where one " +
+      "with expose = \"edge\" does, or one a microvm bundle dials: type NodePort or LoadBalancer, or externalIPs, is " +
+      "refused otherwise, and so is the hostPort of any other port of a container. " +
       "Each pod of a bundle, kubernetes or knative, is a guest of its node (ADR-0078 §12): one that asks " +
       "for its node's network, processes or files, for a privileged container, or for less to hold it " +
       "there, is refused by the field that asks. Each container keeps what its bundle declares of root's " +

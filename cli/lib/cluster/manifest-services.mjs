@@ -196,7 +196,7 @@ const isOnNodes = ({ type }) => type === "NodePort" || type === "LoadBalancer";
 function publishing({ type, externalIPs }) {
   if (isOnNodes({ type })) {
     const how = type === "NodePort" ? '"exposed on one port of every node" (ServiceType, core/v1)' : 'which "builds on NodePort" (ServiceSpec.type, core/v1)';
-    return { how: `has type "${type}", ${how}`, fix: "Remove `type`, so the Service is ClusterIP" };
+    return { how: `has type "${type}", ${how}`, fix: "Remove `type` and any `nodePort`, so the Service is ClusterIP" };
   }
   if (externalIPs === undefined || externalIPs === null || (Array.isArray(externalIPs) && externalIPs.length === 0)) return null;
   return {
@@ -208,16 +208,15 @@ function publishing({ type, externalIPs }) {
 /** Ports of a Service as a message names them. */
 const portWords = (ports, word) => ports.map((sp) => JSON.stringify(sp.name ?? sp.port ?? null)).join(` ${word} `);
 
-/** Where the ports with `expose = "edge"` are in the pods, in words that follow what declares one: each place once, with the Services that send there. */
+/** Where the open ports are in the pods, in words that follow what is said of an edge into one: each place once, with the Services that send there. */
 const whereOpen = (opened) =>
-  [...Map.groupBy(opened, ({ port, sp }) => `port "${port.name}" has it, at port ${JSON.stringify(podSide(sp))} of the pods`)]
+  [...Map.groupBy(opened, ({ port, sp }) => `one into port "${port.name}" is, at port ${JSON.stringify(podSide(sp))} of the pods`)]
     .map(([place, rows]) => `${place} of ${rows.map(({ service }) => `Service "${service.name}"`).join(" and ")}`).join(", and ");
 
 /**
  * Why a kubernetes bundle publishes no port outside the cluster's network that
- * cluster.toml does not say is reached from there, and the ways out: `fix`, the
- * `expose` of `which` port, or the connection that makes every edge into the
- * bundle "none". `opened` is what presents a port whose `expose` lets it.
+ * cluster.toml does not say is reached from there, and the ways out: `fix`, or
+ * saying so of `which` port. `opened` is what presents a port it says so of.
  *
  * An edge into such a port is "policy" (`strengthsIn`, connections.mjs): the
  * bundle's NetworkPolicies refuse a caller that no declared edge names. That holds
@@ -230,9 +229,12 @@ const whereOpen = (opened) =>
 const publishedWhy = (ns, opened, fix, which) =>
   `A caller from outside may reach the pod as its node, which NetworkPolicy always admits ("the pod's local node": ` +
   `NetworkPolicySpec.ingress, networking/v1). An edge into such a port of "${ns}" would then not be held at "policy" ` +
-  `(ADR-0070 §3). ${fix}. Or, if ${which} is to be reached from outside the cluster, declare it with expose = "edge": ` +
-  `an edge into it is then "none"${opened.length === 0 ? "" : ` (${whereOpen(opened)})`}. ` +
-  `Or, if a microvm bundle dials "${ns}" through a node port, declare that connection: every edge into "${ns}" is then "none"`;
+  `(ADR-0070 §3). ${fix}. Or, if ${which} is to be reached from outside the cluster, say so in cluster.toml: by expose = "edge", ` +
+  `or by the connection of the microvm bundle that dials it through a node port. An edge into it is then ` +
+  `"none"${opened.length === 0 ? "" : ` (${whereOpen(opened)})`}`;
+
+/** Whether cluster.toml says that a declared port is reached from outside the cluster: `dialled` has the names of those that microvm bundles dial. */
+const isOpen = (port, dialled) => port.expose === "edge" || dialled.has(port.name);
 
 /** The declared port of `opened` that a caller of a Service's port `sp` reaches, whichever pod answers it, or undefined. */
 function openedBy(service, sp, opened, templates) {
@@ -247,7 +249,7 @@ function openedBy(service, sp, opened, templates) {
 /**
  * Refuse a manifest that publishes a port outside the cluster's network that
  * cluster.toml does not say is reached from there: `opened` is what presents one
- * that it says so of (`expose = "edge"`), and `presented` is what presents any.
+ * that it says so of, and `presented` is what presents any.
  */
 function holdInside(ns, files, services, presented, opened, templates) {
   // One port of the pods is open, or it is not.
@@ -259,8 +261,9 @@ function holdInside(ns, files, services, presented, opened, templates) {
     throw new Error(
       `${service.where} port "${port.name}" goes to the port of its pods that port "${same.port.name}" ` +
         `${same.service === service ? "" : `of Service "${same.service.name}" `}goes to (${both(same).map((n) => JSON.stringify(n)).join(" and ")}), and ` +
-        `cluster.toml gives the second alone expose = "edge". Whoever reaches the second reaches the first, so an edge into ` +
-        `"${port.name}" would not be held at "policy" (ADR-0070 §3). Give the two one expose, or a port each`,
+        `${same.port.expose === "edge" ? 'cluster.toml gives the second alone expose = "edge"' : "a microvm bundle dials the second alone, through a node port"}. ` +
+        `Whoever reaches the second reaches the first, so an edge into "${port.name}" would not be held at "policy" (ADR-0070 §3). ` +
+        `Give each a port of its own, or give "${port.name}" expose = "edge" too`,
     );
   }
   for (const service of services) {
@@ -268,7 +271,8 @@ function holdInside(ns, files, services, presented, opened, templates) {
     const inside = published === null ? [] : service.ports.filter((sp) => openedBy(service, sp, opened, templates) === undefined);
     if (inside.length === 0) continue;
     const open = service.ports.filter((sp) => !inside.includes(sp));
-    const second = open.length === 0 ? "" : `, and publish ${portWords(open, "and")} by a second Service, for ${open.length === 1 ? "that port" : "those ports"} alone`;
+    // After this one: kubectl applies a manifest's objects in order, and the API refuses a node port that another Service still has.
+    const second = open.length === 0 ? "" : `, and publish ${portWords(open, "and")} by a second Service after it, for ${open.length === 1 ? "that port" : "those ports"} alone`;
     throw new Error(
       `${service.where} ${published.how}, so it publishes its ports outside the cluster's network, ${portWords(inside, "and")} among them. ` +
         publishedWhy(ns, opened, `${published.fix}${second}`, portWords(inside, "or")),
@@ -302,8 +306,7 @@ function statedNodePort({ where }, sp) {
  *
  * @param {object} bundle with each port as a peer dials it in this env (`portsFor`)
  * @param {Array<{path: string, label: string, objects: object[]}>} files the manifest, every file of it
- * @param {{bridged: boolean}} reach `bridged`: a microvm bundle dials this one through a node port
- *   (`bridgedTargets`). Each edge into it is then "none", so it may publish any port
+ * @param {{dialled: Set<string>}} reach `dialled`: the ports that microvm bundles dial, through a node port each, by name
  * @returns {{
  *   services: Array<{name: string, lacks: Map<string, string>}>, pods: object, podPorts: Map<string, Array<number | string>>,
  *   numbersIn: (name: string, pod?: ReturnType<typeof podTemplates>[number]) => Array<number | string>,
@@ -313,7 +316,7 @@ function statedNodePort({ where }, sp) {
  *   pods that answer at those ports, and `podPorts` which ports of theirs each is, as the Services write them, and
  *   `numbersIn` in one pod. `nodePorts` is each node port the manifest states for a port with `expose = "edge"`
  */
-export function servicesOf(bundle, files, { bridged }) {
+export function servicesOf(bundle, files, { dialled }) {
   const templates = podTemplates(files.flatMap((f) => f.objects));
   const services = servicesIn(bundle.name, files);
   const exposed = bundle.ports.filter(isExposed);
@@ -323,8 +326,11 @@ export function servicesOf(bundle, files, { bridged }) {
   const pods = presented.length === 0 ? {} : selectorOf(bundle, files, presented);
   const podPorts = new Map(exposed.map((p) => [p.name, [...new Set(presented.filter(({ port }) => port === p).map(({ sp }) => podSide(sp)))]]));
   holdRules(bundle, files, presented, podPorts, templates);
-  const opened = presented.filter(({ port }) => port.expose === "edge");
-  if (!bridged) holdInside(bundle.name, files, services, presented, opened, templates);
+  // An edge into one of these is "none" (`strengthsIn`), and into any other port of
+  // the bundle "policy", so nothing publishes that one.
+  const opened = presented.filter(({ port }) => isOpen(port, dialled));
+  holdInside(bundle.name, files, services, presented, opened, templates);
+  const edge = presented.filter(({ port }) => port.expose === "edge");
 
   /**
    * Which numbers the declared port `name` is in `pod`: where the Services that
@@ -350,7 +356,7 @@ export function servicesOf(bundle, files, { bridged }) {
     podPorts,
     numbersIn,
     nodePorts: services.filter(isOnNodes).flatMap((service) => service.ports.flatMap((sp) => {
-      const port = openedBy(service, sp, opened, templates);
+      const port = openedBy(service, sp, edge, templates);
       const hostPort = port && statedNodePort(service, sp);
       return hostPort === undefined ? [] : [{ port: port.name, hostPort }];
     })),
@@ -365,10 +371,13 @@ export function servicesOf(bundle, files, { bridged }) {
  * @param {object} bundle with each port as a peer dials it in this env (`portsFor`)
  * @param {Array<{path: string, label: string, objects: object[]}>} files the manifest, every file of it
  * @param {string} portName
+ * @param {Set<string>} dialled the ports that microvm bundles dial, this one among them, by name
  */
-export function publishedHostPort(bundle, files, portName) {
-  const port = bundle.ports.find((p) => p.name === portName);
-  const presented = presenting(bundle, files, servicesIn(bundle.name, files), port, podTemplates(files.flatMap((f) => f.objects)));
+export function publishedHostPort(bundle, files, portName, dialled) {
+  const templates = podTemplates(files.flatMap((f) => f.objects));
+  const services = servicesIn(bundle.name, files);
+  const presentedAt = (port) => presenting(bundle, files, services, port, templates);
+  const presented = presentedAt(bundle.ports.find((p) => p.name === portName));
   const stated = presented
     .filter(({ service }) => isOnNodes(service))
     .map(({ service, sp }) => ({ service, hostPort: statedNodePort(service, sp) }))
@@ -381,9 +390,18 @@ export function publishedHostPort(bundle, files, portName) {
         `Cloister does not choose between them. Leave one`,
     );
   }
+  // A Service publishes every port it has. So one may state the node port where each
+  // of its ports is open, and where it has an address of its own.
+  const opened = bundle.ports.filter((p) => isOpen(p, dialled)).flatMap(presentedAt);
+  const whole = presented.map(({ service }) => service)
+    .filter((service) => !service.headless && service.ports.every((sp) => openedBy(service, sp, opened, templates)));
+  const one = whole.find(isOnNodes) ?? whole[0];
   throw new Error(
     `${where}, and no Service states one for it: ` +
       presented.map(({ service }) => `Service "${service.name}" ${isOnNodes(service) ? `states no nodePort for port "${portName}"` : 'has type "ClusterIP"'}`).join(" and ") +
-      `. Cloister reads the port from the operator's manifest and does not choose it: set \`type: NodePort\` with a \`nodePort\` on that Service port`,
+      `. Cloister reads the port from the operator's manifest and does not choose it: ` +
+      (one
+        ? `state a \`nodePort\` on that port of Service "${one.name}"${isOnNodes(one) ? "" : ", with `type: NodePort`"}`
+        : `add a Service of \`type: NodePort\` for port "${portName}" alone, with a \`nodePort\``),
   );
 }

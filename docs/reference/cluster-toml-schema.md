@@ -52,8 +52,9 @@ schema cannot:
   a bundle placed kubernetes or knative in that env (ADR-0069 §1, amendment of
   2026-12-08);
 - a `minStrength` that what holds the edge can meet: its two placements, or
-  its host for an edge inside one workerd. Every edge into a bundle a microvm
-  bundle dials is `none` (ADR-0070 §3, amendment of 2026-12-08);
+  its host for an edge inside one workerd. On Kubernetes an edge into a port
+  with `expose = "edge"`, or into one a microvm bundle dials, is `none`
+  (ADR-0070 §3);
 - a port setting exactly one of `port` and `socket`, and a socket port being
   exposed only by a bundle placed compose (ADR-0075 §11);
 - a `loopbackOnly` port being a TCP port, and an exposed one being its bundle's
