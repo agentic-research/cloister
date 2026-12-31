@@ -938,7 +938,10 @@ A microVM is still given no secret (above), whatever the secret holds.
   The configuration lists what a value references, not the text around it.
   The draft says so for each such row, and `path` is where to put it back.
 - A probe, a resource limit, a volume, a service account: not in the bundle,
-  so not written.
+  so not written. (*Amended 2026-12-31:* a bundle's CPU and memory limits are
+  written since [ADR-0088](0088-a-bundles-cpu-and-memory-are-declared-once-and-applied-exactly.md),
+  and what its container keeps of root's rights since
+  [ADR-0078 §11](0078-needs-are-declared-once-every-placement-provides-them.md).)
 - The Kubernetes lowering is run on a real cluster in CI (`lowered-kind`):
   a declared caller reaches the server, a declared Job completes, a bundle
   whose address is in a Secret kept in a file of its own reaches it too, an

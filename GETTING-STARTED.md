@@ -512,6 +512,13 @@ A bundle that calls hosts outside the cluster says `outside = "any"` there too
 is refused there when `cluster.toml` is parsed. `cloister cluster graph` says
 what holds each bundle that declares none, or that nothing does.
 
+One whose program needs root says `needsRoot = true` (ADR-0078 §11). An official
+database image's does: it starts as root, gives its data to a user of its own,
+and goes on as that user. Any other bundle's program keeps none of root's rights
+in its container, and one that needs them ends with `Operation not permitted`.
+`cloister cluster up` names each service whose image starts as root and whose
+bundle does not say so.
+
 The one grant the tier does map is confinement/v1 §6, `unixSocket.allow`.
 Each entry is a host UNIX socket path, a mode (empty = connect, `bind` =
 serve), and optionally a `guestPort`. With a guestPort, an unmodified workload
@@ -813,8 +820,9 @@ If the second call returns `fn main()` info, the chain
 task image:tools  # one-time — melange and apko, installed with Go
 task apk:keygen   # one-time — generate the melange signing key
 task image:load   # melange build → apko compose → docker load, as cloister:0.1.0
-docker run --rm -p 127.0.0.1:8787:8787 -v cloister-do:/data \
-  -v "$PWD/gateway:/etc/cloister:ro" -e 'CLOISTER_AUTHORITIES={}' cloister:0.1.0
+docker run --rm --cap-drop ALL --security-opt no-new-privileges:true \
+  -p 127.0.0.1:8787:8787 -v cloister-do:/data -v "$PWD/gateway:/etc/cloister:ro" \
+  -e 'CLOISTER_AUTHORITIES={}' cloister:0.1.0
 ```
 
 `task image:run` runs the same, once `task cluster:toml` has rendered
@@ -826,7 +834,9 @@ so every run gives it the cluster directory's `gateway/` there, read-only
 Without it, workerd stops at start. A `docker run` of your own serves the files
 that are there, so run `task cluster:toml` after an edit to `cluster.toml`. Its
 Durable Objects live at `/data`, here
-the named volume `cloister-do`, which takes the image's ownership of `/data`.
+the named volume `cloister-do`, which takes the image's ownership of `/data`. The
+gateway needs none of root's rights, so the run takes them all away, as compose
+does ([ADR-0078 §11](docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
 Run alone like this, the gateway gives none of its connections an address, so
 each fails at its first dial; `task cluster:up` runs it with its bundles. A
 placement gives the gateway the authority of each address it gives, in

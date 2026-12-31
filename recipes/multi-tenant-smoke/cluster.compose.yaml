@@ -21,6 +21,10 @@ services:
       - "cloister.bundle=cloister-router"
       - "cloister.tier=hypervisor"
       - "cloister.description=cloister:0.1.0 — Gateway: hands each tenant's requests to it"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     command:
       - "serve"
       - "--experimental"
@@ -48,6 +52,10 @@ services:
       - "cloister.bundle=alice-tenant"
       - "cloister.tier=cluster"
       - "cloister.description=cloister:0.1.0 — Tenant alice — echoes inbound request URLs as proof of routing"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
       - between.cloister-router.alice-tenant
     # not published: port "http" (8080) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
@@ -59,6 +67,10 @@ services:
       - "cloister.bundle=bob-tenant"
       - "cloister.tier=cluster"
       - "cloister.description=cloister:0.1.0 — Tenant bob — echoes inbound request URLs as proof of routing"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
       - between.cloister-router.bob-tenant
     # not published: port "http" (8080) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1

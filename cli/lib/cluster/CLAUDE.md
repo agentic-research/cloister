@@ -28,18 +28,14 @@ union's members: it holds every key to the published cluster.toml schema, and
 reads each union and each struct a file leaves out by the capnp one
 (`cli/lib/cluster/toml-shape.mjs`).
 
-Hand-enumerating is how ADR-0051's `connection` shipped
-declarable-and-invisible, and how a typo'd `[inputs.*]` key was silently
-*erased* from cluster.toml by the round-trip. The writer (`cluster-to-toml.mjs`)
-still lists fields by hand, so a test holds it to the parser's read for every
-key the published schema offers, at each value it takes
+Hand-enumerating is how a typo'd `[inputs.*]` key was silently *erased* from
+cluster.toml by the round-trip. The writer (`cluster-to-toml.mjs`) still lists
+fields by hand, so a test holds it to the parser's read for every key the
+published schema offers, at each value it takes
 (`cli/test/cluster/roundtrip-every-key.test.mjs`).
 
-capnp's native `= value` defaults are honoured as of LLO f72fca, so a default is
-declared once in the schema and nowhere else. The exception that proves it:
-required-ness. capnp has no required fields, so `toml-to-cluster`'s check 4z
-states what the schema structurally *cannot*. That is the one case where an
-explicit list is right.
+A default is declared once, in the schema (`= value`). capnp has no required
+fields, so `toml-to-cluster`'s check 4z lists those: the one list that is right.
 
 ## The gateway's workerd config is a template, in two halves
 
@@ -177,6 +173,10 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   Kubernetes (`cli/lib/cluster/k8s-policies.mjs`), and the config rendered for
   the gateway names no network service. Don't give an internal network a name an
   open one had: compose keeps the open one, and says nothing.
+- **A container keeps none of root's rights unless its bundle says that its
+  program needs root** (`needsRoot = true`, ADR-0078 §11,
+  `cli/lib/cluster/privileges.mjs`). So hold each container cloister writes to
+  that, whatever it is for, as a relay's is.
 - **What follows the declaration on Kubernetes is one object a bundle, always
   written** (ADR-0070 §4). `kubectl apply` removes nothing it is no longer given,
   so with an object for each connection, one taken out would go on being admitted.

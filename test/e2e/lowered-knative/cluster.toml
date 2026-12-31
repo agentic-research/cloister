@@ -15,6 +15,10 @@
 # None of them declares that it calls hosts outside the cluster, and none
 # reaches one (ADR-0078 §10).
 #
+# web needs root, and api listens at a port below 1024. The image starts all
+# four as root, and each keeps what its bundle asks for of root's rights and
+# nothing else (ADR-0078 §11).
+#
 # `web` listens on 8080 and is dialled on 80, as every Knative Service is, and
 # it is internal to the cluster: expose = "cluster" becomes Knative's own
 # cluster-local visibility label.
@@ -32,6 +36,7 @@ tier = "cluster"
 image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
 entryPoint = "/agnhost"
 args = ["netexec", "--http-port=8080"]
+needsRoot = true
 
 [[bundles.external.env]]
 name = "API_URL"
@@ -60,11 +65,11 @@ tier = "cluster"
 [bundles.external]
 image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
 entryPoint = "/agnhost"
-args = ["netexec", "--http-port=8080"]
+args = ["netexec", "--http-port=80"]
 
 [[bundles.ports]]
 name = "http"
-port = 8080
+port = 80
 appProtocol = "art.http"
 expose = "cluster"
 

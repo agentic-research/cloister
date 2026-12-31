@@ -53,6 +53,13 @@ const NAMES_ANYWHERE = gap(
   "ADR-0082's boundary, hooked per placement: a bundle that calls through that one address needs no other",
 );
 
+/** What a manifest an operator wrote says of its containers. */
+const OWN_MANIFEST = gap(
+  "A manifest an operator wrote says for itself which of root's rights its containers keep and what of their node " +
+    "they reach, and cloister does not read it",
+  "`cluster k8s` reads it and holds it to what the bundle declares (ADR-0078 §11)",
+);
+
 const BETWEEN_BUNDLES = (placement) => gap(
   `A call between two bundles ${placement} is admitted by the channel it is given, and is not authenticated per ` +
     "call, held to a scope or recorded",
@@ -68,6 +75,7 @@ const EMIT_COMPOSE = "cli/test/cluster/emit-compose.test.mjs";
 const K8S = "cli/test/cluster/placements-k8s.test.mjs";
 const LOWER = "cli/test/cluster/lower.test.mjs";
 const OUTSIDE = "cli/test/cluster/outside.test.mjs";
+const PRIVILEGES = "cli/test/cluster/privileges.test.mjs";
 const POD_CALLS = "cli/test/cluster/pod-calls.test.mjs";
 const MANIFEST_POLICIES = "cli/test/cluster/manifest-policies.test.mjs";
 const STATE = "cli/test/cluster/state.test.mjs";
@@ -172,6 +180,8 @@ export const GUARANTEES = Object.freeze([
           test(OUTSIDE, "a container has a way out exactly when its bundle declares that it calls hosts outside, or publishes a port, by a network no other bundle's is on"),
           test(EMIT_COMPOSE, "emitCompose: only a port declared `edge` is published, and on the host's loopback"),
           test(EMIT_COMPOSE, "emitCompose: a relay presents a port its program serves on loopback alone, and holds the bundle's network namespace"),
+          test(PRIVILEGES, "compose: a program keeps none of root's rights, one whose bundle needs root those over its container's files and users, and each the one its port asks for"),
+          test(PRIVILEGES, "each service of this repository's clusters keeps none of root's rights"),
           ci("compose-hold", "smoke:compose-hold"),
           ci("compose-serves", "smoke:compose-serves"),
         ],
@@ -196,10 +206,12 @@ export const GUARANTEES = Object.freeze([
           test(POD_CALLS, "what cluster.toml declares no more is refused once its directories are applied again, and what it still does goes through"),
           test(MANIFEST_POLICIES, "a rule is taken exactly when cluster.toml declares each call it admits, whichever way it names the callers and the ports"),
           test(MANIFEST_POLICIES, "a rule on what a bundle's pods may call is taken exactly when the policy written for the bundle admits each call it does"),
+          test(PRIVILEGES, "kubernetes: a lowered container has every right taken from it, and is given back those its program keeps"),
           ci("lowered-kind", "smoke:lowered-kind"),
         ],
         gaps: [
           NAMES_ANYWHERE,
+          OWN_MANIFEST,
           gap(
             "A bundle that calls a Service cloister does not place may call any pod of that Service's namespace, and one " +
               "that calls a Knative Service any pod of the cluster: cloister reads neither what the Service selects nor " +
@@ -215,6 +227,7 @@ export const GUARANTEES = Object.freeze([
           test(POD_CALLS, "a knative bundle's policy holds its own Service's pods, in the namespace the Service states"),
           test(MANIFEST_POLICIES, "a rule on what a bundle's pods may call is taken exactly when the policy written for the bundle admits each call it does"),
           test(K8S, "a knative bundle runs its Knative Service alone: any other workload in its manifest is refused, and an object that runs no pod is not"),
+          test(PRIVILEGES, "knative: a lowered container is given no right, which Knative refuses: one that keeps any has the runtime's others taken from it by name"),
           ci("lowered-knative", "smoke:lowered-knative"),
         ],
         gaps: [
@@ -225,6 +238,7 @@ export const GUARANTEES = Object.freeze([
             "ADR-0082's boundary authenticates a caller on ingress, which is what telling them apart needs",
           ),
           NAMES_ANYWHERE,
+          OWN_MANIFEST,
         ],
       },
       cloudRun: {
@@ -362,6 +376,7 @@ export const GUARANTEES = Object.freeze([
           test(STATE, "a launch plan refuses a bundle that declares state, naming what it lacks"),
           test("cli/test/cluster/limits.test.mjs", "a launch plan refuses a limit JSON cannot carry exactly, naming the field"),
           test(LAUNCH_PLAN, "a bridged connection with no node-port reader is refused by name, never a guessed port"),
+          test(LAUNCH_PLAN, "a bundle that needs root has it in a guest, whose kernel is its own, and is refused as a process of the host's (ADR-0078 §11)"),
           test(K8S, "microvm → kubernetes is bridged: the edge is none, and minStrength policy is refused, saying why"),
         ],
       },

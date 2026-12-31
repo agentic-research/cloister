@@ -138,6 +138,17 @@ Service whose endpoints are no pods of its namespace, such as one of type
 kind's does from 0.32
 ([ADR-0070](../adr/0070-placements-and-channel-strength.md) §4).
 
+A container that `cluster lower` writes keeps none of root's rights, whatever
+user its image starts it as. A bundle whose program needs them says so,
+`needsRoot = true` under its `[bundles.external]`: an official database image's
+does, which gives its data to a user of its own and goes on as that user. It
+keeps root's rights over its container's files and users. A program at a port
+below 1024 keeps the right to listen there. A namespace held to Kubernetes'
+`baseline` Pod Security Standard takes a pod of either kind. A manifest you
+wrote yourself says it for itself, in its `securityContext`
+([ADR-0078](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)
+§11).
+
 If your cluster adds a sidecar to each pod, the policy holds that too, so
 declare what the sidecar calls. A mesh's control plane is a Service cloister
 does not place, and a connection reaches one by its name, namespace and port:
@@ -432,6 +443,12 @@ its `[bundles.external]`, and is given a network of its own with a way out,
 ([ADR-0078 §10](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
 One whose port is published on the host is on such a network too,
 `published.<A>`, since Docker publishes no port from an internal one.
+
+A container keeps none of root's rights, unless its bundle says that its program
+needs root, `needsRoot = true` in the same table
+([ADR-0078 §11](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
+`cloister cluster up` names each service whose image starts as root and whose
+bundle does not say so.
 
 A connection names no transport: what carries it is derived from where
 its two ends run. Inside the pod it is plain, with no AEAD, per the

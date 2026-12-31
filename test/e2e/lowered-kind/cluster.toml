@@ -44,6 +44,10 @@
 #
 # values declares no connection: its arguments and variables are read back
 # from its process, and must be what this file declares.
+#
+# published needs root, and keeps root's rights over its container's files and
+# users. The image starts every other as root too, and it keeps none (ADR-0078
+# §11).
 
 [metadata]
 name = "lowered-kind"
@@ -182,6 +186,7 @@ tier = "cluster"
 image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
 entryPoint = "/agnhost"
 args = ["netexec", "--http-port=8080"]
+needsRoot = true
 
 # vm dials this port through the node port the Service publishes. Which node
 # port is the operator's to write in the manifest (ADR-0070 §2), and nothing

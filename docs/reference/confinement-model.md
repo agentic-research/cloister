@@ -161,13 +161,20 @@ See [`tenancy-model.md`](tenancy-model.md) and
   but at port 53, where names are looked up. Cloud Run does not hold one in yet.
   `cloister cluster graph` says of each bundle what holds it, or that nothing
   does. No field says which hosts (`cloister-1569a0`).
+- **Root is a need too** (ADR-0078 §11) — a bundle whose program needs root says
+  `needsRoot = true`, and keeps root's rights over its own container's files and
+  users. Under compose, and in the manifests `cloister cluster lower` writes for
+  Kubernetes and Knative, any other keeps none of root's rights and can gain
+  none, whatever user its image starts it as. In a microVM a program is root of
+  a kernel of its own.
 
 ### What's forthcoming
 
 Every bundle as a guest ([ADR-0080](../adr/0080-the-host-runs-the-platform-every-bundle-is-a-guest.md)),
 with a filesystem the host mediates (ADR-0043, ADR-0044). Until then a bundle
 that runs as a process or a container is held by the V8-isolate boundary, the
-declarative slice-grants and its container, **not** by an OS sandbox of its own.
+declarative slice-grants and its container, whose kernel is its host's, **not**
+by an OS sandbox of its own.
 
 ---
 

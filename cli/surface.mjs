@@ -431,7 +431,9 @@ export const COMMANDS = [
       "engine's credentials. A bare name the engine does not hold " +
       "is refused by name and never pulled, and then nothing starts. Each container " +
       "records what it runs in its cloister.image labels, and `up` prints each " +
-      "digest that moved since the last run. With --locked, `up` starts only a " +
+      "digest that moved since the last run. A container keeps none of root's rights " +
+      "unless its bundle declares needsRoot = true, and `up` names each service whose " +
+      "image starts as root and that does not (ADR-0078 §11). With --locked, `up` starts only a " +
       "digest cluster.toml writes or cluster.lock.toml pins, and refuses, before " +
       "anything starts, an image with no digest. It asks no registry what a tag " +
       "names today.\n\n" +
@@ -661,7 +663,9 @@ export const COMMANDS = [
       "with none of these is refused. The entry point, args and " +
       "literal env values are written as declared, and so " +
       "are the CPU and memory limits ([bundles.external.limits]), as the container's " +
-      "resources.limits, which its requests default to (ADR-0088). An " +
+      "resources.limits, which its requests default to (ADR-0088). The container keeps " +
+      "none of root's rights unless the bundle declares needsRoot = true, and the " +
+      "manifest's header says which (ADR-0078 §11). An " +
       "env row bound to a connection is set to that connection's address in this " +
       "placement, plus its path. An env row bound to a secret becomes a secretKeyRef, and " +
       "the manifest says which Secret to create. The Secret's name and key are the env row's, " +

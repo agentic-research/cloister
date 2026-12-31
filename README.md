@@ -369,6 +369,12 @@ A bundle that calls a host outside the cluster declares it, `outside = "any"`.
 nothing does
 ([ADR-0078 §10](docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
 
+A bundle whose program needs root declares that too, `needsRoot = true`. It
+keeps root's rights over its own container's files and users. Any other keeps
+none of root's rights, under compose and in the manifests `cloister cluster
+lower` writes
+([§11](docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
+
 A `NetworkPolicy` admits whatever comes from a pod's node, so `cluster k8s`
 refuses `hostNetwork`. It takes a Service of type `NodePort` or `LoadBalancer`,
 `externalIPs` or a container's `hostPort` only for ports with `expose = "edge"`,
