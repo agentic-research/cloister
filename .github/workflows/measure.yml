@@ -6,98 +6,187 @@ name: measure
 permissions:
   contents: read
 jobs:
-  ends:
+  last:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
     - name: file
       run: |
-        cat > /tmp/ends.sh <<'END_OF_FILE'
-        # What the cluster's own role for whoever runs a namespace does not write, where a program may send its callers, and whom a pod's priority ends.
+        cat > /tmp/last.sh <<'END_OF_FILE'
+        # What a program's word does for a Service that has no selector, for the room that a storage driver has, and for a device that another pod holds.
         set +e
         say() { echo "== $*"; }
         IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
-        kind create cluster --name ends --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-        K="kubectl --context kind-ends"
+        kind create cluster --name last --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+        K="kubectl --context kind-last"
         say "the server is $($K version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')"
-        say "of what is in a namespace, what the cluster's own role admin does not write"
-        cat > /tmp/lacks.py <<'END'
-        import json, subprocess
-        K = ["kubectl", "--context", "kind-ends"]
-        raw = lambda path: json.loads(subprocess.run(K + ["get", "--raw", path], capture_output=True, text=True).stdout)
-        rules = json.loads(subprocess.run(K + ["get", "clusterrole", "admin", "-o", "json"], capture_output=True, text=True).stdout)["rules"]
-        WRITE = ("create", "update", "patch", "delete", "deletecollection")
-        def may(group, name):
-            return {v for r in rules if group in r.get("apiGroups", []) and name in r.get("resources", []) for v in r["verbs"]}
-        seen = set()
-        for g, path in [("", "/api/v1")] + [(g["name"], "/apis/" + v["groupVersion"]) for g in raw("/apis")["groups"] for v in g["versions"]]:
-            for r in raw(path)["resources"]:
-                if not r["namespaced"] or (g, r["name"]) in seen: continue
-                seen.add((g, r["name"]))
-                lacks = [v for v in WRITE if v in r["verbs"] and v not in may(g, r["name"])]
-                if lacks: print("  ", g or "core", r["name"] + ":", " ".join(lacks))
-        END
-        python3 /tmp/lacks.py
-        for ns in web other calls free; do $K create namespace $ns > /dev/null; done; sleep 4
+        for ns in web other free; do $K create namespace $ns > /dev/null; done; sleep 4
         $K -n web create serviceaccount a > /dev/null
         umask 077
         SERVER=$($K config view --minify --raw -o jsonpath='{.clusters[0].cluster.server}'); CA=$($K config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
         printf 'apiVersion: v1\nkind: Config\nclusters: [{ name: c, cluster: { server: "%s", certificate-authority-data: "%s" } }]\nusers: [{ name: u, user: { token: "%s" } }]\ncontexts: [{ name: x, context: { cluster: c, user: u } }]\ncurrent-context: x\n' "$SERVER" "$CA" "$($K -n web create token a --duration=1h)" > /tmp/as-a.conf
-        as_a() { kubectl --kubeconfig /tmp/as-a.conf "$@" 2>&1 | grep -v "^Warning" | head -2 | cut -c1-260; }
+        as_a() { kubectl --kubeconfig /tmp/as-a.conf "$@" 2>&1 | grep -v "^Warning" | head -2 | cut -c1-300; }
         RBAC='apiVersion: rbac.authorization.k8s.io/v1'
         role() { # <rules as YAML flow>
           $K -n web delete rolebinding r --ignore-not-found > /dev/null 2>&1; $K -n web delete role r --ignore-not-found > /dev/null 2>&1
-          printf '%s\nkind: Role\nmetadata: { name: r, namespace: web }\nrules: %s\n---\n%s\nkind: RoleBinding\nmetadata: { name: r, namespace: web }\nroleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: r }\nsubjects: [{ kind: ServiceAccount, name: a, namespace: web }]\n' "$RBAC" "$1" "$RBAC" | $K apply -f - 2>&1 | grep -v "created$"
+          printf '%s\nkind: Role\nmetadata: { name: r, namespace: web }\nrules: %s\n---\n%s\nkind: RoleBinding\nmetadata: { name: r, namespace: web }\nroleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: r }\nsubjects: [{ kind: ServiceAccount, name: a, namespace: web }]\n' "$RBAC" "$1" "$RBAC" | $K apply -f - > /dev/null
           sleep 1
         }
         pod() { # <namespace> <name>
           printf '{apiVersion: v1, kind: Pod, metadata: {name: %s, namespace: %s, labels: {app: %s}}, spec: {containers: [{name: main, image: "%s", args: [netexec, "--http-port=8080"]}]}}' "$2" "$1" "$2" "$IMAGE" | $K apply -f - > /dev/null
         }
-        pod web mine; pod other theirs; pod calls caller; pod free caller
-        for one in web/mine other/theirs calls/caller free/caller; do $K -n "${one%/*}" wait --for=condition=Ready "pod/${one#*/}" --timeout=120s > /dev/null || echo "NOT READY $one"; done
-        printf '{apiVersion: v1, kind: Service, metadata: {name: mine, namespace: web}, spec: {selector: {app: mine}, ports: [{name: http, port: 8080}]}}' | $K apply -f - > /dev/null
-        # "calls" may call web alone, as the policy that cluster k8s writes for a bundle's calls says it, and "other" admits both callers.
-        printf '{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: calls, namespace: calls}, spec: {podSelector: {}, policyTypes: [Egress], egress: [{to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: web}}}]}, {ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]}]}}' | $K apply -f - > /dev/null
-        sleep 6
-        ADDRESS=$($K -n web get service mine -o jsonpath='{.spec.clusterIP}')
-        asked() { # <namespace>: who answers 12 calls to web's Service
-          local n; for n in 1 2 3 4 5 6 7 8 9 10 11 12; do $K -n "$1" exec caller -- curl -s -m 2 "http://$ADDRESS:8080/hostname" 2> /dev/null || echo "none"; echo; done | grep . | sort | uniq -c | awk '{printf "%s%s x%s", (NR > 1 ? ", " : ""), $2, $1}'
+        pod web mine; pod other theirs; pod free caller
+        for one in web/mine other/theirs free/caller; do $K -n "${one%/*}" wait --for=condition=Ready "pod/${one#*/}" --timeout=120s > /dev/null || echo "NOT READY $one"; done
+
+        printf '{apiVersion: v1, kind: Service, metadata: {name: bare, namespace: web}, spec: {ports: [{name: http, port: 8080}]}}' | $K apply -f - > /dev/null
+        sleep 2
+        BARE=$($K -n web get service bare -o jsonpath='{.spec.clusterIP}')
+        asked() { local n; for n in 1 2 3 4; do $K -n free exec caller -- curl -s -m 2 "http://$BARE:8080/hostname" 2> /dev/null || echo none; echo; done | grep . | sort | uniq -c | awk '{printf "%s%s x%s", (NR > 1 ? ", " : ""), $2, $1}'; }
+        say "a Service with no selector, and nothing written for it"; echo "  answered by: $(asked)"
+        role '[{ apiGroups: [""], resources: [endpoints], verbs: [create] }]'
+        say "once its program has written an Endpoints of its name, with another namespace's pod in it"
+        printf '{apiVersion: v1, kind: Endpoints, metadata: {name: bare, namespace: web}, subsets: [{addresses: [{ip: "%s"}], ports: [{name: http, port: 8080}]}]}' "$($K -n other get pod theirs -o jsonpath='{.status.podIP}')" | as_a create -f -
+        sleep 4; echo "  answered by: $(asked)"
+        $K -n web get endpointslice -l kubernetes.io/service-name=bare -o jsonpath='{range .items[*]}{"  slice "}{.metadata.name}{" by "}{.metadata.labels.endpointslice\.kubernetes\.io/managed-by}{"\n"}{end}'
+        $K explain endpoints 2> /dev/null | sed -n '/DESCRIPTION/,/FIELDS/p' | cut -c1-200
+
+        say "the room that a storage driver has"
+        printf '{apiVersion: storage.k8s.io/v1, kind: CSIDriver, metadata: {name: room.example.com}, spec: {storageCapacity: true}}\n---\n{apiVersion: storage.k8s.io/v1, kind: StorageClass, metadata: {name: room}, provisioner: room.example.com, volumeBindingMode: WaitForFirstConsumer}\n---\n{apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: data, namespace: other}, spec: {storageClassName: room, accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}}\n---\n{apiVersion: v1, kind: Pod, metadata: {name: needs, namespace: other}, spec: {containers: [{name: main, image: "%s", args: [pause], volumeMounts: [{name: data, mountPath: /data}]}], volumes: [{name: data, persistentVolumeClaim: {claimName: data}}]}}\n' "$IMAGE" | $K apply -f - > /dev/null
+        room() { echo "  its pod: $($K -n other get pod needs -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].message}' | cut -c1-200) | node chosen for its claim: $($K -n other get pvc data -o jsonpath='{.metadata.annotations.volume\.kubernetes\.io/selected-node}')"; }
+        sleep 10; echo "  while nobody has said"; room
+        role '[{ apiGroups: [storage.k8s.io], resources: [csistoragecapacities], verbs: [create] }]'
+        printf '{apiVersion: storage.k8s.io/v1, kind: CSIStorageCapacity, metadata: {name: said, namespace: web}, storageClassName: room, nodeTopology: {}, capacity: 100Gi}' | as_a create -f -
+        sleep 15; echo "  once a program of web says in web that there is room"; room
+        $K explain csistoragecapacity 2> /dev/null | sed -n '/DESCRIPTION/,/FIELDS/p' | cut -c1-200 | head -12
+
+        say "a device that another pod holds"
+        NODE=$($K get node -o jsonpath='{.items[0].metadata.name}')
+        printf '{apiVersion: resource.k8s.io/v1, kind: DeviceClass, metadata: {name: gpu}, spec: {selectors: [{cel: {expression: "device.driver == \\"gpu.example.com\\""}}]}}\n---\n{apiVersion: resource.k8s.io/v1, kind: ResourceSlice, metadata: {name: gpus}, spec: {driver: gpu.example.com, nodeName: %s, pool: {name: %s, generation: 1, resourceSliceCount: 1}, devices: [{name: gpu-0}]}}\n' "$NODE" "$NODE" | $K apply -f - | cut -c1-200
+        claiming() { # <namespace>
+          printf '{apiVersion: resource.k8s.io/v1, kind: ResourceClaim, metadata: {name: gpu, namespace: %s}, spec: {devices: {requests: [{name: gpu, exactly: {deviceClassName: gpu}}]}}}\n---\n{apiVersion: v1, kind: Pod, metadata: {name: works, namespace: %s}, spec: {resourceClaims: [{name: gpu, resourceClaimName: gpu}], containers: [{name: main, image: "%s", args: [pause], resources: {claims: [{name: gpu}]}}]}}\n' "$1" "$1" "$IMAGE" | $K apply -f - | cut -c1-200
         }
-        both() { echo "  by one whose policy admits web alone: $(asked calls) | by one that calls anywhere: $(asked free)"; }
-        say "who answers web's Service"; both
-        slice() { # <name> <address>
-          printf '{apiVersion: discovery.k8s.io/v1, kind: EndpointSlice, metadata: {name: %s, namespace: web, labels: {kubernetes.io/service-name: mine}}, addressType: IPv4, endpoints: [{addresses: ["%s"], conditions: {ready: true}}], ports: [{name: http, port: %s, protocol: TCP}]}' "$1" "$2" "$3" | as_a create -f -
-        }
-        role '[{ apiGroups: [discovery.k8s.io], resources: [endpointslices], verbs: [create, delete] }]'
-        say "once its program has written an EndpointSlice that names another namespace's pod: $(slice more "$($K -n other get pod theirs -o jsonpath='{.status.podIP}')" 8080)"; sleep 3; both
-        as_a -n web delete endpointslice more
-        python3 -c 'import http.server
-        class H(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                body = b"outside"; self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
-            def log_message(self, *a): pass
-        http.server.HTTPServer(("0.0.0.0", 9000), H).serve_forever()' > /dev/null 2>&1 &
-        HOST=$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | tr ' ' '\n' | grep -v : | grep . | head -1)
-        say "and one that names a host outside the cluster: $(slice out "$HOST" 9000)"; sleep 3; both
-        as_a -n web delete endpointslice out
-        role '[{ apiGroups: [discovery.k8s.io], resources: [endpointslices], verbs: [get, list, patch] }]'
-        SLICE=$($K -n web get endpointslice -l kubernetes.io/service-name=mine -o jsonpath='{.items[0].metadata.name}')
-        say "with patch alone, on the slice that the cluster wrote: $(as_a -n web patch endpointslice "$SLICE" --type=json -p "[{\"op\":\"replace\",\"path\":\"/endpoints/0/addresses/0\",\"value\":\"$HOST\"},{\"op\":\"replace\",\"path\":\"/ports/0/port\",\"value\":9000}]")"; both; sleep 5; echo "  5 s later:"; both
-        role '[{ apiGroups: [""], resources: [endpoints], verbs: [get, patch] }]'
-        say "and an Endpoints of its Service's: $(as_a -n web patch endpoints mine --type=merge -p "{\"subsets\":[{\"addresses\":[{\"ip\":\"$HOST\"}],\"ports\":[{\"name\":\"http\",\"port\":9000}]}]}")"; sleep 3; both
-        echo "  it now says $($K -n web get endpoints mine -o jsonpath='{.subsets[*].addresses[*].ip}' 2> /dev/null), and the pod has $($K -n web get pod mine -o jsonpath='{.status.podIP}')"
-        say "whom a pod's priority ends, on a node that has no room for both"
-        CPU=$($K get node -o jsonpath='{.items[0].status.allocatable.cpu}'); echo "  the node has $CPU"
-        big() { # <namespace> <name> <more spec>
-          printf '{apiVersion: v1, kind: Pod, metadata: {name: %s, namespace: %s}, spec: {%sterminationGracePeriodSeconds: 1, containers: [{name: main, image: "%s", args: [pause], resources: {requests: {cpu: "%s"}}}]}}' "$2" "$1" "$3" "$IMAGE" "$(python3 -c "c='$CPU'; n = int(c[:-1]) if c.endswith('m') else int(c) * 1000; print(str(n * 6 // 10) + 'm')")" | $K apply -f - > /dev/null
-        }
-        how() { for one in other/first web/second; do echo -n "  $one: $($K -n "${one%/*}" get pod "${one#*/}" -o jsonpath='{.status.phase}' 2>&1 | cut -c1-80)"; done; echo; }
-        big other first; $K -n other wait --for=condition=Ready pod/first --timeout=60s > /dev/null
-        big web second; sleep 12; echo "  one that states none:"; how; $K -n web delete pod second > /dev/null
-        big web second "priorityClassName: system-cluster-critical, "; sleep 20; echo "  one of system-cluster-critical:"; how
-        $K -n other get events --field-selector reason=Preempted -o jsonpath='{range .items[*]}{"  "}{.message}{"\n"}{end}' | cut -c1-260
+        held() { for ns in other web; do echo "  $ns: device $($K -n $ns get resourceclaim gpu -o jsonpath='{.status.allocation.devices.results[*].device}') | pod on node: $($K -n $ns get pod works -o jsonpath='{.spec.nodeName}') | $($K -n $ns get pod works -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].message}' | cut -c1-160)"; done; }
+        claiming other; sleep 5; claiming web; sleep 8; held
+        ALLOCATION=$($K -n other get resourceclaim gpu -o json | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin).get("status", {}).get("allocation")))')
+        role '[{ apiGroups: [resource.k8s.io], resources: ["resourceclaims/status"], verbs: [get, patch] }]'
+        echo "  a program of web gives its claim what other's has: $(as_a -n web patch resourceclaim gpu --subresource=status --type=merge -p "{\"status\":{\"allocation\":$ALLOCATION}}")"
+        sleep 12; held
+        for verb in update patch; do for res in resourceclaims/binding resourceclaims/driver; do echo "  may the cluster's scheduler $verb $res: $($K auth can-i $verb ${res%/*}.resource.k8s.io --subresource=${res#*/} --as=system:kube-scheduler -n web 2>&1 | tail -1)"; done; done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/ends.sh
+        bash /tmp/last.sh
+  known:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - name: file
+      run: |
+        cat > /tmp/known.sh <<'END_OF_FILE'
+        # What a program does to a Knative bundle, its own and another's, by rights over Knative's own kinds in its namespace, and by an EndpointSlice there.
+        set +e
+        say() { echo "== $*"; }
+        V=knative-v1.24.0
+        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
+        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+        K="kubectl --context kind-known"
+        for url in https://github.com/knative/serving/releases/download/$V/serving-crds.yaml https://github.com/knative/serving/releases/download/$V/serving-core.yaml https://github.com/knative-extensions/net-kourier/releases/download/$V/kourier.yaml; do
+          curl -fsSL --retry 2 -m 60 -o /tmp/part.yaml "$url" || echo "not fetched: $url"
+          $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1 || { sleep 5; $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1; echo "applied again: $?"; }
+        done
+        $K wait --for=condition=Available deployment --all -n knative-serving --timeout=300s | tail -1
+        $K wait --for=condition=Available deployment --all -n kourier-system --timeout=300s | tail -1
+        $K patch configmap/config-network -n knative-serving --type merge --patch '{"data":{"ingress-class":"kourier.ingress.networking.knative.dev"}}'
+        $K patch configmap/config-domain -n knative-serving --type merge --patch '{"data":{"example.com":""}}'
+        say "the server is $($K version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])'), and Knative Serving $V"
+        for ns in web other free; do $K create namespace $ns > /dev/null; done; sleep 4
+        $K -n web create serviceaccount a > /dev/null
+        umask 077
+        SERVER=$($K config view --minify --raw -o jsonpath='{.clusters[0].cluster.server}'); CA=$($K config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
+        printf 'apiVersion: v1\nkind: Config\nclusters: [{ name: c, cluster: { server: "%s", certificate-authority-data: "%s" } }]\nusers: [{ name: u, user: { token: "%s" } }]\ncontexts: [{ name: x, context: { cluster: c, user: u } }]\ncurrent-context: x\n' "$SERVER" "$CA" "$($K -n web create token a --duration=1h)" > /tmp/as-a.conf
+        as_a() { kubectl --kubeconfig /tmp/as-a.conf "$@" 2>&1 | grep -v "^Warning" | head -2 | cut -c1-300; }
+        RBAC='apiVersion: rbac.authorization.k8s.io/v1'
+        role() { # <rules as YAML flow>
+          $K -n web delete rolebinding r --ignore-not-found > /dev/null 2>&1; $K -n web delete role r --ignore-not-found > /dev/null 2>&1
+          printf '%s\nkind: Role\nmetadata: { name: r, namespace: web }\nrules: %s\n---\n%s\nkind: RoleBinding\nmetadata: { name: r, namespace: web }\nroleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: r }\nsubjects: [{ kind: ServiceAccount, name: a, namespace: web }]\n' "$RBAC" "$1" "$RBAC" | $K apply -f - > /dev/null
+          sleep 1
+        }
+        VISIBLE=networking.knative.dev/visibility
+        ksvc() { # <namespace> <name>
+          printf '{apiVersion: serving.knative.dev/v1, kind: Service, metadata: {name: %s, namespace: %s, labels: {%s: cluster-local}}, spec: {template: {metadata: {annotations: {autoscaling.knative.dev/min-scale: "1"}}, spec: {containers: [{image: "%s", args: [netexec, "--http-port=8080"], ports: [{containerPort: 8080}]}]}}}}\n' "$2" "$1" "$VISIBLE" "$IMAGE" | $K apply -f - > /dev/null
+        }
+        for i in 1 2 3; do ksvc web mine && ksvc other theirs; $K -n web get ksvc mine > /dev/null 2>&1 && $K -n other get ksvc theirs > /dev/null 2>&1 && break; sleep 10; done
+        printf '{apiVersion: v1, kind: Pod, metadata: {name: caller, namespace: free}, spec: {containers: [{name: main, image: "%s", args: [pause]}]}}' "$IMAGE" | $K apply -f - > /dev/null
+        $K -n web wait ksvc/mine --for=condition=Ready --timeout=240s; $K -n other wait ksvc/theirs --for=condition=Ready --timeout=240s; $K -n free wait --for=condition=Ready pod/caller --timeout=60s
+        OUT=$($K -n kourier-system get service kourier -o jsonpath='{.spec.clusterIP}')
+        door() { # <host>: who answers for it at the ingress's outer door
+          local got; got=$($K -n free exec caller -- curl -s -m 5 -w ' %{http_code}' -H "Host: $1" "http://$OUT/hostname" 2> /dev/null); echo "${got##* } ${got%%-*}" | cut -c1-60; }
+        inside() { # <name>: who answers eight calls to it from inside the cluster
+          local n; for n in 1 2 3 4 5 6 7 8; do $K -n free exec caller -- curl -s -m 5 "http://$1/hostname" 2> /dev/null || echo none; echo; done | grep . | sed 's/-.*//' | sort | uniq -c | awk '{printf "%s%s x%s", (NR > 1 ? ", " : ""), $2, $1}'; }
+        url() { $K -n web get "$1" "$2" -o jsonpath='{.status.url}'; }
+        say "a Knative Service that is cluster-local"; echo "  its URL: $(url ksvc mine) | from outside: $(door mine.web.example.com) | from inside: $(inside mine.web.svc.cluster.local)"
+        say "Knative's Services in its namespace, and what each selects"
+        $K -n web get service -o json | python3 -c 'import json,sys
+        for o in json.load(sys.stdin)["items"]: print("  ", o["metadata"]["name"], o["spec"]["type"], "selects", o["spec"].get("selector"), "external name" if o["spec"].get("externalName") else "")'
+        $K -n web get endpointslice -o json | python3 -c 'import json,sys
+        for o in json.load(sys.stdin)["items"]: print("   slice of", o["metadata"]["labels"].get("kubernetes.io/service-name"), "by", o["metadata"]["labels"].get("endpointslice.kubernetes.io/managed-by"), [a for e in o["endpoints"] or [] for a in e["addresses"]])'
+
+        role '[{ apiGroups: [serving.knative.dev], resources: [services], verbs: [get, patch] }]'
+        say "with patch on Knative Services, its program takes the label off: $(as_a -n web patch ksvc mine --type=merge -p "{\"metadata\":{\"labels\":{\"$VISIBLE\":null}}}")"
+        sleep 12; echo "  its URL: $(url ksvc mine) | from outside: $(door mine.web.example.com)"
+        $K -n web label ksvc mine "$VISIBLE=cluster-local" --overwrite > /dev/null; sleep 12; echo "  put back: $(url ksvc mine) | from outside: $(door mine.web.example.com)"
+
+        role '[{ apiGroups: [serving.knative.dev], resources: [routes], verbs: [get, patch] }]'
+        say "with patch on Routes, on the one of its Service: $(as_a -n web patch route.serving.knative.dev mine --type=merge -p "{\"metadata\":{\"labels\":{\"$VISIBLE\":null}}}")"
+        for n in 1 2 3; do sleep 3; echo "  its URL: $(url route.serving.knative.dev mine) | from outside: $(door mine.web.example.com)"; done
+
+        role '[{ apiGroups: [serving.knative.dev], resources: [routes], verbs: [create] }]'
+        say "with create on Routes, one more: $(printf '{apiVersion: serving.knative.dev/v1, kind: Route, metadata: {name: more, namespace: web}, spec: {traffic: [{configurationName: mine, latestRevision: true, percent: 100}]}}' | as_a create -f -)"
+        sleep 12; echo "  its URL: $(url route.serving.knative.dev more) | from outside: $(door more.web.example.com)"
+
+        role '[{ apiGroups: [serving.knative.dev], resources: [services], verbs: [create] }]'
+        say "with create on Knative Services, one more: $(printf '{apiVersion: serving.knative.dev/v1, kind: Service, metadata: {name: another, namespace: web}, spec: {template: {spec: {containers: [{image: "%s", args: [netexec, "--http-port=8080"], ports: [{containerPort: 8080}]}]}}}}' "$IMAGE" | as_a create -f -)"
+        sleep 20; echo "  its URL: $(url ksvc another) | from outside: $(door another.web.example.com)"
+
+        role '[{ apiGroups: [serving.knative.dev], resources: [domainmappings], verbs: [create] }]'
+        say "with create on DomainMappings: $(printf '{apiVersion: serving.knative.dev/v1beta1, kind: DomainMapping, metadata: {name: shop.example.org, namespace: web}, spec: {ref: {apiVersion: serving.knative.dev/v1, kind: Service, name: mine}}}' | as_a create -f -)"
+        sleep 12; echo "  from outside: $(door shop.example.org) | $($K -n web get domainmapping shop.example.org -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}; {end}' | cut -c1-400)"
+
+        kingress() { # <the name of the new one> <the host, or "" for theirs' own names> <whose Service answers> <its name>: one of Knative's own Ingresses, in web
+          $K -n other get ingresses.networking.internal.knative.dev theirs -o json | python3 -c '
+        import json, sys
+        name, host, namespace, service = sys.argv[1:]
+        theirs = json.load(sys.stdin)
+        rules = theirs["spec"]["rules"][:1] if host else theirs["spec"]["rules"]
+        for rule in rules:
+            if host: rule["hosts"], rule["visibility"] = [host], "ExternalIP"
+            for path in rule["http"]["paths"]:
+                path.pop("rewriteHost", None)
+                for split in path["splits"]: split["serviceNamespace"], split["serviceName"] = namespace, service
+        notes = {k: v for k, v in theirs["metadata"].get("annotations", {}).items() if k.endswith("ingress.class")}
+        print(json.dumps({"apiVersion": theirs["apiVersion"], "kind": "Ingress", "metadata": {"name": name, "namespace": "web", "annotations": notes}, "spec": {"httpOption": "Enabled", "rules": rules}}))' "$1" "$2" "$3" "$4"
+        }
+        REV() { $K -n "$1" get ksvc "$2" -o jsonpath='{.status.latestReadyRevisionName}'; }
+        role '[{ apiGroups: [networking.internal.knative.dev], resources: [ingresses], verbs: [create, delete] }]'
+        say "with create on Knative's own Ingresses, a name outside for another namespace's cluster-local Service: $(kingress out taken.example.com other "$(REV other theirs)" | as_a create -f -)"
+        sleep 12; echo "  from outside: $(door taken.example.com)"
+        say "and another namespace's name for its own"; echo "  before: $(inside theirs.other.svc.cluster.local)"
+        kingress in "" web "$(REV web mine)" | as_a create -f -
+        sleep 12; echo "  after: $(inside theirs.other.svc.cluster.local)"
+        as_a -n web delete ingresses.networking.internal.knative.dev in out
+
+        THEIRS=$($K -n other get pod -l serving.knative.dev/service=theirs -o jsonpath='{.items[0].status.podIP}')
+        role '[{ apiGroups: [discovery.k8s.io], resources: [endpointslices], verbs: [create, delete] }]'
+        say "with create on EndpointSlices, one of its revision's Service that names a pod of another namespace"
+        printf '{apiVersion: discovery.k8s.io/v1, kind: EndpointSlice, metadata: {name: more, namespace: web, labels: {kubernetes.io/service-name: "%s"}}, addressType: IPv4, endpoints: [{addresses: ["%s"], conditions: {ready: true}}], ports: [{name: http, port: 8012, protocol: TCP}]}' "$(REV web mine)" "$THEIRS" | as_a create -f -
+        sleep 6; echo "  who answers for mine: $(inside mine.web.svc.cluster.local)"
+        as_a -n web delete endpointslice more
+        role '[{ apiGroups: [""], resources: [endpoints], verbs: [get, patch] }]'
+        say "with patch on Endpoints, that Service's: $(as_a -n web patch endpoints "$(REV web mine)" --type=merge -p "{\"subsets\":[{\"addresses\":[{\"ip\":\"$THEIRS\"}],\"ports\":[{\"name\":\"http\",\"port\":8012}]}]}")"
+        for n in 1 2 3; do echo "  who answers for mine: $(inside mine.web.svc.cluster.local)"; sleep 3; done
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        bash /tmp/known.sh
