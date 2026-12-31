@@ -169,9 +169,8 @@ See [`tenancy-model.md`](tenancy-model.md) and
 - **A pod is a guest of its node** (ADR-0078 §12) — no field asks for a node's
   own network, processes or files, so `cloister cluster k8s` refuses a manifest
   whose pods do, and the namespace it writes for a bundle placed `kubernetes`
-  has the cluster refuse any other such pod. A node's directory, a share or a
-  disk reaches a pod by a claim, from a volume that whoever runs the cluster
-  applies.
+  has the cluster refuse any other such pod. A node's directory reaches a pod by
+  a claim, from a volume that whoever runs the node applies.
 - **A token for the cluster's API is for a bundle that calls it** (ADR-0078 §14)
   — such a bundle declares a connection to its cluster's API server. The pods of
   any other hold no token for that server: `cloister cluster lower` writes that

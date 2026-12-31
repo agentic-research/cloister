@@ -4,8 +4,8 @@
 // (ADR-0070 §2).
 //
 // `cluster k8s` copies an operator's manifest unchanged, and checks what it says
-// of its pods: the images they run or have as volumes (ADR-0083 §5), the addresses
-// they are told (manifest-addresses.mjs), what they call and who calls them
+// of its pods: the images they run (ADR-0083 §5), the addresses they are told
+// (manifest-addresses.mjs), what they call and who calls them
 // (manifest-policies.mjs), and what they keep and ask for (k8s-privileges.mjs).
 // Each check reads the pods here, so none passes over one that another reads.
 
@@ -65,17 +65,14 @@ export function podsIn(objects) {
 }
 
 /**
- * Every image a manifest's workloads run: each container's, and each that a pod has
- * as a volume, whose files its containers may run (ADR-0083 §5).
+ * Every image a manifest's workloads run: each container's, by workload and
+ * container name (ADR-0083 §5).
  *
- * @returns {Array<{where: string, image: string}>} `where`: the workload, and which
- *   container of it runs the image, or which volume of it holds that
+ * @returns {Array<{workload: string, container: string, image: string}>}
  */
-export const podImages = (objects) => podsIn(objects).flatMap(({ workload, containers, spec: { volumes } }) => [
-  ...containers.map(({ name, spec: { image } }) => ({ where: `container ${JSON.stringify(name)} runs`, image })),
-  ...list(volumes).filter((volume) => isRecord(ownMember(volume, "image")))
-    .map((volume) => ({ where: `volume ${JSON.stringify(volume.name)} holds`, image: ownMember(volume.image, "reference") })),
-].map(({ where, image }) => ({ where: `${workload} ${where}`, image: typeof image === "string" ? image : "" })));
+export const containerImages = (objects) =>
+  podsIn(objects).flatMap(({ workload, containers }) =>
+    containers.map(({ name, spec }) => ({ workload, container: name, image: typeof spec.image === "string" ? spec.image : "" })));
 
 /** The labels a pod's template gives it, and the names its containers give their TCP ports. */
 const templateOf = ({ metadata, containers }) => ({

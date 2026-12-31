@@ -166,28 +166,16 @@ securityContext:
 ```
 
 A pod is a guest of its node, so `cluster k8s` refuses one that asks for its
-node's network, processes or files, or for a privileged container. What runs
+node's network, processes or files, or for a privileged container. To give a
+bundle a directory of a node's, apply a PersistentVolume for it apart from these
+manifests, and claim it in the bundle's own (`persistentVolumeClaim`). Name that
+claim in the volume (`claimRef`), or the first that fits takes it. What runs
 the node itself, such as a network plugin or a storage driver, is no bundle:
 apply it apart, and declare a connection to its Service where a bundle calls it.
 The namespace `cluster k8s` writes for a bundle placed `kubernetes` is held to
 Kubernetes' `baseline` level, so the cluster refuses such a pod whoever makes it
 ([ADR-0078](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)
 §11, §12).
-
-A pod's volume is what its namespace holds, a claim, an image or a directory of
-the pod's own. `cluster k8s` refuses one that the pod's node gets from
-elsewhere, such as an `nfs` share. To give a bundle a share, a disk or a
-directory of a node's, apply a PersistentVolume for it apart from these
-manifests, and claim it in the bundle's own (`persistentVolumeClaim`). Name that
-claim in the volume (`claimRef`), or the first that fits takes it. Knative takes
-a claim where whoever runs the cluster enables it
-(`kubernetes.podspec-persistent-volume-claim`, in its ConfigMap
-`config-features`).
-
-A volume may also be what a driver of the cluster's makes of what your manifest
-says to it (`csi`, by its `volumeAttributes`). `cluster k8s` does not read that,
-so it prints the volume as `unknown`, and a strict run (`--fail-on unknown`)
-refuses it.
 
 A pod holds a token for its cluster's API server only where its bundle calls
 that server. Kubernetes gives one to each pod whose manifest does not say

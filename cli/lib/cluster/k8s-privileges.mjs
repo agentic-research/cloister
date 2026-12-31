@@ -110,7 +110,7 @@ const keptUndeclared = (objects, { rights }) => podsIn(objects).flatMap(({ workl
 const under = (path, rules) => rules.map(([field, ...rule]) => [`${path}.${field}`, ...rule]);
 
 /** Of what Kubernetes gives a list of, one that is not on it. */
-const offTheList = (thing, level = "baseline") => ({ what: `${thing} that Kubernetes' level "${level}" admits for no pod` });
+const offTheList = (thing) => ({ what: `${thing} that Kubernetes' level "baseline" admits for no pod` });
 
 /**
  * What a security context may say of each field that decides what holds a
@@ -168,32 +168,17 @@ const SYSCTLS = Object.freeze([
 const APP_ARMOR = "container.apparmor.security.beta.kubernetes.io/";
 const holdsByAnnotation = (value) => ["", "runtime/default"].includes(value) || (typeof value === "string" && value.startsWith("localhost/"));
 
-/**
- * The kinds of volume that a pod asks nothing of its node by: what its namespace
- * holds, a directory of the pod's own, a claim, an image, and what a driver of the
- * cluster's serves. They are those that Kubernetes' level `restricted` admits, by its
- * release 1.37. By any other the manifest names what the node gets for the pod, such
- * as a share on another machine, and no policy on the bundle's calls holds a node.
- */
-const VOLUMES = Object.freeze(["configMap", "csi", "downwardAPI", "emptyDir", "ephemeral", "image", "persistentVolumeClaim", "projected", "secret"]);
-
-/** What a manifest says in place of any other: a claim, which Knative takes where its cluster is told to. */
-const A_CLAIM = "A directory of a node's, a share or a disk reaches a pod by a claim (persistentVolumeClaim), from a PersistentVolume that whoever runs the cluster applies.";
-const KNATIVE_CLAIM = "Knative takes a claim where whoever runs the cluster enables it (kubernetes.podspec-persistent-volume-claim, in ConfigMap config-features).";
-
-/** What a pod's volume asks for where it is of another kind, in a bundle placed `placed`. */
-const askedByVolume = (placed) => (volume) => Object.entries(isRecord(volume) ? volume : {})
-  .filter(([kind, given]) => ![...VOLUMES, "name"].includes(kind) && given !== null)
-  .map(([kind, given]) => ({
-    ...(kind === "hostPath" ? { what: "its node's files" } : offTheList("a volume", "restricted")),
-    by: `volume ${quoted(volume.name)}, ${kind}${kind === "hostPath" ? ` ${quoted(ownMember(given, "path"))}` : ""}`,
-    instead: placed === "knative" ? [A_CLAIM, KNATIVE_CLAIM] : [A_CLAIM],
-  }));
+/** What a pod's volume asks for where it is a directory of its node's. */
+const nodeFiles = (volume) => [ownMember(volume, "hostPath")].filter((given) => given !== undefined && given !== null).map((given) => ({
+  what: "its node's files",
+  by: `volume ${quoted(volume.name)}, hostPath ${quoted(ownMember(given, "path"))}`,
+  instead: "A directory of a node's reaches a pod by a claim (persistentVolumeClaim), from a PersistentVolume that whoever runs the node applies.",
+}));
 
 /** What a pod asks for of its node, or of what holds it there, its containers apart. */
-const podAsks = ({ metadata, spec }, placed) => [
+const podAsks = ({ metadata, spec }) => [
   ...asks(spec, POD),
-  ...list(spec.volumes).flatMap(askedByVolume(placed)),
+  ...list(spec.volumes).flatMap(nodeFiles),
   ...list(ownMember(spec.securityContext, "sysctls")).map((sysctl) => ownMember(sysctl, "name"))
     .filter((name) => !SYSCTLS.includes(name))
     .map((name) => ({ ...offTheList("a kernel setting"), by: `sysctl ${quoted(name)}` })),
@@ -203,8 +188,8 @@ const podAsks = ({ metadata, spec }, placed) => [
 ];
 
 /** What the pods of `objects` ask for so, and their containers. */
-const askedOfNode = (objects, { kind }) => podsIn(objects).flatMap((pod) => [
-  ...podAsks(pod, kind).map((need) => ({ ...need, who: pod.workload })),
+const askedOfNode = (objects) => podsIn(objects).flatMap((pod) => [
+  ...podAsks(pod).map((need) => ({ ...need, who: pod.workload })),
   ...pod.containers.flatMap(({ name, spec }) => asks(spec, CONTAINER).map((need) => ({ ...need, who: `${pod.workload} container ${quoted(name)}` }))),
 ]).map(({ who, what, by, instead }) => ({ said: `${who} asks for ${what} (${by})`, instead }));
 
@@ -296,30 +281,6 @@ export function holdManifests(bundles, env) {
   ];
   if (problems.length > 0) throw new Error(problems.join("\n"));
 }
-
-// ── What a driver of the cluster's gets for a pod ─────────────────────────
-
-/**
- * The volumes that a driver of the cluster's makes of what the manifest says to it
- * (`csi`, by its `volumeAttributes`). Those are words of the driver's own, and they may
- * name a server. One that says nothing to its driver is what whoever runs the cluster
- * has the driver give to any pod.
- *
- * @param {Array<object>} objects
- * @returns {Array<{workload: string, volume: string, driver: string}>}
- */
-export const driverVolumes = (objects) => podsIn(objects).flatMap(({ workload, spec }) => list(spec.volumes).flatMap((volume) => {
-  const { driver, volumeAttributes: said } = ownMember(volume, "csi") ?? {};
-  return isRecord(said) && Object.keys(said).length > 0 ? [{ workload, volume: volume.name, driver }] : [];
-}));
-
-/** What is said of each: a note of the kind `addressNotes` gives (emit-k8s.mjs). */
-export const driverNotes = (volumes) => volumes.map(({ bundle, workload, volume, driver }) => ({
-  kind: "unknown",
-  text: `${quoted(bundle)} ${workload} volume ${quoted(volume)} is what the cluster's driver ${quoted(driver)} makes of its volumeAttributes, which may name ` +
-    "a server that no connection declares; not read (ADR-0078 §12)",
-  more: "where that driver serves a claim, claim it (persistentVolumeClaim), from a PersistentVolume that whoever runs the cluster applies",
-}));
 
 // ── The pods that no manifest shows ───────────────────────────────────────
 
