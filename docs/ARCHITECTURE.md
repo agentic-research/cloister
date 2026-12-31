@@ -124,8 +124,7 @@ Stated here because a reader would otherwise find them one at a time
   that server, and one that lets the bundle's program change there what holds
   it. A pod that something else makes in the bundle's namespace is refused what
   is its node's by the cluster, and may keep the rights its runtime gives, and
-  its account's token. In a Knative bundle's namespace nothing holds it yet, so
-  that bundle's own program is given no right to make one
+  its account's token. In a Knative bundle's namespace nothing holds it yet
   ([ADR-0078](adr/0078-needs-are-declared-once-every-placement-provides-them.md)
   §11, §12, §14, §15).
 

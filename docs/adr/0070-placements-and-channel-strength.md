@@ -1545,9 +1545,7 @@ Service in the same manifest, and no kubernetes bundle admitted it. `cluster
 k8s` refuses one now, and says to make it a bundle of its own, placed
 `kubernetes`. It refuses a Knative `Configuration` or `Revision` written by
 itself too, and reads the pods of either wherever a manifest has one, as it
-reads a Service's. *Amended 2026-12-31:* nor may the manifest give the bundle's
-program a right to run one there
-([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §15).
+reads a Service's.
 
 It does not read a policy applied apart from the manifest or one of another
 kind, as at the other end. Nor does it see the pods a controller makes for a

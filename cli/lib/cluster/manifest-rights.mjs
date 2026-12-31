@@ -19,7 +19,6 @@
 import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
 import { KNATIVE_SERVICE, WAYS_IN } from "./knative-routes.mjs";
 import { isObject } from "./manifest-objects.mjs";
-import { WORKLOADS } from "./manifest-pods.mjs";
 
 const RBAC = "rbac.authorization.k8s.io";
 const ROLE = Object.freeze({ group: RBAC, kind: "Role" });
@@ -36,13 +35,10 @@ const WRITE = Object.freeze(["create", ...EDIT]);
 const REMOVE = Object.freeze(["delete", "deletecollection"]);
 /** The right to write each of these kinds, as the table below has one: its `resource`, by its API group. */
 const writing = (kinds) => kinds.reduce((all, { group, resource }) => ({ ...all, [group]: { ...all[group], [resource]: WRITE } }), {});
-/** What to do for a program that is to run pods, beside taking the right out. */
-const PLACED_KUBERNETES = "Or, where the program is to run pods, place its bundle kubernetes: the policies and the Namespace of such a bundle hold every pod there.";
 /**
  * The rights by which a program could undo what holds it, or reach past its bundle:
  * what it could do, and the verbs that do it, on each resource by its API group. A
- * row with `placed` is about a bundle placed so alone, and one with `instead` has more
- * to say of what to do.
+ * row with `placed` is about a bundle placed so alone.
  *
  * A Namespace's labels change through its status and its finalizers too, and its
  * policies are deleted with it. Whoever runs the cluster may hold how much it takes by
@@ -55,17 +51,14 @@ const PLACED_KUBERNETES = "Or, where the program is to run pods, place its bundl
  * Endpoints. A kubernetes bundle's policies say who calls its pods, but for one that
  * Knative runs: that one was answered from outside the cluster in spite of them. No
  * policy says who calls a Knative bundle, so whatever leads callers there from outside
- * lets them in (knative-routes.mjs). Its namespace may hold what is no bundle's, so its
- * policy selects its Service's pods alone, by the label that Knative gives them, and its
- * Namespace asks for no level. No policy held a pod that its program made there, or
- * whose label the program took off, and a privileged one ran. The scheduler goes by what
- * an object in any namespace says of a storage driver's room. A claim has the device that
- * its status names, though another's has it (release 1.34.0; 1.37.0 asks for a right that
- * no Role gives). An account may write a Role and a binding that give no more than it has,
+ * lets them in (knative-routes.mjs). The scheduler goes by what an object in any
+ * namespace says of a storage driver's room. A claim has the device that its status
+ * names, though another's has it (release 1.34.0; 1.37.0 asks for a right that no Role
+ * gives). An account may write a Role and a binding that give no more than it has,
  * unless it may `escalate` the one or `bind` in the other.
  *
  * Of what Kubernetes itself has there, the cluster's own role `admin` writes none of
- * these but a NetworkPolicy, a Service and, in a Knative bundle's, what runs pods.
+ * these but a NetworkPolicy and a Service.
  */
 const TOO_MUCH = Object.freeze([
   {
@@ -81,11 +74,6 @@ const TOO_MUCH = Object.freeze([
   { what: "take an address that is not its bundle's", on: { "": { services: WRITE, "services/status": EDIT, "*/status": EDIT } } },
   { what: "send its callers to an address that is not its bundle's", on: { "": { endpoints: WRITE }, "discovery.k8s.io": { endpointslices: WRITE } } },
   { what: "have Knative run pods there", placed: "kubernetes", on: { "serving.knative.dev": { services: WRITE, configurations: WRITE, revisions: WRITE } } },
-  { what: "run pods there that are not held as its bundle's are", placed: "knative", on: writing(WORKLOADS), instead: PLACED_KUBERNETES },
-  {
-    what: "add a container there that asks for what is its node's", placed: "knative", instead: PLACED_KUBERNETES,
-    on: { "": { "pods/ephemeralcontainers": EDIT, "*/ephemeralcontainers": EDIT } },
-  },
   { what: "publish its bundle outside the cluster", placed: "knative", on: writing([{ ...KNATIVE_SERVICE, resource: "services" }, ...WAYS_IN]) },
   { what: "say what room the cluster's storage has", on: { "storage.k8s.io": { csistoragecapacities: WRITE } } },
   { what: "take a device that another bundle holds", on: { "resource.k8s.io": { "resourceclaims/status": EDIT, "*/status": EDIT } } },
@@ -94,23 +82,21 @@ const TOO_MUCH = Object.freeze([
 
 /**
  * Each such right that a Role's `rules` give a program of a bundle placed `kind`, in
- * words, those together that one part of a rule gives, and what to do. A "*" is every
- * group, resource or verb, and a group that is null the core one.
+ * words, those together that one part of a rule gives. A "*" is every group, resource
+ * or verb, and a group that is null the core one.
  */
 const tooMuchIn = (rules, kind) => list(rules).flatMap((rule, i) => {
   const [groups, resources, verbs] = ["apiGroups", "resources", "verbs"].map((field) => list(ownMember(rule, field)));
-  const found = TOO_MUCH.filter(({ placed = kind }) => placed === kind).flatMap(({ what, on, instead }) => {
+  const found = TOO_MUCH.filter(({ placed = kind }) => placed === kind).flatMap(({ what, on }) => {
     const there = Object.entries(on).filter(([group]) => groups.some((given) => given === "*" || (given ?? "") === group)).flatMap(([, of]) => Object.entries(of));
     const by = resources.flatMap((resource) => {
       const those = there.filter(([name]) => resource === "*" || resource === name).flatMap(([, doing]) => doing);
       const may = verbs.filter((verb) => (verb === "*" ? those.length > 0 : those.includes(verb)));
       return may.length === 0 ? [] : [`${may.map(quoted).join(", ")} on ${quoted(resource)}`];
     });
-    return by.length === 0 ? [] : [{ what, by: by.join("; "), instead }];
+    return by.length === 0 ? [] : [{ what, by: by.join("; ") }];
   });
-  return [...Map.groupBy(found, ({ by }) => by)].map(([by, those]) => ({
-    said: `${those.map(({ what }) => what).join(", ")} (rules[${i}]: ${by})`, instead: [INSTEAD.rule, ...those.flatMap(({ instead }) => instead ?? [])],
-  }));
+  return [...Map.groupBy(found, ({ by }) => by)].map(([by, those]) => `${those.map(({ what }) => what).join(", ")} (rules[${i}]: ${by})`);
 });
 
 // ── Whom a binding names ──────────────────────────────────────────────────
@@ -156,7 +142,7 @@ const INSTEAD = Object.freeze({
  * @param {{kind: string, namespace: string, beside: string[], files: Array<{objects: Array<object>}>}} bundle
  *   how it is placed, its namespace, or "" where its Knative Service states none, the
  *   names of the other bundles there, and its whole manifest
- * @returns {Array<{said: string, instead: string | string[]}>}
+ * @returns {Array<{said: string, instead: string}>}
  */
 export function rightsIn(objects, { kind, namespace, beside, files }) {
   const whole = files.flatMap((f) => f.objects);
@@ -165,7 +151,7 @@ export function rightsIn(objects, { kind, namespace, beside, files }) {
   const bindings = whole.filter((o) => isObject(o, ROLE_BINDING) && programs(o).length > 0);
   const binds = (binding, o) => isObject(o, ROLE) && ownMember(binding.roleRef, "kind") === "Role" && binding.roleRef.name === o.metadata?.name && where(binding) === where(o);
   return objects.flatMap((o) => {
-    if (bindings.some((binding) => binds(binding, o))) return tooMuchIn(o.rules, kind).map(({ said, instead }) => ({ said: `${named(o)} lets a program ${said}`, instead }));
+    if (bindings.some((binding) => binds(binding, o))) return tooMuchIn(o.rules, kind).map((what) => ({ said: `${named(o)} lets a program ${what}`, instead: INSTEAD.rule }));
     if (!bindings.includes(o)) return [];
     return [
       ...programs(o).filter(({ of }) => of !== namespace).map(({ subject }) => ({

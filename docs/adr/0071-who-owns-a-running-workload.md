@@ -477,11 +477,8 @@ is another cluster, so delete what has left before its name is changed.
 It does not list an object that a bundle's manifest no longer holds while the
 bundle is declared, since cloister puts no label on what is the operator's. One
 that moves from `kubernetes` to `knative` in the namespace it has leaves its
-Deployment, its Service and two policies there. *Amended 2026-12-31:* one that
-moves the other way leaves its Knative Service, and Knative takes the core
-Service of that name back once it is applied (kind 0.33.0, Knative Serving
-1.24.0). Nor does it list a bundle that had left before its policies had these
-labels.
+Deployment, its Service and two policies there. Nor does it list a bundle that
+had left before its policies had these labels.
 
 Prior art: Config Sync, which applies a repository's manifests to a cluster, puts
 one label on every object it manages, by which they are listed, and deletes an

@@ -6,9 +6,9 @@ name: measure
 permissions:
   contents: read
 jobs:
-  knative:
+  count:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -26,58 +26,263 @@ jobs:
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
       run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-knative
+    - name: files
       run: |
-        SECONDS=0
-        task smoke:lowered-knative
-        echo "took $SECONDS s"
-  kind:
+        cat > /tmp/volumes.mjs <<'END_OF_FILE'
+        // What kinds of volume published manifests' pods have: node volumes.mjs <dir of manifests> <checkout>
+        import { readFileSync, readdirSync } from "node:fs";
+        import { join } from "node:path";
+        const [dir, root] = process.argv.slice(2);
+        const { manifestObjects } = await import(join(root, "cli/lib/cluster/manifest-objects.mjs"));
+        const { podsIn } = await import(join(root, "cli/lib/cluster/manifest-pods.mjs"));
+        const list = (v) => (Array.isArray(v) ? v : []);
+        const count = {}; const add = (key, by = 1) => { count[key] = (count[key] ?? 0) + by; };
+        const PLAIN = new Set(["configMap", "secret", "emptyDir", "downwardAPI", "projected", "persistentVolumeClaim", "ephemeral"]);
+        for (const f of readdirSync(dir).sort()) {
+          let objects;
+          try { objects = manifestObjects(readFileSync(join(dir, f), "utf8"), f); } catch (e) { console.log(`${f}: not read: ${String(e.message).slice(0, 120)}`); continue; }
+          const pods = podsIn(objects);
+          if (pods.length > 0) add("files with pods");
+          for (const { workload, spec } of pods) {
+            add("workloads");
+            const kinds = list(spec.volumes).map((v) => [v.name, Object.keys(v).find((k) => k !== "name") ?? "(none)", v]);
+            for (const [, kind] of kinds) add(`volume ${kind}`);
+            if (spec.priorityClassName) { add("a priority class"); add(`priority ${spec.priorityClassName}`); console.log(`   ${f}: ${workload} has the priority ${spec.priorityClassName}`); }
+            if (spec.priority !== undefined) add("a number for its priority");
+            for (const [name, kind, v] of kinds) if (!PLAIN.has(kind) && kind !== "hostPath") console.log(`   ${f}: ${workload} volume ${name}: ${kind} ${JSON.stringify(v[kind]).slice(0, 160)}`);
+          }
+          for (const o of objects) {
+            if (o.kind === "PersistentVolume") { add("a PersistentVolume"); console.log(`   ${f}: PersistentVolume ${o.metadata?.name}: ${Object.keys(o.spec ?? {}).join(", ")}`); }
+            if (o.kind === "PriorityClass") { add("a PriorityClass"); console.log(`   ${f}: PriorityClass ${o.metadata?.name} ${o.value} ${o.preemptionPolicy ?? ""}`); }
+          }
+        }
+        console.log("== in all"); for (const [k, v] of Object.entries(count).sort((a, b) => b[1] - a[1])) console.log(`   ${k}: ${v}`);
+        END_OF_FILE
+        cat > /tmp/real.txt <<'END_OF_FILE'
+        knative-crds https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-crds.yaml
+        knative-core https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-core.yaml
+        kourier https://github.com/knative-extensions/net-kourier/releases/download/knative-v1.24.0/kourier.yaml
+        cert-manager https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml
+        ingress-nginx https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.12.0/deploy/static/provider/kind/deploy.yaml
+        metallb https://raw.githubusercontent.com/metallb/metallb/v0.14.9/config/manifests/metallb-native.yaml
+        calico https://raw.githubusercontent.com/projectcalico/calico/v3.29.1/manifests/calico.yaml
+        argo-cd https://raw.githubusercontent.com/argoproj/argo-cd/v2.13.2/manifests/install.yaml
+        flux https://github.com/fluxcd/flux2/releases/download/v2.4.0/install.yaml
+        prometheus-operator https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.79.2/bundle.yaml
+        metrics-server https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
+        strimzi https://github.com/strimzi/strimzi-kafka-operator/releases/download/0.45.0/strimzi-cluster-operator-0.45.0.yaml
+        bookinfo https://raw.githubusercontent.com/istio/istio/1.24.2/samples/bookinfo/platform/kube/bookinfo.yaml
+        guestbook https://raw.githubusercontent.com/kubernetes/examples/master/guestbook/all-in-one/guestbook-all-in-one.yaml
+        online-boutique https://raw.githubusercontent.com/GoogleCloudPlatform/microservices-demo/v0.10.2/release/kubernetes-manifests.yaml
+        longhorn https://raw.githubusercontent.com/longhorn/longhorn/v1.7.2/deploy/longhorn.yaml
+        gateway-api https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.2.1/experimental-install.yaml
+        contour https://raw.githubusercontent.com/projectcontour/contour/v1.30.1/examples/render/contour.yaml
+        keda https://github.com/kedacore/keda/releases/download/v2.16.1/keda-2.16.1.yaml
+        rook-crds https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/crds.yaml
+        rook-operator https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/operator.yaml
+        cnpg https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.25/releases/cnpg-1.25.0.yaml
+        tekton https://storage.googleapis.com/tekton-releases/pipeline/previous/v0.66.0/release.yaml
+        emojivoto https://run.linkerd.io/emojivoto.yml
+        cassandra https://raw.githubusercontent.com/kubernetes/examples/master/cassandra/cassandra-statefulset.yaml
+        flannel https://github.com/flannel-io/flannel/releases/download/v0.26.2/kube-flannel.yml
+        kured https://github.com/kubereboot/kured/releases/download/1.17.0/kured-1.17.0-dockerhub.yaml
+        sealed-secrets https://github.com/bitnami-labs/sealed-secrets/releases/download/v0.27.3/controller.yaml
+        external-secrets-crds https://raw.githubusercontent.com/external-secrets/external-secrets/v0.12.1/deploy/crds/bundle.yaml
+        dashboard https://raw.githubusercontent.com/kubernetes/dashboard/v2.7.0/aio/deploy/recommended.yaml
+        argo-workflows https://github.com/argoproj/argo-workflows/releases/download/v3.6.2/install.yaml
+        node-problem https://raw.githubusercontent.com/kubernetes/node-problem-detector/v0.8.20/deployment/node-problem-detector.yaml
+        nvidia-plugin https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.0/deployments/static/nvidia-device-plugin.yml
+        local-path https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.30/deploy/local-path-storage.yaml
+        kyverno https://github.com/kyverno/kyverno/releases/download/v1.13.2/install.yaml
+        gatekeeper https://raw.githubusercontent.com/open-policy-agent/gatekeeper/v3.18.1/deploy/gatekeeper.yaml
+        vitess https://raw.githubusercontent.com/vitessio/vitess/v21.0.1/examples/operator/operator.yaml
+        elastic https://download.elastic.co/downloads/eck/2.16.0/crds.yaml
+        END_OF_FILE
+    - name: fetch
+      run: |
+        mkdir -p /tmp/real
+        while read -r name url; do
+          [ -n "$name" ] || continue
+          curl -fsSL --retry 2 -m 60 -o "/tmp/real/$name.yaml" "$url" || { echo "not fetched: $name"; rm -f "/tmp/real/$name.yaml"; }
+        done < /tmp/real.txt
+        ls /tmp/real | wc -l
+    - name: count
+      run: |
+        node /tmp/volumes.mjs /tmp/real "$PWD"
+  levels:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-kind
+    - name: files
       run: |
-        SECONDS=0
-        task smoke:lowered-kind
-        echo "took $SECONDS s"
-  drafted:
+        cat > /tmp/levels.py <<'END_OF_FILE'
+        # Each kind of volume that the API server's own document names: its words for it, and what its levels answer of a pod that has one.
+        import json, subprocess, sys
+        K = ["kubectl", "--context", "kind-known"]
+        IMAGE = sys.argv[1]
+        doc = json.loads(subprocess.run([*K, "get", "--raw", "/openapi/v3/api/v1"], capture_output=True, text=True).stdout)
+        kinds = doc["components"]["schemas"]["io.k8s.api.core.v1.Volume"]["properties"]
+        print("== each kind of volume, in the API's own words")
+        for name, about in sorted(kinds.items()):
+            print(f"  {name}: {about.get('description', '')[:520]}")
+        VALUES = {
+            "awsElasticBlockStore": {"volumeID": "v"}, "azureDisk": {"diskName": "d", "diskURI": "https://a.blob.core.windows.net/c/d.vhd"}, "azureFile": {"secretName": "s", "shareName": "t"},
+            "cephfs": {"monitors": ["m"]}, "cinder": {"volumeID": "v"}, "configMap": {"name": "c"}, "csi": {"driver": "d.example.com"}, "downwardAPI": {"items": []}, "emptyDir": {},
+            "ephemeral": {"volumeClaimTemplate": {"spec": {"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "1Mi"}}}}},
+            "fc": {"targetWWNs": ["50060e801049cfd1"], "lun": 0}, "flexVolume": {"driver": "example.com/d"}, "flocker": {"datasetName": "d"}, "gcePersistentDisk": {"pdName": "p"},
+            "gitRepo": {"repository": "https://example.com/r.git"}, "glusterfs": {"endpoints": "e", "path": "p"}, "hostPath": {"path": "/tmp"}, "image": {"reference": "r.example.com/i:1", "pullPolicy": "IfNotPresent"},
+            "iscsi": {"targetPortal": "10.0.0.1:3260", "iqn": "iqn.2001-04.com.example:storage", "lun": 0}, "nfs": {"server": "s", "path": "/"}, "persistentVolumeClaim": {"claimName": "c"},
+            "photonPersistentDisk": {"pdID": "p"}, "portworxVolume": {"volumeID": "v"}, "projected": {"sources": [{"configMap": {"name": "c"}}]}, "quobyte": {"registry": "h:1", "volume": "v"},
+            "rbd": {"monitors": ["m"], "image": "i"}, "scaleIO": {"gateway": "g", "system": "s", "volumeName": "v", "secretRef": {"name": "s"}}, "secret": {"secretName": "s"}, "storageos": {"volumeName": "v"},
+            "vsphereVolume": {"volumePath": "p"},
+        }
+        for level in ("baseline", "restricted"):
+            subprocess.run([*K, "create", "namespace", f"at-{level}"], capture_output=True)
+            subprocess.run([*K, "label", "namespace", f"at-{level}", f"pod-security.kubernetes.io/enforce={level}", "pod-security.kubernetes.io/enforce-version=v1.37"], capture_output=True)
+        def pod(namespace, volumes):
+            return {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "one", "namespace": namespace}, "spec": {
+                "securityContext": {"runAsNonRoot": True, "runAsUser": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
+                "containers": [{"name": "main", "image": IMAGE, "args": ["pause"], "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}}], "volumes": volumes}}
+        def asked(level, volumes):
+            p = subprocess.run([*K, "create", "--dry-run=server", "-f", "-"], input=json.dumps(pod(f"at-{level}", volumes)), capture_output=True, text=True, timeout=60)
+            said = "\n".join(line for line in (p.stdout + p.stderr).splitlines())
+            return "taken" + (" | " + said.split("Warning: ")[1].splitlines()[0][:200] if "Warning: " in said else "") if p.returncode == 0 else said.replace("\n", " ")[-260:]
+        print("== each kind, asked of the levels")
+        for level in ("baseline", "restricted"):
+            print(f"  {level}, no volume: {asked(level, [])}")
+        for name in sorted(kinds):
+            if name == "name": continue
+            if name not in VALUES: print(f"  {name}: NO VALUE HERE"); continue
+            given = [{"name": "v", name: VALUES[name]}]
+            print(f"  {name}: baseline {asked('baseline', given)} || restricted {asked('restricted', given)}")
+        print("  a volume that names no kind, at restricted:", asked("restricted", [{"name": "v"}]))
+        END_OF_FILE
+    - name: ask
+      run: |
+        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+        python3 /tmp/levels.py registry.k8s.io/e2e-test-images/agnhost:2.53
+  share:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-drafted
+    - name: files
       run: |
-        SECONDS=0
-        task smoke:lowered-drafted
-        echo "took $SECONDS s"
+        cat > /tmp/share.sh <<'END_OF_FILE'
+        # Whom a node calls for a pod's volume, and what the pod reads by it, where the bundle's policy lets the pod itself call nobody.
+        set +e
+        say() { echo "== $*"; }
+        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
+        PYTHON=mcr.microsoft.com/cbl-mariner/base/python:3
+        sudo apt-get install -y -q nfs-kernel-server > /tmp/apt.log 2>&1 || tail -3 /tmp/apt.log
+        sudo mkdir -p /srv/share; echo "a word from outside" | sudo tee /srv/share/word > /dev/null; sudo chmod -R a+rX /srv
+        echo "/srv/share *(ro,insecure,no_subtree_check)" | sudo tee /etc/exports > /dev/null; sudo exportfs -ra; sudo systemctl restart nfs-kernel-server; sudo ss -ltn | grep -c ":2049 "
+        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+        K="kubectl --context kind-known"
+        HOST=$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | tr ' ' '\n' | grep -m1 '\.')
+        NODE=$(docker inspect known-control-plane -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
+        say "the server is $($K version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])'); the machine outside the cluster is $HOST, the node $NODE, which has: $(docker exec known-control-plane sh -c 'command -v mount.nfs; command -v iscsiadm; command -v git' | tr '\n' ' ')"
+        for ns in web other free; do $K create namespace $ns > /dev/null; done; sleep 4
+        printf '{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: cloister-calls-web, namespace: web}, spec: {podSelector: {}, policyTypes: [Egress], egress: [{ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]}]}}' | $K apply -f -
+        pod() { # <name> <namespace> <volume, as YAML flow>
+          printf '{apiVersion: v1, kind: Pod, metadata: {name: %s, namespace: %s}, spec: {terminationGracePeriodSeconds: 0, containers: [{name: main, image: "%s", args: [pause], volumeMounts: [{name: given, mountPath: /given}]}], volumes: [{name: given, %s}]}}' "$1" "$2" "$IMAGE" "$3" | $K apply -f - 2>&1 | grep -v "^Warning: .*deprecated" | cut -c1-300; }
+        runs() { $K -n "$2" wait --for=condition=Ready "pod/$1" --timeout="${3:-60}s" 2>&1 | cut -c1-160; }
+        events() { $K -n "$2" get events --field-selector "involvedObject.name=$1" -o jsonpath='{range .items[*]}{.reason}: {.message}{"\n"}{end}' | grep -v "^Scheduled\|^Pull\|^Created\|^Started" | tail -"${3:-2}" | tr '\n' ' ' | cut -c1-520; }
+        connects() { $K -n "$2" exec "$1" -- /agnhost connect --timeout=4s "$3" 2>&1 | head -1 | cut -c1-120; echo " (ended ${PIPESTATUS[0]})"; }
+
+        say "a share that the pod's volume names, on a machine outside the cluster"
+        pod control free "emptyDir: {}"; runs control free
+        pod one web "nfs: {server: $HOST, path: /srv/share}"; runs one web; sleep 6
+        echo "  the pod calls that server itself: $(connects one web "$HOST:2049")"; echo "  a pod that no policy holds does: $(connects control free "$HOST:2049")"
+        echo "  what it reads by its volume: $($K -n web exec one -- cat /given/word 2>&1 | cut -c1-200)"; echo "  mounted: $($K -n web exec one -- grep /given /proc/mounts | cut -c1-260)"
+        echo "  who is connected there: $(sudo ss -tnH state established '( sport = :2049 )' | awk '{print $4}' | tr '\n' ' ')"; events one web
+
+        say "the same share by a claim, from a PersistentVolume applied apart"
+        printf '{apiVersion: v1, kind: PersistentVolume, metadata: {name: share}, spec: {capacity: {storage: 1Mi}, accessModes: [ReadOnlyMany], persistentVolumeReclaimPolicy: Retain, storageClassName: "", claimRef: {namespace: web, name: share}, nfs: {server: "%s", path: /srv/share}}}\n---\n{apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: share, namespace: web}, spec: {storageClassName: "", volumeName: share, accessModes: [ReadOnlyMany], resources: {requests: {storage: 1Mi}}}}' "$HOST" | $K apply -f - | tr '\n' ' '; echo
+        pod two web "persistentVolumeClaim: {claimName: share}"; runs two web; echo "  it reads: $($K -n web exec two -- cat /given/word 2>&1 | cut -c1-200)"
+
+        say "a server in another bundle's namespace, whose policy admits nobody"
+        printf '{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: deny, namespace: other}, spec: {podSelector: {}, policyTypes: [Ingress]}}' | $K apply -f -
+        docker pull -q $PYTHON > /dev/null; $K -n other create configmap listen --from-file=/tmp/listen.py > /dev/null
+        printf '{apiVersion: v1, kind: Pod, metadata: {name: listens, namespace: other}, spec: {containers: [{name: main, image: "%s", command: [python3, -u, /c/listen.py, "2049", "3260"], volumeMounts: [{name: c, mountPath: /c}]}], volumes: [{name: c, configMap: {name: listen}}]}}' "$PYTHON" | $K apply -f - ; runs listens other 90; sleep 6
+        L=$($K -n other get pod listens -o jsonpath='{.status.podIP}'); echo "  it listens at $L"; echo "  a pod of another namespace calls it: $(connects control free "$L:2049")"
+        pod three web "nfs: {server: $L, path: /}"; sleep 15; echo "  who got through: $($K -n other logs listens | sort | uniq -c | tr '\n' ';')"; events three web; $K -n web delete pod three --wait=false > /dev/null
+        $K -n other delete networkpolicy deny > /dev/null; sleep 6; pod four web "nfs: {server: $L, path: /}"; sleep 12; echo "  with no policy there: $($K -n other logs listens | sort | uniq -c | tr '\n' ';')"; $K -n web delete pod four --wait=false > /dev/null
+
+        say "every other kind that names a server, a disk or a driver: whom the node calls, and what it says"
+        sudo systemctl stop nfs-kernel-server; python3 -u /tmp/listen.py 3260 6789 24007 9418 7861 5705 443 > /tmp/heard.log 2>&1 &
+        sleep 1; $K -n web create secret generic s --from-literal=k=v > /dev/null
+        printf '{apiVersion: v1, kind: Endpoints, metadata: {name: gluster, namespace: web}, subsets: [{addresses: [{ip: "%s"}], ports: [{port: 24007}]}]}' "$HOST" | $K apply -f - 2>&1 | grep -v "^Warning"
+        try() { pod "$1" web "$2"; }
+        try iscsi "iscsi: {targetPortal: \"$HOST:3260\", iqn: \"iqn.2001-04.com.example:storage\", lun: 0}"
+        try git "gitRepo: {repository: \"git://$HOST/r.git\"}"
+        try cephfs "cephfs: {monitors: [\"$HOST:6789\"], secretRef: {name: s}}"
+        try rbd "rbd: {monitors: [\"$HOST:6789\"], image: i, secretRef: {name: s}}"
+        try glusterfs "glusterfs: {endpoints: gluster, path: p}"
+        try quobyte "quobyte: {registry: \"$HOST:7861\", volume: v}"
+        try flex 'flexVolume: {driver: "example.com/d"}'
+        try fc 'fc: {targetWWNs: ["50060e801049cfd1"], lun: 0}'
+        try gce 'gcePersistentDisk: {pdName: p}'
+        try aws 'awsElasticBlockStore: {volumeID: v}'
+        try azurefile 'azureFile: {secretName: s, shareName: t}'
+        try csi 'csi: {driver: d.example.com}'
+        sleep 45; for one in iscsi git cephfs rbd glusterfs quobyte flex fc gce aws azurefile csi; do echo "  $one: $($K -n web get pod $one -o jsonpath='{.status.phase} {.status.containerStatuses[*].state}' 2>&1 | cut -c1-160) | $(events $one web)"; done
+        echo "  who was heard outside: $(sort /tmp/heard.log | uniq -c | tr '\n' ';')"
+
+        say "a driver of the cluster's that serves a pod's own volume: csi-driver-nfs v4.9.0"
+        kill %1; sudo systemctl start nfs-kernel-server
+        for f in rbac-csi-nfs csi-nfs-driverinfo csi-nfs-controller csi-nfs-node; do curl -fsSL --retry 2 -m 60 "https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/v4.9.0/deploy/v4.9.0/$f.yaml" -o /tmp/part.yaml || curl -fsSL --retry 2 -m 60 "https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/v4.9.0/deploy/$f.yaml" -o /tmp/part.yaml || echo "not fetched: $f"; $K apply -f /tmp/part.yaml 2>&1 | tail -1 | cut -c1-160; done
+        echo "  it says: $($K get csidriver nfs.csi.k8s.io -o jsonpath='{.metadata.labels} {.spec}' | cut -c1-300)"
+        $K -n kube-system rollout status daemonset/csi-nfs-node --timeout=150s 2>&1 | tail -1
+        pod five web "csi: {driver: nfs.csi.k8s.io, volumeAttributes: {server: \"$HOST\", share: /srv/share, mountOptions: \"nfsvers=4.1\"}}"; runs five web 60; echo "  it reads: $($K -n web exec five -- cat /given/word 2>&1 | cut -c1-200)"; events five web
+        true
+        END_OF_FILE
+        cat > /tmp/listen.py <<'END_OF_FILE'
+        # Says who connects to each port: python3 listen.py <port>...
+        import datetime, socket, sys, threading
+        def serve(port):
+            s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("0.0.0.0", port)); s.listen(50)
+            while True:
+                c, who = s.accept(); print(f"port {port} from {who[0]}", flush=True); c.settimeout(2)
+                try: c.recv(64)
+                except Exception: pass
+                c.close()
+        for port in map(int, sys.argv[1:]): threading.Thread(target=serve, args=(port,)).start()
+        END_OF_FILE
+    - name: ask
+      run: |
+        bash /tmp/share.sh
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - name: files
+      run: |
+        cat > /tmp/image.sh <<'END_OF_FILE'
+        # What a volume of kind `image` brings into a pod, and whether its files run.
+        set +e
+        say() { echo "== $*"; }
+        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
+        TOOLS=registry.k8s.io/e2e-test-images/busybox:1.29-4
+        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+        K="kubectl --context kind-known"
+        $K create namespace web > /dev/null; sleep 4
+        say "the server is $($K version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])'), its runtime $($K get node -o jsonpath='{.items[0].status.nodeInfo.containerRuntimeVersion}')"
+        printf '{apiVersion: v1, kind: Pod, metadata: {name: one, namespace: web}, spec: {terminationGracePeriodSeconds: 0, containers: [{name: main, image: "%s", args: [pause], volumeMounts: [{name: tools, mountPath: /tools}, {name: room, mountPath: /room}]}], volumes: [{name: tools, image: {reference: "%s", pullPolicy: IfNotPresent}}, {name: room, emptyDir: {}}]}}' "$IMAGE" "$TOOLS" | $K apply -f -
+        $K -n web wait --for=condition=Ready pod/one --timeout=90s 2>&1 | cut -c1-200
+        x() { $K -n web exec one -- sh -c "$1" 2>&1 | cut -c1-300 | head -"${2:-3}"; }
+        echo "  mounted: $(x 'grep /tools /proc/mounts')"; echo "  it holds: $(x 'ls /tools | tr "\n" " "')"
+        echo "  run where it is: $(x '/tools/bin/busybox echo ran; echo "ended $?"' 2 | tr '\n' ' ')"; echo "  run from a copy: $(x 'cp /tools/bin/busybox /room/b && /room/b echo ran; echo "ended $?"' 2 | tr '\n' ' ')"
+        echo "  as a loader's argument: $(x 'ls /lib/ld-musl* && /lib/ld-musl-x86_64.so.1 /tools/bin/busybox echo ran; echo "ended $?"' 3 | tr '\n' ' ')"
+        echo "  the pod's status names it: $($K -n web get pod one -o json | python3 -c 'import json,sys; s=json.load(sys.stdin)["status"]; print(json.dumps([{k: v for k, v in c.items() if k in ("image","imageID","volumeMounts")} for c in s["containerStatuses"]])[:700])')"
+        say "its fields, in the API's own words"; $K explain pod.spec.volumes.image 2>&1 | sed -n '/^DESCRIPTION/,$p' | cut -c1-400
+        say "a Deployment whose volume names another image by a tag"
+        $K -n web create deployment two --image="$IMAGE" --dry-run=client -o yaml | python3 -c '
+        import sys
+        print(sys.stdin.read())' > /dev/null
+        printf '{apiVersion: v1, kind: Pod, metadata: {name: none, namespace: web}, spec: {containers: [{name: main, image: "%s", args: [pause], volumeMounts: [{name: tools, mountPath: /tools}]}], volumes: [{name: tools, image: {reference: "registry.k8s.io/e2e-test-images/no-such-image:1"}}]}}' "$IMAGE" | $K apply -f - ; sleep 15
+        echo "  one that is not there: $($K -n web get pod none -o jsonpath='{.status.phase} {.status.containerStatuses[*].state}' | cut -c1-420)"
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        bash /tmp/image.sh
