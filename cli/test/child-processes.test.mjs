@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import {
-  StopRequested, endWith, endedWithin, listenForStop, runInGroup, stopGroup, stopSignalHeard,
+  StopRequested, endOnFailedOutput, endWith, endedWithin, listenForStop, runInGroup, stopGroup, stopSignalHeard,
 } from "../lib/child-processes.mjs";
 import { CORE_DUMP_SIGNALS, STOP_SIGNALS, signalStatus } from "../lib/stop-signals.mjs";
 import { eventually, stillRuns, writtenObject } from "./fixtures/stand-ins.mjs";
@@ -340,21 +340,28 @@ test("stopSignalHeard is the first stop signal a source sent that listenForStop 
 });
 
 /**
- * A stand-in for this process, for `endWith`, and what it was made to do, in
- * order. Its kill never reaches the system's, and each write is done on a
- * later turn, as a write to a pipe can be.
+ * A stand-in for this process, for what ends it, and what it did, in order.
+ * Its kill never reaches the system's, and each write is done, and listed, on
+ * a later turn, as a write to a pipe can be.
  */
 function processStandIn() {
   /** @type {unknown[][]} */
   const did = [];
+  const stream = (/** @type {string} */ name) => Object.assign(new EventEmitter(), {
+    write: (/** @type {string} */ chunk, /** @type {() => void} */ done = () => {}) => { setImmediate(() => { did.push([name, chunk]); done(); }); },
+  });
   const proc = Object.assign(new EventEmitter(), {
     pid: 4242,
     /** @type {number | undefined} */
     exitCode: undefined,
     kill: (/** @type {number} */ pid, /** @type {string} */ signal) => { did.push(["kill", pid, signal]); },
-    exit: () => { did.push(["exit", proc.exitCode]); proc.emit("exit", proc.exitCode); },
-    stdout: { write: (/** @type {string} */ chunk, /** @type {() => void} */ done) => { did.push(["stdout", chunk]); setImmediate(done); } },
-    stderr: { write: (/** @type {string} */ chunk, /** @type {() => void} */ done) => { did.push(["stderr", chunk]); setImmediate(done); } },
+    exit: (/** @type {number | undefined} */ status = proc.exitCode) => {
+      proc.exitCode = status;
+      did.push(["exit", status]);
+      proc.emit("exit", status);
+    },
+    stdout: stream("stdout"),
+    stderr: stream("stderr"),
   });
   return { proc, did };
 }
@@ -419,6 +426,43 @@ test("endWith, told to end now, exits once both standard streams have written wh
   endWith(2, { proc, now: true });
   assert.equal(await exited, 2);
   assert.deepEqual(did, [["stdout", ""], ["stderr", ""], ["exit", 2]]);
+});
+
+const failed = (/** @type {string} */ code) => Object.assign(new Error(`write ${code}`), { code });
+
+test("endOnFailedOutput ends the process once a standard stream nothing else listens to fails: with 141 and no word where its reader has gone, and with 1 and the reason where it fails otherwise", async () => {
+  for (const [stream, code, status, said] of /** @type {const} */ ([
+    ["stdout", "EPIPE", 141, ""],
+    ["stderr", "EPIPE", 141, ""],
+    ["stdout", "ENOSPC", 1, "cloister: output cannot be written (ENOSPC)\n"],
+    ["stderr", "EIO", 1, "cloister: output cannot be written (EIO)\n"],
+  ])) {
+    const { proc, did } = processStandIn();
+    const exited = new Promise((resolve) => proc.once("exit", resolve));
+    endOnFailedOutput({ proc });
+    proc[stream].emit("error", failed(code));
+    // Each write after the first that failed fails too, and the command may
+    // return before the process has ended.
+    proc[stream].emit("error", failed(code));
+    endWith(0, { proc });
+    assert.equal(await exited, status, `${stream}: ${code}`);
+    assert.deepEqual(did, [["stdout", ""], ["stderr", said], ["exit", status]], `${stream}: ${code}`);
+  }
+});
+
+test("endOnFailedOutput leaves a failure to a command that listens for it, until the command has stopped listening", async () => {
+  const { proc, did } = processStandIn();
+  const exited = new Promise((resolve) => proc.once("exit", resolve));
+  endOnFailedOutput({ proc });
+  const stop = listenForStop({ signals: proc, streams: [proc.stdout, proc.stderr] });
+  proc.stdout.emit("error", failed("EPIPE"));
+  assert.equal(stop.signal.reason.exitCode, 141);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(did, [], "the command stops what it started before it ends");
+  stop.release();
+  proc.stderr.emit("error", failed("EPIPE"));
+  assert.equal(await exited, 141);
+  assert.deepEqual(did, [["stdout", ""], ["stderr", ""], ["exit", 141]]);
 });
 
 const PIPE_FULL = 1 << 20;

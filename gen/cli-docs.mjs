@@ -62,6 +62,12 @@ export function render() {
     "Piped output is plain in the default `auto` mode, and JSON output is always plain.",
   );
   out.push("");
+  out.push(
+    "A command that writes where nobody reads any more, as `cloister cluster graph | head -1` " +
+    "may, ends with 141, the status a shell gives SIGPIPE. One whose output cannot be written " +
+    "for another reason, such as a full disk, says why and ends with 1.",
+  );
+  out.push("");
 
   out.push("| Command | What it does |");
   out.push("|---|---|");

@@ -29,6 +29,7 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { bundleCli } from "../bundle.mjs";
 import { COMMANDS, STANDALONE, renderCommandHelp } from "../../cli/surface.mjs";
 import { keptBy, logOf } from "../../cli/test/fixtures/kept-receipts.mjs";
+import { unread } from "../../cli/test/fixtures/unread-output.mjs";
 import { asTheKindSmokeEdits } from "../../dev/lowered-kind-edits.mjs";
 import { receiptKey } from "../../lint/test/fixtures/receipting-gateway.mjs";
 
@@ -38,11 +39,8 @@ const SAMPLE = resolve(ROOT, "test/fixtures/terraform/kubernetes-plan.show.json"
 const work = mkdtempSync(join(tmpdir(), "cloister-bundle-"));
 after(() => rmSync(work, { recursive: true, force: true }));
 /** Run the one file, from `cwd`, with nothing from this checkout: a stranger's machine has none of it. */
-const cli = (args, cwd = work) => spawnSync(process.execPath, ["cloister.mjs", ...args], {
-  cwd,
-  encoding: "utf8",
-  env: { PATH: process.env.PATH, HOME: work },
-});
+const ENV = { PATH: process.env.PATH, HOME: work };
+const cli = (args, cwd = work) => spawnSync(process.execPath, ["cloister.mjs", ...args], { cwd, encoding: "utf8", env: ENV });
 /** The plan checker, as the one file runs it. */
 const plan = (args, cwd = work) => cli(["inspect", ...args], cwd);
 
@@ -280,6 +278,10 @@ test("every other command refuses by name, and answers --help from its declarati
     assert.equal(help.status, 0, `${c.name} --help: ${help.stderr}`);
     assert.equal(help.stdout, `${renderCommandHelp(c.name)}\nThis command needs a cloister checkout; the one-file build does not run it.\n`, `${c.name} --help`);
   }
+});
+
+test("output nobody reads ends the one file as it ends the CLI: with 141, and no word", async () => {
+  assert.deepEqual(await unread(["cloister.mjs", "--help"], { cwd: work, env: ENV }), { status: 141, signal: null, stderr: "" });
 });
 
 test("the top-level help says what the one file runs", () => {
