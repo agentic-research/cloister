@@ -206,7 +206,6 @@ export const GUARANTEES = Object.freeze([
           test(POD_CALLS, "a kubernetes bundle's pods may call its own, those of each namespace its connections reach, and any address at port 53"),
           test(POD_CALLS, "what cluster.toml declares no more is refused once its directories are applied again, and what it still does goes through"),
           test(MANIFEST_SERVICES, "a declared caller gets through where a Service presents its port, and nowhere else: ${what}"),
-          test(MANIFEST_SERVICES, "the port a microvm bundle dials has a Service of its own, as its manifest's header says, and the bundle's others are held"),
           test(MANIFEST_POLICIES, "a rule is taken exactly when cluster.toml declares each call it admits, whichever way it names the callers and the ports"),
           test(MANIFEST_POLICIES, "a rule on what a bundle's pods may call is taken exactly when the policy written for the bundle admits each call it does"),
           test(PRIVILEGES, "kubernetes: a lowered container has every right taken from it, and is given back those its program keeps"),

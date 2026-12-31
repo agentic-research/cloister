@@ -6,276 +6,85 @@ name: measure
 permissions:
   contents: read
 jobs:
-  kind:
+  ask:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-kind
+    - name: file
       run: |
-        SECONDS=0
-        task smoke:lowered-kind
-        echo "took $SECONDS s"
-  knative:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-knative
-      run: |
-        SECONDS=0
-        task smoke:lowered-knative
-        echo "took $SECONDS s"
-  drafted:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-drafted
-      run: |
-        SECONDS=0
-        task smoke:lowered-drafted
-        echo "took $SECONDS s"
-  ways:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: file ways/cluster.toml
-      run: |
-        mkdir -p $(dirname /tmp/ways/cluster.toml)
-        cat > /tmp/ways/cluster.toml <<'END_OF_FILE'
-        [metadata]
-        name = "ways"
-        version = "0.1.0"
-
-        # vm dials web's port http through a node port, and ops its port admin.
-        [[bundles]]
-        name = "web"
-        description = "Answers a microVM at one port, and ops at another."
-        tier = "cluster"
-        kind = "external"
-
-        [[bundles.ports]]
-        name = "http"
-        port = 8080
-        appProtocol = "art.http"
-        expose = "cluster"
-
-        [[bundles.ports]]
-        name = "admin"
-        port = 9090
-        appProtocol = "art.http"
-        expose = "cluster"
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "kubernetes"
-        manifest = "web.yaml"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        entryPoint = "/bin/sh"
-        args = ["-c", "/agnhost netexec --http-port=9090 --udp-port=-1 & exec /agnhost netexec --http-port=8080 --udp-port=-1"]
-
-        [[bundles]]
-        name = "ops"
-        description = "Calls web at its admin port."
-        tier = "cluster"
-        kind = "external"
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "kubernetes"
-        manifest = "ops.yaml"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        entryPoint = "/agnhost"
-        args = ["pause"]
-
-        [[bundles.external.env]]
-        name = "WEB_ADMIN"
-        connection = "web-admin"
-
-        [[bundles]]
-        name = "vm"
-        description = "A guest on this machine that dials web."
-        tier = "cluster"
-        kind = "external"
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "microvm"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        executionMode = "microvm"
-
-        [[connections]]
-        from = "ops"
-        name = "web-admin"
-        appProtocol = "art.http"
-        minStrength = "policy"
-
-        [[connections.targets]]
-        env = "local"
-        bundle = "web"
-        port = "admin"
-
-        [[connections]]
-        from = "vm"
-        name = "web"
-        appProtocol = "art.http"
-
-        [[connections.targets]]
-        env = "local"
-        bundle = "web"
-        port = "http"
-        END_OF_FILE
-    - name: file edit.mjs
-      run: |
-        mkdir -p $(dirname /tmp/edit.mjs)
-        cat > /tmp/edit.mjs <<'END_OF_FILE'
-        // The operator's edits of web's lowered manifest, one step at a time.
-        import { readFileSync, writeFileSync } from "node:fs";
-        import { createRequire } from "node:module";
-        const { parseAllDocuments, stringify } = createRequire(process.argv[2] + "/package.json")("yaml");
-        const [dir, step] = process.argv.slice(3);
-        const file = `${dir}/web.yaml`;
-        const docs = parseAllDocuments(readFileSync(file, "utf8")).map((d) => d.toJS());
-        const service = docs.find((d) => d.kind === "Service" && d.metadata.name === "web");
-        const http = service.spec.ports.find((p) => p.name === "http");
-        const steps = {
-          // What was taken before: the one Service, both its ports with it.
-          whole() { service.spec.type = "NodePort"; http.nodePort = 30080; },
-          // What the refusal of that says: no type, and a second Service for "http" alone, with the node port it had.
-          second() {
-            delete service.spec.type; delete http.nodePort;
-            docs.push({ apiVersion: "v1", kind: "Service", metadata: { name: "web-http" }, spec: { type: "NodePort", selector: service.spec.selector, ports: [{ ...http, nodePort: 30080 }] } });
-          },
-        };
-        steps[step]();
-        writeFileSync(file, docs.map((d) => stringify(d)).join("---\n"));
-        END_OF_FILE
-    - name: file steps.sh
-      run: |
-        mkdir -p $(dirname /tmp/steps.sh)
-        cat > /tmp/steps.sh <<'END_OF_FILE'
-        # Each edit, and what cluster k8s says after it. $1: the checkout, $2: the cluster directory, $3: where to write.
-        C="node $1/bin/cloister.mjs"
-        $C cluster lower --dir $2 --env local; echo "  lower ended $?"
-        echo "== the header of web.yaml, at its end"; grep '^#' $2/web.yaml | tail -n 8
-        $C cluster k8s --dir $2 --env local --out $3-0 --fail-on unknown > /tmp/said 2>&1; echo "== as lowered: ended $?"; tail -n 3 /tmp/said | cut -c1-1300
-        for step in whole second; do
-          node $(dirname $0)/edit.mjs $1 $2 $step
-          $C cluster k8s --dir $2 --env local --out $3 --fail-on unknown > /tmp/said 2>&1; echo "== after \"$step\": ended $?"; tail -n 6 /tmp/said | cut -c1-1300
-        done
-        $C cluster graph --dir $2 --env local
-        END_OF_FILE
-    - name: file ways.sh
-      run: |
-        mkdir -p $(dirname /tmp/ways.sh)
-        cat > /tmp/ways.sh <<'END_OF_FILE'
-        # The refusal's advice followed, and what is reached then. Last, the control: what the refused manifest would have published.
+        cat > /tmp/ask2.sh <<'END_OF_FILE'
+        # How a caller through a node port looks to a pod, and to the policy that holds it, on one node and on two.
         set +e
         say() { echo "== $*"; }
-        R=$PWD; D=/tmp/ways
-        bash /tmp/steps.sh $R $D /tmp/ways-out
-        kind create cluster --name ways --config /tmp/ways-out/kind.conf --wait 120s 2>&1 | tail -2
-        K="kubectl --context kind-ways"
-        say "apply"
-        sh /tmp/ways-out/apply.sh --context kind-ways > /tmp/applied 2>&1; echo "apply ended $?"; grep -c . /tmp/applied
-        for b in web ops; do $K -n $b rollout status deployment/$b --timeout=150s; done
-        $K run passer-by -n default --image=registry.k8s.io/e2e-test-images/agnhost:2.53 --restart=Never --command -- /agnhost pause
-        $K wait pod/passer-by -n default --for=condition=Ready --timeout=120s
-        sleep 6
-        services() { $K get services -n web -o custom-columns=NAME:.metadata.name,TYPE:.spec.type,PORTS:.spec.ports[*].port,NODEPORTS:.spec.ports[*].nodePort; }
-        ask() { out=$($K exec -n "$2" "$3" -- /agnhost connect --timeout=3s "$4" 2>&1); echo "  $1 → $4: ${out:-connected}" | head -1; }
-        node=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' ways-control-plane)
-        host() { echo "  the host → $1: $(curl -s -m 5 http://$1/hostname) (exit $?)"; }
-        say "what web's Services have on the node"; services
-        say "the host, where kind.conf publishes the node port, and at the node itself"
-        host 127.0.0.1:30080; host $node:30080
-        say "ops, at the address its manifest holds"
-        a=$($K -n ops get deployment ops -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="WEB_ADMIN")].value}'); ask ops ops deployment/ops "${a#http://}"
-        say "a pod that is no bundle's"
-        for p in 8080 9090; do ask passer-by default pod/passer-by web.web.svc.cluster.local:$p; done
-        say "control: the one Service published whole, as the refused manifest had it, with the same policies in force"
-        $K -n web patch service web --type=merge -p '{"spec":{"type":"NodePort"}}'
-        services
-        sleep 3
-        n=$($K -n web get service web -o jsonpath='{.spec.ports[?(@.name=="admin")].nodePort}')
-        host $node:$n
-        ask passer-by default pod/passer-by web.web.svc.cluster.local:9090
-        ask passer-by default pod/passer-by $node:$n
-        say "undone"
-        $K -n web patch service web --type=merge -p '{"spec":{"type":"ClusterIP"}}'
-        services
-        sleep 3
-        host $node:$n
+        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
+        cat > /tmp/two.conf <<'END'
+        kind: Cluster
+        apiVersion: kind.x-k8s.io/v1alpha4
+        nodes:
+          - role: control-plane
+          - role: worker
+          - role: worker
+        END
+        cat > /tmp/web.yaml <<END
+        apiVersion: v1
+        kind: Namespace
+        metadata: { name: web }
+        ---
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: { name: web, namespace: web }
+        spec:
+          replicas: 1
+          selector: { matchLabels: { app: web } }
+          template:
+            metadata: { labels: { app: web } }
+            spec:
+              containers:
+                - { name: web, image: "$IMAGE", args: [netexec, --http-port=9090, --udp-port=-1] }
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: { name: web, namespace: web }
+        spec:
+          type: NodePort
+          selector: { app: web }
+          ports: [{ name: admin, port: 9090, nodePort: 30090 }]
+        END
+        cat > /tmp/policy.yaml <<'END'
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: { name: own, namespace: web }
+        spec: { podSelector: {}, policyTypes: [Ingress], ingress: [{ from: [{ podSelector: {} }] }] }
+        END
+        try() {
+          for row in $(docker ps --filter "label=io.x-k8s.kind.cluster=$1" --format '{{.Names}}'); do
+            at=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $row)
+            echo "  the host → $row ($at):30090: $(curl -s -m 5 http://$at:30090/clientip) (exit $?)"
+            echo "  $row itself → $at:30090: $(docker exec $row curl -s -m 5 http://$at:30090/clientip) (exit $?)"
+          done
+        }
+        docker pull -q $IMAGE
+        for name in one two; do
+          say "cluster $name"
+          if [ $name = one ]; then kind create cluster --name one --wait 120s > /tmp/made 2>&1; else kind create cluster --name two --config /tmp/two.conf --wait 180s > /tmp/made 2>&1; fi
+          echo "made: $?"
+          K="kubectl --context kind-$name"
+          $K apply -f /tmp/web.yaml > /dev/null; $K -n web rollout status deployment/web --timeout=180s | tail -1
+          $K -n web get pods -o custom-columns=POD:.metadata.name,IP:.status.podIP,NODE:.spec.nodeName --no-headers
+          sleep 5
+          say "$name: no policy"; try $name
+          $K apply -f /tmp/policy.yaml; sleep 5
+          say "$name: a policy that admits the bundle's own pods alone"; try $name
+          $K delete -f /tmp/policy.yaml; sleep 5
+          say "$name: the policy gone again"; try $name
+          kind delete cluster --name $name 2>/dev/null
+        done
+        say "the API's own words"
+        kind create cluster --name words --wait 60s > /dev/null 2>&1
+        kubectl --context kind-words explain service.spec.externalTrafficPolicy | tail -n +5
+        kubectl --context kind-words explain networkpolicy.spec.ingress | tail -n +5 | head -12
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/ways.sh
+        bash /tmp/ask2.sh

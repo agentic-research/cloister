@@ -168,10 +168,6 @@ The host-published port has no source a NetworkPolicy can select, and the
 target's Service publishes all of its ports, so that edge and every edge into
 its target are `none`.
 
-**Amended 2026-12-31 (the same section, amendment of that date):** the port that
-is dialled may have a Service of its own, so every edge into that port is
-`none`, and one into another port of the target is held as in any other bundle.
-
 ### 5. What a grant set does not carry
 
 - **Lifecycle.** Health, restart, scaling and stop grace belong to the
@@ -207,7 +203,7 @@ missing a concept, and the change has to say which one.
 | §1 the grant set as a type | not built. The two lowerings read the graph directly. |
 | §2 realizer tables, §2a the realizer tree | not built. The strengths for microvm and kubernetes are hard-coded in `connections.mjs`. |
 | §3 generic strength rail | channels only (ADR-0070, #284) |
-| §4 bridge realizer | partly (`cloister-55424e`): a microvm → kubernetes edge lowers to a `connections/v1` entry plus the §6 connect grant in the plan, and to a NetworkPolicy admitting the node port on the kubernetes side. The host port is read from the operator's Service (`nodePort`), and the kind cluster config `cluster k8s` writes publishes it on host loopback (ADR-0070 §4, amendment of 2026-12-08). Every edge into the port it dials is `none` (ADR-0070 §3, amendments of 2026-12-08 and 2026-12-31). The kind job runs the kubernetes half, with a dial from the host in the broker's place. LLO's broker shipped in ley-line-open 0.32.0; running the edge waits on cloister's host runtime starting a run with it (`cloister-f40a86`), and `cluster up` refuses it by name until then. |
+| §4 bridge realizer | partly (`cloister-55424e`): a microvm → kubernetes edge lowers to a `connections/v1` entry plus the §6 connect grant in the plan, and to a NetworkPolicy admitting the node port on the kubernetes side. The host port is read from the operator's Service (`nodePort`), and the kind cluster config `cluster k8s` writes publishes it on host loopback (ADR-0070 §4, amendment of 2026-12-08). Every edge into the target is `none` (ADR-0070 §3, amendment of 2026-12-08). The kind job runs the kubernetes half, with a dial from the host in the broker's place. LLO's broker shipped in ley-line-open 0.32.0; running the edge waits on cloister's host runtime starting a run with it (`cloister-f40a86`), and `cluster up` refuses it by name until then. |
 | §6 the test | not run yet. The cross-placement demo (`cloister-2af831`) is its first application. |
 
 ## Order of work

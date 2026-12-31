@@ -50,9 +50,6 @@
 #       - and, as `cluster graph` says ("none"), a pod that is no bundle's
 #         reaches that port too: the NetworkPolicy that admits a dial through a
 #         node port cannot tell its sources apart (ADR-0070 §3)
-#       - another port of that bundle's is held all the same: a declared caller
-#         reaches it, and that pod does not (ADR-0070 §3, amendment of
-#         2026-12-31)
 #       - a port with expose = "edge" is open to callers of any kind, as the
 #         policy lowering wrote in its manifest says: a pod that is no bundle's
 #         reaches it, and so does the host, where its Service publishes it. A
@@ -355,13 +352,12 @@ node "$ROOT/bin/cloister.mjs" cluster lower --dir "$WORK" --env "$ENV_NAME"
 
 if [ "$SCENARIO" = "kubernetes" ]; then
   say "publish two node ports, as an operator would"
-  # vm dials published from the host, through a node port (ADR-0072 §4), and
-  # callers of any kind reach front, whose port is "edge" (ADR-0069 §2). Which
-  # node port is the operator's to write in the manifest, and never cloister's
-  # (ADR-0070 §2): lowering wrote ClusterIP Services, and `cluster k8s` refuses
-  # vm's edge until a Service states one. published has a port that vm does not
-  # dial, so the one it dials gets a second Service, as the file's header says.
-  # These are those edits, and nothing else.
+  # vm dials published from the host, through the node port its Service
+  # publishes (ADR-0072 §4), and callers of any kind reach front, whose port is
+  # "edge" (ADR-0069 §2). Which node port is the operator's to write in the
+  # manifest, and never cloister's (ADR-0070 §2): lowering wrote ClusterIP
+  # Services, each file's header says so, and `cluster k8s` refuses vm's edge
+  # until published's publishes one. These are those edits, and nothing else.
   node "$ROOT/dev/publish-node-port.mjs" "$WORK/published.yaml" http 30080
   node "$ROOT/dev/publish-node-port.mjs" "$WORK/front.yaml" http 30081
 fi
@@ -570,15 +566,10 @@ if [ "$SCENARIO" != "knative" ]; then
     say "a pod that is no bundle's reaches the port a microvm bundle dials, as cluster graph says"
     # The NetworkPolicy that admits vm's dial cannot name its source: a dial
     # through a node port has no pod to select. So it admits every source on
-    # that port, and `cluster graph` calls vm's edge "none" (ADR-0070 §3).
+    # that port, and `cluster graph` calls every edge into published "none"
+    # (ADR-0070 §3). The server's policy refuses the same pod below: the
+    # difference is the bridge, not a cluster that enforces nothing.
     must_connect "passer-by → published, with no declared connection: none, as cluster graph says" default pod/passer-by "$PUBLISHED"
-
-    say "another port of that bundle's is held all the same"
-    # published serves a second port, which vm does not dial. No Service puts it
-    # on the nodes, so `cluster graph` calls caller's edge into it "policy", and
-    # the policy that admits passer-by at the first refuses it here, below.
-    published_admin="$(given_hostport caller deployment/caller PUBLISHED_URL .spec.template.spec)"
-    must_connect "caller → published, at the port vm does not dial" caller deployment/caller "$published_admin"
 
     say "the declared caller reaches a Service cloister does not place"
     # caller's connection "ledger" names Service ledger in namespace ops, which
@@ -658,7 +649,6 @@ if [ "$SCENARIO" != "knative" ]; then
   if [ "$SCENARIO" = "kubernetes" ]; then
     # Each of these passer-by or reader reached above.
     must_be_refused "stranger ✗ published, by what it may call" stranger deployment/stranger "$PUBLISHED" & held+=("$!")
-    must_be_refused "passer-by ✗ published, at the port vm does not dial" default pod/passer-by "$published_admin" & held+=("$!")
     must_be_refused "stranger ✗ ledger, by what it may call" stranger deployment/stranger "$ledger_hostport" & held+=("$!")
     must_be_refused "stranger ✗ front, by what it may call" stranger deployment/stranger "$front_hostport" & held+=("$!")
     must_be_refused "passer-by ✗ front, at a port cluster.toml does not declare" default pod/passer-by "$front_undeclared" & held+=("$!")
@@ -674,7 +664,7 @@ if [ "$SCENARIO" != "knative" ]; then
 
   if [ "$SCENARIO" = "kubernetes" ]; then
     say "what cluster.toml declares no more is refused, once its directories are applied again"
-    # vm dials published no more, so that port admits nobody, and reader no
+    # vm dials published no more, so published admits nobody, and reader no
     # longer calls hosts outside. passer-by and reader reached both above.
     # Nothing is deleted from the cluster: `cluster k8s` writes each policy
     # again under the name it had, and applying it replaces the one before.
@@ -685,7 +675,7 @@ if [ "$SCENARIO" != "knative" ]; then
     node "$ROOT/bin/cloister.mjs" cluster k8s --dir "$WORK" --env "$ENV_NAME" --out "$WORK/again" --locked --fail-on unknown
     sh "$WORK/again/apply.sh" --context "$CONTEXT"
     held=()
-    must_be_refused "passer-by ✗ published, at the port that no connection reaches any more" default pod/passer-by "$PUBLISHED" & held+=("$!")
+    must_be_refused "passer-by ✗ published, which no connection reaches any more" default pod/passer-by "$PUBLISHED" & held+=("$!")
     must_be_refused "reader ✗ a host outside the cluster, which it declares no more" reader deployment/reader "$outside:8080" & held+=("$!")
     must_be_refused "passer-by ✗ front, whose manifest admits namespace ops alone" default pod/passer-by "$front_hostport" & held+=("$!")
     all_held "${held[@]}"

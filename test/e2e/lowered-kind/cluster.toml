@@ -22,10 +22,7 @@
 #                           has no address of its own
 #   stranger  ✗  server     NOT declared: must be refused by the cluster
 #   vm       ──▶ published  declared, from a microvm bundle: dialled from the host,
-#                           at the node port a Service of published's states
-#   caller   ──▶ published  declared, at a second port, which vm does not dial. So
-#                           that edge is held, and a pod that is no bundle's is
-#                           refused that port
+#                           at the node port published's Service publishes
 #   caller   ──▶ ledger     declared: a Service cloister does not place, at its
 #                           cluster DNS name (ADR-0069 §1, amendment of 2026-12-08)
 #   stranger  ✗  published  NOT declared. Both edges are "none": published admits
@@ -115,11 +112,6 @@ connection = "front"
 name = "STORE_URL"
 connection = "store"
 
-# The port of published that vm does not dial.
-[[bundles.external.env]]
-name = "PUBLISHED_URL"
-connection = "published"
-
 # No connection reaches this port. It gives caller a Service, which selects the
 # pods of its Deployment and not every pod of the bundle.
 [[bundles.ports]]
@@ -204,25 +196,17 @@ tier = "cluster"
 
 [bundles.external]
 image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-entryPoint = "/bin/sh"
-args = ["-c", "/agnhost netexec --http-port=9090 --udp-port=-1 & exec /agnhost netexec --http-port=8080 --udp-port=-1"]
+entryPoint = "/agnhost"
+args = ["netexec", "--http-port=8080"]
 needsRoot = true
 
-# vm dials this port through a node port. Which one is the operator's to write in
-# the manifest (ADR-0070 §2), and nothing here says it: `cluster lower` writes a
-# ClusterIP Service, and the smoke gives the port a second one that states a node
-# port, as an operator would (dev/publish-node-port.mjs).
+# vm dials this port through the node port the Service publishes. Which node
+# port is the operator's to write in the manifest (ADR-0070 §2), and nothing
+# here says it: `cluster lower` writes a ClusterIP Service, and the smoke
+# gives it the node port as an operator would (dev/publish-node-port.mjs).
 [[bundles.ports]]
 name = "http"
 port = 8080
-appProtocol = "art.http"
-expose = "cluster"
-
-# caller dials this one, and vm does not. The first Service has it too, so that
-# one stays ClusterIP: a Service publishes every port it has.
-[[bundles.ports]]
-name = "admin"
-port = 9090
 appProtocol = "art.http"
 expose = "cluster"
 
@@ -404,17 +388,6 @@ appProtocol = "art.http"
 env = "local"
 bundle = "published"
 port = "http"
-
-[[connections]]
-from = "caller"
-name = "published"
-appProtocol = "art.http"
-minStrength = "policy"
-
-[[connections.targets]]
-env = "local"
-bundle = "published"
-port = "admin"
 
 # No minStrength: who else reaches an "edge" port is its manifest's to say, so
 # the edge is "none" (ADR-0070 §3), and asking for more fails the build.
