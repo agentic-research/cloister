@@ -145,6 +145,15 @@ test("an argument after the bundle's args that is no address is contradicted, an
   ]);
 });
 
+test("an address in the bundle's own args is not one its placement appends", async () => {
+  const cluster = await declared((file) => { file.bundles.find((b) => b.name === "caller").external.args = ["pause", FLAG]; });
+  assert.deepEqual(startOf(await reportOf(callerStarted(["pause", FLAG]), cluster)), [COMMAND, REACHED]);
+  assert.deepEqual(startOf(await reportOf(callerStarted(["pause", FLAG, "--verbose"]), cluster)), [
+    ["contradicted", "command", "", "after the bundle's args it passes an argument that is no address workerd gives an external service, and a placement appends only those (ADR-0075 §14)"],
+    REACHED,
+  ]);
+});
+
 test("arguments that do not begin with the bundle's leave each binding unknown", async () => {
   assert.deepEqual(startOf(await reportOf(callerStarted(["netexec", FLAG]))), [
     ["contradicted", "command", "", "its command and arguments differ"],

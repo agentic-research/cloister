@@ -41,7 +41,9 @@
 #
 #   caller    ──▶ web         declared, on a network of the two alone: caller
 #                             gets a page, and no one else has a route, by
-#                             name, by address, or through the host
+#                             name, by address, or through the host. Its WEB_PAGE
+#                             names web's host and port inside a text, and holds
+#                             them (ADR-0078 §5)
 #   caller    ──▶ inner       declared, and inner declares no `edge` port: the
 #                             caller gets a page, and the port is not on the
 #                             host at all (web's is, because web says `edge`,
@@ -135,6 +137,10 @@ connection = "t-bob"
 [[bundles.external.env]]
 name = "WEB_URL"
 connection = "web-url"
+
+[[bundles.external.env]]
+name = "WEB_PAGE"
+value = "http://${CLOISTER_CONNECTION_HOST_web-url}:${CLOISTER_CONNECTION_PORT_web-url}/"
 
 [[bundles.external.env]]
 name = "INNER_URL"

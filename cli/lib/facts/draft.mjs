@@ -34,7 +34,7 @@
 import { stringify as stringifyToml } from "smol-toml";
 
 import { untextedForm } from "../cluster/bundle-start.mjs";
-import { DEFAULT_SECRET_KEY } from "../cluster/connections.mjs";
+import { DEFAULT_SECRET_KEY, noUrlForm, urlOf } from "../cluster/connections.mjs";
 import { LIMIT_FIELDS, limitValue } from "../cluster/limits.mjs";
 import { clusterNameProblem, dnsLabelProblem } from "../cluster/names.mjs";
 import { printedLine } from "../printed-text.mjs";
@@ -381,7 +381,11 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
       if (entry.kind === "constant") {
         rows.push({ name: entry.name, value: entry.value });
       } else if (entry.kind === "workload") {
-        if (connections.some((c) => c.from === bundleName && c.name === called(entry.to))) {
+        const drawn = connections.find((c) => c.from === bundleName && c.name === called(entry.to));
+        if (drawn && urlOf(drawn.appProtocol, "") === "") {
+          // An operator's own mapping may sort a port into such a protocol.
+          notes.push(`"${bundleName}": env ${entry.name} is not drafted: it is the address of "${called(entry.to)}", and ${noUrlForm(drawn)}`);
+        } else if (drawn) {
           // A literal address shows what follows it. One taken from another
           // resource does not: the configuration records the reference, and
           // anything appended to it is not in the row.

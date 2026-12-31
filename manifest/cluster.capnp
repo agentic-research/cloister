@@ -557,8 +557,16 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a proces
   # ${CLOISTER_PORT_<port>}, <port> one of the bundle's TCP ports, and each
   # placement writes the address in. An env row's value names it the same
   # way, for a program that is told where to listen by a variable.
+  #
+  # So is where a connection is dialled. A program that takes an address as one
+  # URL in a variable has an env row bound to the connection. One that takes it
+  # in an argument, a host and a port apart, or inside a text of its own names
+  # the connection there: ${CLOISTER_CONNECTION_URL_<connection>} (what such a
+  # row holds), ${CLOISTER_CONNECTION_ADDR_<connection>} (host:number),
+  # ${CLOISTER_CONNECTION_HOST_<connection>} or
+  # ${CLOISTER_CONNECTION_PORT_<connection>}, in an argument or a value.
   # "${CLOISTER_" is read nowhere else.
-  args @3 :List(Text) $Traits.doc("Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen.");
+  args @3 :List(Text) $Traits.doc("Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen, and ${CLOISTER_CONNECTION_ADDR_<connection>}, ${CLOISTER_CONNECTION_HOST_<connection>}, ${CLOISTER_CONNECTION_PORT_<connection>} and ${CLOISTER_CONNECTION_URL_<connection>} where it has the bundle dial that connection.");
 
   # Environment variables to set inside the container. KV pairs.
   env @4 :List(EnvVar) $Traits.doc("Environment variables to set for the bundle. Stored in clear, so not for secrets.");
@@ -684,9 +692,9 @@ struct BundleLimits $Traits.doc("The most CPU and memory the bundle may use. Eac
 # places (ADR-0074 §7). This is what lets one bundle be lowered to any
 # placement: only a literal is the same everywhere.
 #
-#   value       a literal. The same in every placement, but for the address of
-#               one of the bundle's own ports, which it names as an argument
-#               does (`args`, ADR-0078 §5).
+#   value       a literal. The same in every placement, but for each address it
+#               names, of one of the bundle's own ports or of one of its
+#               connections, as an argument does (`args`, ADR-0078 §5).
 #   connection  the address of one of this bundle's connections. Different in
 #               every placement (a cluster DNS name, a route, a socket), so
 #               the bundle holds the BINDING and each emitter writes the
@@ -705,7 +713,7 @@ struct BundleLimits $Traits.doc("The most CPU and memory the bundle may use. Eac
 # (ADR-0074 §7 amendment 2026-11-19).
 struct EnvVar $Traits.doc("One environment variable. Its value is a literal, the address of a connection, or a secret reference. A secret may also name the connection whose address it holds.") {
   name  @0 :Text $Traits.doc("The variable's name. Not empty, and without '=' or NUL.");
-  value @1 :Text $Traits.doc("The value, passed as written. Stored in clear. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port of the bundle's listen, as in args. Leave empty when connection or secret is set.");
+  value @1 :Text $Traits.doc("The value, passed as written. Stored in clear. ${CLOISTER_ADDR_<port>} and ${CLOISTER_CONNECTION_ADDR_<connection>}, and the others that args takes, become the placement's address of that port or connection of the bundle's. Leave empty when connection or secret is set.");
   connection @2 :Text $Traits.doc("The name of one of this bundle's connections. Alone: the variable is set to that connection's address in the placement being lowered. With secret: the secret holds that address, and nothing is written.");
   # Appended to the address as written, e.g. "/sweep". Only with `connection`.
   path @3 :Text $Traits.doc("Text appended to the connection's address, for example '/api'. Only with connection.");

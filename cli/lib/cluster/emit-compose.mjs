@@ -433,10 +433,19 @@ function emitBundleContainer(b, tenant, { declared, services, after, stateVolume
   // own command, and its args are compose's `command`. Each argument reaches
   // the process as declared: compose-file.mjs escapes what compose would
   // interpolate. An address token in args, or in an env row's value below,
-  // becomes where compose gives the port: 0.0.0.0 on the container's own
-  // networks, 127.0.0.1 for a port nothing may reach or its program serves on
-  // loopback alone (ADR-0078 §5, ADR-0091).
-  const addresses = listenAddresses(b, COMPOSE_ENV);
+  // becomes what compose gives (ADR-0078 §5). A port of the bundle's own is at
+  // 0.0.0.0 on the container's networks, or 127.0.0.1 for one nothing may
+  // reach or its program serves on loopback alone (ADR-0091). A connection is
+  // dialled at the name of the service that answers, on the network the two
+  // share, or at a socket's path in the directory they share.
+  const addresses = {
+    ...listenAddresses(b, COMPOSE_ENV),
+    dialled: (name, what) => {
+      const edge = connectionEdgeOf(b.name, name, netPlan);
+      if (!edge) throw new Error(`emit-compose: bundle "${b.name}" ${what} names connection "${name}", which has no target for env "${COMPOSE_ENV}"`);
+      return { host: edge.service, number: edge.port, bound: edge.address };
+    },
+  };
   const start = startOf(ext, addresses);
   if (start.command.length > 0) svc.set("entrypoint", start.command.map(quoted));
   if (start.args.length > 0) svc.set("command", [...start.args, ...flags].map(quoted));
@@ -522,32 +531,17 @@ function emitBundleContainer(b, tenant, { declared, services, after, stateVolume
   // authority of each of its bindings' addresses (ADR-0075 §18).
   for (const [name, value] of Object.entries(hostEnvironment)) envVars.push(`${name}=${value}`);
   for (const e of placedEnvRows(b)) {
-    const source = envSource(e);
-    const where = `emit-compose: bundle "${b.name}" env "${e.name}"`;
-    if (source === "secret") {
+    if (envSource(e) === "secret") {
       // The variable of compose's environment that holds the value
       // (`composeSecrets`, which refused every row it could not name).
       const secret = secrets.get(`${b.name}\u0000${e.name}`);
-      if (!secret) throw new Error(`${where} takes its value from secret "${e.secret}", and no variable of compose's environment was named for it`);
+      if (!secret) throw new Error(`emit-compose: bundle "${b.name}" env "${e.name}" takes its value from secret "${e.secret}", and no variable of compose's environment was named for it`);
       envVars.push(joined(`${e.name}=`, new Required(secret.variable, SECRET_MESSAGE)));
       continue;
     }
-    if (source === "connection") {
-      const edge = connectionEdgeOf(b.name, e.connection, netPlan);
-      if (!edge) throw new Error(`${where} is bound to connection "${e.connection}", which has no target for env "${COMPOSE_ENV}"`);
-      if (edge.address === "") {
-        throw new Error(`${where}: connection "${e.connection}" speaks "${edge.appProtocol}", which has no URL form here. Set the variable with a literal value for this placement (it is reached at ${edge.hostPort})`);
-      }
-      // A socket's address is its path. toml-to-cluster refuses a `path` on
-      // such a row; this keeps the emitter from writing one if handed it.
-      if (edge.kind === "socket" && (e.path ?? "") !== "") {
-        throw new Error(`${where} appends path "${e.path}" to connection "${e.connection}", whose target is the unix socket ${edge.path}: a socket's address is its path, with nothing to append to`);
-      }
-      envVars.push(`${e.name}=${edge.address}${e.path ?? ""}`);
-      continue;
-    }
-    // Its own value reaches the process as declared: compose-file.mjs
-    // escapes each `$`, which compose would read as a variable.
+    // The value, or the address of the connection it is bound to. It reaches
+    // the process as declared: compose-file.mjs escapes each `$`, which
+    // compose would read as a variable.
     envVars.push(`${e.name}=${rowValue(e, addresses)}`);
   }
   if (envVars.length > 0) svc.set("environment", envVars.map((entry) => (typeof entry === "string" ? quoted(entry) : entry)));

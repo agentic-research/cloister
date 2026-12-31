@@ -41,13 +41,11 @@ import {
   serviceHost,
   serviceLabel,
   serviceOf,
-  listenAddresses,
-  startOf,
   toLabel,
 } from "../cluster/connections.mjs";
 import { PATH_DIFFERS, compareCommand, compareHostStart, compareImage, compareLimits, compareRunning, compareVariable } from "../cluster/bundle-start.mjs";
 import { dialerOf, envRowsOf, hostNameOf, hostOf, isHosted, placedEnvRows } from "../cluster/hosts.mjs";
-import { addressFlags, hostBindings } from "../cluster/worker-connections.mjs";
+import { hostBindings } from "../cluster/worker-connections.mjs";
 import { UNWIRED_ADDRESS } from "../cluster/workerd-bindings.mjs";
 import { KUBELET_KINDS, kubeletExpand } from "../cluster/kubelet-values.mjs";
 import { addressesIn, clusterService, schemePort } from "../cluster/manifest-addresses.mjs";
@@ -434,10 +432,9 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
     const { list: command, withheld: commandWithheld, unknown: commandUnknown } = startList(rule.command, "command");
     bundle.run = {
       args, command, env: env ? env.drafted : null,
-      // Each address workerd's command line gives an external service, and
-      // the workload whose address it is here, read while the index is at
-      // hand. Arguments withheld are not read for them.
-      flags: argsWithheld || argsUnknown ? [] : addressFlags(args).map((f) => ({ ...f, to: flagTarget(f.address, fact, facts, addressed) })),
+      // The workload whose address a URL is in these inputs, by name, or
+      // null: asked of what it is started with, when that is compared.
+      reaches: (url) => addressedBy(url, fact, facts, addressed)?.target.name ?? null,
       // What the mapping reads at all: what it does not read is not shown.
       reads: { image: Boolean(rule.image), command: Boolean(rule.command), args: Boolean(rule.args), ports: Boolean(rule.ports), limits: Boolean(rule.limits) },
       // Whether the platform serves only the ports a container declares.
@@ -547,12 +544,6 @@ function hostAndPort(address) {
   return `${url.hostname}:${port}` === address ? `http://${address}` : null;
 }
 
-/** The workload whose address a workerd address is in these inputs (`addressedBy`), or null. */
-function flagTarget(address, fact, facts, addressed) {
-  const url = hostAndPort(address);
-  return url === null ? null : addressedBy(url, fact, facts, addressed)?.target.name ?? null;
-}
-
 /**
  * The Service a whole address names (ADR-0069 §1, amendment of 2026-12-08):
  * `{ service, namespace, port, path }`, where the port is the one the URL
@@ -639,10 +630,8 @@ const heldBy = ({ shown, drafted }) =>
  * `rows` is what each variable is, by name, as exactly as the inputs show it.
  * The value check reads it:
  *
- *   { text, address }  the text it is set to: a literal the source writes, or
- *                      a value the document knows. `address` is `{ to, path }`
- *                      when the whole text is one workload's address
- *                      (`addressedBy`), and null otherwise.
+ *   { text }           the text it is set to: a literal the source writes, or
+ *                      a value the document knows.
  *   { secret, key }    read from the named secret, at the key or version
  *                      written: "" when none is.
  *   { unknown }        why its value is not shown exactly.
@@ -803,15 +792,15 @@ function oneVariable(given, source, rule, fact, facts, addressed, expand = AS_WR
     const dialled = addressedBy(text, fact, facts, addressed);
     if (dialled) {
       return {
-        shown: { text, address: { to: dialled.target.name, path: dialled.path } },
+        shown: { text },
         drafted: { kind: "workload", to: dialled.target.name, section: entryOf(dialled.target).report.section, path: dialled.path },
       };
     }
     const varying = [...new Set(started.refs.filter((ref) => !ref.constant).map((ref) => `$(${ref.name})`))];
     if (written && varying.length) {
-      return { shown: { text, address: null }, drafted: { kind: "unknown", from: [], why: `it holds ${varying.join(" and ")}, which kubelet expands to text that may differ by environment` } };
+      return { shown: { text }, drafted: { kind: "unknown", from: [], why: `it holds ${varying.join(" and ")}, which kubelet expands to text that may differ by environment` } };
     }
-    return { shown: { text, address: null }, drafted: written ? { kind: "constant", value: text } : otherwise };
+    return { shown: { text }, drafted: written ? { kind: "constant", value: text } : otherwise };
   };
   const secretRef = (secret, key) => ({ shown: { secret, key }, drafted: { kind: "secret", secret, version: key } });
   const knownValue = () => {
@@ -1448,20 +1437,102 @@ function compareRuns(join, cluster, env, lock, locked) {
     compareImage(decidedImage(lock, b.name, cluster), w.bundle, run, (kind, basis) => say("image", "", kind, basis), locked);
     // A host is started with its args and then the address of each binding
     // that leaves its workerd (ADR-0075 §14).
-    // The bundle's start as this placement lowers it, an address token in
-    // its args being where the platform's network reaches the port (ADR-0078 §5).
-    const declaredStart = startOf(external, listenAddresses(b, env));
+    const here = { reaches: run.reaches, join, cluster, env };
+    const held = { bundle: b, env, judge: addressJudge(b, here) };
     const bindings = hostBindings(cluster, b);
-    if (bindings.length === 0) compareCommand(declaredStart, run, (kind, basis) => say("command", "", kind, basis));
+    if (bindings.length === 0) compareCommand(held, run, (kind, basis) => say("command", "", kind, basis));
     else {
-      const start = compareHostStart(declaredStart, run, (kind, basis) => say("command", "", kind, basis));
-      compareBindings(bindings, start, join, cluster, env, (fieldName, kind, basis) => say("binding", fieldName, kind, basis));
+      const start = compareHostStart(held, run, (kind, basis) => say("command", "", kind, basis));
+      compareBindings(bindings, start, here, (fieldName, kind, basis) => say("binding", fieldName, kind, basis));
     }
-    compareEnv(b, run.shown, join, cluster, env, (fieldName, kind, basis) => say("env", fieldName, kind, basis));
+    compareEnv(held, run.shown, here, (fieldName, kind, basis) => say("env", fieldName, kind, basis));
     comparePorts(portsFor(checkable, env).filter(isExposed), w.bundle, run, (fieldName, kind, basis) => say("port", fieldName, kind, basis));
     compareLimits(external, w.bundle, run, (fieldName, kind, basis) => say("limit", fieldName, kind, basis));
   }
   return findings;
+}
+
+/** What connection `name` of bundle `from` reaches in `env`, or undefined where it has no target there. */
+const targetIn = (cluster, from, name, env) => (cluster.connections ?? []).find((c) => c.from === from && c.name === name)?.targets?.find((t) => t.env === env);
+
+/** Why an address given for a connection with no target here is held to nothing. */
+const noTarget = (named, env) => ({ reason: `${named} has no target in "${env}", so the bundle holds no address for it there` });
+
+/** What a connection's target is called in these inputs: its Service, or its bundle by the name it goes by. */
+const calledHere = (target, join) => (isServiceTarget(target) ? serviceLabel(serviceOf(target)) : join.lookedFor(target.bundle));
+
+/**
+ * Why `url`, what the workload is given for one of the bundle's connections, is
+ * not an address of `target`, which the connection reaches here:
+ * `{kind: "contradicted" | "unknown", reason}`, or null where it is one.
+ *
+ * A Service cloister does not place is reached by its cluster DNS name at the
+ * declared port, whatever the inputs hold, and the text is read by the URL
+ * parser, exactly. A short name may reach it too, through the pod's DNS search
+ * path, which these inputs do not state. A bundle is reached by an address of
+ * the workload the join names for it, whose scheme and port are the
+ * placement's, so they are not compared.
+ *
+ * `named` is the connection, in words. The rest is how the reader says what it
+ * holds: `is` and `binds` before and after whose address it is, and what a text
+ * that is no address of a Service (`noService`) or a workload (`noWorkload`) is.
+ */
+function addressOff(url, target, { reaches, join, env }, { named, is, binds, noService, noWorkload }) {
+  if (isServiceTarget(target)) {
+    const s = serviceOf(target);
+    const at = serviceAddressed(url);
+    if (at === null) return { kind: "unknown", reason: `${noService}, so whether it reaches ${serviceLabel(s)}, which ${named} reaches in "${env}", is not shown` };
+    if (at.service !== s.name || at.namespace !== s.namespace) {
+      return { kind: "contradicted", reason: `${is} the address of ${serviceLabel({ name: at.service, namespace: at.namespace })}${binds} ${named}, which reaches ${serviceLabel(s)} in "${env}"` };
+    }
+    if (at.port === null) return { kind: "unknown", reason: `it states no port, and its scheme implies none, so whether it reaches port ${s.port}, which ${named} reaches, is not shown` };
+    return at.port === s.port ? null : { kind: "contradicted", reason: `it reaches port ${at.port} of ${serviceLabel(s)}, and ${named} reaches port ${s.port}` };
+  }
+  const to = reaches(url);
+  if (to === null) return { kind: "unknown", reason: `${noWorkload}, so whether it reaches "${target.bundle}" is not shown` };
+  const bundle = join.bundleCalled(to);
+  // A target no workload here is named for has no address in these inputs to
+  // be compared with, as its connection finding says.
+  if (bundle === null && !join.named(target.bundle).some((r) => r.bundle)) {
+    return { kind: "unknown", reason: `${is} the address of "${to}", which is no bundle's name in "${env}", and no workload in these inputs is named ${join.lookedFor(target.bundle)}, which ${named} reaches there` };
+  }
+  return bundle === target.bundle
+    ? null
+    : { kind: "contradicted", reason: `${is} the address of "${to}"${bundle === null ? "" : ` (the bundle "${bundle}")`}${binds} ${named}, which reaches "${target.bundle}" in "${env}"` };
+}
+
+/**
+ * What says whether an address the workload is given, where the bundle's text
+ * names one of its connections (ADR-0078 §5), is that connection's
+ * (`compareCommand`, `compareVariable`). A URL and a host are held as a
+ * variable bound to the connection is (`addressOff`). A number that stands by
+ * itself, or beside a host, is the one cluster.toml says a peer dials there.
+ */
+function addressJudge(b, here) {
+  const { join, cluster, env } = here;
+  return ({ connection, form, text }) => {
+    const named = `connection "${connection}"`;
+    const target = targetIn(cluster, b.name, connection, env);
+    if (!target) return { kind: "unknown", ...noTarget(named, env) };
+    const called = calledHere(target, join);
+    const dialled = isServiceTarget(target)
+      ? serviceOf(target).port
+      : portsFor(checkableBundle(declaredBundle(cluster, target.bundle)), env).find((p) => p.name === target.port).port;
+    const [host, number] = { HOST: [text], PORT: [undefined, text], ADDR: /^(.*):([0-9]+)$/.exec(text)?.slice(1) }[form] ?? [];
+    if (form !== "PORT") {
+      const off = addressOff(host === undefined ? text : `http://${host}:${dialled}`, target, here, {
+        named, is: "it is given", binds: " for",
+        noService: `what it is given for ${named} is not the name of a Service`,
+        noWorkload: `what it is given for ${named} is not the address of one workload in these inputs`,
+      });
+      if (off) return off;
+    }
+    if (number !== undefined && number !== String(dialled)) {
+      return { kind: "contradicted", reason: `it is given port ${number} for ${named}, which reaches port ${dialled} of ${called} in "${env}"` };
+    }
+    const what = { HOST: "the host", PORT: `port ${number}` }[form] ?? "the address";
+    return { kind: "evidenced", matched: `${what} of ${called} for ${named}` };
+  };
 }
 
 /**
@@ -1469,11 +1540,11 @@ function compareRuns(join, cluster, env, lock, locked) {
  * workload's container, and each variable the container sets that the
  * bundle does not. A row bound to a connection holds the address of its
  * target in this environment: the workload's text must be the whole address
- * of the workload the join names for that target, with the same path after
- * it. Its scheme and port are the placement's, so they are not compared.
+ * of what the connection reaches (`addressOff`), with the same path after it.
  */
-function compareEnv(b, shown, join, cluster, env, say) {
+function compareEnv(held, shown, here, say) {
   if (shown === null) return;
+  const { bundle: b, env } = held;
   const declared = new Set();
   // A bundle that names a Worker declares no variable but the gateway's
   // configuration values (ADR-0090 §5): its other rows are service bindings.
@@ -1487,51 +1558,23 @@ function compareEnv(b, shown, join, cluster, env, say) {
       if (shown.unread) one("unknown", { reason: shown.unread });
       else if (shown.platform.includes(row.name)) one("unknown", { reason: "the platform sets it itself, so these inputs do not show it" });
       else if (!shown.only) one("unknown", { reason: "the workload's env list does not set it, and its spec may set it elsewhere (from a ConfigMap or a Secret as a whole), which these inputs do not read" });
-      else compareVariable(row, undefined, { bundle: b, env }, one);
+      else compareVariable(row, undefined, held, one);
       continue;
     }
     if (variable.unknown) { one("unknown", { reason: variable.unknown }); continue; }
-    if (compareVariable(row, variable, { bundle: b, env }, one)) continue;
+    if (compareVariable(row, variable, held, one)) continue;
     // Bound to a connection: the address of its target here.
-    const connection = (cluster.connections ?? []).find((c) => c.from === b.name && c.name === row.connection);
-    const target = connection?.targets?.find((t) => t.env === env);
-    if (!target) { one("unknown", { reason: `connection "${row.connection}" has no target in "${env}", so the bundle holds no address for it there` }); continue; }
-    // A Service cloister does not place: its address is its cluster DNS name
-    // at the declared port, whatever the inputs hold, and the text is read by
-    // the URL parser, exactly. A short name may reach it too, through the
-    // pod's DNS search path, which these inputs do not state.
-    if (isServiceTarget(target)) {
-      const s = serviceOf(target);
-      const at = serviceAddressed(variable.text);
-      if (at === null) {
-        one("unknown", { reason: `its text is not one URL whose host is a cluster DNS name, so whether it reaches ${serviceLabel(s)}, which connection "${row.connection}" reaches in "${env}", is not shown` });
-      } else if (at.service !== s.name || at.namespace !== s.namespace) {
-        one("contradicted", { reason: `it is the address of ${serviceLabel({ name: at.service, namespace: at.namespace })}, and the bundle binds it to connection "${row.connection}", which reaches ${serviceLabel(s)} in "${env}"` });
-      } else if (at.port === null) {
-        one("unknown", { reason: `it states no port, and its scheme implies none, so whether it reaches port ${s.port}, which connection "${row.connection}" reaches, is not shown` });
-      } else if (at.port !== s.port) {
-        one("contradicted", { reason: `it reaches port ${at.port} of ${serviceLabel(s)}, and connection "${row.connection}" reaches port ${s.port}` });
-      } else if (at.path !== (row.path ?? "")) {
-        one("contradicted", { reason: PATH_DIFFERS });
-      } else {
-        one("evidenced", { matched: `the address of ${serviceLabel(s)} at port ${s.port}, the target of connection "${row.connection}", with the same path` });
-      }
-      continue;
-    }
-    if (variable.address === null) { one("unknown", { reason: `its text is not the whole address of one workload in these inputs, so whether it reaches "${target.bundle}" is not shown` }); continue; }
-    const reaches = join.bundleCalled(variable.address.to);
-    // A target no workload here is named for has no address in these inputs
-    // to be compared with, as its connection finding says.
-    if (reaches === null && !join.named(target.bundle).some((r) => r.bundle)) {
-      one("unknown", { reason: `it is the address of "${variable.address.to}", which is no bundle's name in "${env}", and no workload in these inputs is named ${join.lookedFor(target.bundle)}, which connection "${row.connection}" reaches there` });
-      continue;
-    }
-    if (reaches !== target.bundle) {
-      one("contradicted", { reason: `it is the address of "${variable.address.to}"${reaches === null ? "" : ` (the bundle "${reaches}")`}, and the bundle binds it to connection "${row.connection}", which reaches "${target.bundle}" in "${env}"` });
-      continue;
-    }
-    if (variable.address.path !== (row.path ?? "")) { one("contradicted", { reason: PATH_DIFFERS }); continue; }
-    one("evidenced", { matched: `the address of ${join.lookedFor(target.bundle)}, the target of connection "${row.connection}", with the same path` });
+    const named = `connection "${row.connection}"`;
+    const target = targetIn(here.cluster, b.name, row.connection, env);
+    if (!target) { one("unknown", noTarget(named, env)); continue; }
+    const off = addressOff(variable.text, target, here, {
+      named, is: "it is", binds: ", and the bundle binds it to",
+      noService: "its text is not one URL whose host is a cluster DNS name",
+      noWorkload: "its text is not the whole address of one workload in these inputs",
+    });
+    if (off) one(off.kind, { reason: off.reason });
+    else if (wholeUrl(variable.text).path !== (row.path ?? "")) one("contradicted", { reason: PATH_DIFFERS });
+    else one("evidenced", { matched: `the address of ${calledHere(target, here.join)}${atPort(target)}, the target of ${named}, with the same path` });
   }
   // A bundle that names a Worker: each of its rows bound to a connection is a
   // service binding of that Worker, which no variable sets.
@@ -1560,7 +1603,8 @@ function compareEnv(b, shown, join, cluster, env, say) {
  * before it serves, since a config generated from cluster.toml defines no
  * service of that name.
  */
-function compareBindings(bindings, start, join, cluster, env, say) {
+function compareBindings(bindings, start, here, say) {
+  const { cluster, env } = here;
   for (const r of bindings) {
     // A Worker inside the host is named by its external service: the host may
     // read a binding of the same name, and the flag names the service.
@@ -1568,37 +1612,23 @@ function compareBindings(bindings, start, join, cluster, env, say) {
     const one = (kind, basis) => say(hosted ? r.service : r.name, kind, basis);
     const binds = hosted ? `the Worker "${r.bundle}" inside it binds` : "the bundle binds";
     if (start.unread) { one("unknown", { reason: start.unread }); continue; }
-    const c = (cluster.connections ?? []).find((x) => x.from === r.bundle && x.name === r.connection);
-    const target = c?.targets?.find((t) => t.env === env);
-    if (!target) { one("unknown", { reason: `connection "${r.connection}" has no target in "${env}", so the bundle holds no address for it there` }); continue; }
+    const named = `connection "${r.connection}"`;
+    const target = targetIn(cluster, r.bundle, r.connection, env);
+    if (!target) { one("unknown", noTarget(named, env)); continue; }
     const given = start.flags.filter((f) => f.service === r.service);
     if (given.length === 0) {
       one("contradicted", { reason: `the workload gives workerd no address for its external service "${r.service}", which keeps the image's ${UNWIRED_ADDRESS}, where nothing answers` });
       continue;
     }
-    const { address, to } = given[given.length - 1];
-    const url = hostAndPort(address);
+    const url = hostAndPort(given[given.length - 1].address);
     if (url === null) { one("unknown", { reason: "its address is not a host and a port, so what it reaches is not shown" }); continue; }
-    if (isServiceTarget(target)) {
-      const s = serviceOf(target);
-      const at = serviceAddressed(url);
-      if (at === null) one("unknown", { reason: `its host is not a cluster DNS name, so whether it reaches ${serviceLabel(s)}, which connection "${r.connection}" reaches in "${env}", is not shown` });
-      else if (at.service !== s.name || at.namespace !== s.namespace) one("contradicted", { reason: `it is the address of ${serviceLabel({ name: at.service, namespace: at.namespace })}, and ${binds} it to connection "${r.connection}", which reaches ${serviceLabel(s)} in "${env}"` });
-      else if (at.port !== s.port) one("contradicted", { reason: `it reaches port ${at.port} of ${serviceLabel(s)}, and connection "${r.connection}" reaches port ${s.port}` });
-      else one("evidenced", { matched: `the address of ${serviceLabel(s)} at port ${s.port}, the target of connection "${r.connection}"` });
-      continue;
-    }
-    if (to === null) { one("unknown", { reason: `its address is not one workload's address in these inputs, so whether it reaches "${target.bundle}" is not shown` }); continue; }
-    const reaches = join.bundleCalled(to);
-    if (reaches === null && !join.named(target.bundle).some((x) => x.bundle)) {
-      one("unknown", { reason: `it is the address of "${to}", which is no bundle's name in "${env}", and no workload in these inputs is named ${join.lookedFor(target.bundle)}, which connection "${r.connection}" reaches there` });
-      continue;
-    }
-    if (reaches !== target.bundle) {
-      one("contradicted", { reason: `it is the address of "${to}"${reaches === null ? "" : ` (the bundle "${reaches}")`}, and ${binds} it to connection "${r.connection}", which reaches "${target.bundle}" in "${env}"` });
-      continue;
-    }
-    one("evidenced", { matched: `the address of ${join.lookedFor(target.bundle)}, the target of connection "${r.connection}"` });
+    const off = addressOff(url, target, here, {
+      named, is: "it is", binds: `, and ${binds} it to`,
+      noService: "its host is not a cluster DNS name",
+      noWorkload: "its address is not one workload's address in these inputs",
+    });
+    if (off) one(off.kind, { reason: off.reason });
+    else one("evidenced", { matched: `the address of ${calledHere(target, here.join)}${atPort(target)}, the target of ${named}` });
   }
   if (start.unread) return;
   const services = new Set(bindings.map((r) => r.service));
@@ -1667,6 +1697,9 @@ function unreadRow(a) {
   const row = a.label === "" ? "a row" : `a row granting ${a.label}`;
   return `in ${row}, the ${a.unread} is ${a.unreadReason}${a.principal ? ` (the row names ${a.principal})` : ""}`;
 }
+
+/** " at port 8080" of a Service cloister does not place, whose port is compared, and nothing of a bundle's. */
+const atPort = (target) => (isServiceTarget(target) ? ` at port ${serviceOf(target).port}` : "");
 
 /** The bundle cluster.toml declares by this name, or undefined. */
 function declaredBundle(cluster, name) {

@@ -231,6 +231,14 @@ that is the bundle there is held to it, field by field:
   does (a row that names none reads `latest`); or, for one bound to a
   connection, the whole address of the workload that connection reaches
   there, with the same path;
+- each address that an argument or a variable's text names
+  (`${CLOISTER_CONNECTION_ADDR_<connection>}` and its like,
+  [ADR-0078](adr/0078-needs-are-declared-once-every-placement-provides-them.md)
+  §5): the text around it is the same, and in its place is the address of what
+  the connection reaches there. Another workload's or Service's is
+  `contradicted`, and so is a port beside a host, or by itself, that is not the
+  one `cluster.toml` says a peer dials there. One that these inputs do not show
+  to be anybody's is `unknown`;
 - for a bundle that runs workerd, each binding of its Workers that leaves
   it. A binding is no variable, since workerd gives it from its config: the
   workload gives each binding's external service its address on workerd's

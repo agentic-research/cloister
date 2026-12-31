@@ -198,7 +198,7 @@
         "image": { "type": "string", "description": "The OCI image reference." },
         "ipcSocket": { "type": "string", "description": "Retired: a value is refused. Declare the socket as a port." },
         "httpPort": { "type": "integer", "minimum": 0, "description": "Retired: a value is refused. Declare the port." },
-        "args": { "type": "array", "items": { "type": "string" }, "description": "Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen." },
+        "args": { "type": "array", "items": { "type": "string" }, "description": "Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen, and ${CLOISTER_CONNECTION_ADDR_<connection>}, ${CLOISTER_CONNECTION_HOST_<connection>}, ${CLOISTER_CONNECTION_PORT_<connection>} and ${CLOISTER_CONNECTION_URL_<connection>} where it has the bundle dial that connection." },
         "env": { "type": "array", "items": { "$ref": "#/$defs/EnvVar" }, "description": "Environment variables to set for the bundle. Stored in clear, so not for secrets." },
         "entryPoint": { "type": "string", "description": "The binary the bundle starts, in place of the image's entrypoint; the image's own arguments are then not passed. Absolute, and required, for a microvm bundle." },
         "executionMode": { "type": "string", "description": "'microvm' to run as a guest in a microVM, or 'process' for a bundle that is not yet a guest. 'process' needs executionModeRationale." },
@@ -322,7 +322,7 @@
       "description": "One environment variable. Its value is a literal, the address of a connection, or a secret reference. A secret may also name the connection whose address it holds.",
       "properties": {
         "name": { "type": "string", "description": "The variable's name. Not empty, and without '=' or NUL." },
-        "value": { "type": "string", "description": "The value, passed as written. Stored in clear. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port of the bundle's listen, as in args. Leave empty when connection or secret is set." },
+        "value": { "type": "string", "description": "The value, passed as written. Stored in clear. ${CLOISTER_ADDR_<port>} and ${CLOISTER_CONNECTION_ADDR_<connection>}, and the others that args takes, become the placement's address of that port or connection of the bundle's. Leave empty when connection or secret is set." },
         "connection": { "type": "string", "description": "The name of one of this bundle's connections. Alone: the variable is set to that connection's address in the placement being lowered. With secret: the secret holds that address, and nothing is written." },
         "path": { "type": "string", "description": "Text appended to the connection's address, for example '/api'. Only with connection." },
         "secret": { "type": "string", "description": "The name of a secret the value is read from. The value itself is never stored here." },

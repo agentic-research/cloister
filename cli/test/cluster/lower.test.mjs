@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import { emitK8sDir, FindingsRefusal, lowerDir, main as clusterMain } from "../../commands/cluster.mjs";
 import { FAIL_ON_KINDS } from "../../commands/inspect.mjs";
-import { lowerEnvironment } from "../../commands/runtime-plan.mjs";
+import { guestAddresses, lowerEnvironment } from "../../commands/runtime-plan.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { connectionKey, envSource, secretBorne, secretIn, secretReads, toLabel } from "../../lib/cluster/connections.mjs";
@@ -348,6 +348,9 @@ test("a bundle lowered with a Service has a name Kubernetes creates a Service un
   });
 });
 
+/** Where the guest of a bundle `name` with no port finds what `dials` presents it (`guestAddresses`). */
+const presented = (name, dials = new Map()) => guestAddresses({ name, kind: { external: {} }, ports: [], placements: [] }, "local", dials);
+
 test("a microVM env row: a secret is refused, an unknown connection is refused, a literal is unchanged", () => {
   assert.throws(
     () => lowerEnvironment("orders", [{ name: "LOG_LEVEL", value: "debug" }, { name: "DB_PASSWORD", value: "", secret: "orders-db" }]),
@@ -356,16 +359,16 @@ test("a microVM env row: a secret is refused, an unknown connection is refused, 
   // No grant presents a connection the bundle does not declare here, so there
   // is no address to write, and the workload is not started without it.
   assert.throws(
-    () => lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", connection: "payments" }]),
-    /is bound to connection "payments", which this bundle does not declare for this environment, so no grant presents it/,
+    () => lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", connection: "payments" }], presented("orders")),
+    new Error('bundle "orders" env "PAYMENTS_URL" names connection "payments", which this bundle does not declare for this environment, so no grant presents it'),
   );
   const dials = new Map([[connectionKey("orders", "payments"), { guestPort: 8443, appProtocol: "art.http", to: "payments" }]]);
-  assert.deepEqual(lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", connection: "payments", path: "/v1" }], dials), [{ name: "PAYMENTS_URL", value: "http://127.0.0.1:8443/v1" }]);
+  assert.deepEqual(lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", connection: "payments", path: "/v1" }], presented("orders", dials)), [{ name: "PAYMENTS_URL", value: "http://127.0.0.1:8443/v1" }]);
   // A connection is found by the bundle that declares it and its name: another
   // bundle's connection of that name presents nothing to this one.
   assert.throws(
-    () => lowerEnvironment("billing", [{ name: "PAYMENTS_URL", value: "", connection: "payments" }], dials),
-    /bundle "billing" environment variable "PAYMENTS_URL" is bound to connection "payments", which this bundle does not declare/,
+    () => lowerEnvironment("billing", [{ name: "PAYMENTS_URL", value: "", connection: "payments" }], presented("billing", dials)),
+    new Error('bundle "billing" env "PAYMENTS_URL" names connection "payments", which this bundle does not declare for this environment, so no grant presents it'),
   );
   // A literal row, with the new fields empty as the parser leaves them, is unchanged.
   assert.deepEqual(lowerEnvironment("orders", [{ name: "A", value: "1", connection: "", path: "", secret: "", secretKey: "" }]), [{ name: "A", value: "1" }]);
@@ -603,13 +606,13 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     assert.ok(smokeScript().includes('sh "$WORK/k8s/apply.sh" --context "$CONTEXT"'), "dev/lowered-kind.sh does not apply with the apply.sh cluster k8s writes");
     assert.ok(smokeScript().includes('must_be_left "$WORK/k8s" ""'), "dev/lowered-kind.sh does not ask the leftovers.sh cluster k8s writes");
     assert.ok(!/apply -n/.test(smokeScript()), "dev/lowered-kind.sh applies a directory in a namespace it chose");
-    // caller by an env binding, probe by a literal address in an argument, and
+    // caller by an env binding, probe by the address its argument names, and
     // reader by the value of a Secret that is in a file of its own, and by the
-    // token that its manifest gives its pod. caller's
-    // second address names a Service cloister does not place, which its
-    // connection "ledger" declares, its third a port that callers of any kind
-    // reach, its fourth the Service store's operator named after the bundle, and
-    // its last the port of published that vm does not dial.
+    // token that its manifest gives its pod. caller's second address names a
+    // Service cloister does not place, which its connection "ledger" declares,
+    // its third a port that callers of any kind reach, its fourth the Service
+    // store's operator named after the bundle, and its last the port of
+    // published that vm does not dial.
     assert.deepEqual(checked.references.map((r) => [r.bundle, r.where ?? r.token, r.to ?? r.service, r.connections]), [
       ["caller", "env SERVER_URL", "server", ["server"]],
       ["caller", "env LEDGER_URL", { name: "ledger", namespace: "ops" }, ["ledger"]],
@@ -1222,7 +1225,10 @@ test("the Knative smoke's cluster.toml lowers and passes cluster k8s, with the g
     const [web] = objectsIn(readFileSync(join(dir, "web.yaml"), "utf8"));
     assert.deepEqual([web.apiVersion, web.metadata.namespace, web.metadata.labels["networking.knative.dev/visibility"]], ["serving.knative.dev/v1", "web", "cluster-local"]);
     // The two addresses the smoke reads back: kubernetes → knative on 80, and knative → kubernetes on 80 too, where api listens.
-    assert.equal(containerOf(readFileSync(join(dir, "client.yaml"), "utf8")).env[0].value, "http://web.web.svc.cluster.local");
+    // The first is given as one URL, and as a host and a port apart.
+    assert.deepEqual(containerOf(readFileSync(join(dir, "client.yaml"), "utf8")).env.map(({ name, value }) => [name, value]), [
+      ["WEB_URL", "http://web.web.svc.cluster.local"], ["WEB_HOST", "web.web.svc.cluster.local"], ["WEB_PORT", "80"],
+    ]);
     assert.equal(web.spec.template.spec.containers[0].env[0].value, "http://api.api.svc.cluster.local");
     // What each program keeps of root's rights, which the smoke asks the kernel.
     const [rooted, atAPort, ...others] = written.map((file) => objectsIn(readFileSync(join(dir, file), "utf8")).find((o) => o.spec?.template).spec.template.spec.containers[0].securityContext);
@@ -1233,13 +1239,16 @@ test("the Knative smoke's cluster.toml lowers and passes cluster k8s, with the g
     // manifest does not ask for it, since Knative takes none that does.
     assert.deepEqual(written.flatMap((file) => podsIn(objectsIn(readFileSync(join(dir, file), "utf8"))).map(({ spec }) => spec.automountServiceAccountToken)), [false, false, false, false, undefined, false]);
     smokeRuns(
+      `for at in '$WEB_URL' 'http://$WEB_HOST:$WEB_PORT'; do\n`,
       'must_keep web "pod/$pod" "$ROOTS_RIGHTS" allowed web', 'must_keep api deployment/api "$LOW_PORT_RIGHT" refused',
       'for bundle in client outsider; do must_keep "$bundle" "deployment/$bundle" "$NO_RIGHTS" refused; done',
       'must_hold web "pod/$pod" "no token" web', 'for bundle in api client outsider; do must_hold "$bundle" "deployment/$bundle" "no token"; done',
       'must_keep watcher "pod/$watcher" "$NO_RIGHTS" refused watcher', 'must_hold watcher "pod/$watcher" "a token" watcher', 'must_be_known watcher "pod/$watcher" watcher',
     );
     const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
-    assert.deepEqual(checked.references.map((r) => [r.bundle, r.to, r.connections]).sort(), [["client", "web", ["web"]], ["watcher", undefined, ["cluster-api"]], ["web", "api", ["api"]]]);
+    assert.deepEqual(checked.references.map((r) => [r.bundle, r.where, r.to, r.connections]).sort(), [
+      ["client", "env WEB_HOST", "web", ["web"]], ["client", "env WEB_URL", "web", ["web"]], ["watcher", undefined, undefined, ["cluster-api"]], ["web", "env API_URL", "api", ["api"]],
+    ]);
     // The three calls into Knative's ingress or a host outside that the smoke
     // sees refused, as policy: only client may call a pod wherever it is.
     const calls = (bundle) => objectsIn(readFileSync(join(dir, `k8s/${bundle}/20-networkpolicy.yaml`), "utf8")).find((p) => p.metadata.name === `cloister-calls-${bundle}`).spec.egress;
@@ -1430,7 +1439,7 @@ for (const [what, edit, message] of [
 
 test("a microVM is given no secret, whatever the secret holds", () => {
   assert.throws(
-    () => lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", secret: "payments-url", connection: "payments" }], new Map([[connectionKey("orders", "payments"), { guestPort: 8080, appProtocol: "art.http", to: "payments" }]])),
+    () => lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", secret: "payments-url", connection: "payments" }], presented("orders", new Map([[connectionKey("orders", "payments"), { guestPort: 8080, appProtocol: "art.http", to: "payments" }]]))),
     /is bound to secret "payments-url"; a launch plan carries no secret/,
   );
 });

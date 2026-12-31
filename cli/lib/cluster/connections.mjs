@@ -1447,34 +1447,46 @@ export const EVERY_ADDRESS = "0.0.0.0";
 /** What begins an address token in `args` or an env row's value, and nothing else there (ADR-0078 §5). */
 export const ADDRESS_TOKEN_PREFIX = "${CLOISTER_";
 
-/** The forms of an address token, and what each gives of a port's address. */
+/** The forms of an address token, and what each gives of an address. Only a connection's has a URL, which is what a row bound to it holds. */
 const ADDRESS_FORMS = Object.freeze({
+  URL: (a) => a.bound,
   ADDR: (a) => `${a.host}:${a.number}`,
   HOST: (a) => a.host,
   PORT: (a) => String(a.number),
 });
 
+/** The token that gives `form` of where connection `name` is dialled. */
+const connectionToken = (form, name) => `${ADDRESS_TOKEN_PREFIX}CONNECTION_${form}_${name}}`;
+
 /**
- * The address tokens in one argument or value, in order: each `{at, end, form, port}`,
- * `form` being ADDR, HOST or PORT and `port` the name of the port it gives.
- * `problem` is the index of the first `${CLOISTER_` that begins no token, or
- * null. Port names are IANA service names (`portNameProblem`), so a token's
- * name is lowercase letters, digits and hyphens.
+ * The address tokens in one argument or value, in order. Each is `{at, end,
+ * form}` with the name of what it gives the address of: `port`, one of the
+ * bundle's own, where it listens (`${CLOISTER_ADDR_<port>}`), or `connection`,
+ * one of its connections, where it is dialled
+ * (`${CLOISTER_CONNECTION_ADDR_<connection>}`). `form` is ADDR, HOST or PORT,
+ * or a connection's URL. `problem` is the index of the first `${CLOISTER_`
+ * that begins no token, or null. Port names are IANA service names
+ * (`portNameProblem`), so a token's port is lowercase letters, digits and
+ * hyphens. A connection's name is any text, and a token gives it to its brace.
  *
  * @param {string} arg
- * @returns {{tokens: Array<{at: number, end: number, form: string, port: string}>, problem: number | null}}
+ * @returns {{tokens: Array<{at: number, end: number, form: string, port?: string, connection?: string}>, problem: number | null}}
  */
 export function addressTokens(arg) {
-  const token = /\$\{CLOISTER_(ADDR|HOST|PORT)_([a-z0-9-]+)\}/y;
+  const token = /\$\{CLOISTER_(?:(ADDR|HOST|PORT)_([a-z0-9-]+)|CONNECTION_(URL|ADDR|HOST|PORT)_([^{}]+))\}/y;
   const tokens = [];
   for (let at = arg.indexOf(ADDRESS_TOKEN_PREFIX); at !== -1; at = arg.indexOf(ADDRESS_TOKEN_PREFIX, token.lastIndex)) {
     token.lastIndex = at;
     const match = token.exec(arg);
     if (match === null) return { tokens, problem: at };
-    tokens.push({ at, end: token.lastIndex, form: match[1], port: match[2] });
+    const [, own, port, form, connection] = match;
+    tokens.push({ at, end: token.lastIndex, ...(own ? { form: own, port } : { form, connection }) });
   }
   return { tokens, problem: null };
 }
+
+/** The connections whose address an argument or a value names, each once. */
+export const connectionsNamedIn = (written) => [...new Set(addressTokens(written).tokens.flatMap((t) => t.connection ?? []))];
 
 /**
  * Where each of a bundle's TCP ports listens in `env` (ADR-0078 §5): at the
@@ -1491,9 +1503,21 @@ export function addressTokens(arg) {
  * `ports` is null where the bundle is not placed in `env`, and `where` names
  * the bundle and env for a refusal.
  *
+ * @typedef {object} Addresses what a placement gives a bundle for the addresses
+ *   its args and env rows name (`startOf`, `rowValue`)
+ * @property {string} where the bundle and its placement, for a refusal
+ * @property {Map<string, {host: string, number: number}> | null} ports where
+ *   each of its own TCP ports listens
+ * @property {(connection: string, what: string) => {host?: string, number?: number, bound: string}} [dialled]
+ *   where it dials one of its connections: the host and number, and what a row
+ *   bound to the connection holds (`bound`), which is the URL of the two, "" in
+ *   a protocol that has none (`urlOf`), or the path of a port served on a unix
+ *   socket, which has no host or number. It throws where the placement has none
+ *   to give, naming `what`, the argument or the row that asks.
+ *
  * @param {object} bundle a validated bundle (the zod shape)
  * @param {string} env
- * @returns {{where: string, ports: Map<string, {host: string, number: number}> | null}}
+ * @returns {Addresses}
  */
 export function listenAddresses(bundle, env) {
   const checkable = checkableBundle(bundle);
@@ -1557,21 +1581,34 @@ export function hostTarget(cluster, from, name) {
 }
 
 /**
- * `written`, an argument or an env row's value, with each address token
- * replaced by what `addresses` gives its port. The parser refuses a token it
- * cannot give (`assertEnvBindings`), so a refusal here is a reader that passed
- * no placement's addresses, or a bundle where it is not placed. `what` names
- * the argument or the row.
+ * An argument or an env row's value in pieces, as a placement gives it: text,
+ * an address of a connection as `{form, connection}`, text, and so on, with
+ * text first and last. An address of one of the bundle's own ports is text
+ * here, what `addresses` gives its port. The parser refuses a token no
+ * placement can give (`assertEnvBindings`), so a refusal here is a reader that
+ * passed no placement's addresses, or a bundle where it is not placed. `what`
+ * names the argument or the row.
+ *
+ * @param {string} written
+ * @param {string} what
+ * @param {Addresses} [addresses]
+ * @returns {Array<string | {form: string, connection: string}>}
  */
-function withAddresses(written, what, addresses) {
+export function addressPieces(written, what, addresses) {
   const { tokens, problem } = addressTokens(written);
   if (problem !== null) {
     throw new Error(`${what} holds ${JSON.stringify(ADDRESS_TOKEN_PREFIX)} where no address token begins, which the parser refuses (ADR-0078 §5)`);
   }
-  if (tokens.length === 0) return written;
+  const pieces = [];
   let out = "";
   let last = 0;
   for (const token of tokens) {
+    if (token.connection !== undefined) {
+      pieces.push(out + written.slice(last, token.at), { form: token.form, connection: token.connection });
+      out = "";
+      last = token.end;
+      continue;
+    }
     const address = addresses?.ports?.get(token.port);
     if (address === undefined) {
       throw new Error(
@@ -1583,8 +1620,30 @@ function withAddresses(written, what, addresses) {
     out += written.slice(last, token.at) + ADDRESS_FORMS[token.form](address);
     last = token.end;
   }
-  return out + written.slice(last);
+  return [...pieces, out + written.slice(last)];
 }
+
+/** Where `addresses` has the bundle dial connection `name`, for `what`: an argument or a row. */
+function dialledFor(name, what, addresses) {
+  if (addresses?.dialled === undefined) {
+    throw new Error(`${what} names the address of connection "${name}", which its placement gives, and no placement's addresses were given (ADR-0078 §5)`);
+  }
+  return addresses.dialled(name, what);
+}
+
+/** `written`, an argument or an env row's value, with each address it names as `addresses` gives it (`addressPieces`). */
+const withAddresses = (written, what, addresses) => addressPieces(written, what, addresses)
+  .map((piece) => (typeof piece === "string" ? piece : ADDRESS_FORMS[piece.form](dialledFor(piece.connection, what, addresses))))
+  .join("");
+
+/**
+ * Why no variable is bound to a connection whose protocol has no URL form
+ * (`URL_SCHEMES`), and what to write instead.
+ */
+export const noUrlForm = ({ name, appProtocol }) =>
+  `connection "${name}" speaks "${appProtocol}", which has no URL form. In place of \`connection\`, write the text its program takes as the row's ` +
+  `\`value\`, with ${connectionToken("ADDR", name)} where its host and port stand, or ${connectionToken("HOST", name)} and ` +
+  `${connectionToken("PORT", name)} (ADR-0078 §5)`;
 
 /**
  * What a bundle starts with, as every placement lowers it. `command` (its
@@ -1595,12 +1654,13 @@ function withAddresses(written, what, addresses) {
  * Knative as `command` and `args`, and a microVM plan as its artifact's
  * `entrypoint` and `args`. `inspect` reads a bundle's start here too.
  *
- * An address token in `args` becomes what `addresses` gives its port: the
- * placement's, from `listenAddresses`, or the dev launcher's, from
- * `hostAddresses` (ADR-0078 §5). Every other argument is passed as written.
+ * An address token in `args` becomes what `addresses` gives (ADR-0078 §5): its
+ * port's, from `listenAddresses` or, for the dev launcher, `hostAddresses`, or
+ * its connection's, from the placement. Every other argument is passed as
+ * written.
  *
  * @param {object | undefined} external the bundle's external facet
- * @param {ReturnType<typeof listenAddresses>} [addresses]
+ * @param {Addresses} [addresses]
  */
 export function startOf(external, addresses) {
   return {
@@ -1610,15 +1670,27 @@ export function startOf(external, addresses) {
 }
 
 /**
- * The value an env row writes, as every placement gives it: each address
- * token in it becomes what `addresses` gives its port, as in an argument
- * (`startOf`; ADR-0078 §5, amended 2026-12-27), and the rest is as written.
+ * What an env row sets its variable to, as every placement gives it. A row's
+ * own value is as written, but for each address token in it, which becomes
+ * what `addresses` gives, as in an argument (`startOf`; ADR-0078 §5, amended
+ * 2026-12-27). A row bound to a connection holds that connection's URL, or the
+ * path of the socket it reaches, and then the row's `path`.
  *
- * @param {{name: string, value: string}} row a row whose value is its own (`envSource`)
- * @param {ReturnType<typeof listenAddresses>} [addresses]
+ * @param {{name: string, value: string, connection?: string, path?: string}} row
+ *   a row that reads no secret (`envSource`)
+ * @param {Addresses} [addresses]
  */
 export function rowValue(row, addresses) {
-  return withAddresses(text(row.value), `env ${JSON.stringify(row.name)}`, addresses);
+  const what = `env ${JSON.stringify(row.name)}`;
+  const connection = text(row.connection);
+  if (connection === "") return withAddresses(text(row.value), what, addresses);
+  const { host, number, bound } = dialledFor(connection, what, addresses);
+  // The parser takes such a row where the connection reaches a socket in
+  // another environment (`assertEnvBindings`).
+  if (bound === "") {
+    throw new Error(`${addresses.where}: ${what} is bound to connection "${connection}", which is dialled at ${host}:${number} there in a protocol with no URL form for a variable to hold (ADR-0078 §5)`);
+  }
+  return `${bound}${text(row.path)}`;
 }
 
 /**
@@ -1649,7 +1721,8 @@ export function envSource(row, bundle, env) {
  * `secret` AND `connection` says so: "this secret holds the address of that
  * connection". The value still comes from the secret. The edge is DECLARED,
  * not observed, and every report that shows it says which. A row bound to a
- * connection says it too, where a placement reads that variable from a secret.
+ * connection says it too, where a placement reads that variable from a secret,
+ * and so does a row whose text names a connection's address.
  *
  * The secret is named as environment `env` calls it (`secretIn`), and as its
  * row does when no environment is given.
@@ -1662,9 +1735,11 @@ export function secretBorne(bundles, env) {
   const out = new Map();
   for (const b of bundles ?? []) {
     for (const row of b?.kind?.external?.env ?? []) {
-      if (envSource(row, b, env) !== "secret" || text(row?.connection) === "") continue;
-      const key = `${b.name}\u0000${row.connection}`;
-      if (!out.has(key)) out.set(key, { secret: secretIn(row, b, env).secret, env: row.name });
+      if (envSource(row, b, env) !== "secret") continue;
+      for (const connection of text(row.connection) !== "" ? [row.connection] : connectionsNamedIn(text(row.value))) {
+        const key = `${b.name}\u0000${connection}`;
+        if (!out.has(key)) out.set(key, { secret: secretIn(row, b, env).secret, env: row.name });
+      }
     }
   }
   return out;
@@ -1775,12 +1850,12 @@ export function assertEnvBindings(bundles, connections) {
     const nul = (what) => new Error(`${what} holds a NUL character, which no placement can give: a process takes each argument and variable as a C string, which a NUL ends`);
     // An address token is read in args and in an env row's value (ADR-0078
     // §5), so its prefix anywhere else is text no placement would replace.
-    const unread = (what) => new Error(`${what} holds ${JSON.stringify(ADDRESS_TOKEN_PREFIX)}, which is read only in args and in an env row's value, where it names the address a placement gives one of the bundle's ports (ADR-0078 §5)`);
+    const unread = (what) => new Error(`${what} holds ${JSON.stringify(ADDRESS_TOKEN_PREFIX)}, which is read only in args and in an env row's value, where it names an address the bundle's placement gives: where one of its ports listens, or where one of its connections is dialled (ADR-0078 §5)`);
     if (text(external?.entryPoint).includes("\u0000")) throw nul(`bundle "${b.name}" entryPoint`);
     if (text(external?.entryPoint).includes(ADDRESS_TOKEN_PREFIX)) throw unread(`bundle "${b.name}" entryPoint`);
     for (const [i, arg] of (external?.args ?? []).entries()) {
       if (text(arg).includes("\u0000")) throw nul(`bundle "${b.name}" args[${i}]`);
-      assertAddressTokens(b, `bundle "${b.name}" args[${i}]`, text(arg));
+      assertAddressTokens(b, `bundle "${b.name}" args[${i}]`, text(arg), bundles, connections);
     }
     assertPresentedNumbers(b);
     const names = new Set();
@@ -1793,7 +1868,7 @@ export function assertEnvBindings(bundles, connections) {
         if (text(row?.[field]).includes("\u0000")) throw nul(`${where} ${field}`);
         if (field !== "value" && text(row?.[field]).includes(ADDRESS_TOKEN_PREFIX)) throw unread(`${where} ${field}`);
       }
-      assertAddressTokens(b, `${where} value`, text(row?.value));
+      assertAddressTokens(b, `${where} value`, text(row?.value), bundles, connections);
       // A variable has one value. Two rows of one name would each be emitted,
       // and which one the bundle reads would be up to the placement.
       if (names.has(name)) {
@@ -1826,12 +1901,20 @@ export function assertEnvBindings(bundles, connections) {
             (own.length ? ` (it declares: ${own.join(", ")})` : " (it declares none)"),
         );
       }
-      // A socket's address is its path, and there is no URL to append to.
-      if (text(row?.path) !== "" && source === "connection") {
+      if (source === "connection") {
         const c = connections.find((x) => x.from === b.name && x.name === row.connection);
-        const socket = c.targets.find((t) => isSocketPort(bundles.find((x) => x.name === t.bundle)?.ports?.find((p) => p.name === t.port)));
-        if (socket) {
+        const socket = socketTarget(c, bundles);
+        // A socket's address is its path, and there is no URL to append to.
+        if (socket && text(row.path) !== "") {
           throw new Error(`${where} appends path ${JSON.stringify(row.path)} to connection "${row.connection}", whose target in env "${socket.env}" is the unix socket "${socket.bundle}.${socket.port}": a socket's address is its path, with nothing to append to`);
+        }
+        // Any other target's address is a URL, so its protocol has one. A row
+        // read from a secret in every environment holds what its operator
+        // wrote, and a Worker's row is a binding. Where the connection reaches
+        // a socket in one environment and a number in another, the row is the
+        // first one's, and a placement refuses it in the second (`rowValue`).
+        if (!socket && urlOf(c.appProtocol, "") === "" && placedEnvRows(b).includes(row) && c.targets.some((t) => envSource(row, b, t.env) === "connection")) {
+          throw new Error(`${where} is bound to a connection it cannot hold the address of: ${noUrlForm(c)}`);
         }
       }
     }
@@ -1857,23 +1940,34 @@ function assertPresentedNumbers(b) {
   }
 }
 
+/** The target of connection `c` that is a port served on a unix socket, in whichever env has one. */
+const socketTarget = (c, bundles) => c.targets.find((t) => isSocketPort(bundles.find((x) => x.name === t.bundle)?.ports?.find((p) => p.name === t.port)));
+
 /**
  * Refuse an argument, or an env row's value, that holds `${CLOISTER_` where no
- * address token begins, or a token naming a port the bundle does not declare
- * or one served on a unix socket, which has no host or number to give
- * (ADR-0078 §5).
+ * address token begins, or a token that names what has no address to give in
+ * every placement (ADR-0078 §5): a port the bundle does not declare or a
+ * connection it does not, one served on a unix socket, which has no host or
+ * number, or the URL of a protocol that has none. A Worker's connections are
+ * bindings, so nothing it is given in text names one.
  */
-function assertAddressTokens(b, where, written) {
+function assertAddressTokens(b, where, written, bundles, connections) {
   const { tokens, problem } = addressTokens(written);
   if (problem !== null) {
     throw new Error(
       `${where} holds ${JSON.stringify(ADDRESS_TOKEN_PREFIX)} at character ${problem} where no address token begins. ` +
         `It begins \${CLOISTER_ADDR_<port>}, \${CLOISTER_HOST_<port>} or \${CLOISTER_PORT_<port>}, <port> being the name of one of ` +
-        `the bundle's TCP ports, and nothing else (ADR-0078 §5)`,
+        `the bundle's TCP ports, or ${connectionToken("URL", "<connection>")}, ${connectionToken("ADDR", "<connection>")}, ` +
+        `${connectionToken("HOST", "<connection>")} or ${connectionToken("PORT", "<connection>")}, <connection> being the name of ` +
+        "one of its connections, and nothing else (ADR-0078 §5)",
     );
   }
   for (const token of tokens) {
     const named = written.slice(token.at, token.end);
+    if (token.connection !== undefined) {
+      assertNamedConnection(b, `${where} names ${named}`, token, bundles, connections);
+      continue;
+    }
     const port = (b.ports ?? []).find((p) => p.name === token.port);
     if (!port) {
       const own = (b.ports ?? []).filter((p) => !isSocketPort(p)).map((p) => p.name);
@@ -1886,6 +1980,35 @@ function assertAddressTokens(b, where, written) {
     if (isSocketPort(port)) {
       throw new Error(`${where} names ${named}, but port "${token.port}" is the unix socket ${JSON.stringify(port.socket)}, which has no host or number: name its path (ADR-0078 §5)`);
     }
+  }
+}
+
+/** What `assertAddressTokens` asks of a token that names a connection. */
+function assertNamedConnection(b, names, { form, connection }, bundles, connections) {
+  if (text(b.workerdServiceName) !== "") {
+    throw new Error(`${names}, but the bundle is the Worker "${b.workerdServiceName}", which reaches a connection through its binding: an env row with \`connection\` (ADR-0075 §14)`);
+  }
+  const own = connections.filter((c) => c.from === b.name);
+  const c = own.find((x) => x.name === connection);
+  if (!c) {
+    throw new Error(
+      `${names}, but bundle "${b.name}" declares no connection "${connection}"` +
+        (own.length ? ` (it declares: ${own.map((x) => x.name).join(", ")})` : " (it declares none)") +
+        ". Declare it in [[connections]] (ADR-0078 §5)",
+    );
+  }
+  const socket = socketTarget(c, bundles);
+  if (socket) {
+    throw new Error(
+      `${names}, but connection "${connection}" reaches the unix socket "${socket.bundle}.${socket.port}" in env "${socket.env}", which has no host or number. ` +
+        "An env row with `connection` holds the socket's path (ADR-0078 §5)",
+    );
+  }
+  if (form === "URL" && urlOf(c.appProtocol, "") === "") {
+    throw new Error(
+      `${names}, but connection "${connection}" speaks "${c.appProtocol}", which has no URL form. Write the text its program takes, with ` +
+        `${connectionToken("ADDR", connection)} where its host and port stand (ADR-0078 §5)`,
+    );
   }
 }
 
@@ -1987,10 +2110,14 @@ export function channelSocketPath(channelDir, bundle, portName) {
 
 /**
  * How an app_protocol label is dialled as a URL. A label not listed has no
- * URL form: a variable that needs one is set with a literal value. One table,
+ * URL form: a variable that needs its address says where in its text it
+ * stands (`${CLOISTER_CONNECTION_ADDR_<connection>}`, ADR-0078 §5). One table,
  * so every placement writes an address for the same protocols.
  */
 export const URL_SCHEMES = Object.freeze({ "art.http": "http", "art.http2": "http", "art.grpc": "http", "art.mcp-jsonrpc": "http" });
+
+/** The URL of `authority`, a host and the port it is dialled on, for what speaks `appProtocol`, or "" where that has no URL form. */
+export const urlOf = (appProtocol, authority) => (Object.hasOwn(URL_SCHEMES, appProtocol) ? `${URL_SCHEMES[appProtocol]}://${authority}` : "");
 
 /**
  * Lower bundle `options.bundle`'s declared ports and outbound connections to
