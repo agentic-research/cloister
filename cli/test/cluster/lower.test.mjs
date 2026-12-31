@@ -154,6 +154,8 @@ const SMOKE_K8S_FLAGS = `--locked --fail-on ${STRICT.join(",")}`;
 const smokeScript = () => readFileSync(fileURLToPath(new URL("../../../dev/lowered-kind.sh", import.meta.url)), "utf8");
 // The cluster directory of the kind smoke's `kubernetes` scenario.
 const KIND_SMOKE = "test/e2e/lowered-kind";
+// And of its `knative` one.
+const KNATIVE_SMOKE = "test/e2e/lowered-knative";
 // The smoke's edits to what lowering writes, as an operator would make them
 // (dev/lowered-kind-edits.mjs). The smoke makes them with the same function.
 const SMOKE_NODE_PORT_LINES = Object.values(KIND_SMOKE_NODE_PORTS).map(({ file, port, nodePort }) => `node "$ROOT/dev/publish-node-port.mjs" "$WORK/${file}" ${port} ${nodePort}`);
@@ -1214,10 +1216,9 @@ test("a placement cannot open a port the bundle keeps to itself, and the fields 
 // The input of the Knative kind smoke (`dev/lowered-kind.sh knative`, its own
 // CI job), kept from rotting where no cluster is available.
 test("the Knative smoke's cluster.toml lowers and passes cluster k8s, with the graph the smoke observes", async () => {
-  const input = readFileSync(fileURLToPath(new URL("../../../test/e2e/lowered-knative/cluster.toml", import.meta.url)), "utf8");
-  await inDir(input, async (dir) => {
+  await inCopyOf(KNATIVE_SMOKE, async (dir) => {
     const { written } = await lowerDir({ root: dir, env: "local" });
-    assert.deepEqual(written, ["web.yaml", "api.yaml", "client.yaml", "outsider.yaml", "watcher.yaml"]);
+    assert.deepEqual(written, ["web.yaml", "api.yaml", "client.yaml", "outsider.yaml", "watcher.yaml", "site.yaml"]);
     const [web] = objectsIn(readFileSync(join(dir, "web.yaml"), "utf8"));
     assert.deepEqual([web.apiVersion, web.metadata.namespace, web.metadata.labels["networking.knative.dev/visibility"]], ["serving.knative.dev/v1", "web", "cluster-local"]);
     // The two addresses the smoke reads back: kubernetes → knative on 80, and knative → kubernetes on 80 too, where api listens.
@@ -1227,10 +1228,10 @@ test("the Knative smoke's cluster.toml lowers and passes cluster k8s, with the g
     const [rooted, atAPort, ...others] = written.map((file) => objectsIn(readFileSync(join(dir, file), "utf8")).find((o) => o.spec?.template).spec.template.spec.containers[0].securityContext);
     assert.deepEqual([rooted.runAsUser, rooted.capabilities.add, rooted.capabilities.drop.length], [0, undefined, 7]);
     assert.deepEqual([atAPort.runAsUser, atAPort.capabilities], [undefined, { add: ["NET_BIND_SERVICE"], drop: ["ALL"] }]);
-    assert.deepEqual(others.map(({ runAsUser, capabilities }) => [runAsUser, capabilities]), Array(3).fill([undefined, { drop: ["ALL"] }]));
+    assert.deepEqual(others.map(({ runAsUser, capabilities }) => [runAsUser, capabilities]), Array(4).fill([undefined, { drop: ["ALL"] }]));
     // And which hold a token for the cluster's API server: watcher's alone, whose
     // manifest does not ask for it, since Knative takes none that does.
-    assert.deepEqual(written.flatMap((file) => podsIn(objectsIn(readFileSync(join(dir, file), "utf8"))).map(({ spec }) => spec.automountServiceAccountToken)), [false, false, false, false, undefined]);
+    assert.deepEqual(written.flatMap((file) => podsIn(objectsIn(readFileSync(join(dir, file), "utf8"))).map(({ spec }) => spec.automountServiceAccountToken)), [false, false, false, false, undefined, false]);
     smokeRuns(
       'must_keep web "pod/$pod" "$ROOTS_RIGHTS" allowed web', 'must_keep api deployment/api "$LOW_PORT_RIGHT" refused',
       'for bundle in client outsider; do must_keep "$bundle" "deployment/$bundle" "$NO_RIGHTS" refused; done',
@@ -1255,7 +1256,35 @@ test("the Knative smoke's cluster.toml lowers and passes cluster k8s, with the g
     assert.deepEqual(checked.applies.find((a) => a.bundle === "web"), { bundle: "web", namespace: "web" });
   });
   const script = readFileSync(fileURLToPath(new URL("../../../dev/lowered-kind.sh", import.meta.url)), "utf8");
-  for (const name of ["web", "api", "client", "outsider", "watcher", "test/e2e/lowered-knative/cluster.toml"]) assert.ok(script.includes(name), `dev/lowered-kind.sh does not mention "${name}"`);
+  for (const name of ["web", "api", "client", "outsider", "watcher", "site", "test/e2e/lowered-knative/cluster.toml"]) assert.ok(script.includes(name), `dev/lowered-kind.sh does not mention "${name}"`);
+});
+
+test("the Knative smoke's site answers a host outside the cluster by the two names the smoke asks for, and web's port has it answer by none", async () => {
+  await inCopyOf(KNATIVE_SMOKE, async (dir) => {
+    await lowerDir({ root: dir, env: "local" });
+    const k8s = () => emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
+    const { files } = await k8s();
+    assert.deepEqual(files.filter((f) => f.startsWith("site/")), ["site/00-namespace.yaml", "site/10-1-site-name.yaml", "site/10-2-site.yaml", "site/20-networkpolicy.yaml"]);
+    const [mapping, service] = ["10-1-site-name.yaml", "10-2-site.yaml"].map((file) => objectsIn(readFileSync(join(dir, "k8s/site", file), "utf8"))[0]);
+    assert.deepEqual([service.metadata.name, service.metadata.namespace, service.metadata.labels["networking.knative.dev/visibility"]], ["site", "site", undefined]);
+    assert.deepEqual([mapping.kind, mapping.metadata.name, mapping.spec.ref.name], ["DomainMapping", "site.example.org", "site"]);
+    // Knative gives a Service the name <service>.<namespace>.<domain>, and the smoke gives the cluster its domain.
+    smokeRuns(
+      `--patch '{"data":{"example.com":""}}'`, '"autocreate-cluster-domain-claims":"true"',
+      "must_answer_outside site site.site.example.com\n", "must_answer_outside site site.example.org\n",
+      'for name in web.web.example.com web.web.svc.cluster.local; do must_have_no_name web "$name"; done\n',
+      'must_keep site "pod/$site" "$NO_RIGHTS" refused site', 'must_hold site "pod/$site" "no token" site',
+      '\n  node "$ROOT/dev/cluster-kinds.mjs" "$CONTEXT"\nfi\n',
+    );
+    // With web's port, site's Service is to say that it is the cluster's alone. Then
+    // the name mapped to it is refused.
+    const path = join(dir, "cluster.toml");
+    writeFileSync(path, editToml(readFileSync(path, "utf8"), (doc) => { bundleIn(doc, "site").ports[0].expose = "cluster"; }));
+    await assert.rejects(k8s(), /port "http" has expose = "cluster", but the Service is not labelled networking\.knative\.dev\/visibility: cluster-local/);
+    rmSync(join(dir, "site.yaml"));
+    await lowerDir({ root: dir, env: "local" });
+    await assert.rejects(k8s(), /\n {2}bundle "site" manifest site-name\.yaml: DomainMapping "site\.example\.org", which leads to Service "site" \(serving\.knative\.dev\/v1\)\n/);
+  });
 });
 
 // ── an address kept in a secret (ADR-0074 §7 amendment) ──────────────────────

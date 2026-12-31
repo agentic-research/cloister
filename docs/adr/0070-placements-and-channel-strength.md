@@ -144,8 +144,9 @@ one more manifest a `kubernetes` placement may name. It cannot be, because of
 manifest is read. `kubernetes` is `policy` because of a pod-to-pod
 NetworkPolicy plus a default deny. A Knative request reaches its pod through
 Knative's own ingress and activator, so that policy would not describe its
-path and the default deny would cut it. A Knative Service under a `kubernetes`
-placement would therefore be reported as `policy` while nothing enforced it.
+path and the default deny would cut it. *(It did not cut it, when that was tried
+on 2026-12-31: below.)* A Knative Service under a `kubernetes` placement would
+therefore be reported as `policy` while nothing enforced it.
 
 So:
 
@@ -170,7 +171,8 @@ So:
   because the kubernetes overlay writes policy per namespace. Several knative
   bundles may share one.
 - A Knative Service in a `kubernetes` placement's manifest is refused by name
-  and pointed here. An edge between a `kubernetes` and a `knative` bundle is
+  and pointed here. *(Since 2026-12-31 so is a Configuration or a Revision:
+  below.)* An edge between a `kubernetes` and a `knative` bundle is
   refused: the kubernetes side's default deny would not admit it.
 - An object is identified by API group and kind. Before this, a Knative
   Service was read as a core Service because both have `kind: Service`.
@@ -189,6 +191,8 @@ are held together: `cluster k8s` refuses a knative bundle whose port is
 `expose = "cluster"` and whose Service lacks the label, and one whose port is
 `expose = "edge"` and whose Service has it. `cluster lower` writes the label.
 `expose = "edge"` on a knative bundle was refused before; it is now checked.
+*(Since 2026-12-31 whatever else in the manifest would lead callers in from
+outside is held to `expose` as well: below.)*
 
 *Which in-cluster caller may reach it?* Plain Knative does not answer this. A
 request to a Knative Service passes through its ingress and often its
@@ -817,6 +821,109 @@ job runs a bundle of two workloads behind four Services (`store`, in
 reaches the three that present the port, and is refused at the fourth, which is
 for the bundle's own pods. A pod that is no bundle's is refused at the three.
 Before this amendment `cluster k8s` refused that manifest.
+
+**Amendment (2026-12-31, `cloister-ca2582`): callers outside the cluster reach a
+Knative bundle where its port says so, and by no other way.** The amendment of
+2026-11-18 holds the label of a Knative Service to its port's `expose`. A
+manifest may hold more than that Service, and `cluster k8s` copied the rest as
+it was. Each of these led a caller outside the cluster to a Service that has the
+label, or to its pods (tried on kind 0.33.0 with Knative Serving 1.24.0, in a
+cluster with a domain of its own):
+
+| What is in the Service's namespace | What it leads to |
+|---|---|
+| a Route with no label | a Configuration or a revision by its name, another Service's there too |
+| a DomainMapping, with the label or without | a Knative Service, a Route or a core Service by its name |
+| an `Ingress` of `networking.internal.knative.dev`, which Knative makes of each Route | what is written in it |
+| an Ingress, with ingress-nginx | a core Service that selects the pods, such as the one that Knative makes for each revision (`<revision>-private`). With an annotation that sets the `Host`, the Knative Service too |
+| an HTTPRoute of the Gateway API, with Envoy Gateway, or one of another namespace where a ReferenceGrant lets it | a core Service, as an Ingress does |
+| a core Service of type `NodePort` or `LoadBalancer` | the pods that it selects |
+
+Who calls a `kubernetes` bundle is its policies' to say (§4). Under the default
+deny that `cluster k8s` writes there, an Ingress and a DomainMapping brought
+nobody to one, and did once a policy opened the port, as an `edge` port's does.
+So its manifest may hold any of these. No policy says who calls a Knative bundle
+(§3), so its manifest is held instead:
+
+1. **The Service has the label, unless its bundle's port has
+   `expose = "edge"`.** A bundle that exposes no port was not asked before.
+2. **A Route or a DomainMapping leads to Knative Services whose bundles' ports
+   have `expose = "edge"`.** A DomainMapping names the Service, or its Route,
+   and a Route its Configuration (`configurationName`). Knative gives both the
+   Service's name. It is looked up in the object's own namespace, where several
+   bundles may be. A revision's name does not say whose it is, so a Route that
+   names one is refused. A Route with the label leads nobody in, and is taken.
+3. **Nothing else in the table is taken, whatever the port says**, nor are the
+   Gateway API's four other kinds of route, which were not tried.
+   `expose = "edge"` on a Knative bundle is the route that Knative gives it. An
+   Ingress leads to a core Service, and that to whichever pods and port it says,
+   which nothing holds here.
+
+Whoever runs the cluster may put an ingress or a load balancer in front of
+Knative's own, apart from these manifests. Two more things are theirs to say:
+
+- **The cluster's domain** (`config-domain`). While a cluster named none, no
+  Knative Service answered outside it. One with the label and one without each
+  had a URL that ended in `svc.cluster.local`, and neither was found from
+  outside.
+- **Which namespace has a name.** A ClusterDomainClaim gives one to a namespace.
+  It is in no namespace itself, so no manifest holds one
+  ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
+  §15). Or the cluster lets each namespace claim the name that its DomainMapping
+  states (`autocreate-cluster-domain-claims`). The first to do so has it, and
+  the DomainMapping of a second was refused the name.
+
+**A program opens none of these ways either.** What a Knative bundle's program
+may write at its cluster's API server is held to the same list, and its Knative
+Service with it (ADR-0078 §15).
+
+**Knative runs no pod in a `kubernetes` bundle's namespace.** A Knative Service
+was refused there. So are a Configuration and a Revision now, and a right to
+write any of the three. The first of these amendments gave as the reason that
+the default deny would cut Knative off from the pod. It did not. A Service made
+in such a namespace was answered from outside at once, and half a minute later.
+It was not once Knative's activator and ingress had been started anew, and was
+again once its pod had. The likely reason is a pod's first moment (ADR-0078
+§10): Knative connects to the pod before the network holds it, and keeps the
+connection. A Configuration by itself was answered too, by a DomainMapping of
+the core Service that Knative makes for its revision.
+
+Prior art: Cloud Run has one setting for this, `ingress`, and "All network
+ingress paths are subject to the resource's ingress setting". The paths are a
+service's default URL, "Any configured domain mapping", and any load balancer
+([restricting network
+ingress](https://docs.cloud.google.com/run/docs/securing/ingress), read on
+2026-12-31).
+
+**What is not held yet:**
+
+- a kind of another project's that leads callers in, such as a mesh's own route.
+  `cluster k8s` knows Kubernetes' own kinds, Knative's and the Gateway API's,
+  and copies any other;
+- an object that somebody applies apart from the manifests;
+- the name that a DomainMapping states, which another bundle's may state too
+  (ADR-0078 §15).
+
+Rejected:
+
+- **Take an Ingress, an HTTPRoute or a node port where the port has
+  `expose = "edge"`.** Each leads past Knative's route, to a core Service. What
+  that selects, and at which port, would have to be held as well, and Knative's
+  route is there already.
+- **Look up which Service a revision is of**, where a Service's template gives
+  it its name. A Service splits its calls between its own revisions by its
+  `traffic`. The name that a tag of it has answers where the Service does: that
+  of a Service with the label was not found from outside.
+- **Refuse these in a `kubernetes` bundle's manifest too.** Its operator brings
+  callers in by them, and its policies hold whom they bring.
+- **A list of other projects' kinds to refuse.** It would name some, and take
+  the next.
+
+`cli/test/cluster/knative-routes.test.mjs` holds each of these, and
+`cli/test/cluster/manifest-rights.test.mjs` what a program may write. CI's
+lowered-knative job asks from a host outside the cluster. `site`, whose port has
+`expose = "edge"`, answers there by its own name and by the one that a
+DomainMapping gives it. `web`, whose port has not, has no name there.
 
 ### 3. Channel strength is a property of the placement, and it is ordered
 
@@ -1630,7 +1737,8 @@ answered (tried on 2026-12-30).
   LLO's publish channel (`ley-line-open-797917`, `cloister-79bdeb`). On a
   `kubernetes` bundle the manifest opens the port, and `cluster k8s` holds it
   to opening no other (§3 amendment of 2026-12-30). On a `knative` one it is the
-  route Knative gives the Service (§2 amendment of 2026-11-18).
+  route Knative gives the Service (§2 amendment of 2026-11-18), and no other way
+  in is taken (§2 amendment of 2026-12-31).
 - Not built: the `cloudRun` lowering, `cloudSql` / `cloudRun` targets, and the
   "no `cluster.toml` field duplicates a forwarded spec field" rail beyond the
   Service-port check.
