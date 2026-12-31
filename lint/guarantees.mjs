@@ -53,11 +53,10 @@ const NAMES_ANYWHERE = gap(
   "ADR-0082's boundary, hooked per placement: a bundle that calls through that one address needs no other",
 );
 
-/** What a manifest an operator wrote says of its containers. */
-const OWN_MANIFEST = gap(
-  "A manifest an operator wrote says for itself which of root's rights its containers keep and what of their node " +
-    "they reach, and cloister does not read it",
-  "`cluster k8s` reads it and holds it to what the bundle declares (ADR-0078 §11)",
+/** A pod of a bundle's that a controller makes, or the bundle's own program: what it may keep or ask for, unread. */
+const POD_NO_MANIFEST_SHOWS = (may) => gap(
+  `A pod that no manifest shows ${may}`,
+  "An admission policy that `cluster k8s` writes for each bundle's pods (ADR-0078 §12)",
 );
 
 const BETWEEN_BUNDLES = (placement) => gap(
@@ -76,6 +75,7 @@ const K8S = "cli/test/cluster/placements-k8s.test.mjs";
 const LOWER = "cli/test/cluster/lower.test.mjs";
 const OUTSIDE = "cli/test/cluster/outside.test.mjs";
 const PRIVILEGES = "cli/test/cluster/privileges.test.mjs";
+const K8S_PRIVILEGES = "cli/test/cluster/k8s-privileges.test.mjs";
 const POD_CALLS = "cli/test/cluster/pod-calls.test.mjs";
 const MANIFEST_POLICIES = "cli/test/cluster/manifest-policies.test.mjs";
 const STATE = "cli/test/cluster/state.test.mjs";
@@ -207,11 +207,15 @@ export const GUARANTEES = Object.freeze([
           test(MANIFEST_POLICIES, "a rule is taken exactly when cluster.toml declares each call it admits, whichever way it names the callers and the ports"),
           test(MANIFEST_POLICIES, "a rule on what a bundle's pods may call is taken exactly when the policy written for the bundle admits each call it does"),
           test(PRIVILEGES, "kubernetes: a lowered container has every right taken from it, and is given back those its program keeps"),
+          test(K8S_PRIVILEGES, "a container's manifest says that it keeps none of root's rights, can gain none, and has its system calls filtered"),
+          test(K8S_PRIVILEGES, "a bundle's declaration is the most its containers may keep, and one may keep less"),
+          test(K8S_PRIVILEGES, "cluster k8s refuses each pod that Kubernetes' level baseline refuses, and says what it asks for"),
+          test(K8S_PRIVILEGES, "the Namespace that cluster k8s writes has the cluster refuse a pod that asks for what is its node's, by the rules of a named release"),
           ci("lowered-kind", "smoke:lowered-kind"),
         ],
         gaps: [
           NAMES_ANYWHERE,
-          OWN_MANIFEST,
+          POD_NO_MANIFEST_SHOWS("keeps the rights of root's that its runtime gives, unless what makes it says otherwise"),
           gap(
             "A bundle that calls a Service cloister does not place may call any pod of that Service's namespace, and one " +
               "that calls a Knative Service any pod of the cluster: cloister reads neither what the Service selects nor " +
@@ -228,6 +232,7 @@ export const GUARANTEES = Object.freeze([
           test(MANIFEST_POLICIES, "a rule on what a bundle's pods may call is taken exactly when the policy written for the bundle admits each call it does"),
           test(K8S, "a knative bundle runs its Knative Service alone: any other workload in its manifest is refused, and an object that runs no pod is not"),
           test(PRIVILEGES, "knative: a lowered container is given no right, which Knative refuses: one that keeps any has the runtime's others taken from it by name"),
+          test(K8S_PRIVILEGES, "a pod is held so in each kind of bundle: one a microVM dials, one that serves nothing, and a Knative one"),
           ci("lowered-knative", "smoke:lowered-knative"),
         ],
         gaps: [
@@ -238,7 +243,7 @@ export const GUARANTEES = Object.freeze([
             "ADR-0082's boundary authenticates a caller on ingress, which is what telling them apart needs",
           ),
           NAMES_ANYWHERE,
-          OWN_MANIFEST,
+          POD_NO_MANIFEST_SHOWS("keeps the rights of root's that its runtime gives, unless what makes it says otherwise, and may ask for what is its node's"),
         ],
       },
       cloudRun: {

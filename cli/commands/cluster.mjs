@@ -179,8 +179,8 @@ export class LockedRefusal extends Error {
 }
 
 /**
- * `--fail-on` named a kind the address check reported (ADR-0070 §2, amendment
- * of 2026-12-08); nothing was written.
+ * `--fail-on` named a kind of note that `cluster k8s` has to give (ADR-0070 §2,
+ * amendment of 2026-12-08); nothing was written.
  */
 export class FindingsRefusal extends Error {
   constructor(findings, failOn) {
@@ -191,9 +191,9 @@ export class FindingsRefusal extends Error {
 }
 
 /**
- * A note of the address check as `cluster k8s` prints it, in a run that is
- * refused and in one that is not: its kind first, which is the word
- * `--fail-on` takes, and what more it says on a line under it.
+ * A note as `cluster k8s` prints it, in a run that is refused and in one that
+ * is not: its kind first, which is the word `--fail-on` takes, and what more it
+ * says on a line under it.
  */
 const noteLines = (note) => [`cloister cluster k8s: ${note.kind}: ${note.text}`, ...(note.more ? [`  ${note.more}`] : [])];
 
@@ -245,6 +245,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
   const { clusterFiles, readCluster } = await import("../lib/cluster/cluster-directory.mjs");
   const { lowerK8s, bridgedEdges, addressNotes } = await import("../lib/cluster/emit-k8s.mjs");
   const { edgeNotes } = await import("../lib/cluster/manifest-policies.mjs");
+  const { levelNotes } = await import("../lib/cluster/k8s-privileges.mjs");
   const cluster = await readCluster(root);
   const lowering = {
     cluster: cluster.metadata.name,
@@ -253,7 +254,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
     env,
     readManifest: (path) => readFileSync(resolve(root, path), "utf8"),
   };
-  const { files, applies, checked, references, unreferenced, unread, edgePorts, published, images: manifests } = lowerK8s(lowering);
+  const { files, applies, checked, references, unreferenced, unread, edgePorts, levels, published, images: manifests } = lowerK8s(lowering);
   // A microvm bundle's connection into a kubernetes bundle, dialled at the
   // target Service's node port through LLO's broker (cloister-55424e).
   const bridged = bridgedEdges(lowering);
@@ -293,7 +294,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
       return u.definedIn ? u : { ...u, declared: true };
     }),
   };
-  const notes = [...addressNotes(found), ...edgeNotes(edgePorts)];
+  const notes = [...addressNotes(found), ...edgeNotes(edgePorts), ...levelNotes(levels)];
   // Before anything is written, as for --locked: a refused run leaves no
   // directory behind that looks ready to apply.
   const failing = notes.filter((n) => failOn.includes(n.kind));
@@ -459,8 +460,8 @@ export async function main(argv, deps = {}) {
         log(`cloister cluster k8s: checked "${k.bundle}" (knative, strength "none"): reached at ${address} (${k.wire}); its manifest is copied, and no policy says who may call it`);
         for (const c of k.connectionsIn) log(`  connection "${c.name}" from "${c.from}": checked, not enforced`);
       }
-      // What the containers' own env, args and command say about the graph, and
-      // whom the manifests admit to each edge port.
+      // What the containers' own env, args and command say about the graph, whom
+      // the manifests admit to each edge port, and which of them name a level.
       for (const note of written.notes) for (const line of noteLines(note)) log(line);
       for (const e of written.bridged) {
         log(

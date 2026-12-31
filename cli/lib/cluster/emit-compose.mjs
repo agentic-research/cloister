@@ -26,7 +26,7 @@
 
 import { existsSync } from "node:fs";
 import { linkedImages, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs";
-import { PUBLISH_ADDRESS, attachedAs, connectionEdgeOf, edgePortsOf, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
+import { NO_HOST_ADDRESS, PUBLISH_ADDRESS, attachedAs, connectionEdgeOf, edgePortsOf, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
 import { composeView, secretVariableLines, secretVariables } from "./compose-placement.mjs";
 import { COMPOSE_ENV, STRENGTHS, envSource, isExposed, isSocketPort, listenAddresses, placedTenants, rowValue, startOf } from "./connections.mjs";
 import { hostNameOf, inputHosts, placedEnvRows } from "./hosts.mjs";
@@ -302,7 +302,7 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
     const networks = new ComposeMap();
     for (const n of netPlan.networks) {
       const network = new ComposeMap().note(n.for).set("driver", "bridge");
-      if (n.internal) network.set("internal", true);
+      if (n.internal) network.set("internal", true).set("driver_opts", new ComposeMap().set(NO_HOST_ADDRESS, "true"));
       networks.set(n.name, network);
     }
     root.set("networks", networks, { spaceBefore: true });

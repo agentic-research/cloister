@@ -43,7 +43,7 @@ test("this repository's own cluster: every edge is a connection held by a networ
   assert.match(by.rosary.carrier, /^compose → compose, port "mcp", http:\/\/rosary:8383$/);
   assert.match(by["notme-identity"].carrier, /^compose → compose, port "http", http:\/\/notme-identity:8788$/);
   assert.match(by.mache.carrier, /^compose → compose, port "mcp", http:\/\/mache:7532$/);
-  for (const [peer, { why }] of Object.entries(by)) assert.ok(why.startsWith(`only "cloister-router" and "${peer}" are on network between.cloister-router.${peer}, `), why);
+  for (const [peer, { why }] of Object.entries(by)) assert.ok(why.startsWith(`only "cloister-router" and "${peer}" are on network inside.cloister-router.${peer}, `), why);
   // mache serves its port on loopback alone, and the graph says what presents it (ADR-0091).
   assert.deepEqual(Object.keys(by).filter((peer) => by[peer].why.endsWith(`"${peer}" serves the port on loopback alone, and a relay in its network namespace presents it (ADR-0091)`)), ["mache"]);
 });

@@ -59,7 +59,7 @@ mache, rosary, notme and ley-line-open.
 | `cloister cluster up` | `cluster.compose.yaml` | Starts the bundles placed `compose`, with Podman, or with Docker where there is no Podman. Refuses a compose file, or a file of `gateway/`, that `cluster generate` would not write now. Each image runs by its digest, or by the ID of the copy the engine holds |
 | `cloister cluster up --env <env>` | `cluster.toml`, `cluster.lock.toml` | Starts each bundle placed `microvm`, each connection's target before its caller, from a root filesystem `cloister runtime import` made from its image. macOS on arm64 only |
 | `cloister cluster lower --env <env>` | `cluster.toml` | A Deployment and a Service (or a Job) for each bundle placed `kubernetes`, and a Knative Service for each bundle placed `knative`. Never overwrites a file |
-| `cloister cluster k8s --env <env> --out <dir>` | The manifests those placements name | Checks every address a container starts with against the connections, then writes a namespace per bundle, `NetworkPolicies` on who may call it and what it may call, `apply.sh`, `leftovers.sh` and `kind.conf`. Applies nothing |
+| `cloister cluster k8s --env <env> --out <dir>` | The manifests those placements name | Checks every address a container starts with against the connections, and that no pod asks for more than its bundle declares, then writes a namespace per bundle, `NetworkPolicies` on who may call it and what it may call, `apply.sh`, `leftovers.sh` and `kind.conf`. Applies nothing |
 | `cloister inspect --terraform <plan.json>` | A Terraform or OpenTofu JSON document (plan or state), and wrangler configs with `--wrangler` | A report of each service, what it dials and who may invoke it. With `--dir` and `--env` it compares them with `cluster.toml`; with `--draft --env` it prints a `cluster.toml` |
 | `cloister run --harness <name> --repo <abs>` | The harness rows in `cluster.toml` | Runs the agent confined to the repositories, reaching its provider through the gateway's vault |
 | `cloister receipts verify <log> --key <key>` | A log of receipts, as a run's shim keeps | Checks each receipt again, against the key you name or, with `--index`, a saved copy of the gateway's discovery index, and names each that does not verify. Asks no network |
@@ -371,9 +371,11 @@ nothing does
 
 A bundle whose program needs root declares that too, `needsRoot = true`. It
 keeps root's rights over its own container's files and users. Any other keeps
-none of root's rights, under compose and in the manifests `cloister cluster
-lower` writes
+none of root's rights
 ([§11](docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
+On Kubernetes `cluster k8s` holds a manifest you wrote to that, and refuses one
+whose pods ask for what is their node's, such as a `hostPath` volume or a
+privileged container (§12).
 
 A `NetworkPolicy` admits whatever comes from a pod's node, so `cluster k8s`
 refuses `hostNetwork`. It takes a Service of type `NodePort` or `LoadBalancer`,
