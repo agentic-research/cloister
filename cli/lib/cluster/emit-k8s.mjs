@@ -27,10 +27,11 @@
 // cluster.toml says it is reached from there (`servicesOf`,
 // manifest-services.mjs), and no pod of one asks for what is its node's, its
 // network among it (`holdPods`, k8s-privileges.mjs, which holds what its
-// containers keep of root's rights too). It holds only while no other policy
-// admits more, so the NetworkPolicies in the manifest are held to cluster.toml
-// too, and so are those on what the pods may call (`holdCallers` and
-// `holdCalls`, manifest-policies.mjs). Every edge into a port with
+// containers keep of root's rights too, and whether they hold a token for the
+// cluster's API server). It holds only while no other policy admits more, so the
+// NetworkPolicies in the manifest are held to cluster.toml too, and so are those
+// on what the pods may call (`holdCallers` and `holdCalls`,
+// manifest-policies.mjs). Every edge into a port with
 // `expose = "edge"`, or into one a microvm bundle dials, is "none"
 // (`strengthsIn`, ADR-0070 §3, amendments of 2026-12-08, 2026-12-30 and
 // 2026-12-31).
@@ -67,7 +68,8 @@ import { isObject, manifestObjects } from "./manifest-objects.mjs";
 import { containerImages, hostPorts, podTemplates } from "./manifest-pods.mjs";
 import { holdCalls, holdCallers, namespacesCalled, refuseWritten } from "./manifest-policies.mjs";
 import { SERVICE, publishedHostPort, servicesOf, wholeLabel } from "./manifest-services.mjs";
-import { callsOutside } from "./outside.mjs";
+import { tokensIn } from "./manifest-tokens.mjs";
+import { callsOutside, isApiServer } from "./outside.mjs";
 import { needsRoot, rightsKept } from "./privileges.mjs";
 import { imageRefProblem, parseImageRef } from "../oci-artifact.mjs";
 import {
@@ -883,8 +885,14 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
       ...edges.filter((e) => e.dialer === b.name && e.to === namespace && inspected.has(e.to)),
       ...serviceEdges.filter((e) => e.dialer === b.name && e.service.namespace === namespace),
     ];
-    return namespacesCalled(manifests.get(b.name), labels, own)
-      .flatMap(({ policy, namespace }) => referencesOf({ bundle: b.name, policy, namespace }, reaching(namespace)));
+    // So does a token for the cluster's API server that its manifest gives its
+    // pods: a program finds that server by variables that every container is given.
+    const tokens = (ownFiles.get(b.name) ?? manifests.get(b.name)).flatMap((f) => tokensIn(f.objects));
+    return [
+      ...namespacesCalled(manifests.get(b.name), labels, own)
+        .flatMap(({ policy, namespace }) => referencesOf({ bundle: b.name, policy, namespace }, reaching(namespace))),
+      ...tokens.flatMap(({ said }) => referencesOf({ bundle: b.name, token: said }, serviceEdges.filter((e) => e.dialer === b.name && isApiServer(e.service)))),
+    ];
   });
   const isNamed = (c) => named.some((r) => (r.worker ?? r.bundle) === c.from && r.connections.includes(c.name));
 
@@ -926,15 +934,18 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
       content: yamlDocs([callsOf(b)]),
     });
   }
-  // What each bundle's pods keep and ask for, held to what it declares. Its
+  // What each bundle's pods keep, hold and ask for, held to what it declares. Its
   // program answers a port that a Service carries where that sends it, and any
   // other at the number the bundle gives it.
   holdPods([...placed, ...knative].map((b) => {
     const files = ownFiles.get(b.name) ?? manifests.get(b.name);
     const info = inspected.get(b.name);
     const ports = b.ports.filter((p) => !isSocketPort(p)).flatMap((p) => (info?.podPorts.has(p.name) ? info.numbersIn(p.name) : [p.listen]));
-    return { name: b.name, kind: placementFor(b, env), root: needsRoot(b), rights: rightsKept({ root: needsRoot(b), ports }), files };
-  }));
+    return {
+      name: b.name, kind: placementFor(b, env), root: needsRoot(b), rights: rightsKept({ root: needsRoot(b), ports }),
+      callsApi: serviceEdges.some((e) => e.dialer === b.name && isApiServer(e.service)), files,
+    };
+  }), env);
   // Where each written directory is applied: a kubernetes bundle in the
   // namespace named after it, a knative one in the namespace its Service
   // states ("" when it states none, and kubectl's current namespace is used).
@@ -976,7 +987,8 @@ export const ADDRESS_FAIL_ON_RETIRED = Object.freeze({
  *
  *   evidenced   a value names a declared connection's target: a bundle, or a
  *               Service cloister does not place. Or a policy of the bundle's
- *               manifest names its namespace
+ *               manifest names its namespace. Or that manifest gives its pods a
+ *               token for the cluster's API server, which is the target
  *   unknown     what could not be read: a reference to a ConfigMap or Secret
  *               that resolved to nothing, or to definitions that differ, and
  *               a declared connection that nothing in the manifest names
@@ -1003,12 +1015,11 @@ export const ADDRESS_FAIL_ON_RETIRED = Object.freeze({
 export function addressNotes({ references, unread, unreferenced }) {
   const notes = [];
   for (const r of references) {
-    const from = r.policy === undefined
-      ? `"${r.bundle}" container ${JSON.stringify(r.container)} ${r.where} names ${r.address}`
-      : `"${r.bundle}" NetworkPolicy ${r.policy} names namespace "${r.namespace}"`;
+    const evidence = r.token ??
+      (r.policy === undefined ? `container ${JSON.stringify(r.container)} ${r.where} names ${r.address}` : `NetworkPolicy ${r.policy} names namespace "${r.namespace}"`);
     notes.push({
       kind: "evidenced",
-      text: `${from}: ${r.connections.map((c) => `connection "${c}"`).join(", ")}${r.worker ? `, which the Worker "${r.worker}" inside "${r.bundle}" declares` : ""}`,
+      text: `"${r.bundle}" ${evidence}: ${r.connections.map((c) => `connection "${c}"`).join(", ")}${r.worker ? `, which the Worker "${r.worker}" inside "${r.bundle}" declares` : ""}`,
       ...(r.overTls ? { more: "it is dialled over TLS on port 443. A Knative Service answers there only where the cluster's Knative has internal encryption turned on, which no manifest shows: check the cluster" } : {}),
     });
   }
@@ -1037,6 +1048,9 @@ export function addressNotes({ references, unread, unreferenced }) {
       text: c.declaredIn
         ? `${edge}: cluster.toml says its address is in secret "${c.declaredIn.secret}" (env ${c.declaredIn.env}), and no value read here names it, so this edge is declared, not observed`
         : `${edge}: no env, args or command value names it`,
+      ...(isApiServer(c.service)
+        ? { more: "nor does its manifest give a pod a token for that server. Take automountServiceAccountToken: false out of the spec of the pod that calls it (ADR-0078 §14)" }
+        : {}),
     });
   }
   return notes;

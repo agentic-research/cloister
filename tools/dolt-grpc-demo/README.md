@@ -106,12 +106,13 @@ ports, and what each container says that it keeps of root's rights, which is
 none: neither bundle declares that it needs root, and Dolt runs without, though
 its image starts it as root
 ([ADR-0078](../../docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)
-§12). It copies the manifest unchanged, and adds a namespace for each bundle,
-which has the cluster refuse a pod that asks for what is its node's. In it are
-three NetworkPolicies. One refuses every caller but the bundle's own pods.
-One admits the declared ones: `orders` pods to `dolt` pods on 3306, and nobody to
-`orders`. One says what the bundle's pods may call: `orders` calls `dolt`, and
-`dolt` calls no other bundle.
+§12). Neither declares that it calls the cluster's API server, so each manifest
+says that its pod holds no token for it (§14). The command copies the manifests
+unchanged, and adds a namespace for each bundle, which has the cluster refuse a
+pod that asks for what is its node's. In it are three NetworkPolicies. One
+refuses every caller but the bundle's own pods. One admits the declared ones:
+`orders` pods to `dolt` pods on 3306, and nobody to `orders`. One says what the
+bundle's pods may call: `orders` calls `dolt`, and `dolt` calls no other bundle.
 
 The service's address for Dolt (`dolt.dolt.svc.cluster.local:3306`) is written
 in `orders.yaml`. `cluster k8s` writes no env vars: it holds the address the

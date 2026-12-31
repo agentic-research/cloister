@@ -17,6 +17,9 @@ spec:
       labels:
         app: dolt
     spec:
+      # It does not call its cluster's API server, so it holds no token for that
+      # server (ADR-0078 §14).
+      automountServiceAccountToken: false
       containers:
         - name: dolt
           # dolt 1.86.1, multi-arch index digest.

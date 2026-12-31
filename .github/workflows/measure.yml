@@ -6,167 +6,105 @@ name: measure
 permissions:
   contents: read
 jobs:
-  wide:
+  past:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
     - name: file
       run: |
-        cat > /tmp/wide.sh <<'END_OF_FILE'
-        # Every kind the API server of kind 0.33.0 has, with each of its APIs turned on, and which are of no namespace.
-        set +e
-        say() { echo "== $*"; }
-        ask() { # <name>
-          local K="kubectl --context kind-$1"
-          say "$1: kinds of no namespace"
-          $K api-resources --namespaced=false --no-headers | awk '{print "  " $(NF-2) " " $NF}' | sort | tee "/tmp/$1.wide"
-          $K api-resources --namespaced=true --no-headers | awk '{print "  " $(NF-2) " " $NF}' | sort > "/tmp/$1.narrow"
-          echo "  (in all $(wc -l < "/tmp/$1.wide"), and of a namespace $(wc -l < "/tmp/$1.narrow"))"
-        }
-        kind create cluster --name plain --wait 120s 2>&1 | tail -1
-        ask plain
-        printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nruntimeConfig: { "api/all": "true" }\n' > /tmp/apis.conf
-        kind create cluster --name apis --config /tmp/apis.conf --wait 120s 2>&1 | tail -1
-        ask apis
-        printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nruntimeConfig: { "api/all": "true" }\nfeatureGates: { AllAlpha: true, AllBeta: true }\n' > /tmp/gates.conf
-        kind create cluster --name gates --config /tmp/gates.conf --wait 120s 2>&1 | tail -3
-        ask gates
-        say "of a namespace, in the last and not in the first"
-        diff /tmp/plain.narrow /tmp/gates.narrow
-        say "a kind of both scopes, by group and kind, whatever the version"
-        strip() { awk '{ split($1, g, "/"); print (g[2] == "" ? "" : g[1]) " " $2 }' "$1" | sort -u; }
-        comm -12 <(cat /tmp/*.wide | awk '{ n = split($1, g, "/"); print (n == 1 ? "core" : g[1]) " " $2 }' | sort -u) <(cat /tmp/*.narrow | awk '{ n = split($1, g, "/"); print (n == 1 ? "core" : g[1]) " " $2 }' | sort -u)
-        say "the server's own OpenAPI: which kinds it writes at a path of no namespace"
-        kubectl --context kind-plain get --raw /openapi/v3 | python3 -c '
-        import json, sys, subprocess
-        found = {}
-        for path in json.load(sys.stdin)["paths"]:
-            if not (path.startswith("api/") or path.startswith("apis/")) or path.count("/") < 1: continue
-            doc = json.loads(subprocess.run(["kubectl", "--context", "kind-plain", "get", "--raw", "/openapi/v3/" + path], capture_output=True, text=True).stdout or "{}")
-            for at, item in doc.get("paths", {}).items():
-                if "post" not in item: continue
-                gvk = item["post"].get("x-kubernetes-group-version-kind")
-                if gvk and at.count("{name}") == 0: found.setdefault((gvk["group"], gvk["kind"]), set()).add("namespace" if "/namespaces/{namespace}/" in at else "cluster")
-        print("  of the cluster:", ", ".join(sorted(f"{g or chr(34) * 2}/{k}" for (g, k), s in found.items() if s == {"cluster"})))
-        print("  of both:", sorted(k for k, s in found.items() if len(s) > 1))'
-        true
-        END_OF_FILE
-    - name: ask
-      run: |
-        bash /tmp/wide.sh
-  undo:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - name: file
-      run: |
-        cat > /tmp/undo.sh <<'END_OF_FILE'
-        # Which rights in its own namespace let a program undo what holds it there, and how a rule may be spelled.
+        cat > /tmp/past.sh <<'END_OF_FILE'
+        # Which rights in its own namespace let a program past what holds it there, without a change of the Namespace or a policy.
         set +e
         say() { echo "== $*"; }
         IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
-        kind create cluster --name undo --wait 120s 2>&1 | tail -1
-        K="kubectl --context kind-undo"
+        printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes: [{ role: control-plane }, { role: worker }]\n' > /tmp/two.yaml
+        kind create cluster --name past --config /tmp/two.yaml --wait 150s 2>&1 | tail -1
+        K="kubectl --context kind-past"
         LEVEL=pod-security.kubernetes.io/enforce
         $K create namespace web; $K create namespace other; $K label namespace web $LEVEL=baseline > /dev/null; sleep 4
-        $K -n web create serviceaccount a > /dev/null; $K -n web create serviceaccount b > /dev/null
+        $K -n web create serviceaccount a > /dev/null
         SERVER=$($K config view --minify --raw -o jsonpath='{.clusters[0].cluster.server}')
         CA=$($K config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
         umask 077
-        printf 'apiVersion: v1\nkind: Config\nclusters: [{ name: c, cluster: { server: "%s", certificate-authority-data: "%s" } }]\nusers: [{ name: u, user: { token: "%s" } }]\ncontexts: [{ name: x, context: { cluster: c, user: u } }]\ncurrent-context: x\n' "$SERVER" "$CA" "$($K -n web create token a --duration 2h)" > /tmp/as-a.conf
-        as_a() { kubectl --kubeconfig /tmp/as-a.conf "$@" 2>&1 | head -2 | cut -c1-300; }
+        printf 'apiVersion: v1\nkind: Config\nclusters: [{ name: c, cluster: { server: "%s", certificate-authority-data: "%s" } }]\nusers: [{ name: u, user: { token: "%s" } }]\ncontexts: [{ name: x, context: { cluster: c, user: u } }]\ncurrent-context: x\n' "$SERVER" "$CA" "$($K -n web create token a --duration=1h)" > /tmp/as-a.conf
+        as_a() { kubectl --kubeconfig /tmp/as-a.conf "$@" 2>&1 | head -2 | cut -c1-260; }
         RBAC='apiVersion: rbac.authorization.k8s.io/v1'
         role() { # <rules as YAML flow>
           $K -n web delete rolebinding r --ignore-not-found > /dev/null 2>&1; $K -n web delete role r --ignore-not-found > /dev/null 2>&1
-          printf '%s\nkind: Role\nmetadata: { name: r, namespace: web }\nrules: %s\n---\n%s\nkind: RoleBinding\nmetadata: { name: r, namespace: web }\nroleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: r }\nsubjects: [{ kind: ServiceAccount, name: a, namespace: web }]\n' "$RBAC" "$1" "$RBAC" | $K apply -f - 2>&1 | grep -v "created$" | cut -c1-260
+          printf '%s\nkind: Role\nmetadata: { name: r, namespace: web }\nrules: %s\n---\n%s\nkind: RoleBinding\nmetadata: { name: r, namespace: web }\nroleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: r }\nsubjects: [{ kind: ServiceAccount, name: a, namespace: web }]\n' "$RBAC" "$1" "$RBAC" | $K apply -f - 2>&1 | grep -v "created$"
           sleep 1
         }
-        level() { $K get namespace web -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["metadata"]["labels"].get("pod-security.kubernetes.io/enforce"))'; }
-        say "a program that may write its Namespace and make pods"
-        ON_NODE='{apiVersion: v1, kind: Pod, metadata: {name: NAME, namespace: web}, spec: {hostPID: true, containers: [{name: main, image: "'$IMAGE'", args: [pause]}]}}'
-        role '[{ apiGroups: [""], resources: [pods], verbs: [get, create] }]'
-        echo "  pods alone:   $(echo "${ON_NODE/NAME/one}" | as_a create -f -)"
-        role '[{ apiGroups: [""], resources: [pods], verbs: [get, create] }, { apiGroups: [""], resources: [namespaces], verbs: [get, patch] }]'
-        echo "  and its Namespace: $(as_a label namespace web $LEVEL=privileged --overwrite)"; sleep 1
-        echo "  then:         $(echo "${ON_NODE/NAME/two}" | as_a create -f -)"
-        $K label namespace web $LEVEL=baseline --overwrite > /dev/null 2>&1
-        say "the Namespace's label by its other names"
-        role '[{ apiGroups: [""], resources: [namespaces/status], verbs: [get, patch, update] }, { apiGroups: [""], resources: [namespaces], verbs: [get] }]'
-        echo "  namespaces/status: $(as_a patch namespace web --subresource=status --type=merge -p '{"metadata":{"labels":{"pod-security.kubernetes.io/enforce":"privileged"}}}') | the level is now $(level)"
-        $K label namespace web $LEVEL=baseline --overwrite > /dev/null 2>&1
-        role '[{ apiGroups: [""], resources: [namespaces/finalize], verbs: [get, patch, update] }, { apiGroups: [""], resources: [namespaces], verbs: [get] }]'
+        pod() { # <namespace> <name> <node> <more args>
+          printf '{apiVersion: v1, kind: Pod, metadata: {name: %s, namespace: %s}, spec: {nodeName: %s, tolerations: [{operator: Exists}], terminationGracePeriodSeconds: 90, containers: [{name: main, image: "%s", args: [netexec, "--http-port=8080"%s]}]}}' "$2" "$1" "$3" "$IMAGE" "$4" | $K apply -f - > /dev/null
+        }
+        pod other near past-control-plane; pod other far past-worker; pod web mine past-worker; pod default caller past-worker; pod web stays past-worker ', "--delay-shutdown=60"'
+        for one in other/near other/far web/mine web/stays default/caller; do $K -n "${one%/*}" wait --for=condition=Ready "pod/${one#*/}" --timeout=120s > /dev/null || echo "NOT READY $one"; done
+        for ns in other web; do printf '{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: nobody, namespace: %s}, spec: {podSelector: {}, policyTypes: [Ingress]}}' "$ns" | $K apply -f - > /dev/null; done
+        sleep 6
+        ip() { $K -n "$1" get pod "$2" -o jsonpath='{.status.podIP}'; }
+        from() { # <namespace> <pod> <address>
+          $K -n "$1" exec "$2" -- curl -s -m 4 "http://$3:8080/hostname" 2> /dev/null || echo "no answer"
+        }
+        NEAR=$(ip other near); FAR=$(ip other far); MINE=$(ip web mine)
+        say "what a policy that admits nobody refuses a program that calls by itself"
+        echo "  near (on the API server's node): $(from web mine "$NEAR")"
+        echo "  far (on another node): $(from web mine "$FAR")"
+        say "what the API server calls for it, where it may say where its own pod is"
+        through() { as_a get --raw "/api/v1/namespaces/web/pods/http:mine:8080/proxy/hostname"; }
+        tell() { as_a patch pod mine -n web --subresource=status --type=merge -p "{\"status\":{\"podIP\":\"$1\",\"podIPs\":[{\"ip\":\"$1\"}]}}" | cut -c1-120; }
+        role '[{ apiGroups: [""], resources: [pods], verbs: [get] }, { apiGroups: [""], resources: [pods/proxy], verbs: [get] }]'
+        echo "  pods/proxy alone: $(through)"
+        echo "  and a status it may not write: $(tell "$NEAR")"
+        role '[{ apiGroups: [""], resources: [pods], verbs: [get] }, { apiGroups: [""], resources: [pods/proxy, pods/status], verbs: [get, patch] }]'
+        for one in "near $NEAR" "far $FAR"; do echo "  its status now says ${one% *}: $(tell "${one#* }"): $(through)"; done
+        echo "  by a Service of the program's, whose pod says so:"
+        $K -n web label pod mine app=mine > /dev/null
+        role '[{ apiGroups: [""], resources: [pods, services], verbs: [get, create] }, { apiGroups: [""], resources: [services/proxy, pods/status], verbs: [get, patch] }, { apiGroups: [discovery.k8s.io], resources: [endpointslices, endpointslices/restricted], verbs: [create] }]'
+        echo "$RBAC" > /dev/null
+        printf '{apiVersion: v1, kind: Service, metadata: {name: front, namespace: web}, spec: {ports: [{port: 80, targetPort: 8080}]}}' | as_a create -f -
+        slice() { # <name> <address> <targetRef or nothing>
+          printf '{apiVersion: discovery.k8s.io/v1, kind: EndpointSlice, metadata: {name: %s, namespace: web, labels: {kubernetes.io/service-name: front}}, addressType: IPv4, ports: [{name: "", port: 8080, protocol: TCP}], endpoints: [{addresses: ["%s"]%s, conditions: {ready: true}}]}' "$1" "$2" "$3" | as_a create -f -
+        }
+        by_service() { as_a get --raw "/api/v1/namespaces/web/services/http:front:80/proxy/hostname"; }
+        slice one "$NEAR"; sleep 1; echo "  a slice that names near's address: $(by_service)"
+        $K -n web delete endpointslice one > /dev/null; slice two "$NEAR" ', targetRef: {kind: Pod, name: near, namespace: other}'; sleep 1; echo "  and near itself: $(by_service)"
+        $K -n web delete endpointslice two > /dev/null; slice three "$NEAR" ', targetRef: {kind: Pod, name: mine, namespace: web}'; sleep 1; echo "  near's address as mine's: $(by_service)"
+        echo "  once mine's status says so: $(tell "$NEAR"): $(by_service)"
+        echo "  from the program itself, by that Service: $($K -n web exec mine -- curl -s -m 4 http://front/hostname 2> /dev/null || echo "no answer")"
+        say "whom a program may act as, by a Role that lets it do anything"
+        role '[{ apiGroups: ["*"], resources: ["*"], verbs: ["*"] }]'
+        echo "  the cluster's admin: $(as_a --as=kubernetes-admin --as-group=system:masters get nodes)"
+        echo "  an account of another namespace: $(as_a --as=system:serviceaccount:other:default get pods -n web)"
+        echo "  an account of its own: $(as_a --as=system:serviceaccount:web:default auth whoami | tail -1)"
+        say "create alone, on a Namespace"
+        role '[{ apiGroups: [""], resources: [namespaces, namespaces/status, namespaces/finalize], verbs: [create] }]'
+        echo "  another: $(as_a create namespace web2)"
         $K get namespace web -o json | python3 -c 'import json,sys; o=json.load(sys.stdin); o["metadata"]["labels"]["pod-security.kubernetes.io/enforce"]="privileged"; json.dump(o, open("/tmp/ns.json","w"))'
-        echo "  namespaces/finalize: $(as_a replace --raw /api/v1/namespaces/web/finalize -f /tmp/ns.json | cut -c1-60) | the level is now $(level)"
-        $K label namespace web $LEVEL=baseline --overwrite > /dev/null 2>&1
-        say "deletecollection alone"
-        policy() { printf '{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: p, namespace: web}, spec: {podSelector: {}, policyTypes: [Egress]}}' | $K apply -f - > /dev/null; }
-        policy; role '[{ apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [deletecollection] }]'
-        echo "  $(as_a delete --raw /apis/networking.k8s.io/v1/namespaces/web/networkpolicies | cut -c1-80) | left: $($K -n web get networkpolicy -o name)"
-        say "how a rule may be spelled: may a delete the policies of web?"
-        spelled() { # <groups> <resources> <verbs>
-          policy; local made; made=$(role "[{ apiGroups: $1, resources: $2, verbs: $3 }]")
-          echo "  groups $1 resources $2 verbs $3: ${made:-taken}: $(as_a delete networkpolicy p -n web --wait=false | cut -c1-90)"
-        }
-        N='["networking.k8s.io"]'; P='["networkpolicies"]'; D='["delete"]'
-        spelled "$N" "$P" "$D"; spelled '["*"]' '["*"]' '["*"]'; spelled "$N" "$P" '["Delete"]'; spelled "$N" "$P" '["DELETE"]'; spelled "$N" "$P" '["del*"]'
-        spelled "$N" '["NetworkPolicies"]' "$D"; spelled "$N" '["networkpolicy"]' "$D"; spelled "$N" '["netpol"]' "$D"; spelled "$N" '["networkpolicies/*"]' "$D"; spelled "$N" '["*/*"]' "$D"; spelled "$N" '["network*"]' "$D"
-        spelled '["Networking.k8s.io"]' "$P" "$D"; spelled '["networking.k8s.io/v1"]' "$P" "$D"; spelled '["*.k8s.io"]' "$P" "$D"; spelled '["extensions"]' "$P" "$D"; spelled '[""]' "$P" "$D"; spelled '["", "networking.k8s.io"]' '["pods", "networkpolicies"]' '["get", "delete"]'
-        say "and what the API takes of a rule"
-        taken() { printf '%s\nkind: Role\nmetadata: { name: t, namespace: web }\nrules: %s\n' "$RBAC" "$1" | $K apply --dry-run=server -f - 2>&1 | head -1 | cut -c1-240 | sed "s|^|  $1: |"; }
-        taken '[{ resources: [pods], verbs: [get] }]'; taken '[{ apiGroups: [], resources: [pods], verbs: [get] }]'; taken '[{ apiGroups: [""], verbs: [get] }]'; taken '[{ apiGroups: [""], resources: [pods] }]'; taken '[{ apiGroups: null, resources: null, verbs: [get], nonResourceURLs: ["/metrics"] }]'; taken 'null'; taken '[]'; taken '[{ apiGroups: "", resources: [pods], verbs: [get] }]'; taken '[{ apiGroups: [null], resources: [pods], verbs: [get] }]'
-        say "a verb on a status, of any resource"
-        role '[{ apiGroups: [""], resources: ["*/status"], verbs: [get, patch] }, { apiGroups: [""], resources: [namespaces], verbs: [get] }]'
-        echo "  */status: $(as_a patch namespace web --subresource=status --type=merge -p '{"metadata":{"labels":{"x":"y"}}}')"
-        say "a Role that may escalate or bind, spelled each way, and what else it needs"
-        gains() { # <what> <rules>
-          $K -n web delete rolebinding more --ignore-not-found > /dev/null 2>&1; $K -n web delete role more --ignore-not-found > /dev/null 2>&1
-          role "$2"; printf '%s\nkind: Role\nmetadata: { name: more, namespace: web }\nrules: [{ apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [delete] }]\n' "$RBAC" > /tmp/more.yaml
-          echo "  $1: a Role: $(as_a create -f /tmp/more.yaml | head -1 | cut -c1-120) | a binding to cluster-admin: $(as_a create rolebinding more -n web --clusterrole=cluster-admin --serviceaccount=web:a | head -1 | cut -c1-140)"
-        }
-        R='apiGroups: [rbac.authorization.k8s.io]'
-        gains "escalate, with no create" "[{ $R, resources: [roles], verbs: [escalate] }]"
-        gains "escalate and create on roles" "[{ $R, resources: [roles], verbs: [escalate, create] }]"
-        gains "* on roles" "[{ $R, resources: [roles], verbs: [\"*\"] }]"
-        gains "bind on roles alone, create on bindings" "[{ $R, resources: [roles], verbs: [bind] }, { $R, resources: [rolebindings], verbs: [create] }]"
-        gains "* on rolebindings" "[{ $R, resources: [rolebindings], verbs: [\"*\"] }]"
-        gains "* on clusterroles, create on bindings" "[{ $R, resources: [clusterroles], verbs: [\"*\"] }, { $R, resources: [rolebindings], verbs: [create] }]"
-        gains "bind on clusterroles named view" "[{ $R, resources: [clusterroles], resourceNames: [view], verbs: [bind] }, { $R, resources: [rolebindings], verbs: [create] }]"
-        say "a binding's names for a program"
-        $K -n web create role reads --verb=list --resource=secrets > /dev/null; printf '{apiVersion: v1, kind: Pod, metadata: {name: nobody, namespace: web}, spec: {automountServiceAccountToken: false, containers: [{name: main, image: "%s", args: [pause]}]}}' "$IMAGE" | $K apply -f - > /dev/null
-        $K -n web wait --for=condition=Ready pod/nobody --timeout=90s > /dev/null
-        nobody() { $K -n web exec nobody -- curl -sk -m 5 -o /dev/null -w '%{http_code}' https://kubernetes.default.svc.cluster.local/api/v1/namespaces/web/secrets; }
-        binding() { # <what> <subjects>
-          $K -n web delete rolebinding s --ignore-not-found > /dev/null 2>&1
-          local made; made=$(printf '%s\nkind: RoleBinding\nmetadata: { name: s }\nroleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: reads }\nsubjects: %s\n' "$RBAC" "$2" | $K apply -n web -f - 2>&1 | head -1 | cut -c1-260); sleep 2
-          echo "  $1: $made | a pod with no token lists web's Secrets: $(nobody) | a: $(as_a auth can-i list secrets -n web)"
-        }
-        G='apiGroup: rbac.authorization.k8s.io'
-        binding "nobody bound" '[]'
-        binding "User system:anonymous" "[{ kind: User, name: \"system:anonymous\", $G }]"
-        binding "Group system:unauthenticated" "[{ kind: Group, name: \"system:unauthenticated\", $G }]"
-        binding "Group system:authenticated" "[{ kind: Group, name: \"system:authenticated\", $G }]"
-        binding "User system:serviceaccount:web:a" "[{ kind: User, name: \"system:serviceaccount:web:a\", $G }]"
-        binding "Group system:serviceaccounts:web" "[{ kind: Group, name: \"system:serviceaccounts:web\", $G }]"
-        binding "Group System:Authenticated" "[{ kind: Group, name: \"System:Authenticated\", $G }]"
-        binding "Group system:serviceaccounts:" "[{ kind: Group, name: \"system:serviceaccounts:\", $G }]"
-        binding "ServiceAccount with rbac's group" "[{ kind: ServiceAccount, name: a, namespace: web, $G }]"
-        binding "ServiceAccount with the core group" '[{ kind: ServiceAccount, name: a, namespace: web, apiGroup: "" }]'
-        binding "User with a namespace" "[{ kind: User, name: ada, namespace: other, $G }]"
-        binding "ServiceAccount of a null namespace" '[{ kind: ServiceAccount, name: a, namespace: null }]'
-        binding "ServiceAccount of no name" '[{ kind: ServiceAccount, namespace: web }]'
-        say "a roleRef's group, and two objects of one name"
-        printf '%s\nkind: RoleBinding\nmetadata: { name: g }\nroleRef: { apiGroup: example.com, kind: Role, name: reads }\nsubjects: []\n' "$RBAC" | $K apply -n web --dry-run=server -f - 2>&1 | head -1 | cut -c1-240
-        printf '%s\nkind: RoleBinding\nmetadata: { name: g }\nroleRef: { apiGroup: "", kind: Role, name: reads }\nsubjects: [{ kind: ServiceAccount, name: a }]\n' "$RBAC" | $K apply -n web -f - 2>&1 | head -1 | cut -c1-240; sleep 1; echo "  a, by a roleRef of no group: $(as_a auth can-i list secrets -n web)"
-        $K -n web delete rolebinding g > /dev/null 2>&1; $K -n web delete rolebinding s > /dev/null 2>&1
+        echo "  its own, applied: $(as_a apply --server-side --force-conflicts --field-manager=a -f /tmp/ns.json)"
+        for part in status finalize; do echo "  /$part: $(as_a create --raw "/api/v1/namespaces/web/$part" -f /tmp/ns.json)"; done
+        say "a rule that names another Namespace"
+        role '[{ apiGroups: [""], resources: [namespaces], resourceNames: [other], verbs: [get, patch] }]'
+        echo "  web: $(as_a label namespace web x=y) | other: $(as_a label namespace other x=y)"
         say "a container added to a pod that runs, in a namespace at baseline"
-        role '[{ apiGroups: [""], resources: [pods], verbs: [get] }, { apiGroups: [""], resources: [pods/ephemeralcontainers], verbs: [patch] }]'
+        role '[{ apiGroups: [""], resources: [pods, pods/ephemeralcontainers], verbs: [get, patch] }]'
+        i=0
         for held in 'null' '{ "privileged": true }' '{ "capabilities": { "add": ["SYS_ADMIN"] } }'; do
-          echo "  securityContext $held: $(as_a patch pod nobody -n web --subresource=ephemeralcontainers --type=strategic -p "{\"spec\":{\"ephemeralContainers\":[{\"name\":\"more$RANDOM\",\"image\":\"$IMAGE\",\"args\":[\"pause\"],\"securityContext\":$held}]}}" | head -1)"
+          i=$((i + 1)); echo "  securityContext $held: $(as_a patch pod mine -n web --subresource=ephemeralcontainers --type=strategic -p "{\"spec\":{\"ephemeralContainers\":[{\"name\":\"more$i\",\"image\":\"$IMAGE\",\"args\":[\"pause\"],\"securityContext\":$held}]}}" | head -1)"
         done
-        say "the cluster's own audit of it: what a's rules are, as the server lists them"
-        as_a auth can-i --list -n web | head -4
+        say "a label by which a policy knows a Namespace"
+        role '[{ apiGroups: [""], resources: [namespaces], verbs: [get, patch] }]'
+        echo "  $(as_a label namespace web kubernetes.io/metadata.name=other --overwrite) | it is $($K get namespace web -o jsonpath='{.metadata.labels.kubernetes\.io/metadata\.name}')"
+        say "what a NetworkPolicy has beside itself"
+        $K get --raw /apis/networking.k8s.io/v1 | python3 -c 'import json,sys; print("  ", [r["name"] for r in json.load(sys.stdin)["resources"]])'
+        $K get --raw /api/v1 | python3 -c 'import json,sys; print("  ", [r["name"] + ":" + ",".join(r["verbs"]) for r in json.load(sys.stdin)["resources"] if r["name"].startswith("namespaces")])'
+        say "a program that may delete its own Namespace"
+        STAYS=$(ip web stays)
+        echo "  before: a pod that is nobody's calls stays: $(from default caller "$STAYS")"
+        role '[{ apiGroups: [""], resources: [namespaces], verbs: [delete] }]'
+        echo "  $(as_a delete namespace web --wait=false)"
+        for n in 1 2 3; do sleep 4; echo "  $((n * 4)) s after: policies: [$($K -n web get networkpolicy -o name 2>&1 | tr '\n' ' ')] stays: $($K -n web get pod stays -o jsonpath='{.status.phase}, asked to stop at {.metadata.deletionTimestamp}' 2>&1 | cut -c1-120) | the same call: $(from default caller "$STAYS")"; done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/undo.sh
+        bash /tmp/past.sh

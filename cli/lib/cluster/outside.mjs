@@ -35,7 +35,7 @@ export const ANY_HOST = "any";
 export const callsOutside = (bundle) => (bundle?.kind?.external?.outside ?? bundle?.outside) === ANY_HOST;
 
 /** The Service every Kubernetes cluster gives its own API server, whose address is no pod's. */
-const isApiServer = (service) => service?.name === "kubernetes" && service?.namespace === "default";
+export const isApiServer = (service) => service?.name === "kubernetes" && service?.namespace === "default";
 
 /** Why `bundle` cannot have what it declares, each said whole. */
 function outsideProblems(bundle) {

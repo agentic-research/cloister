@@ -1246,6 +1246,11 @@ fail. A call to a declared Service whose endpoints are no pods of its own
 namespace, one of type `ExternalName` for example, fails the same way without
 it. Cloister does not read that Service, so it does not say so.
 
+*Amended 2026-12-31:* a bundle's pods hold a token for the API server only where
+the bundle declares that connection, and a manifest that gives them one
+evidences it
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §14).
+
 **What holds a policy is the cluster's network, and some let a pod call the node
 it runs on.** kind's does before 0.32. On each release from 0.24.0 to 0.31.0 a
 pod held by this policy reached its own node's kubelet, a pod on that node's
@@ -1546,6 +1551,9 @@ answered (tried on 2026-12-30).
   - refuses a pod in any bundle that asks for anything else of its node's, and a
     container that keeps a right of root's its bundle does not declare (ADR-0078
     §12);
+  - refuses a pod that holds a token for the cluster's API server, or does not say
+    that it holds none, unless its bundle declares a connection to that server
+    (ADR-0078 §14);
   - holds each container's addresses to the declared connections, and
     refuses a cluster DNS name no connection declares (§2 amendment of
     2026-12-08).

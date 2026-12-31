@@ -17,6 +17,8 @@ spec:
       labels:
         app: orders
     spec:
+      # It does not call its cluster's API server either (ADR-0078 §14).
+      automountServiceAccountToken: false
       containers:
         - name: orders
           image: dolt-grpc-demo:dev

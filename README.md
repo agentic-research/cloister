@@ -375,7 +375,8 @@ none of root's rights
 ([§11](docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
 On Kubernetes `cluster k8s` holds a manifest you wrote to that, and refuses one
 whose pods ask for what is their node's, such as a `hostPath` volume or a
-privileged container (§12).
+privileged container (§12). A pod holds a token for its cluster's API server only
+where its bundle declares a connection to that server (§14).
 
 A `NetworkPolicy` admits whatever comes from a pod's node, so `cluster k8s`
 refuses `hostNetwork`. It takes a Service of type `NodePort` or `LoadBalancer`,
