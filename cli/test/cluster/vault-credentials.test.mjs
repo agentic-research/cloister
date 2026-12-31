@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // What an operator is told of a service of the vault's that is used, by the
-// callers it admits or by a backend (ADR-0092), and has no credential
+// callers it admits, or by a backend or an input that names it (ADR-0092), and
+// has no credential
 // (cli/lib/cluster/vault-credentials.mjs; ADR-0058, amended 2026-12-29): read
 // from each cluster this repository ships, and from its own changed one way at
 // a time.
@@ -34,6 +35,8 @@ const asking = (name, vaultService) => (doc) => {
   const { mcp } = doc.routes.find(({ kind }) => kind === "mcp");
   (mcp.backends ??= []).push({ name, handlesPrefix: `${name}_`, kind: "mcpProxy", mcpProxy: { vaultService, dynamicTools: true } });
 };
+/** The change that declares the input `name`, whose backends' requests the service `vaultService` makes. */
+const bringing = (name, vaultService) => (doc) => { doc.inputs[name] = { ref: `https://${name}.example/server.json`, vaultService }; };
 /** What is said of the service `name`, used as `uses` says, which lacks its credential for the reason `why`. */
 const said = (name, why, uses = "admits callers") => `vault service "${name}" ${uses} and has no credential, so the vault refuses each of its calls: ${why} (ADR-0058)`;
 const undeclared = (binding) => `"${HOST}" declares no env row ${binding}, the secret that holds its key`;
@@ -64,6 +67,15 @@ test("a service that makes a backend's requests is said to have no credential un
     said("openai", lacking, 'admits callers and makes the requests of backends "tickets", "issues",'),
   ]);
   assert.deepEqual(await told(asking("tickets", "openai"), given("OPENAI_API_KEY")), []);
+});
+
+test("so is one that makes the requests of an input's backends, which the lock has, by the input's name", async () => {
+  const lacking = undeclared("OPENAI_API_KEY");
+  assert.deepEqual(await told(bringing("linear", "openai")), [said("openai", lacking, 'makes the requests of input "linear"')]);
+  assert.deepEqual(await told(bringing("linear", "openai"), bringing("sentry", "openai"), asking("tickets", "openai")), [
+    said("openai", lacking, 'makes the requests of backend "tickets" and inputs "linear", "sentry"'),
+  ]);
+  assert.deepEqual(await told(bringing("linear", "openai"), given("OPENAI_API_KEY")), []);
 });
 
 test("each such service is said, in the declaration's order", async () => {

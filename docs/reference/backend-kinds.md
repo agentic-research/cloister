@@ -75,9 +75,10 @@ An `mcpProxy` backend can name a vault service in place of the two, by
 the URL the service declares and with the credential its server asks for, which
 the deployment gives the gateway as a secret
 ([ADR-0092](../adr/0092-a-backends-credential-is-the-vaults.md)). Under workerd,
-whose config holds no URL, it is the one way to a server outside the cluster.
+whose config holds no URL, it is the one way to a server outside the cluster. An
+input can name one the same way, for each backend it brings.
 [GETTING-STARTED §12](../../GETTING-STARTED.md#12-reference--adding-a-new-mcp-fronted-service)
-has an example.
+has an example of both.
 
 A backend that says none of these is refused when its declaration is read
 ([ADR-0005](../adr/0005-internal-wire-leyline-net.md), amended 2026-12-27).

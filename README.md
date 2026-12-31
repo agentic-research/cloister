@@ -435,9 +435,10 @@ and `Interlace-Receipt`. Its own refusals take one of two fixed shapes
 The vault can also keep a key for one caller, sealed with AES-GCM under a key
 it derives from `VAULT_KEK_SOURCE`. Nothing in the gateway stores one yet.
 This repository declares two services, `anthropic` and `openai`, which admit no
-caller until `defaultAllowedSubs` names one. A `/mcp` backend can name a service
-too, for an MCP server that asks for a token: the vault then makes each of its
-requests ([ADR-0092](docs/adr/0092-a-backends-credential-is-the-vaults.md)).
+caller until `defaultAllowedSubs` names one. A `/mcp` backend, or an input that
+brings one, can name a service too, for an MCP server that asks for a token: the
+vault then makes each of its requests
+([ADR-0092](docs/adr/0092-a-backends-credential-is-the-vaults.md)).
 
 **Receipts.** A successful response to a leased call carries an
 `Interlace-Receipt` header: a signature over the request and the response, made

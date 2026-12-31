@@ -97,7 +97,18 @@ ref = "${ref("local")}"
 version = "1.0.0"
 from = "${pathToFileURL(local).href}"
 serviceBinding = "LOCAL"
-`;
+
+[inputs.asked]
+ref = "${ref("asked")}"
+version = "1.0.0"
+vaultService = "tickets"
+${["tickets", "issues"].map((name) => `
+[[gateway.vaultProxyServices]]
+name = "${name}"
+upstreamBaseUrl = "https://${name}.example/mcp"
+credentialBinding = "${name.toUpperCase()}_TOKEN"
+injection = "authorizationBearer"
+`).join("")}`;
   const path = join(dir, "cluster.lock.toml");
   /** The lock the resolver writes for `declaration`, or null when it refuses to write one. */
   const written = async (declaration) => {
@@ -122,9 +133,9 @@ const withInputs = (text, change) => editToml(text, (doc) => change(doc.inputs))
 test("a lock the resolver wrote is its cluster.toml's", async (t) => {
   const { path, text, lock } = await resolvedCluster(t);
   const cluster = await parseTomlToCluster(text);
-  assert.deepEqual(Object.keys(lock.inputs), ["tools", "socket", "by-hand", "local"]);
+  assert.deepEqual(Object.keys(lock.inputs), ["tools", "socket", "by-hand", "local", "asked"]);
   assert.deepEqual(lock.generatedBackends.map((row) => [row.input, row.kind]), [
-    ["tools", undefined], ["socket", "udsForward"], ["by-hand", undefined], ["local", undefined],
+    ["tools", undefined], ["socket", "udsForward"], ["by-hand", undefined], ["local", undefined], ["asked", undefined],
   ]);
   assert.deepEqual(lockDifferences(cluster, lock), []);
   assert.deepEqual(clusterLock(cluster, path), lock);
@@ -180,6 +191,14 @@ test("a change to any key an input takes is seen exactly when the resolver write
     serviceBinding: [
       [(inputs) => { inputs.tools.serviceBinding = "OTHER"; }, [binding("tools", "serviceBinding", "OTHER", "TOOLS")]],
     ],
+    vaultService: [
+      [(inputs) => { inputs.asked.vaultService = "issues"; }, [binding("asked", "vaultService", "issues", "tickets")]],
+      [(inputs) => { delete inputs.asked.vaultService; }, [binding("asked", "vaultService", "", "tickets")]],
+      [(inputs) => { delete inputs.asked.vaultService; inputs.asked.serviceBinding = "ASKED"; }, [
+        binding("asked", "vaultService", "", "tickets"), binding("asked", "serviceBinding", "ASKED", ""),
+      ]],
+      [(inputs) => { delete inputs.local.serviceBinding; inputs.local.vaultService = "tickets"; }, [binding("local", "vaultService", "tickets", "")]],
+    ],
     tenancy: [[(inputs) => { inputs.tools.tenancy = { host: "api" }; }, []]],
     connection: [
       [(inputs) => { inputs.socket.connection.socketPath = SOCKET; }, [binding("socket", "socketPath", SOCKET, "/run/cloister-uds/socket.sock")]],
@@ -230,7 +249,20 @@ test("the lock's inputs are the declared ones: one added, removed or renamed is 
   assert.deepEqual(await said(() => {}, { ...lock, generatedBackends: lock.generatedBackends.map((row) => (row.input === "tools" ? { ...row, input: undefined } : row)) }), [
     'backend "tools": the lock names no input for it',
   ]);
-  assert.deepEqual(await said(() => {}, {}), ["tools", "socket", "by-hand", "local"].map((name) => `input "${name}": the lock has no row for it`));
+  assert.deepEqual(await said(() => {}, {}), ["tools", "socket", "by-hand", "local", "asked"].map((name) => `input "${name}": the lock has no row for it`));
+});
+
+test("a lock gives an input's backends no vault service but the one cluster.toml names for the input", async (t) => {
+  const { text, lock } = await resolvedCluster(t);
+  const cluster = await parseTomlToCluster(text);
+  const written = lock.generatedBackends.filter((row) => row.vaultService !== undefined);
+  assert.deepEqual(written.map(({ input, vaultService }) => [input, vaultService]), [["asked", "tickets"]]);
+  for (const [input, service, now] of [["asked", "issues", "tickets"], ["asked", undefined, "tickets"], ["tools", "tickets", ""], ["socket", "tickets", ""]]) {
+    const generatedBackends = lock.generatedBackends.map((row) => (row.input === input ? { ...row, vaultService: service } : row));
+    assert.deepEqual(lockDifferences(cluster, { ...lock, generatedBackends }), [
+      `input "${input}": its backends' vaultService is "${now}", and the lock's is "${service ?? ""}"`,
+    ]);
+  }
 });
 
 test("a server.json that is a file on this machine is read again, and one that is not there is known by the lock's digest", async (t) => {
@@ -298,7 +330,7 @@ test("a cluster.toml that declares an input has a lock; one that declares none n
   });
   const declared = await parseTomlToCluster(text);
   assert.throws(() => clusterLock(declared, path), {
-    message: `there is no ${path}, and cluster.toml declares inputs (tools, socket, by-hand, local): the lock records each one's server.json by digest, and the backends it declares. ${writes}`,
+    message: `there is no ${path}, and cluster.toml declares inputs (tools, socket, by-hand, local, asked): the lock records each one's server.json by digest, and the backends it declares. ${writes}`,
   });
 });
 

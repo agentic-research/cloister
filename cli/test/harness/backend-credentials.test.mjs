@@ -41,16 +41,18 @@ const TICKETS = {
 
 /**
  * A checkout that declares, for each service `asked` names, a backend of its
- * name whose requests the service makes, and whose `.env.local` holds `local`,
- * or is not there when that is null. `run` is a run set up in it in `mode`,
- * `read` what the run started, and `runsLeft` what is left of any run.
+ * name whose requests the service makes, and for each `brought` names an input
+ * of its name, and whose `.env.local` holds `local`, or is not there when that
+ * is null. `run` is a run set up in it in `mode`, `read` what the run started,
+ * and `runsLeft` what is left of any run.
  */
-function checkout(t, { asked = [], local = null }) {
+function checkout(t, { asked = [], brought = [], local = null }) {
   const root = testDirectory(t, "backend-credentials-root-");
   const home = testDirectory(t, "backend-credentials-home-");
   writeFileSync(join(root, "cluster.toml"), editToml(readFileSync(DECLARATION, "utf8"), (doc) => {
+    for (const service of brought) doc.inputs[service] = { ref: `https://${service}.example/server.json`, vaultService: service };
+    if (asked.length + brought.length > 0) doc.gateway.vaultProxyServices.push(TICKETS);
     if (asked.length === 0) return;
-    doc.gateway.vaultProxyServices.push(TICKETS);
     const { mcp } = doc.routes.find(({ kind }) => kind === "mcp");
     mcp.backends = asked.map((service) => (
       { name: service, handlesPrefix: `${service}_`, kind: "mcpProxy", mcpProxy: { vaultService: service, dynamicTools: true } }));
@@ -121,6 +123,12 @@ test("each service with none is said, in the declaration's order, and .env.local
   const { run, read, root } = checkout(t, { asked: [TICKETS.name, OWN.name], local: "" });
   assert.deepEqual(await run("audit"), [LEFT_EMPTY, UNGIVEN]);
   assert.deepEqual(read, [[join(root, "cli/lib/dev/wrangler-read.mjs")]]);
+});
+
+test("a run says it of an input's vault service too, since the backends that name it are the input's", async (t) => {
+  const without = checkout(t, { brought: [TICKETS.name], local: "OTHER_TOKEN=given\n" });
+  assert.deepEqual(await without.run("custody"), [UNGIVEN.replace("backend", () => "input")]);
+  assert.deepEqual(await checkout(t, { brought: [TICKETS.name], local: "TICKETS_TOKEN=given\n" }).run("custody"), []);
 });
 
 test("a run whose backends name no vault service says nothing, and reads no file for it", async (t) => {

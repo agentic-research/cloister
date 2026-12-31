@@ -174,7 +174,9 @@ export class PreconditionError extends Error {
  * @property {any} service                 The vaultProxyServices row.
  * @property {ReturnType<typeof import("../cluster/vault-services.mjs").backendServices>} backendServices
  *                                         The rows that make a backend's
- *                                         requests, with its name (ADR-0092).
+ *                                         requests, with the names of the
+ *                                         backends and inputs that name it
+ *                                         (ADR-0092).
  * @property {readonly import("./targets.mjs").SkillDeclaration[]} skills
  *                                         Declared skills, verified BEFORE
  *                                         minting (ADR-0061).

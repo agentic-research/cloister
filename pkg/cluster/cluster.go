@@ -158,6 +158,8 @@ type InputSpec struct {
 	RequiresSessionRetired bool        `json:"requiresSessionRetired"`
 	Connection             Connection  `json:"connection"`
 	MutableTagReason       string      `json:"mutableTagReason"`
+	// The name of the vault service that makes the requests to the input's server, with the credential it asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding.
+	VaultService string `json:"vaultService"`
 }
 
 type RouteKindUnion struct {
@@ -836,6 +838,7 @@ type GeneratedBackend struct {
 	Claims          []string             `json:"claims"`
 	Kind            GeneratedBackendKind `json:"kind"`
 	SocketPath      string               `json:"socketPath"`
+	VaultService    string               `json:"vaultService"`
 }
 
 type LockedInputEntry struct {

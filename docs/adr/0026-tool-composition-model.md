@@ -461,7 +461,8 @@ file (`from = "file://…"`). `lint:dev-escape` refuses a `from` in any
    - Each image the row pins has a digest, or the declaration says why it has
      none (`mutableTagReason`, ADR-0041).
    - Its backends are of the kind, and name the bindings or the socket, that
-     the declaration gives (`declaredTransport`).
+     the declaration gives (`declaredTransport`). *Amended 2026-12-31:* or the
+     vault service ([ADR-0092](0092-a-backends-credential-is-the-vaults.md) §6).
 
    What the resolver writes of the `server.json` itself (its groups, its image,
    whether it keeps a session) is known by that document's digest. A

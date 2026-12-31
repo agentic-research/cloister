@@ -263,7 +263,7 @@ const WITHHELD_CASES = {
   "Connection.vaultSlice": {
     toml: `${BASE}\n[inputs.probe]\nref = "x"\n[inputs.probe.connection]\nvaultSlice = ""\n`,
     schemaErrors: ['$.inputs.probe.connection: unexpected property "vaultSlice"'],
-    refusal: /^\[inputs\.probe\.connection\] sets vaultSlice, which nothing reads: no transport cloister dials carries a credential yet, and a uds connection needs none \(ADR-0051 §5\)\. Remove vaultSlice$/,
+    refusal: /^\[inputs\.probe\.connection\] sets vaultSlice, which nothing reads: no transport cloister dials carries a credential yet, and a uds connection needs none \(ADR-0051 §5\)\. Remove vaultSlice\. An input whose server asks for a credential names the vault service that sends it, as its vaultService \(ADR-0092 §6\)$/,
   },
 };
 

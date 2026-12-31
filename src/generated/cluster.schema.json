@@ -84,9 +84,10 @@
         "tenancy": { "$ref": "#/$defs/TenancySpec" },
         "requiresSessionRetired": { "type": "boolean" },
         "connection": { "$ref": "#/$defs/Connection" },
-        "mutableTagReason": { "type": "string" }
+        "mutableTagReason": { "type": "string" },
+        "vaultService": { "type": "string", "description": "The name of the vault service that makes the requests to the input's server, with the credential it asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding." }
       },
-      "required": ["name", "ref", "version", "digest", "from", "provides", "requires", "urlBinding", "serviceBinding", "tenancy", "requiresSessionRetired", "connection", "mutableTagReason"],
+      "required": ["name", "ref", "version", "digest", "from", "provides", "requires", "urlBinding", "serviceBinding", "tenancy", "requiresSessionRetired", "connection", "mutableTagReason", "vaultService"],
       "additionalProperties": false
     },
     "Route": {
@@ -672,9 +673,10 @@
         "requiresSession": { "type": "boolean" },
         "claims": { "type": "array", "items": { "type": "string" } },
         "kind": { "$ref": "#/$defs/GeneratedBackendKind" },
-        "socketPath": { "type": "string" }
+        "socketPath": { "type": "string" },
+        "vaultService": { "type": "string" }
       },
-      "required": ["name", "input", "handlesPrefix", "stripPrefix", "urlBinding", "serviceBinding", "dynamicTools", "requiresSession", "claims", "kind", "socketPath"],
+      "required": ["name", "input", "handlesPrefix", "stripPrefix", "urlBinding", "serviceBinding", "dynamicTools", "requiresSession", "claims", "kind", "socketPath", "vaultService"],
       "additionalProperties": false
     },
     "LockedInputEntry": {

@@ -26,7 +26,7 @@ export function servicesWithNoCredential(cluster) {
   const host = gatewayHost(cluster);
   const lacks = (binding) => (host === null || gatewayValueRows(host).some((row) => row.name === binding) ? null
     : `"${host.name}" declares no env row ${binding}, the secret that holds its key`);
-  const asked = new Map(backendServices(cluster).map(({ service, backends }) => [service, backends]));
+  const asked = new Map(backendServices(cluster).map((asking) => [asking.service, asking]));
   return cluster.gateway.vaultProxyServices.flatMap((service) => {
     const uses = [
       ...(service.defaultAllowedSubs.length === 0 ? [] : ["admits callers"]),

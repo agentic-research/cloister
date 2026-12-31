@@ -254,12 +254,13 @@ wrangler reads it, and refuses, before anything is minted, one wrangler would
 read as something else, naming the variable and not the value.
 
 Any other vault service's key is `.env.local`'s to give. The vault sends it for a
-`/mcp` backend that names the service
+`/mcp` backend that names the service, whether you declare the backend or an
+input brings it
 ([GETTING-STARTED §12](../GETTING-STARTED.md#12-reference--adding-a-new-mcp-fronted-service),
 step 3). Your harness uses such a service through the backend's tools, and by
 the vault's own route only where `cluster.toml` admits any peer to it. Where
-`.env.local` gives a backend's service no key, the run names both before it
-makes anything, and goes on without that backend's tools.
+`.env.local` gives such a service no key, the run names it, and the backend or
+input that uses it, before it makes anything, and goes on without those tools.
 
 The file is readable by you alone, in a directory of the run's own beneath
 `~/.local/state/cloister/harness-runs/` (`$CLOISTER_STATE_DIR/harness-runs/`
