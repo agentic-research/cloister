@@ -451,7 +451,7 @@ port = 8080
 # The Service every cluster gives its own API server. A program finds it by
 # variables that Kubernetes gives each container, so no env row of reader's names
 # the connection: what shows that it is used is the token that reader's manifest
-# asks for, since this declares it (ADR-0078 §14).
+# gives its pod, since this declares it (ADR-0078 §14).
 [[connections]]
 from = "reader"
 name = "cluster-api"

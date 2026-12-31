@@ -251,7 +251,7 @@ export function holdPods(bundles, env) {
     ),
     ...problem(
       "a bundle's pods hold a token for their cluster's API server only where cluster.toml declares that the bundle calls it (ADR-0078 §14). " +
-        "These ask for one, or do not say that they hold none:",
+        "Kubernetes gives each pod its account's, unless the pod says otherwise. These hold one, and their bundles declare no such call:",
       (objects, { callsApi }) => (callsApi ? [] : tokensIn(objects)),
       (those, instead) => [
         ...instead,

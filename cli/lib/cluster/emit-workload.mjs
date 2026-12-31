@@ -319,7 +319,7 @@ const apiCalls = (name, { byName, connections, env }) => connections
   .map((c) => c.name);
 
 /** What the header says of whether the pod holds a token for that server, by those connections. */
-const tokenLines = (calls) => calls.length === 0
+const tokenLines = (calls, kind) => calls.length === 0
   ? [
     "Its pod holds no token for the cluster's API server, since cluster.toml does not declare that",
     "this bundle calls it (ADR-0078 §14).",
@@ -328,6 +328,8 @@ const tokenLines = (calls) => calls.length === 0
     `Its pod holds its account's token for the cluster's API server, for ${calls.map((c) => `connection "${c}"`).join(" and ")}`,
     "(ADR-0078 §14). What that account may do there is for a Role bound to it to say, in a file of",
     "yours that this placement row's extraManifests lists.",
+    // Knative v1.24.0 takes a Service that says `false`, and refuses one that says `true`.
+    ...(kind === "knative" ? ["Nothing below asks for it: Kubernetes gives it unasked, and Knative refuses a Service that asks."] : []),
   ];
 
 /**
@@ -505,7 +507,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
   const header = headerOf({
     name, env, external, source, literal, bound, secrets, inside, pinnedBy, resources,
     what: `a ${job ? "Job" : "Deployment"}${edge.length ? ", a Service and a NetworkPolicy" : ports.length ? " and a Service" : ""}`,
-    tail: [...rightsLines(bundle), "", ...tokenLines(calls), "", ...admitted(callers, bridges, kept), ...(edge.length ? ["", ...opened(policy, edge.map((p) => p.name), kept)] : [])],
+    tail: [...rightsLines(bundle), "", ...tokenLines(calls, "kubernetes"), "", ...admitted(callers, bridges, kept), ...(edge.length ? ["", ...opened(policy, edge.map((p) => p.name), kept)] : [])],
   });
   return yamlStreamText(header, objects, `the manifest lowered for "${name}"`);
 }
@@ -555,7 +557,7 @@ export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, 
     kind: "Service",
     // expose = "cluster" means no route from outside: Knative's own label for it.
     metadata: { name, namespace: name, labels: { [LABEL]: name, ...(port.expose === "edge" ? {} : { [KNATIVE_VISIBILITY_LABEL]: KNATIVE_CLUSTER_LOCAL }) } },
-    spec: { template: { metadata: { labels: { [LABEL]: name } }, spec: { automountServiceAccountToken: calls.length > 0, containers: [container] } } },
+    spec: { template: { metadata: { labels: { [LABEL]: name } }, spec: { ...(calls.length > 0 ? {} : { automountServiceAccountToken: false }), containers: [container] } } },
   };
   const header = headerOf({
     name, env, external, source, literal, bound, secrets, inside, pinnedBy, resources,
@@ -563,7 +565,7 @@ export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, 
     tail: [
       ...rightsLines(bundle),
       "",
-      ...tokenLines(calls),
+      ...tokenLines(calls, "knative"),
       "",
       `Peers dial it on port ${port.port}; its container listens on ${port.listen}.`,
       port.expose === "edge"

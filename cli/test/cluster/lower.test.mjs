@@ -603,7 +603,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     assert.ok(!/apply -n/.test(smokeScript()), "dev/lowered-kind.sh applies a directory in a namespace it chose");
     // caller by an env binding, probe by a literal address in an argument, and
     // reader by the value of a Secret that is in a file of its own, and by the
-    // token that its manifest asks for. caller's
+    // token that its manifest gives its pod. caller's
     // second address names a Service cloister does not place, which its
     // connection "ledger" declares, its third a port that callers of any kind
     // reach, its fourth the Service store's operator named after the bundle, and
@@ -616,7 +616,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
       ["caller", "env PUBLISHED_URL", "published", ["published"]],
       ["probe", "args", "server", ["server"]],
       ["reader", 'env SERVER_URL (Secret "reader-env" key "server-url")', "server", ["server"]],
-      ["reader", 'Deployment "reader" asks for its account\'s token (automountServiceAccountToken true)', undefined, ["cluster-api"]],
+      ["reader", 'Deployment "reader" holds its account\'s token (automountServiceAccountToken is not false)', undefined, ["cluster-api"]],
     ]);
     // Nothing is written for that Service: no directory, no policy and no copy
     // of the operator's file. The smoke applies the file itself.
@@ -777,7 +777,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     smokeRuns(
       'for bundle in server caller stranger; do must_hold "$bundle" "deployment/$bundle" "no token"; done', 'for bundle in published front; do must_hold "$bundle" "deployment/$bundle" "no token"; done',
       'must_hold store deployment/store-primary "no token" http\n', 'must_hold store deployment/store-replica "no token"\n',
-      'must_hold reader deployment/reader "a token"\n', '[ "$answers" = "200 with it, 403 with none" ]',
+      'must_hold reader deployment/reader "a token"\n', 'must_be_known reader deployment/reader\n', '[ "$answers" = "200 with it, 403 with none" ]',
     );
     // And the script names the same bundles this file declares.
     for (const bundle of ["server", "caller", "stranger", "probe", "reader", "published", "vm", "front", "store", "values"]) assert.ok(smokeScript().includes(bundle), `dev/lowered-kind.sh does not mention "${bundle}"`);
@@ -1193,7 +1193,7 @@ test("the Knative smoke's cluster.toml lowers and passes cluster k8s, with the g
   const input = readFileSync(fileURLToPath(new URL("../../../test/e2e/lowered-knative/cluster.toml", import.meta.url)), "utf8");
   await inDir(input, async (dir) => {
     const { written } = await lowerDir({ root: dir, env: "local" });
-    assert.deepEqual(written, ["web.yaml", "api.yaml", "client.yaml", "outsider.yaml"]);
+    assert.deepEqual(written, ["web.yaml", "api.yaml", "client.yaml", "outsider.yaml", "watcher.yaml"]);
     const [web] = objectsIn(readFileSync(join(dir, "web.yaml"), "utf8"));
     assert.deepEqual([web.apiVersion, web.metadata.namespace, web.metadata.labels["networking.knative.dev/visibility"]], ["serving.knative.dev/v1", "web", "cluster-local"]);
     // The two addresses the smoke reads back: kubernetes → knative on 80, and knative → kubernetes on 80 too, where api listens.
@@ -1203,16 +1203,18 @@ test("the Knative smoke's cluster.toml lowers and passes cluster k8s, with the g
     const [rooted, atAPort, ...others] = written.map((file) => objectsIn(readFileSync(join(dir, file), "utf8")).find((o) => o.spec?.template).spec.template.spec.containers[0].securityContext);
     assert.deepEqual([rooted.runAsUser, rooted.capabilities.add, rooted.capabilities.drop.length], [0, undefined, 7]);
     assert.deepEqual([atAPort.runAsUser, atAPort.capabilities], [undefined, { add: ["NET_BIND_SERVICE"], drop: ["ALL"] }]);
-    assert.deepEqual(others.map(({ runAsUser, capabilities }) => [runAsUser, capabilities]), [[undefined, { drop: ["ALL"] }], [undefined, { drop: ["ALL"] }]]);
-    // And that none holds a token for the cluster's API server, which it asks of each too.
-    assert.deepEqual(written.flatMap((file) => podsIn(objectsIn(readFileSync(join(dir, file), "utf8"))).map(({ spec }) => spec.automountServiceAccountToken)), [false, false, false, false]);
+    assert.deepEqual(others.map(({ runAsUser, capabilities }) => [runAsUser, capabilities]), Array(3).fill([undefined, { drop: ["ALL"] }]));
+    // And which hold a token for the cluster's API server: watcher's alone, whose
+    // manifest does not ask for it, since Knative takes none that does.
+    assert.deepEqual(written.flatMap((file) => podsIn(objectsIn(readFileSync(join(dir, file), "utf8"))).map(({ spec }) => spec.automountServiceAccountToken)), [false, false, false, false, undefined]);
     smokeRuns(
       'must_keep web "pod/$pod" "$ROOTS_RIGHTS" allowed web', 'must_keep api deployment/api "$LOW_PORT_RIGHT" refused',
       'for bundle in client outsider; do must_keep "$bundle" "deployment/$bundle" "$NO_RIGHTS" refused; done',
       'must_hold web "pod/$pod" "no token" web', 'for bundle in api client outsider; do must_hold "$bundle" "deployment/$bundle" "no token"; done',
+      'must_keep watcher "pod/$watcher" "$NO_RIGHTS" refused watcher', 'must_hold watcher "pod/$watcher" "a token" watcher', 'must_be_known watcher "pod/$watcher" watcher',
     );
     const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
-    assert.deepEqual(checked.references.map((r) => [r.bundle, r.to]).sort(), [["client", "web"], ["web", "api"]]);
+    assert.deepEqual(checked.references.map((r) => [r.bundle, r.to, r.connections]).sort(), [["client", "web", ["web"]], ["watcher", undefined, ["cluster-api"]], ["web", "api", ["api"]]]);
     // The three calls into Knative's ingress or a host outside that the smoke
     // sees refused, as policy: only client may call a pod wherever it is.
     const calls = (bundle) => objectsIn(readFileSync(join(dir, `k8s/${bundle}/20-networkpolicy.yaml`), "utf8")).find((p) => p.metadata.name === `cloister-calls-${bundle}`).spec.egress;
@@ -1229,7 +1231,7 @@ test("the Knative smoke's cluster.toml lowers and passes cluster k8s, with the g
     assert.deepEqual(checked.applies.find((a) => a.bundle === "web"), { bundle: "web", namespace: "web" });
   });
   const script = readFileSync(fileURLToPath(new URL("../../../dev/lowered-kind.sh", import.meta.url)), "utf8");
-  for (const name of ["web", "api", "client", "outsider", "test/e2e/lowered-knative/cluster.toml"]) assert.ok(script.includes(name), `dev/lowered-kind.sh does not mention "${name}"`);
+  for (const name of ["web", "api", "client", "outsider", "watcher", "test/e2e/lowered-knative/cluster.toml"]) assert.ok(script.includes(name), `dev/lowered-kind.sh does not mention "${name}"`);
 });
 
 // ── an address kept in a secret (ADR-0074 §7 amendment) ──────────────────────

@@ -885,13 +885,13 @@ export function lowerK8s({ cluster, bundles: declared, connections: all, env, re
       ...edges.filter((e) => e.dialer === b.name && e.to === namespace && inspected.has(e.to)),
       ...serviceEdges.filter((e) => e.dialer === b.name && e.service.namespace === namespace),
     ];
-    // So does a token for the cluster's API server that its manifest asks for: a
-    // program finds that server by variables that every container is given.
-    const asked = (ownFiles.get(b.name) ?? manifests.get(b.name)).flatMap((f) => tokensIn(f.objects)).filter((token) => token.asked);
+    // So does a token for the cluster's API server that its manifest gives its
+    // pods: a program finds that server by variables that every container is given.
+    const tokens = (ownFiles.get(b.name) ?? manifests.get(b.name)).flatMap((f) => tokensIn(f.objects));
     return [
       ...namespacesCalled(manifests.get(b.name), labels, own)
         .flatMap(({ policy, namespace }) => referencesOf({ bundle: b.name, policy, namespace }, reaching(namespace))),
-      ...asked.flatMap(({ said }) => referencesOf({ bundle: b.name, token: said }, serviceEdges.filter((e) => e.dialer === b.name && isApiServer(e.service)))),
+      ...tokens.flatMap(({ said }) => referencesOf({ bundle: b.name, token: said }, serviceEdges.filter((e) => e.dialer === b.name && isApiServer(e.service)))),
     ];
   });
   const isNamed = (c) => named.some((r) => (r.worker ?? r.bundle) === c.from && r.connections.includes(c.name));
@@ -987,8 +987,8 @@ export const ADDRESS_FAIL_ON_RETIRED = Object.freeze({
  *
  *   evidenced   a value names a declared connection's target: a bundle, or a
  *               Service cloister does not place. Or a policy of the bundle's
- *               manifest names its namespace. Or that manifest asks for a token
- *               for the cluster's API server, which is the target
+ *               manifest names its namespace. Or that manifest gives its pods a
+ *               token for the cluster's API server, which is the target
  *   unknown     what could not be read: a reference to a ConfigMap or Secret
  *               that resolved to nothing, or to definitions that differ, and
  *               a declared connection that nothing in the manifest names
@@ -1049,7 +1049,7 @@ export function addressNotes({ references, unread, unreferenced }) {
         ? `${edge}: cluster.toml says its address is in secret "${c.declaredIn.secret}" (env ${c.declaredIn.env}), and no value read here names it, so this edge is declared, not observed`
         : `${edge}: no env, args or command value names it`,
       ...(isApiServer(c.service)
-        ? { more: "a program finds that server by variables that every container is given. Say in the pod that calls it that it holds a token for it: automountServiceAccountToken: true (ADR-0078 §14)" }
+        ? { more: "nor does its manifest give a pod a token for that server. The pod that calls it holds one, so it does not say automountServiceAccountToken: false (ADR-0078 §14)" }
         : {}),
     });
   }

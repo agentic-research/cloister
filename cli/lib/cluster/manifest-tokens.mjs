@@ -34,36 +34,31 @@ const isForApiServer = (audience) => typeof audience !== "string" || audience ==
   addressesIn(audience).map(({ host }) => clusterService(host)).some((named) => named !== null && isApiServer({ name: named.service, namespace: named.namespace }));
 
 /**
- * Each place where the pods of `objects` come to hold a token for the API server:
- * a pod that does not say that it holds none, one that asks for its account's, a
- * volume that brings one whatever the pod says, and a Secret that the cluster
- * writes one into.
+ * Each place where `objects` give their pods a token for the API server: a pod
+ * that does not say that it holds none, a volume that brings one whatever the pod
+ * says, and a Secret that the cluster writes one into.
  *
  * An account may say it for its pods (`automountServiceAccountToken` of a
  * ServiceAccount). That is not read: a pod that says otherwise is given one all the
  * same, and an account that comes to say it takes none from a pod that runs.
  *
  * @param {Array<object>} objects
- * @returns {Array<{said: string, asked: boolean, instead: string}>} `asked`:
- *   whether the manifest asks for the token, or leaves it to Kubernetes' default.
- *   `instead` is what to do where the bundle is to hold none
+ * @returns {Array<{said: string, instead: string}>} `instead` is what to do where
+ *   the pods are to hold none
  */
 export function tokensIn(objects) {
-  const pods = podsIn(objects).flatMap(({ workload, spec }) => {
-    const mounts = ownMember(spec, "automountServiceAccountToken");
-    const instead = "Write this in the spec of each such pod, beside its containers: automountServiceAccountToken: false";
-    return [
-      ...(mounts === false ? [] : [mounts === true
-        ? { said: `${workload} asks for its account's token (automountServiceAccountToken true)`, asked: true, instead }
-        : { said: `${workload} does not say that it holds none (automountServiceAccountToken)`, asked: false, instead }]),
-      ...list(spec.volumes).filter((volume) => list(ownMember(ownMember(volume, "projected"), "sources")).some((source) => {
-        const token = ownMember(source, "serviceAccountToken");
-        return token !== undefined && token !== null && isForApiServer(ownMember(token, "audience") ?? "");
-      })).map((volume) => ({ said: `${workload} asks for a token by volume ${quoted(volume.name)} (serviceAccountToken)`, asked: true, instead: "Take each such volume out." })),
-    ];
-  });
+  const pods = podsIn(objects).flatMap(({ workload, spec }) => [
+    ...(ownMember(spec, "automountServiceAccountToken") === false ? [] : [{
+      said: `${workload} holds its account's token (automountServiceAccountToken is not false)`,
+      instead: "Write this in the spec of each such pod, beside its containers: automountServiceAccountToken: false",
+    }]),
+    ...list(spec.volumes).filter((volume) => list(ownMember(ownMember(volume, "projected"), "sources")).some((source) => {
+      const token = ownMember(source, "serviceAccountToken");
+      return token !== undefined && token !== null && isForApiServer(ownMember(token, "audience") ?? "");
+    })).map((volume) => ({ said: `${workload} holds a token by volume ${quoted(volume.name)} (serviceAccountToken)`, instead: "Take each such volume out." })),
+  ]);
   const secrets = objects.filter((o) => isObject(o, SECRET) && o.type === ACCOUNT_TOKEN).map((o) => ({
-    said: `Secret ${quoted(o.metadata?.name ?? "<unnamed>")} asks for an account's token (type ${ACCOUNT_TOKEN})`, asked: true, instead: "Take each such Secret out.",
+    said: `Secret ${quoted(o.metadata?.name ?? "<unnamed>")} holds an account's token (type ${ACCOUNT_TOKEN})`, instead: "Take each such Secret out.",
   }));
   return [...pods, ...secrets];
 }

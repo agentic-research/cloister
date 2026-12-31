@@ -119,12 +119,13 @@ Stated here because a reader would otherwise find them one at a time
 - **What a pod keeps and reaches is read only of the pods a manifest shows.** A
   bundle whose program needs root says `needsRoot = true`, and any other keeps
   none of root's rights, under compose and on Kubernetes, where `cluster k8s`
-  refuses a manifest that asks for more. A pod that something else makes in the
-  bundle's namespace is refused what is its node's by the cluster, and may keep
-  the rights its runtime gives. In a Knative bundle's namespace nothing holds it
-  yet
+  refuses a manifest that asks for more, or for a token for the cluster's API
+  server that no connection of the bundle's declares. A pod that something else
+  makes in the bundle's namespace is refused what is its node's by the cluster,
+  and may keep the rights its runtime gives, and its account's token. In a
+  Knative bundle's namespace nothing holds it yet
   ([ADR-0078](adr/0078-needs-are-declared-once-every-placement-provides-them.md)
-  §11, §12).
+  §11, §12, §14).
 
 This document covers the system as it is implemented today. The decisions
 behind it are in the ADRs. Every one, with its **current** design status, is
