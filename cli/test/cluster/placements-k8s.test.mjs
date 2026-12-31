@@ -20,10 +20,11 @@ import { parseAllDocuments } from "yaml";
 
 import { parseTomlToCluster, checkableBundle } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { ADDRESS_FAIL_ON, ADDRESS_FAIL_ON_RETIRED, addressNotes, bridgedEdges, KNATIVE_WIRES, lowerK8s, nodePortReader, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
+import { ADDRESS_FAIL_ON, ADDRESS_FAIL_ON_RETIRED, addressNotes, bridgedEdges, KNATIVE_WIRES, lowerK8s, nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
 import { addressesIn, clusterService, containerStrings } from "../../lib/cluster/manifest-addresses.mjs";
 import { manifestObjects } from "../../lib/cluster/manifest-objects.mjs";
 import { hostPorts, WORKLOADS } from "../../lib/cluster/manifest-pods.mjs";
+import { publishedHostPort } from "../../lib/cluster/manifest-services.mjs";
 import { BLESSED_LABELS } from "../../lib/app-protocol.mjs";
 import { assertPortsAndConnections, meetStrength, strengthOf } from "../../lib/cluster/connections.mjs";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
@@ -311,33 +312,36 @@ const servicePortIn = (text, fields) => doltServiceIn(text, (service) => Object.
 /** dolt.yaml with `fields` set on its Service's port "mysql". */
 const doltServicePort = (fields) => servicePortIn(MANIFESTS["dolt.yaml"], fields);
 
+/** What `cluster k8s` says of dolt.yaml where no Service presents its declared port, and `lack` is why. */
+const presentsNone = (lack) => new Error(
+  `bundle "dolt" manifest dolt.yaml: no Service presents port "mysql" of bundle "dolt", which cluster.toml declares with expose "cluster". ` +
+    `${lack}. A Service presents it with a TCP port that has name "mysql", port 3306 and appProtocol "art.mysql"`,
+);
+
 const manifestRefusals = [
   ["missing Service port",
     (m) => servicePortIn(m, { name: "sql" }),
-    /Service "dolt" port "mysql" is missing — bundle "dolt" declares port "mysql" \(3306\) with expose "cluster"/],
+    presentsNone('Service "dolt" has no port "mysql"')],
   ["Service port number mismatch",
     (m) => servicePortIn(m, { port: 3307 }),
-    /Service "dolt" port "mysql" has port 3307, but cluster.toml declares 3306/],
+    presentsNone('Service "dolt" port "mysql" has port 3307')],
   ["appProtocol mismatch",
     (m) => servicePortIn(m, { appProtocol: "mysql" }),
-    /Service "dolt" port "mysql" has appProtocol "mysql", but cluster.toml declares "art.mysql"/],
+    presentsNone('Service "dolt" port "mysql" has appProtocol "mysql"')],
   // A declared port is a TCP number, and the policy admits TCP to it: a
   // Service port of another protocol was accepted, and its traffic dropped.
   ["a Service port that is UDP",
     (m) => servicePortIn(m, { protocol: "UDP" }),
-    /Service "dolt" port "mysql" has protocol "UDP", but a declared port is a TCP port, and the NetworkPolicies this command writes admit TCP to it/],
+    presentsNone('Service "dolt" port "mysql" has protocol "UDP"')],
   ["a Service port that is SCTP",
     (m) => servicePortIn(m, { protocol: "SCTP" }),
-    /Service "dolt" port "mysql" has protocol "SCTP", but a declared port is a TCP port/],
+    presentsNone('Service "dolt" port "mysql" has protocol "SCTP"')],
   ["an object in another namespace",
     (m) => doltServiceIn(m, (service) => { service.metadata.namespace = "db"; }),
     /Service "dolt" is in namespace "db", but bundle "dolt"'s objects must be in namespace "dolt"/],
   ["a conflicting Namespace object",
     (m) => `apiVersion: v1\nkind: Namespace\nmetadata:\n  name: databases\n---\n${m}`,
     /declares Namespace "databases", but bundle "dolt" lives in namespace "dolt"/],
-  ["two Services",
-    (m) => `${m}---\napiVersion: v1\nkind: Service\nmetadata:\n  name: dolt-headless\nspec:\n  selector:\n    app: dolt\n`,
-    /bundle "dolt" must declare exactly one core v1 Service \(found 2\)/],
   // An object is identified by API group and kind. A Knative Service shares
   // only the word "Service" with a core one: read as a core Service it was
   // refused for having no selector, which a Knative Service never has.
@@ -349,13 +353,16 @@ const manifestRefusals = [
     /Knative Service "dolt" \(serving\.knative\.dev\/v1beta1\) cannot be a "kubernetes" placement/],
   ["a Service of an unknown API group in place of the core Service",
     (m) => doltServiceIn(m, (service) => { service.apiVersion = "example.com/v1"; }),
-    /bundle "dolt" must declare exactly one core v1 Service \(found 0\)/],
+    presentsNone("The manifest holds no core v1 Service")],
   ["an object with no apiVersion",
     (m) => `${m}---\nkind: ConfigMap\nmetadata:\n  name: settings\n`,
     /every document, and every item of a list, must be a Kubernetes object with an apiVersion and a kind/],
   ["a Service with no selector",
     (m) => doltServiceIn(m, (service) => { delete service.spec.selector; }),
-    /Service "dolt" has no spec.selector/],
+    new Error(
+      'bundle "dolt" manifest dolt.yaml: Service "dolt" has no spec.selector, so "the service is assumed to have an external process managing its endpoints" ' +
+        '(ServiceSpec.selector, core/v1), and nothing says that bundle "dolt"\'s pods answer there. Give it the labels of the pods that do',
+    )],
   ["unparseable YAML",
     (m) => `${m}\n  : : [\n`,
     /bundle "dolt" manifest dolt.yaml: line [0-9]+, column [0-9]+: YAML parse error/],
@@ -441,21 +448,26 @@ function svcObjects(servicePatch) {
     "fixture",
   );
 }
-const DOLT_BUNDLE = { name: "dolt", ports: [] };
+const DOLT_BUNDLE = { name: "dolt", ports: [{ name: "mysql", port: 3306, appProtocol: "art.mysql", expose: "cluster" }] };
 const publish = (objects, port = "mysql") => publishedHostPort(DOLT_BUNDLE, [{ path: "dolt.yaml", label: "dolt.yaml", objects }], port);
 
 test("publishedHostPort reads the nodePort of the named Service port", () => {
   assert.equal(publish(manifestObjects(NODEPORT_DOLT, "x")), 30306);
-  const lb = svcObjects("  type: LoadBalancer\n  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n      nodePort: 31000\n");
+  const lb = svcObjects("  type: LoadBalancer\n  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n      appProtocol: art.mysql\n      nodePort: 31000\n");
   assert.equal(publish(lb), 31000);
 });
 
+/** A Service's spec, of type `type` or none stated, whose port has `fields` beside the declared ones. */
+const portOf = (fields, type = "NodePort") =>
+  `${type ? `  type: ${type}\n` : ""}  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n      appProtocol: art.mysql\n${fields}`;
+const DIALLED = 'dolt.yaml: a microvm bundle dials port "mysql" of bundle "dolt" at a node port on this host';
+const YOURS = ". Cloister reads the port from the operator's manifest and does not choose it: set `type: NodePort` with a `nodePort` on that Service port";
 const hostPortRefusals = [
-  ["a missing Service port", "  type: NodePort\n  selector:\n    app: dolt\n  ports:\n    - name: other\n      port: 1\n      nodePort: 30001\n", /Service "dolt" port "mysql" is missing/],
-  ["a ClusterIP Service", "  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n      nodePort: 30306\n", /type is "ClusterIP".*does not choose it.*type: NodePort/s],
-  ["an absent nodePort", "  type: NodePort\n  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n", /no nodePort; an edge from a microvm needs the port published on the host.*does not choose it.*`type: NodePort` with a `nodePort`/s],
-  ["a non-integer nodePort", "  type: NodePort\n  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n      nodePort: abc\n", /nodePort "abc".*1-65535/],
-  ["an out-of-range nodePort", "  type: NodePort\n  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n      nodePort: 70000\n", /nodePort 70000.*1-65535/],
+  ["a missing Service port", "  type: NodePort\n  selector:\n    app: dolt\n  ports:\n    - name: other\n      port: 1\n      nodePort: 30001\n", presentsNone('Service "dolt" has no port "mysql"')],
+  ["a ClusterIP Service", portOf("      nodePort: 30306\n", ""), new Error(`bundle "dolt" manifest ${DIALLED}, and no Service states one for it: Service "dolt" has type "ClusterIP"${YOURS}`)],
+  ["an absent nodePort", portOf(""), new Error(`bundle "dolt" manifest ${DIALLED}, and no Service states one for it: Service "dolt" states no nodePort for port "mysql"${YOURS}`)],
+  ["a non-integer nodePort", portOf("      nodePort: abc\n"), new Error('dolt.yaml: Service "dolt" port "mysql" has nodePort "abc", which is not an integer 1-65535')],
+  ["an out-of-range nodePort", portOf("      nodePort: 70000\n"), new Error('dolt.yaml: Service "dolt" port "mysql" has nodePort 70000, which is not an integer 1-65535')],
 ];
 for (const [label, patch, re] of hostPortRefusals) {
   test(`publishedHostPort refuses ${label}, by name`, () => {
@@ -463,8 +475,24 @@ for (const [label, patch, re] of hostPortRefusals) {
   });
 }
 
-test("publishedHostPort refuses a manifest without exactly one Service", () => {
-  assert.throws(() => publish([]), /must declare exactly one core v1 Service \(found 0\)/);
+test("publishedHostPort takes the one node port that a Service states for the port, and refuses a manifest with none or two", () => {
+  assert.throws(() => publish([]), presentsNone("The manifest holds no core v1 Service"));
+  const another = (type, nodePort) => {
+    const [service] = svcObjects(portOf(`      nodePort: ${nodePort}\n`, type));
+    return { ...service, metadata: { name: "dolt-outside" } };
+  };
+  const inside = svcObjects(portOf("", ""));
+  assert.equal(publish([...inside, another("NodePort", 30307)]), 30307);
+  assert.throws(
+    () => publish([...svcObjects(portOf("      nodePort: 30306\n")), another("LoadBalancer", 30307)]),
+    new Error(`bundle "dolt" manifest ${DIALLED}, and more than one Service states one for it: "dolt" (30306) and "dolt-outside" (30307). Cloister does not choose between them. Leave one`),
+  );
+  const { ports: [port] } = another("NodePort", 30307).spec;
+  delete port.nodePort;
+  assert.throws(
+    () => publish([...inside, { ...another("NodePort", 30307), spec: { type: "NodePort", selector: { app: "dolt" }, ports: [port] } }]),
+    new Error(`bundle "dolt" manifest ${DIALLED}, and no Service states one for it: Service "dolt" has type "ClusterIP" and Service "dolt-outside" states no nodePort for port "mysql"${YOURS}`),
+  );
 });
 
 test("cluster k8s admits a bridged edge by its port alone, in a rule that names no source, and says whose it is", async () => {
@@ -555,10 +583,10 @@ test("an in-cluster edge into the port a microvm bundle dials is none, and minSt
   await parseTomlToCluster(DEMO_TOML + reports("mysql", "policy"));
 });
 
-test("an in-cluster edge into another port of that bundle is none too: its one Service publishes every port", async () => {
+test("an in-cluster edge into another port of that bundle is none too: the Service that states the node port may publish it", async () => {
   await assert.rejects(
     parseTomlToCluster(withAdmin(bridgedToml()) + reports("admin", "policy", "art.http")),
-    /connection "reports-db" \(from "reports"\) env "local": minStrength "policy" is not met — the edge's strength is "none": "dolt" publishes a node port for "orders"'s connection "orders-db", so its Service publishes port "admin" outside the cluster's network too, and a caller through a node port may reach the pod as its node, which NetworkPolicy always admits \(ADR-0070 §3\)/,
+    /connection "reports-db" \(from "reports"\) env "local": minStrength "policy" is not met — the edge's strength is "none": "dolt" publishes a node port for "orders"'s connection "orders-db", and the Service that does may publish port "admin" outside the cluster's network too: a caller through a node port may reach the pod as its node, which NetworkPolicy always admits \(ADR-0070 §3\)/,
   );
   await parseTomlToCluster(withAdmin(DEMO_TOML) + reports("admin", "policy", "art.http"));
 });
@@ -582,7 +610,7 @@ function doltService(fields) {
 }
 
 const publishing = [
-  ["a NodePort Service", { type: "NodePort" }, /bundle "dolt" manifest dolt\.yaml: Service "dolt" has type "NodePort", "exposed on one port of every node" \(ServiceType, core\/v1\), so it publishes its ports outside the cluster's network, "mysql" among them\. A caller from outside may reach the pod as its node, which NetworkPolicy always admits \("the pod's local node": NetworkPolicySpec\.ingress, networking\/v1\)\. An edge into such a port of "dolt" would then not be held at "policy" \(ADR-0070 §3\)\. Remove `type`, so the Service is ClusterIP\. Or, if the port is to be reached from outside the cluster, declare it with expose = "edge": an edge into it is then "none"\. Or, if a microvm bundle dials "dolt" through a node port, declare that connection: every edge into "dolt" is then "none"/],
+  ["a NodePort Service", { type: "NodePort" }, /bundle "dolt" manifest dolt\.yaml: Service "dolt" has type "NodePort", "exposed on one port of every node" \(ServiceType, core\/v1\), so it publishes its ports outside the cluster's network, "mysql" among them\. A caller from outside may reach the pod as its node, which NetworkPolicy always admits \("the pod's local node": NetworkPolicySpec\.ingress, networking\/v1\)\. An edge into such a port of "dolt" would then not be held at "policy" \(ADR-0070 §3\)\. Remove `type`, so the Service is ClusterIP\. Or, if "mysql" is to be reached from outside the cluster, declare it with expose = "edge": an edge into it is then "none"\. Or, if a microvm bundle dials "dolt" through a node port, declare that connection: every edge into "dolt" is then "none"/],
   ["a LoadBalancer Service", { type: "LoadBalancer" }, /Service "dolt" has type "LoadBalancer", which "builds on NodePort" \(ServiceSpec\.type, core\/v1\), so it publishes its ports outside the cluster's network, "mysql" among them\..*Remove `type`, so the Service is ClusterIP/s],
   ["a ClusterIP Service with externalIPs", { externalIPs: ["192.0.2.10"] }, /Service "dolt" lists externalIPs, addresses "for which nodes in the cluster will also accept traffic for this service" \(ServiceSpec\.externalIPs, core\/v1\), so it publishes its ports outside the cluster's network, "mysql" among them\..*Remove externalIPs\./s],
 ];
@@ -595,7 +623,7 @@ for (const [label, fields, re] of publishing) {
 test("cluster k8s refuses an ExternalName Service, and a Service type the API does not define", async () => {
   await assert.rejects(
     emit(DEMO_TOML, doltService({ type: "ExternalName", externalName: "db.example.com" })),
-    /Service "dolt" has type "ExternalName", which "consists of only a reference to an external name" with "no exposing or proxying of any pods involved" \(ServiceType, core\/v1\), so a caller that dials it does not reach bundle "dolt"'s pods\. Give "dolt" a Service that selects them/,
+    /Service "dolt" has type "ExternalName", which "consists of only a reference to an external name" with "no exposing or proxying of any pods involved" \(ServiceType, core\/v1\), so a caller that dials it does not reach bundle "dolt"'s pods\. Give it a selector in place of the type, or take it out and give the containers that dial it the name it stands for$/,
   );
   // Refused before the selector is read: an ExternalName Service has none to read.
   await assert.rejects(
@@ -646,16 +674,17 @@ test("hostPorts reads every container's hostPort, in each workload kind it knows
     ].join("---\n"),
     "fixture",
   );
+  const pod = { labels: {}, ports: [] };
   assert.deepEqual(hostPorts(objects), [
-    { workload: 'CronJob "c"', container: "init", port: 53, protocol: "UDP", value: 53 },
-    { workload: 'CronJob "c"', container: "init", port: 80, protocol: "TCP", value: 8080 },
+    { workload: 'CronJob "c"', pod, container: "init", port: 53, protocol: "UDP", value: 53 },
+    { workload: 'CronJob "c"', pod, container: "init", port: 80, protocol: "TCP", value: 8080 },
   ]);
 });
 
 test("cluster k8s refuses a container hostPort where it refuses a node port, and not in a bundle a microvm bundle dials", async () => {
   await assert.rejects(
     emit(DEMO_TOML, { ...MANIFESTS, "dolt.yaml": doltPort({ hostPort: 3306 }) }),
-    /bundle "dolt" manifest dolt\.yaml: Deployment "dolt" container "dolt" sets hostPort 3306, a port "to expose on the host" \(ContainerPort, core\/v1\), so it publishes its port 3306 outside the cluster's network\. A caller from outside may reach the pod as its node, which NetworkPolicy always admits \("the pod's local node": NetworkPolicySpec\.ingress, networking\/v1\)\. An edge into such a port of "dolt" would then not be held at "policy" \(ADR-0070 §3\)\. Remove hostPort\. Or, if the port is to be reached from outside the cluster, declare it with expose = "edge": an edge into it is then "none"\. Or, if a microvm bundle dials "dolt" through a node port, declare that connection: every edge into "dolt" is then "none"/,
+    /bundle "dolt" manifest dolt\.yaml: Deployment "dolt" container "dolt" sets hostPort 3306, a port "to expose on the host" \(ContainerPort, core\/v1\), so it publishes its port 3306 outside the cluster's network\. A caller from outside may reach the pod as its node, which NetworkPolicy always admits \("the pod's local node": NetworkPolicySpec\.ingress, networking\/v1\)\. An edge into such a port of "dolt" would then not be held at "policy" \(ADR-0070 §3\)\. Remove hostPort\. Or, if port 3306 is to be reached from outside the cluster, declare it with expose = "edge": an edge into it is then "none"\. Or, if a microvm bundle dials "dolt" through a node port, declare that connection: every edge into "dolt" is then "none"/,
   );
   const files = await emit(bridgedToml(), { ...bridgedManifests, "dolt.yaml": doltPort({ hostPort: 3306 }, NODEPORT_DOLT) });
   assert.ok(files.some((f) => f.path === "dolt/20-networkpolicy.yaml"));
@@ -1516,18 +1545,18 @@ test("a connection to the Service a Knative bundle places is refused: target the
 
 // ── a kubernetes bundle's namespace is its own ────────────────────────────
 //
-// One namespace per kubernetes bundle, named after it, and one Service in it.
-// So a cluster DNS name in that namespace that is not that Service names
-// nothing this run applies. It was once a note, and a misspelt Service name in
-// another bundle's namespace passed.
+// One namespace per kubernetes bundle, named after it, and no Service in it but
+// those of its manifest. So a cluster DNS name in that namespace that is none of
+// them names nothing this run applies. It was once a note, and a misspelt
+// Service name in another bundle's namespace passed.
 
-test("a cluster name in a kubernetes bundle's namespace that is not its Service is refused, from another bundle and from itself", async () => {
+test("a cluster name in a kubernetes bundle's namespace that is no Service of its is refused, from another bundle and from itself", async () => {
   const misspelt = ordersDialling("dlt.dolt.svc.cluster.local:3306");
   await assert.rejects(
     emit(DEMO_TOML, { ...MANIFESTS, "orders.yaml": misspelt }),
-    /bundle "orders" manifest orders\.yaml: container "orders" args names dlt\.dolt\.svc\.cluster\.local:3306\. Namespace "dolt" is bundle "dolt"'s own, and the one Service in it is "dolt"\. A kubernetes bundle is reached only through its one Service \(one namespace per bundle\)\. Correct the name, or make what it names a bundle of its own/,
+    /bundle "orders" manifest orders\.yaml: container "orders" args names dlt\.dolt\.svc\.cluster\.local:3306\. Namespace "dolt" is bundle "dolt"'s own, and the one Service in it is "dolt"\. A kubernetes bundle is reached only through a Service of its manifest \(one namespace per bundle\)\. Correct the name, or make what it names a bundle of its own/,
   );
-  // A bundle's own namespace holds one Service as well, whoever dials.
+  // A bundle's own namespace holds its manifest's Services as well, whoever dials.
   const own = doltRootHost("replica.dolt.svc:3306");
   await assert.rejects(emit(DEMO_TOML, { ...MANIFESTS, "dolt.yaml": own }), /bundle "dolt" manifest dolt\.yaml: container "dolt" env DOLT_ROOT_HOST names replica\.dolt\.svc:3306\. Namespace "dolt" is bundle "dolt"'s own, and the one Service in it is "dolt"/);
   // A pod of its own Service is itself, and is not an edge.

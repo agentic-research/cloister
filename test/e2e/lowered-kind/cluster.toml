@@ -4,11 +4,12 @@
 # Hand-written on purpose. Lowering reads only cluster.toml: no plan, and no
 # rendered workload. Two of the YAML files beside it are the operator's own,
 # for `reader`: what a lowered manifest refers to and never holds. Its
-# placement row lists them. The third, ledger.yaml, is a Service cloister
-# does not place: no row lists it, and the smoke applies it as its owner
-# would. Every image is one public test image from the Kubernetes project
-# that can serve HTTP, open a TCP connection, or do nothing, depending on its
-# arguments.
+# placement row lists them. store.yaml is the operator's too, and is all of
+# `store`'s manifest: lowering writes none where there is one. The last,
+# ledger.yaml, is a Service cloister does not place: no row lists it, and the
+# smoke applies it as its owner would. Every image is one public test image
+# from the Kubernetes project that can serve HTTP, open a TCP connection, or
+# do nothing, depending on its arguments.
 #
 #   caller   ──▶ server     declared: must work, from a second pod of caller's
 #                           too, which its Service does not select
@@ -16,6 +17,9 @@
 #   server   ──▶ server     from a second pod of the bundle's, which the smoke
 #                           starts: no connection can declare it (ADR-0070 §4)
 #   reader   ──▶ server     declared: its address is in a Secret, in a file of its own
+#   caller   ──▶ store      declared: at each Service of store's manifest that
+#                           presents the port. Two do at two workloads, and one
+#                           has no address of its own
 #   stranger  ✗  server     NOT declared: must be refused by the cluster
 #   vm       ──▶ published  declared, from a microvm bundle: dialled from the host,
 #                           at the node port published's Service publishes
@@ -34,6 +38,8 @@
 #                           nothing here declares
 #   reader   ──▶ a host outside the cluster    declared: outside = "any"
 #   caller    ✗  a host outside the cluster    NOT declared (ADR-0078 §10)
+#   caller    ✗  store      at the port of a fourth Service there, which nothing
+#                           here declares: it is for store's own pods
 #
 # Then the smoke takes two of these out, vm's connection and that reader calls
 # hosts outside, and the bundle values (dev/lowered-kind-edits.mjs), and applies
@@ -99,6 +105,12 @@ connection = "ledger"
 [[bundles.external.env]]
 name = "FRONT_URL"
 connection = "front"
+
+# Lowering writes the address of a Service named after the bundle, as store's
+# operator named one.
+[[bundles.external.env]]
+name = "STORE_URL"
+connection = "store"
 
 # No connection reaches this port. It gives caller a Service, which selects the
 # pods of its Deployment and not every pod of the bundle.
@@ -249,6 +261,27 @@ env = "local"
 kind = "kubernetes"
 manifest = "front.yaml"
 
+# Its manifest is its operator's own, with several Services. It runs the image
+# named here by its digest, as `cluster k8s --locked` has every manifest do.
+[[bundles]]
+name = "store"
+kind = "external"
+tier = "cluster"
+
+[bundles.external]
+image = "registry.k8s.io/e2e-test-images/agnhost:2.53@sha256:99c6b4bb4a1e1df3f0b3752168c89358794d02258ebebc26bf21c29399011a85"
+
+[[bundles.ports]]
+name = "http"
+port = 8080
+appProtocol = "art.http"
+expose = "cluster"
+
+[[bundles.placements]]
+env = "local"
+kind = "kubernetes"
+manifest = "store.yaml"
+
 # Declares no connection. Its shell does nothing, and stays process 1, so what
 # kubelet started it with is read back from /proc: each argument after
 # "values" (its $0) and each variable, compared with what is declared here
@@ -331,6 +364,17 @@ minStrength = "policy"
 [[connections.targets]]
 env = "local"
 bundle = "server"
+port = "http"
+
+[[connections]]
+from = "caller"
+name = "store"
+appProtocol = "art.http"
+minStrength = "policy"
+
+[[connections.targets]]
+env = "local"
+bundle = "store"
 port = "http"
 
 # No minStrength: the edge is "none" (ADR-0070 §3), and asking for more fails

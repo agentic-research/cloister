@@ -6,51 +6,309 @@ name: measure
 permissions:
   contents: read
 jobs:
-  ask:
+  kind:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
-    - name: file
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-kind
       run: |
-        cat > /tmp/ask2.sh <<'END_OF_FILE'
-        # How the API reads a protocol that is empty, on a container's port and on a policy's.
-        set -u
-        kind create cluster --name ask --wait 120s 2>&1 | tail -1
-        kubectl create namespace shop >/dev/null
-        ask() { # name, a jsonpath of what to print, yaml on stdin
-          out=$(kubectl apply -n shop --dry-run=server -o json -f - 2>&1)
-          if echo "$out" | head -1 | grep -q '^{'; then echo "  $1: taken: $(echo "$out" | python3 -c '
-        import json, sys
-        o = json.load(sys.stdin)
-        for key in sys.argv[1].split("."):
-            o = o[int(key)] if key.isdigit() else o.get(key)
-        print(json.dumps(o, sort_keys=True))' "$2")"; else echo "  $1: refused: $(echo "$out" | tail -1 | cut -c1-300)"; fi
-        }
-        pod() { printf 'apiVersion: v1\nkind: Pod\nmetadata: { name: p }\nspec: { containers: [ { name: c, image: example.com/i, ports: [ %s ] } ] }\n' "$1" | ask "$2" spec.containers.0.ports; }
-        policy() { printf 'apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: { name: p }\nspec: { podSelector: {}, policyTypes: [Ingress], ingress: [ { ports: [ %s ] } ] }\n' "$1" | ask "$2" spec.ingress.0.ports; }
-        service() { printf 'apiVersion: v1\nkind: Service\nmetadata: { name: s }\nspec: { selector: { app: a }, ports: [ %s ] }\n' "$1" | ask "$2" spec.ports; }
-        echo "== a container's port"
-        pod '{ name: http, containerPort: 8080, protocol: "" }' "protocol empty"
-        pod '{ name: http, containerPort: 8080, protocol: null }' "protocol null"
-        pod '{ name: http, containerPort: 8080, protocol: tcp }' "protocol tcp"
-        pod '{ name: http, containerPort: 8080, hostPort: 0 }' "hostPort 0"
-        pod '{ name: http, containerPort: 8080, hostPort: 80, protocol: "" }' "hostPort 80, protocol empty"
-        pod '{ name: "", containerPort: 8080 }' "name empty"
-        echo "== a policy's port"
-        policy '{ port: 8080, protocol: "" }' "protocol empty"
-        policy '{ port: 8080, protocol: null }' "protocol null"
-        policy '{ port: 8080, protocol: tcp }' "protocol tcp"
-        policy '{ port: "" }' "port empty text"
-        policy '{ port: 0 }' "port 0"
-        policy '{ port: null }' "port null"
-        policy '{ port: 8080, endPort: 0 }' "endPort 0"
-        policy '{ port: 8080, endPort: null }' "endPort null"
-        policy '{ port: http, endPort: 9090 }' "a name with an endPort"
-        echo "== a Service's port"
-        service '{ name: http, port: 80, appProtocol: "" }' "appProtocol empty"
-        service '{ name: http, port: 80, appProtocol: art.http }' "appProtocol art.http"
-        service '{ name: http, port: 80, appProtocol: null }' "appProtocol null"
+        SECONDS=0
+        task smoke:lowered-kind
+        echo "took $SECONDS s"
+  knative:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-knative
+      run: |
+        SECONDS=0
+        task smoke:lowered-knative
+        echo "took $SECONDS s"
+  drafted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-drafted
+      run: |
+        SECONDS=0
+        task smoke:lowered-drafted
+        echo "took $SECONDS s"
+  ways:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: file ways/cluster.toml
+      run: |
+        mkdir -p $(dirname /tmp/ways/cluster.toml)
+        cat > /tmp/ways/cluster.toml <<'END_OF_FILE'
+        [metadata]
+        name = "ways"
+        version = "0.1.0"
+
+        # http is reached from outside the cluster, and admin by ops alone. web's operator
+        # publishes http by a second Service, and shop's by splitting the one lowering wrote.
+        [[bundles]]
+        name = "web"
+        description = "Answers callers of any kind at one port, and ops at another."
+        tier = "cluster"
+        kind = "external"
+
+        [[bundles.ports]]
+        name = "http"
+        port = 8080
+        appProtocol = "art.http"
+        expose = "edge"
+
+        [[bundles.ports]]
+        name = "admin"
+        port = 9090
+        appProtocol = "art.http"
+        expose = "cluster"
+
+        [[bundles.placements]]
+        env = "local"
+        kind = "kubernetes"
+        manifest = "web.yaml"
+        extraManifests = ["web-outside.yaml"]
+
+        [bundles.external]
+        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        entryPoint = "/bin/sh"
+        args = ["-c", "/agnhost netexec --http-port=9090 --udp-port=-1 & exec /agnhost netexec --http-port=8080 --udp-port=-1"]
+
+        [[bundles]]
+        name = "shop"
+        description = "The same."
+        tier = "cluster"
+        kind = "external"
+
+        [[bundles.ports]]
+        name = "http"
+        port = 8080
+        appProtocol = "art.http"
+        expose = "edge"
+
+        [[bundles.ports]]
+        name = "admin"
+        port = 9090
+        appProtocol = "art.http"
+        expose = "cluster"
+
+        [[bundles.placements]]
+        env = "local"
+        kind = "kubernetes"
+        manifest = "shop.yaml"
+
+        [bundles.external]
+        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        entryPoint = "/bin/sh"
+        args = ["-c", "/agnhost netexec --http-port=9090 --udp-port=-1 & exec /agnhost netexec --http-port=8080 --udp-port=-1"]
+
+        [[bundles]]
+        name = "ops"
+        description = "Calls both at their admin ports."
+        tier = "cluster"
+        kind = "external"
+
+        [[bundles.placements]]
+        env = "local"
+        kind = "kubernetes"
+        manifest = "ops.yaml"
+
+        [bundles.external]
+        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        entryPoint = "/agnhost"
+        args = ["pause"]
+
+        [[bundles.external.env]]
+        name = "WEB_ADMIN"
+        connection = "web-admin"
+
+        [[bundles.external.env]]
+        name = "SHOP_ADMIN"
+        connection = "shop-admin"
+
+        [[connections]]
+        from = "ops"
+        name = "web-admin"
+        appProtocol = "art.http"
+        minStrength = "policy"
+
+        [[connections.targets]]
+        env = "local"
+        bundle = "web"
+        port = "admin"
+
+        [[connections]]
+        from = "ops"
+        name = "shop-admin"
+        appProtocol = "art.http"
+        minStrength = "policy"
+
+        [[connections.targets]]
+        env = "local"
+        bundle = "shop"
+        port = "admin"
+        END_OF_FILE
+    - name: file ways/web-outside.yaml
+      run: |
+        mkdir -p $(dirname /tmp/ways/web-outside.yaml)
+        cat > /tmp/ways/web-outside.yaml <<'END_OF_FILE'
+        # A second Service of type NodePort, for port "http" alone, as web.yaml's header says.
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: web-outside
+        spec:
+          type: NodePort
+          selector:
+            app.kubernetes.io/name: web
+          ports:
+            - name: http
+              port: 80
+              targetPort: 8080
+              nodePort: 30080
+        END_OF_FILE
+    - name: file edit.mjs
+      run: |
+        mkdir -p $(dirname /tmp/edit.mjs)
+        cat > /tmp/edit.mjs <<'END_OF_FILE'
+        // The operator's edits of shop's lowered manifest, one step at a time, each what the refusal before it says.
+        import { readFileSync, writeFileSync } from "node:fs";
+        import { createRequire } from "node:module";
+        const { parseAllDocuments, stringify } = createRequire(process.argv[2] + "/package.json")("yaml");
+        const [dir, step] = process.argv.slice(3);
+        const edit = (name, change) => {
+          const docs = parseAllDocuments(readFileSync(`${dir}/${name}`, "utf8")).map((d) => d.toJS());
+          change(docs);
+          writeFileSync(`${dir}/${name}`, docs.map((d) => stringify(d)).join("---\n"));
+        };
+        const service = (docs, name) => docs.find((d) => d.kind === "Service" && d.metadata.name === name);
+        const steps = {
+          // The one Service, both ports of it, made a node port's.
+          publish: () => edit("shop.yaml", (docs) => { const s = service(docs, "shop"); s.spec.type = "NodePort"; s.spec.ports.find((p) => p.name === "http").nodePort = 30081; }),
+          // "or give "admin" a Service of its own".
+          split: () => edit("shop.yaml", (docs) => {
+            const s = service(docs, "shop");
+            docs.push({ apiVersion: "v1", kind: "Service", metadata: { name: "shop-admin" }, spec: { selector: s.spec.selector, ports: s.spec.ports.filter((p) => p.name === "admin") } });
+            s.spec.ports = s.spec.ports.filter((p) => p.name !== "admin");
+          }),
+          // "which Service "shop-admin" presents".
+          address: () => edit("ops.yaml", (docs) => {
+            const row = docs.find((d) => d.kind === "Deployment").spec.template.spec.containers[0].env.find((e) => e.name === "SHOP_ADMIN");
+            row.value = row.value.replace("//shop.shop.", () => "//shop-admin.shop.");
+          }),
+        };
+        steps[step]();
+        END_OF_FILE
+    - name: file steps.sh
+      run: |
+        mkdir -p $(dirname /tmp/steps.sh)
+        cat > /tmp/steps.sh <<'END_OF_FILE'
+        # Each edit, and what cluster k8s says after it. $1: the checkout, $2: the cluster directory, $3: where to write.
+        C="node $1/bin/cloister.mjs"
+        $C cluster lower --dir $2 --env local; echo "  lower ended $?"
+        echo "== the header of web.yaml, at its end"; grep '^#' $2/web.yaml | tail -n 7
+        $C cluster k8s --dir $2 --env local --out $3-0 --fail-on unknown > /tmp/said 2>&1; echo "== as lowered, with web-outside: ended $?"; tail -n 3 /tmp/said | cut -c1-900
+        for step in publish split address; do
+          node $(dirname $0)/edit.mjs $1 $2 $step
+          $C cluster k8s --dir $2 --env local --out $3 --fail-on unknown > /tmp/said 2>&1; echo "== after \"$step\": ended $?"; tail -n 3 /tmp/said | cut -c1-1300
+        done
+        END_OF_FILE
+    - name: file ways.sh
+      run: |
+        mkdir -p $(dirname /tmp/ways.sh)
+        cat > /tmp/ways.sh <<'END_OF_FILE'
+        # The ways out that the refusals name, on a real cluster.
+        set +e
+        say() { echo "== $*"; }
+        R=$PWD; D=/tmp/ways
+        bash /tmp/steps.sh $R $D /tmp/ways-out
+        kind create cluster --name ways --config /tmp/ways-out/kind.conf --wait 120s 2>&1 | tail -2
+        K="kubectl --context kind-ways"
+        say "apply"
+        sh /tmp/ways-out/apply.sh --context kind-ways > /tmp/applied 2>&1; echo "apply ended $?"; grep -c . /tmp/applied
+        for b in web shop ops; do $K -n $b rollout status deployment/$b --timeout=150s; done
+        $K run passer-by -n default --image=registry.k8s.io/e2e-test-images/agnhost:2.53 --restart=Never --command -- /agnhost pause
+        $K wait pod/passer-by -n default --for=condition=Ready --timeout=120s
+        sleep 6
+        say "the host, at each node port kind.conf publishes"
+        for p in 30080 30081; do echo "  127.0.0.1:$p: $(curl -s -m 5 http://127.0.0.1:$p/hostname) (exit $?)"; done
+        say "what each Service has on the nodes"
+        $K get services -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,TYPE:.spec.type,PORTS:.spec.ports[*].port,NODEPORTS:.spec.ports[*].nodePort | grep -v "^kube-system\|^default"
+        ask() { out=$($K exec -n "$2" "$3" -- /agnhost connect --timeout=3s "$4" 2>&1); echo "  $1 → $4: ${out:-connected}" | head -1; }
+        say "ops, which declares both admin ports, at the addresses its manifest holds"
+        for v in WEB_ADMIN SHOP_ADMIN; do a=$($K -n ops get deployment ops -o jsonpath="{.spec.template.spec.containers[0].env[?(@.name==\"$v\")].value}"); ask "ops ($v)" ops deployment/ops "${a#http://}"; done
+        say "a pod that is no bundle's"
+        for a in web.web.svc.cluster.local:8080 web-outside.web.svc.cluster.local:80 shop.shop.svc.cluster.local:8080 web.web.svc.cluster.local:9090 shop-admin.shop.svc.cluster.local:9090; do ask passer-by default pod/passer-by "$a"; done
+        say "ops, at the open port"
+        ask ops ops deployment/ops web-outside.web.svc.cluster.local:80
+        true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/ask2.sh
+        bash /tmp/ways.sh

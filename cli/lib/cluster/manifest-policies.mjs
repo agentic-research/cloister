@@ -32,7 +32,7 @@ import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
 import { KNATIVE_POD_LABEL } from "./connections.mjs";
 import { MANAGED_BY, knativePods, policyNames } from "./k8s-policies.mjs";
 import { isObject } from "./manifest-objects.mjs";
-import { podTemplates, portNumbers, servicePods } from "./manifest-pods.mjs";
+import { opensAt, orUnseen, podTemplates } from "./manifest-pods.mjs";
 
 const NETWORK_POLICY = Object.freeze({ group: "networking.k8s.io", kind: "NetworkPolicy" });
 
@@ -80,23 +80,32 @@ const areAmong = ({ namespace, service }, source) =>
 const maySelect = (selector, labels) => Object.entries(labels).every(([key, value]) => valuesOf(selector, key)?.includes(value) ?? true);
 
 /**
- * How many of the ports that a rule's `entry` admits a caller to, in `pods`, are
- * among the numbers `targets`: "all", "some" or "none" of them.
+ * How many of the ports that a rule's `entry` admits a caller to, in each of `pods`,
+ * are among the numbers `declared` gives for that pod: "all", "some" or "none" of
+ * them. A port's name is a number of its own in each (`opensAt`).
  *
  * @param {unknown} entry undefined for a rule that lists no port, which admits every one
- * @param {Array<number | string>} targets each of them once (`portNumbers`)
  * @param {ReturnType<typeof podTemplates>} pods those the policy may select
+ * @param {(pod: object) => Array<number | string>} declared each of them once
  */
-function share(entry, targets, pods) {
-  const outOf = (count, all) => (count === 0 ? "none" : count === all ? "all" : "some");
+function share(entry, pods, declared) {
   // A declared port is a TCP number (ADR-0075 §9).
   if (protocolOf(entry) !== "TCP") return "none";
-  const port = ownMember(entry, "port") ?? undefined;
-  if (port === undefined) return outOf(targets.length, Infinity);
-  const last = ownMember(entry, "endPort") ?? undefined;
-  if (last !== undefined) return outOf(targets.filter((n) => n >= port && n <= last).length, last - port + 1);
-  const numbers = portNumbers(port, pods);
-  return outOf(numbers.filter((n) => targets.includes(n)).length, numbers.length);
+  const [port, last] = ["port", "endPort"].map((key) => ownMember(entry, key) ?? undefined);
+  let [among, all] = [0, 0];
+  for (const pod of pods) {
+    const numbers = declared(pod);
+    if (port !== undefined && last === undefined) {
+      const opened = opensAt(port, pod);
+      among += opened.filter((n) => numbers.includes(n)).length;
+      all += opened.length;
+    } else {
+      among += numbers.filter((n) => port === undefined || (n >= port && n <= last)).length;
+      all += port === undefined ? Infinity : last - port + 1;
+    }
+  }
+  if (among === 0) return "none";
+  return among === all ? "all" : "some";
 }
 
 /** The protocol of a rule's `entry`: TCP where it states none. */
@@ -150,19 +159,17 @@ export function refuseWritten(files, { bundle, kind }) {
  * @param {object} declared
  * @param {string} declared.bundle its name, which is its namespace
  * @param {string} declared.env
- * @param {object} declared.selector the labels its Service selects its pods by
- * @param {Array<{source: {namespace: string, labels: object} | null, port: number | string}>} declared.callers
- *   each connection into it: the pods that dial it, or null for none, and the port of its pods they reach
- * @param {Array<{name: string, at: number | string}>} declared.open
- *   its ports that callers of any kind may reach, and which port of its pods each is
+ * @param {Array<{source: {namespace: string, labels: object} | null, port: string}>} declared.callers
+ *   each connection into it: the pods that dial it, or null for none, and the declared port they reach
+ * @param {Array<{name: string, at: Array<number | string>}>} declared.open
+ *   its ports that callers of any kind may reach, and which ports of its pods each is
+ * @param {ReturnType<typeof import("./manifest-services.mjs").servicesOf>["numbersIn"]} declared.numbersIn
  * @returns {Array<{port: string, policy: string, source: string}>} each caller besides the declared ones that a
  *   policy admits, in words, with the port of `open` it reaches
  */
-export function holdCallers(files, { bundle, env, selector, callers, open }) {
-  const objects = files.flatMap((f) => f.objects);
-  const templates = podTemplates(objects);
-  const answering = servicePods(objects, selector);
-  const numbers = (ports) => [...new Set(ports.flatMap((port) => portNumbers(port, answering)))];
+export function holdCallers(files, { bundle, env, callers, open, numbersIn }) {
+  const templates = podTemplates(files.flatMap((f) => f.objects));
+  const numbersOf = (names) => (pod) => [...new Set(names.flatMap((name) => numbersIn(name, pod)))];
   const admitted = [];
   for (const { obj, label } of policiesIn(files)) for (const rule of list(obj.spec?.ingress)) for (const peer of orEvery(rule?.from)) {
     // Its own pods call one another (`defaultDeny`, k8s-policies.mjs).
@@ -171,11 +178,11 @@ export function holdCallers(files, { bundle, env, selector, callers, open }) {
     // The ports that each of the others is declared to reach.
     const dialled = named ? callers.map((c) => c.port).filter((port) => named.every((pods) => callers.some((c) => c.port === port && areAmong(pods, c.source)))) : [];
     const source = peer === undefined ? "every source" : JSON.stringify(peer);
-    const pods = templates.filter(({ labels }) => maySelect(obj.spec.podSelector, labels));
+    const pods = orUnseen(templates.filter(({ labels }) => maySelect(obj.spec.podSelector, labels)), {});
     for (const entry of orEvery(rule?.ports)) {
-      if (share(entry, numbers(dialled), pods) === "all") continue;
-      if (share(entry, numbers([...dialled, ...open.map((p) => p.at)]), pods) !== "all") {
-        const ports = open.map((p) => `"${p.name}" (${portWords({ port: p.at })} of its pods)`).join(" and ");
+      if (share(entry, pods, numbersOf(dialled)) === "all") continue;
+      if (share(entry, pods, numbersOf([...dialled, ...open.map((p) => p.name)])) !== "all") {
+        const ports = open.map((p) => `"${p.name}" (${p.at.map((port) => portWords({ port })).join(" and ")} of its pods)`).join(" and ");
         throw new Error(
           `${label}: NetworkPolicy ${nameOf(obj)} admits ${source} at ${portWords(entry)}, and cluster.toml says who calls "${bundle}". ` +
             `The policies that select a pod add up, so those this command writes would not refuse that caller (ADR-0070 §3). ` +
@@ -186,7 +193,7 @@ export function holdCallers(files, { bundle, env, selector, callers, open }) {
               : "A declared port is a TCP port (ADR-0075 §9), so cluster.toml can declare no caller there. Take the rule out"),
         );
       }
-      for (const p of open) if (share(entry, numbers([p.at]), pods) !== "none") admitted.push({ port: p.name, policy: nameOf(obj), source });
+      for (const p of open) if (share(entry, pods, numbersOf([p.name])) !== "none") admitted.push({ port: p.name, policy: nameOf(obj), source });
     }
   }
   return admitted;
