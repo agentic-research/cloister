@@ -1305,9 +1305,9 @@ struct HttpForwardBackend {
   tools      @1 :List(McpTool);
 
   # When true, cloister fetches `tools/list` from the upstream at request
-  # time and caches it for 60 seconds. Each upstream tool the backend claims
-  # is listed as `${stripPrefix}${upstream_name}`, the name a call of it is
-  # sent back by (ADR-0006, amended 2026-12-23).
+  # time, every page of it, and caches it for 60 seconds. Each upstream tool
+  # the backend claims is listed as `${stripPrefix}${upstream_name}`, the name a
+  # call of it is sent back by (ADR-0006, amended 2026-12-23 and 2026-12-31).
   dynamicTools @2 :Bool;
 
   # Prefix to remove from tool names before forwarding `tools/call`, and so

@@ -9,6 +9,7 @@
  *   - Concurrent first-fetches share an in-flight Promise (no thundering
  *     herd), which the runtime is handed to see through, and an upstream that
  *     does not answer is given up on
+ *   - A listing that comes in pages is read whole, or not taken
  *   - Asserted overrides Derived on name collision
  *   - stripPrefix removes prefix from tool name on tools/call forward
  *   - Upstream failure leaves Asserted catalog as fallback, and is recorded
@@ -1696,6 +1697,227 @@ describe("McpProxyToolBackend — a listed tool is MCP's Tool", () => {
   });
 });
 
+// ── A listing in pages (ADR-0006, amended 2026-12-31) ───────────────────────
+
+describe("McpProxyToolBackend — a listing that comes in pages is read whole", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const SPEC = declaredProxy({ protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_" });
+  const ENV = envWith("http://stub/");
+  const tool = (name: string) => ({ name, inputSchema: { type: "object" } });
+  /** A page that lists a tool of each of `names`, and gives what `more` holds besides. */
+  const page = (names: string[], more: object = {}) => ({ tools: names.map(tool), ...more });
+  const names = (b: McpProxyToolBackend) => b.tools().map((listed) => listed.name);
+  const failed = (message: string, type = "JsonRpcInvocationError") =>
+    ({ target: "mcp_proxy", op: "list_tools", outcome: "failed", ...UPSTREAM_FIELDS, err: { type, message } });
+
+  /**
+   * An upstream that answers each `tools/list` as `answer` says of the cursor
+   * it is asked by, and anything else with an empty result; with each request
+   * it was sent. It answers `most` of a listing's pages and no more, so a test
+   * of a proxy that never stops asking ends.
+   */
+  function upstream(answer: (cursor: string | undefined) => object | Promise<object>, most = 10) {
+    const got: Array<{ method: string; params?: { cursor?: string; _meta?: unknown } }> = [];
+    let left = most;
+    const { fetcher } = mockFetch(async (_method, body) => {
+      const message = body as (typeof got)[number];
+      got.push(message);
+      if (message.method !== "tools/list") return jsonResponse({});
+      left = message.params?.cursor === undefined ? most - 1 : left - 1;
+      if (left < 0) throw new Error(`asked for more than ${most} pages`);
+      const says = await answer(message.params?.cursor);
+      return says instanceof Response ? says : jsonResponse(says);
+    });
+    return { fetcher, got, cursors: () => got.filter(({ method }) => method === "tools/list").map(({ params }) => params?.cursor) };
+  }
+
+  it("asks for each page by the cursor the one before it gave, on either revision, and lists the tools of all", async () => {
+    // A cursor is the upstream's own text, sent back as it came.
+    const [second, third] = ["{\"at\": 2} é ", "null"];
+    const pages: Record<string, object> = {
+      "": page(["one", "two"], { nextCursor: second }),
+      [second]: page([], { nextCursor: third }),
+      [third]: page(["three"]),
+    };
+    for (const protocolMode of ["current", "next"] as const) {
+      const { fetcher, got } = upstream((cursor) => pages[cursor ?? ""]!);
+      const b = new McpProxyToolBackend({ ...SPEC, protocolMode }, "mache_", fetcher);
+      await b.refreshTools(ENV, ANONYMOUS_REQUEST);
+      expect(names(b)).toEqual(["mache_one", "mache_two", "mache_three"]);
+
+      const listings = got.filter(({ method }) => method === "tools/list");
+      if (protocolMode === "current") {
+        expect(listings.map(({ params }) => params)).toEqual([undefined, { cursor: second }, { cursor: third }]);
+      } else {
+        const { _meta } = listings[0]!.params!;
+        expect(listings.map(({ params }) => params)).toEqual([{ _meta }, { _meta, cursor: second }, { _meta, cursor: third }]);
+        for (const message of listings) expect(definitionRefusal("ListToolsRequest", message, "message")).toBeUndefined();
+      }
+      // Kept for its minute whole.
+      await b.refreshTools(ENV, ANONYMOUS_REQUEST);
+      expect(got.filter(({ method }) => method === "tools/list")).toHaveLength(3);
+    }
+  });
+
+  it("a page whose nextCursor is absent, null or empty is the last", async () => {
+    for (const more of [{}, { nextCursor: null }, { nextCursor: "" }]) {
+      const { fetcher, cursors } = upstream((cursor) => (cursor === undefined ? page(["one"], { nextCursor: "2" }) : page(["two"], more)));
+      const b = new McpProxyToolBackend(SPEC, "mache_", fetcher);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      await b.refreshTools(ENV, ANONYMOUS_REQUEST);
+      expect(names(b), JSON.stringify(more)).toEqual(["mache_one", "mache_two"]);
+      expect(cursors(), JSON.stringify(more)).toEqual([undefined, "2"]);
+      expect(recorded(warn)).toEqual([]);
+    }
+  });
+
+  it("a page that cannot be had fails the listing: the tools listed before stay, and the next listing begins at the first page", async () => {
+    const refusal = (error: unknown) => Response.json({ jsonrpc: "2.0", id: 0, error });
+    let second: () => object = () => page(["two"]);
+    const { fetcher, cursors } = upstream((cursor) => (cursor === undefined ? page(["one"], { nextCursor: "2" }) : second()));
+    const b = new McpProxyToolBackend(SPEC, "mache_", fetcher);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    await b.refreshTools(ENV, ANONYMOUS_REQUEST);
+    now.mockReturnValue(1_800_000_060_001);
+
+    const NOT_TEXT = "upstream tools/list answered with a nextCursor that is not text";
+    const cases: Array<[() => object, ReturnType<typeof failed>]> = [
+      [() => new Response("no", { status: 503 }), failed("upstream tools/list returned HTTP 503: no")],
+      [() => refusal({ code: -32602, message: "no such cursor" }), failed("upstream tools/list refused the call: no such cursor")],
+      [() => ({ nextCursor: "3" }), failed("upstream tools/list answered with a result that lists no tools")],
+      [() => { throw new Error("the connection was reset"); }, failed("the connection was reset", "Error")],
+      ...[7, 0, true, false, ["3"], { at: 3 }].map((nextCursor): [() => object, ReturnType<typeof failed>] =>
+        [() => page(["three"], { nextCursor }), failed(NOT_TEXT)]),
+    ];
+    for (const [answer, record] of cases) {
+      second = answer;
+      const [asked, said] = [cursors().length, recorded(warn).length];
+      await b.refreshTools(ENV, ANONYMOUS_REQUEST);
+      expect(recorded(warn).slice(said)).toEqual([record]);
+      expect(cursors().slice(asked)).toEqual([undefined, "2"]);
+      expect(names(b)).toEqual(["mache_one", "mache_two"]);
+    }
+
+    second = () => page(["other"]);
+    await b.refreshTools(ENV, ANONYMOUS_REQUEST);
+    expect(names(b)).toEqual(["mache_one", "mache_other"]);
+  });
+
+  it("a cursor the upstream gives twice in a listing ends it as one with no end", async () => {
+    // Each cursor's page gives the cursor after it, and the last one named an earlier one.
+    for (const [given, cursors] of [
+      [{ "": "a", a: "a" }, [undefined, "a"]],
+      [{ "": "a", a: "b", b: "c", c: "a" }, [undefined, "a", "b", "c"]],
+    ] as Array<[Record<string, string>, Array<string | undefined>]>) {
+      const asked = upstream((cursor) => page([`at_${cursor ?? "first"}`], { nextCursor: given[cursor ?? ""] }));
+      const b = new McpProxyToolBackend(SPEC, "mache_", asked.fetcher);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      await b.refreshTools(ENV, ANONYMOUS_REQUEST);
+      expect(asked.cursors()).toEqual(cursors);
+      expect(names(b)).toEqual([]);
+      expect(recorded(warn)).toEqual([failed("upstream tools/list answered with a nextCursor it had given before, so its pages do not end")]);
+      warn.mockRestore();
+    }
+  });
+
+  it("an upstream whose pages do not end is asked for none that nobody waits for", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // Each answer takes 9 seconds, `server/discover`'s among them where the
+    // listing begins with it. So the last page asked for is asked for after 27.
+    for (const [protocolMode, asked] of [["current", [undefined, "1", "2", "3"]], ["next", [undefined, "1", "2"]]] as const) {
+      const { fetcher, cursors } = upstream((cursor) => {
+        const at = Number(cursor ?? 0) + 1;
+        return page([`tool_${at}`], { nextCursor: String(at) });
+      });
+      const slow: typeof fetch = async (input, init) => {
+        vi.setSystemTime(Date.now() + 9_000);
+        return fetcher(input, init);
+      };
+      const b = new McpProxyToolBackend({ ...SPEC, protocolMode }, "mache_", slow);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      await b.refreshTools(ENV, ANONYMOUS_REQUEST);
+      expect(cursors()).toEqual(asked);
+      expect(names(b)).toEqual([]);
+      expect(recorded(warn)).toEqual([failed("upstream tools/list had not given its last page in 30 s")]);
+      warn.mockRestore();
+    }
+  });
+
+  it("asks for each page on the revision the listing began on, whatever a call finds out meanwhile", async () => {
+    let first: (listed: object) => void = () => {};
+    const { fetcher, got } = upstream((cursor) => (cursor === undefined ? new Promise<object>((given) => { first = given; }) : page(["two"])));
+    // It refuses a call on the sessionless revision, so the backend goes over to the legacy one.
+    const refusesCalls: typeof fetch = async (input, init) => {
+      const { method, params } = JSON.parse(String(init?.body)) as { method: string; params?: { _meta?: unknown } };
+      if (method !== "tools/call") return fetcher(input, init);
+      return params?._meta === undefined ? jsonResponse({ content: [{ type: "text", text: "ok" }] }) : new Response("what is this", { status: 400 });
+    };
+    const b = new McpProxyToolBackend({ ...SPEC, protocolMode: "auto" }, "mache_", refusesCalls);
+    const listing = b.refreshTools(ENV, ANONYMOUS_REQUEST);
+    await vi.waitFor(() => expect(got.map(({ method }) => method)).toEqual(["server/discover", "tools/list"]));
+    await b.invoke("mache_one", {}, ENV, ANONYMOUS_REQUEST);
+    first(page(["one"], { nextCursor: "2" }));
+    await listing;
+    expect(names(b)).toEqual(["mache_one", "mache_two"]);
+    const listings = got.filter(({ method }) => method === "tools/list");
+    expect(listings.map(({ params }) => [params?.cursor, params?._meta])).toEqual([[undefined, listings[0]!.params!._meta], ["2", listings[0]!.params!._meta]]);
+    expect(listings[0]!.params!._meta).toBeTypeOf("object");
+  });
+
+  it("asks for each page in the session held, and again in another where the upstream has let that one go", async () => {
+    const sent: Array<[method: string, session: string | undefined, cursor: string | undefined]> = [];
+    let opened = 0;
+    const fetcher: typeof fetch = async (_input, init) => {
+      const { method, params } = JSON.parse(String(init?.body)) as { method: string; params?: { cursor?: string } };
+      const session = (init?.headers as Record<string, string>)["Mcp-Session-Id"];
+      sent.push([method, session, params?.cursor]);
+      if (method === "initialize") {
+        opened += 1;
+        const answer = jsonResponse({ protocolVersion: "2024-11-05", capabilities: {} });
+        answer.headers.set("Mcp-Session-Id", `session-${opened}`);
+        return answer;
+      }
+      if (method === "notifications/initialized") return new Response(null, { status: 202 });
+      if (params?.cursor === undefined) return jsonResponse(page(["one"], { nextCursor: "2" }));
+      return session === "session-1" ? new Response("no such session", { status: 404 }) : jsonResponse(page(["two"]));
+    };
+    const b = new McpProxyToolBackend({ ...SPEC, requiresSession: true }, "mache_", fetcher);
+    await b.refreshTools(ENV, ANONYMOUS_REQUEST);
+    expect(names(b)).toEqual(["mache_one", "mache_two"]);
+    const opens = (session: string) => [["initialize", undefined, undefined], ["notifications/initialized", session, undefined]];
+    expect(sent).toEqual([
+      ...opens("session-1"), ["tools/list", "session-1", undefined], ["tools/list", "session-1", "2"],
+      ...opens("session-2"), ["tools/list", "session-2", "2"],
+    ]);
+  });
+
+  it("reads the entries of all its pages together: a name two of them give names neither, and each backend lists what it claims", async () => {
+    const { fetcher } = upstream((cursor) => (cursor === undefined
+      ? page(["hover", "twice"], { nextCursor: "2" })
+      : { tools: [tool("callers"), tool("twice"), { name: "no_schema" }] }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const b = new McpProxyToolBackend(SPEC, "mache_", fetcher);
+    await b.refreshTools(ENV, ANONYMOUS_REQUEST);
+    expect(names(b)).toEqual(["mache_hover", "mache_callers"]);
+    expect(recorded(warn)).toEqual([{
+      target: "mcp_proxy", op: "list_tools", outcome: "left_out", ...UPSTREAM_FIELDS,
+      problems: [
+        { problem: "name: is listed more than once", entries: [{ index: 1, name: "twice" }, { index: 3, name: "twice" }] },
+        { problem: definitionRefusal("Tool", { name: "no_schema" }, "tool"), entries: [{ index: 4, name: "no_schema" }] },
+      ],
+    }]);
+
+    const claims = new McpProxyToolBackend({ ...SPEC, stripPrefix: "", claims: ["callers"] }, "", fetcher);
+    await claims.refreshTools(ENV, ANONYMOUS_REQUEST);
+    expect(names(claims)).toEqual(["callers"]);
+  });
+});
+
 // ── Outbound Mcp-Method / Mcp-Name derivation (SEP-2243 / cloister-da49a6) ─
 //
 // Cloister's edge rejects requests whose routing headers disagree with the
@@ -1779,23 +2001,58 @@ describe("McpProxyToolBackend — outbound header derivation", () => {
 });
 
 
-// ── Upstream CacheableResult capture (SEP-2549 / cloister-db6ac8) ──────────
-describe("McpProxyToolBackend — upstream cache metadata", () => {
+// ── How long an upstream's listing is fresh (SEP-2549 / cloister-db6ac8) ───
+describe("McpProxyToolBackend — how long its upstream's listing is fresh", () => {
+  afterEach(() => vi.useRealTimers());
+
   const spec = declaredProxy({ protocolMode: "current", urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true });
 
-  it("captures ttlMs + cacheScope from the upstream tools/list result", async () => {
-    const { fetcher } = mockFetch(() =>
-      jsonResponse({ ...TOOLS_LIST_RESULT, ttlMs: 30000, cacheScope: "private" }));
+  /** A backend whose upstream gives `pages`, one after another, a second after the one before; and what it says as the last came. */
+  async function listed(...pages: object[]): Promise<McpProxyToolBackend> {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const rest = pages.map((given, at) => ({ ...TOOLS_LIST_RESULT, tools: [], ...given, ...(at + 1 < pages.length ? { nextCursor: String(at) } : {}) }));
+    const { fetcher } = mockFetch(() => {
+      vi.setSystemTime(Date.now() + 1_000);
+      return jsonResponse(rest.shift());
+    });
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
     await b.refreshTools(envWith("http://stub/"), ANONYMOUS_REQUEST);
-    expect(b.cacheMeta()).toEqual({ ttlMs: 30000, cacheScope: "private" });
+    expect(rest).toEqual([]);
+    return b;
+  }
+
+  it("says what is left of the time the upstream gave, and nothing where it gave none", async () => {
+    const b = await listed({ ttlMs: 30_000 });
+    for (const [after, left] of [[0, 30_000], [29_999, 1], [1, 0], [30_000, 0]] as const) {
+      vi.setSystemTime(Date.now() + after);
+      expect(b.listingTtlMs()).toBe(left);
+    }
+    expect((await listed({ ttlMs: 0 })).listingTtlMs()).toBe(0);
+    expect((await listed({})).listingTtlMs()).toBeUndefined();
   });
 
-  it("returns undefined when the upstream declares nothing — silence is not a claim", async () => {
-    const { fetcher } = mockFetch(() => jsonResponse(TOOLS_LIST_RESULT));
+  it("says nothing of a listing whose upstream gave it no time, though it gave the one before a time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const listings: object[] = [{ ...TOOLS_LIST_RESULT, ttlMs: 90_000 }, TOOLS_LIST_RESULT];
+    const { fetcher } = mockFetch(() => jsonResponse(listings.shift()));
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
     await b.refreshTools(envWith("http://stub/"), ANONYMOUS_REQUEST);
-    expect(b.cacheMeta()).toBeUndefined();
+    vi.setSystemTime(Date.now() + 60_000);
+    expect(b.listingTtlMs()).toBe(30_000);
+    await b.refreshTools(envWith("http://stub/"), ANONYMOUS_REQUEST);
+    expect(b.listingTtlMs()).toBeUndefined();
+  });
+
+  it("of several pages, the one that is fresh for the shortest time says, each from when it came", async () => {
+    expect((await listed({ ttlMs: 10_000 }, {}, { ttlMs: 9_000 })).listingTtlMs()).toBe(8_000);
+    expect((await listed({ ttlMs: 60_000 }, { ttlMs: 5_000 }, {})).listingTtlMs()).toBe(4_000);
+    expect((await listed({}, {})).listingTtlMs()).toBeUndefined();
+  });
+
+  it("a ttlMs that is not MCP's, whole milliseconds and never negative, says nothing", async () => {
+    for (const ttlMs of [-1, 1.5, "30000", null, true, 2 ** 60]) {
+      expect((await listed({ ttlMs })).listingTtlMs(), JSON.stringify(ttlMs)).toBeUndefined();
+    }
   });
 });
 

@@ -280,6 +280,19 @@ describe("an mcpProxy backend through a vault service", () => {
     ]);
   });
 
+  it("asks for each page of a listing for whom the listing is made", async () => {
+    const { backend } = vaulted("paged", { spec: { protocolMode: "current" } });
+    logged();
+    const FIRST = result({ tools: [{ name: "echo", inputSchema: { type: "object" } }], nextCursor: "the second" });
+    const LAST = result({ tools: [{ name: "roots", inputSchema: { type: "object" } }] });
+    const { env: bound, got } = standIn(FIRST, refused(429, { "retry-after": "1" }), FIRST, LAST);
+    await backend.refreshTools(bound, ALICES);
+    expect(backend.tools()).toEqual([]);
+    await backend.refreshTools(bound, BOBS);
+    expect(backend.tools().map(({ name }) => name)).toEqual(["paged_echo", "paged_roots"]);
+    expect(got.map(({ subject }) => subject)).toEqual(["backend:paged", "backend:paged", BOB, BOB]);
+  });
+
   it("asks again for a peer that waited on what the vault refused another, and not on what its server did", async () => {
     const session: Spec = { protocolMode: "current", requiresSession: true };
     const calls = (name: string, ...answers: Answer[]) => {

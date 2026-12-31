@@ -20,8 +20,9 @@
  *                         credential the upstream asks for
  *                         (`vaulted-upstream.ts`, ADR-0092).
  *   - `tools`           — Asserted catalog (overrides Derived on collision)
- *   - `dynamicTools`    — when true, fetch `tools/list` from upstream and
- *                         merge with Asserted (ADR-0006). Cached with 60s TTL.
+ *   - `dynamicTools`    — when true, fetch `tools/list` from upstream, every
+ *                         page of it, and merge with Asserted (ADR-0006).
+ *                         Cached with 60s TTL.
  *   - `stripPrefix`     — removed from a tool's name before `tools/call` is
  *                         forwarded, so an upstream tool is listed with it
  *                         added (`ProxyToolNames`, src/manifest/spec.ts;
@@ -75,7 +76,7 @@
 
 import * as z from "zod";
 
-import { isRecord } from "../../wire/json-object.ts";
+import { isRecord, ownMember } from "../../wire/json-object.ts";
 import type { OriginSet } from "../../wire/origin.ts";
 import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
 import {
@@ -118,7 +119,7 @@ import type { AfterAnswer } from "../../router.ts";
 import type { HttpForwardBackend, ProtocolMode } from "../types.ts";
 import { ProxyToolNames, toolsFromSpecs } from "../spec.ts";
 import { ANONYMOUS_PEER, getRoots } from "../../routes/roots-state.ts";
-import { SharedAsk } from "./shared-ask.ts";
+import { SHARED_ASK_MS, SharedAsk } from "./shared-ask.ts";
 import { boundWay, type MadeFor, type Upstream, type UpstreamWay } from "./upstream.ts";
 import { NotSent, vaultedWay, type BackendVault } from "./vaulted-upstream.ts";
 
@@ -195,9 +196,39 @@ function entryName(entry: unknown): string | undefined {
   return isRecord(entry) && typeof entry.name === "string" ? entry.name : undefined;
 }
 
-interface UpstreamToolsListResult {
+/** One page of an upstream's `tools/list`. */
+interface ToolsPage {
   /** Each entry, read by MCP's Tool before the gateway lists it (`listedTool`). */
-  tools: unknown[];
+  readonly entries: readonly unknown[];
+  /** Until when the upstream says the page is fresh, where it says so. */
+  readonly freshUntil?: number;
+  /** The cursor the next page is asked for by, empty where this one is the last. */
+  readonly next: string;
+}
+
+/**
+ * The page `result` holds, which an upstream has just answered `tools/list`
+ * with. A result that lists no tools is refused.
+ *
+ * MCP has a page that others may follow give the cursor the next is asked for
+ * by, as text (`nextCursor`). One that gives none is the last, and so is one
+ * that gives null or the empty text, which a server that writes every member of
+ * a result writes for one it has no value for. Any other value says that there
+ * is more and not how to ask for it, so it is refused.
+ */
+function toolsPage(result: unknown): ToolsPage {
+  const entries = ownMember(result, "tools");
+  if (!Array.isArray(entries)) {
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, "upstream tools/list answered with a result that lists no tools");
+  }
+  const next = ownMember(result, "nextCursor") ?? "";
+  if (typeof next !== "string") {
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, "upstream tools/list answered with a nextCursor that is not text");
+  }
+  // MCP's CacheableResult has a `ttlMs` be whole milliseconds, and never negative.
+  const ttlMs = ownMember(result, "ttlMs");
+  const says = typeof ttlMs === "number" && Number.isSafeInteger(ttlMs) && ttlMs >= 0;
+  return { entries, next, ...(says ? { freshUntil: Date.now() + ttlMs } : {}) };
 }
 
 const DERIVED_TTL_MS = 60_000;
@@ -493,14 +524,18 @@ export class McpProxyToolBackend implements ToolBackend {
   }
 
   /**
-   * List the upstream's tools and store them (`captureDerivedTools`). A
-   * listing that fails throws why: no upstream bound, a request that got no
-   * answer, a refusal (`upstreamHttpRefusal`, `upstreamRpcRefusal`), or an
-   * answer that is not a JSON-RPC response with a list of tools.
+   * List the upstream's tools, every page of them, and store them
+   * (`captureDerivedTools`; ADR-0006, amended 2026-12-31). A listing that fails
+   * throws why: no upstream bound, a request that got no answer, a refusal
+   * (`upstreamHttpRefusal`, `upstreamRpcRefusal`), an answer that is not a
+   * JSON-RPC response with a list of tools (`toolsPage`), or pages that do not
+   * end.
    */
   private async fetchUpstreamTools(env: Env, madeFor: MadeFor, ctx: AfterAnswer): Promise<void> {
     const up = this.way.upstream(env);
     if (!up) throw this.noUpstream(`list ${this.handlesPrefix}* tools`);
+    // No request waits for a listing longer (`SharedAsk`).
+    const waitedUntil = Date.now() + SHARED_ASK_MS;
 
     // Sessionless path — no initialize handshake, no session header.
     // `server/discover` is the SEP-2575 catalog-introspection RPC; we
@@ -508,21 +543,45 @@ export class McpProxyToolBackend implements ToolBackend {
     // supportedVersions + capabilities, which we ignore today but will
     // surface through `/.well-known/mcp-registry/` once Phase 3 lands).
     // Then we POST `tools/list` with the same per-request `_meta`.
-    const mode = this.effectiveMode();
+    let mode = this.effectiveMode();
     if (mode === "next" && !(await this.doDiscover(up, { madeFor, mode }))) {
-      // `auto` alone: a sticky downgrade. Re-enter via the current-spec path.
+      // `auto` alone: a sticky downgrade.
       this.sessionlessDowngraded = true;
-      return this.fetchUpstreamTools(env, madeFor, ctx);
+      mode = "current";
     }
+
+    const pages: ToolsPage[] = [];
+    const given = new Set<string>();
+    let cursor = "";
+    do {
+      if (Date.now() >= waitedUntil) {
+        throw new JsonRpcInvocationError(INTERNAL_ERROR, `upstream tools/list had not given its last page in ${SHARED_ASK_MS / 1000} s`);
+      }
+      const page = await this.fetchToolsPage(up, madeFor, mode, ctx, cursor);
+      // A cursor is a place in the listing, so one that comes again leads back
+      // to a page that is read already.
+      if (given.has(page.next)) {
+        throw new JsonRpcInvocationError(INTERNAL_ERROR, "upstream tools/list answered with a nextCursor it had given before, so its pages do not end");
+      }
+      pages.push(page);
+      given.add(page.next);
+      cursor = page.next;
+    } while (cursor !== "");
+    this.captureDerivedTools(pages);
+  }
+
+  /** The page of the upstream's `tools/list` that `cursor` asks for, or its first where `cursor` is empty. */
+  private async fetchToolsPage(up: Upstream, madeFor: MadeFor, mode: Revision, ctx: AfterAnswer, cursor: string): Promise<ToolsPage> {
+    const from = cursor === "" ? undefined : { cursor };
     const { res, terms } = await this.ask(up, madeFor, mode, ctx, {
       jsonrpc: "2.0", id: REQUEST_ID, method: "tools/list",
-      ...(mode === "next" ? { params: { _meta: this.sessionlessMeta() } } : {}),
+      params: mode === "next" ? { _meta: this.sessionlessMeta(), ...from } : from,
     });
     if (!res.ok) throw await upstreamHttpRefusal("upstream tools/list", res);
     // Every client is listed these tools, so none has roots to tell of here.
     const answer = await this.answer("upstream tools/list", res, up, terms, ANONYMOUS_PEER);
     if (answer.error !== undefined) throw upstreamRpcRefusal("upstream tools/list", answer.error);
-    this.captureDerivedTools(answer.result);
+    return toolsPage(answer.result);
   }
 
   /**
@@ -567,24 +626,26 @@ export class McpProxyToolBackend implements ToolBackend {
   }
 
   /**
-   * Upstream cache metadata from the last tools/list (SEP-2549 /
-   * cloister-db6ac8). Undefined until the upstream declares something —
-   * silence is not a claim, and the edge treats a silent backend as
-   * "no opinion" rather than letting it veto or widen the merge.
+   * Until when the upstream says its last listing is fresh (SEP-2549 /
+   * cloister-db6ac8): the earliest any page of it says. Undefined where none
+   * says: silence is not a claim.
    */
-  private upstreamCacheMeta: { ttlMs?: number; cacheScope?: "public" | "private" } | undefined;
+  private freshUntil: number | undefined;
 
-  cacheMeta(): { ttlMs?: number; cacheScope?: "public" | "private" } | undefined {
-    return this.upstreamCacheMeta;
+  /**
+   * What is left of that time. The gateway keeps a listing for a minute
+   * whatever its upstream says of it, so a client can be given it at any age.
+   */
+  listingTtlMs(): number | undefined {
+    return this.freshUntil === undefined ? undefined : Math.max(0, this.freshUntil - Date.now());
   }
 
   /**
-   * Pull `tools` out of a JSON-RPC `tools/list` result and store them in
-   * the Derived cache, by upstream name. A result that lists no tools is
-   * refused, and the cache stays as it was: `tools()` returns the Asserted
-   * fallback until a listing succeeds. Each entry is stored as `listedTool`
-   * reads it, and one it refuses, or whose name another entry also gives,
-   * is left out and recorded with why.
+   * Store the tools `pages`, a whole listing, lists in the Derived cache, by
+   * upstream name. Until a listing succeeds `tools()` returns the Asserted
+   * fallback. Each entry is stored as `listedTool` reads it, and one it
+   * refuses, or whose name another entry of the listing also gives, is left
+   * out and recorded with why.
    *
    * The entries stored are the ones the backend claims
    * (`ProxyToolNames.claims`): those its `claims` names or, with none, each
@@ -592,24 +653,13 @@ export class McpProxyToolBackend implements ToolBackend {
    * multi-backend-per-upstream shape (P3 resolver), where each backend sees
    * the same upstream `tools/list`, each stores its own slice.
    */
-  private captureDerivedTools(result: unknown): void {
-    const upstreamResult = result as UpstreamToolsListResult | undefined;
-    if (typeof upstreamResult !== "object" || upstreamResult === null || !Array.isArray(upstreamResult.tools)) {
-      throw new JsonRpcInvocationError(INTERNAL_ERROR, "upstream tools/list answered with a result that lists no tools");
-    }
-
-    // CacheableResult fields, when the upstream sends them.
-    const raw = result as { ttlMs?: unknown; cacheScope?: unknown };
-    const ttlMs = typeof raw.ttlMs === "number" ? raw.ttlMs : undefined;
-    const cacheScope = raw.cacheScope === "public" || raw.cacheScope === "private" ? raw.cacheScope : undefined;
-    this.upstreamCacheMeta = ttlMs !== undefined || cacheScope !== undefined
-      ? { ...(ttlMs !== undefined ? { ttlMs } : {}), ...(cacheScope !== undefined ? { cacheScope } : {}) }
-      : undefined;
+  private captureDerivedTools(pages: readonly ToolsPage[]): void {
+    const listed = pages.flatMap((page) => page.entries);
 
     // A call is routed by its tool's name, so a name the listing gives two
     // entries names neither: which of them the upstream runs is its own.
     const listings = new Map<string, number>();
-    for (const entry of upstreamResult.tools) {
+    for (const entry of listed) {
       const name = entryName(entry);
       if (name !== undefined) listings.set(name, (listings.get(name) ?? 0) + 1);
     }
@@ -618,7 +668,7 @@ export class McpProxyToolBackend implements ToolBackend {
     // Each problem once, with the entries it left out, by place and name: a
     // problem's words can be many times the size of the entry they are about.
     const leftOut = new Map<string, Array<{ index: number; name?: string }>>();
-    upstreamResult.tools.forEach((entry, index) => {
+    listed.forEach((entry, index) => {
       const name = entryName(entry);
       // An entry whose name this backend does not claim is another's; one
       // whose name is not text is no backend's, so each records it.
@@ -641,6 +691,8 @@ export class McpProxyToolBackend implements ToolBackend {
       logEvent("warn", { target: "mcp_proxy", op: "list_tools", outcome: "left_out", ...this.upstreamFields(), problems });
     }
     this.derivedByUpstreamName = next;
+    const said = pages.flatMap(({ freshUntil }) => freshUntil ?? []);
+    this.freshUntil = said.length > 0 ? Math.min(...said) : undefined;
     this.fetchedAt = Date.now();
     this.listingFailed = false;
   }
