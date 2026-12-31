@@ -33,7 +33,7 @@ async function saidOf(...given) {
     await k8s(...given);
     return [];
   } catch (error) {
-    assert.match(error.message, /\(ADR-0078 §12\)/, "another check refuses it");
+    assert.match(error.message, /ADR-0078 §1[25]\)/, "another check refuses it");
     return error.message.split("\n").filter((line) => line.startsWith('  bundle "')).map((line) => line.trimStart());
   }
 }
@@ -188,10 +188,12 @@ test("a node's own directory comes to a pod by a claim, and the volume that give
       { apiVersion: "v1", kind: "PersistentVolume", metadata: { name: "data" }, spec: { capacity: { storage: "1Gi" }, ...source } },
     );
   };
-  const asks = (source) => [`bundle "app" manifest app.yaml: PersistentVolume "data" asks for its node's files (${source} "/srv")`];
-  assert.deepEqual(await saidOf([bundle("app")], { app: volume({ hostPath: { path: "/srv" } }) }), asks("hostPath"));
-  assert.deepEqual(await saidOf([bundle("app")], { app: volume({ local: { path: "/srv" } }) }), asks("local"));
-  assert.deepEqual(await saidOf([bundle("app")], { app: volume({ csi: { driver: "disk.example.com", volumeHandle: "data" } }) }), []);
+  // A PersistentVolume is the whole cluster's, whatever it names (§15).
+  for (const source of [{ hostPath: { path: "/srv" } }, { local: { path: "/srv" } }, { csi: { driver: "disk.example.com", volumeHandle: "data" } }]) {
+    assert.deepEqual(await saidOf([bundle("app")], { app: volume(source) }), ['bundle "app" manifest app.yaml: PersistentVolume "data"'], JSON.stringify(source));
+  }
+  const claimed = (docs) => { volume({})(docs); docs.pop(); };
+  assert.deepEqual(await saidOf([bundle("app")], { app: claimed }), []);
 });
 
 test("a pod is held so in each kind of bundle: one a microVM dials, one that serves nothing, and a Knative one", async () => {

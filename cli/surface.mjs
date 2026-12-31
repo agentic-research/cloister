@@ -574,7 +574,7 @@ export const COMMANDS = [
       "\"none\", and `cluster up` refuses the edge until the host runtime runs LLO's " +
       "broker. Any other edge to another placement is refused. A Service of a " +
       "kubernetes bundle keeps its ports inside the cluster, unless each of them goes where one " +
-      "with expose = \"edge\" does, or one a microvm bundle dials: type NodePort or LoadBalancer, or externalIPs, is " +
+      "with expose = \"edge\" does, or one a microvm bundle dials: type NodePort or LoadBalancer is " +
       "refused otherwise, and so is the hostPort of any other port of a container. " +
       "Each pod of a bundle, kubernetes or knative, is a guest of its node (ADR-0078 §12): one that asks " +
       "for its node's network, processes or files, for a privileged container, or for less to hold it " +
@@ -585,6 +585,10 @@ export const COMMANDS = [
       "A pod holds a token for its cluster's API server only where its bundle declares a connection to that " +
       "server, Service kubernetes in namespace default (ADR-0078 §14). Any other pod says that it holds none, " +
       "by automountServiceAccountToken: false. One that does not is refused, and so is a volume or a Secret that brings such a token. " +
+      "A manifest holds what is in its bundle's namespace (ADR-0078 §15). What is the whole cluster's is refused, but for the bundle's own Namespace: " +
+      "an object that is in none, such as a ClusterRole, a CustomResourceDefinition or a PersistentVolume, and an address that it lists for a Service (externalIPs, an EndpointSlice). " +
+      "A Role that a program is bound to is refused where it lets the program undo what holds it there or reach past its bundle, as a change of its Namespace, " +
+      "a write of a NetworkPolicy or a Service, and the verbs escalate and bind do. So is a RoleBinding that takes in another bundle's program, or gives one a role that the manifest does not hold. " +
       "For both kinds, the in-cluster addresses in each container's " +
       "environment (resolved through envFrom, env, valueFrom and variable " +
       "references, for a ConfigMap or Secret that any manifest read in this run " +

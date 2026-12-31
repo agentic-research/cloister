@@ -53,13 +53,6 @@ const NAMES_ANYWHERE = gap(
   "ADR-0082's boundary, hooked per placement: a bundle that calls through that one address needs no other",
 );
 
-/** What the account of a bundle that calls its cluster's API server may do there. */
-const API_ACCOUNT = gap(
-  "What a bundle that calls its cluster's API server may do there is what the Roles bound to its service account let it. " +
-    "Those that its manifest holds are copied unread (ADR-0078 §14)",
-  "`cluster k8s` holds what a manifest lets its bundle's account do to what the bundle declares (ADR-0078 §14)",
-);
-
 /** A pod of a bundle's that a controller makes, or the bundle's own program: what it may keep or ask for, unread. */
 const POD_NO_MANIFEST_SHOWS = (may) => gap(
   `A pod that no manifest shows ${may}`,
@@ -87,6 +80,8 @@ const POD_CALLS = "cli/test/cluster/pod-calls.test.mjs";
 const MANIFEST_POLICIES = "cli/test/cluster/manifest-policies.test.mjs";
 const MANIFEST_SERVICES = "cli/test/cluster/manifest-services.test.mjs";
 const MANIFEST_TOKENS = "cli/test/cluster/manifest-tokens.test.mjs";
+const MANIFEST_SCOPE = "cli/test/cluster/manifest-scope.test.mjs";
+const MANIFEST_RIGHTS = "cli/test/cluster/manifest-rights.test.mjs";
 const STATE = "cli/test/cluster/state.test.mjs";
 const WORKSPACE = "cli/test/cluster/workspace.test.mjs";
 const NO_DEV_MODE = "lint/test/no-dev-mode.test.mjs";
@@ -224,12 +219,15 @@ export const GUARANTEES = Object.freeze([
           test(K8S_PRIVILEGES, "the Namespace that cluster k8s writes has the cluster refuse a pod that asks for what is its node's, by the rules of a named release"),
           test(MANIFEST_TOKENS, "a pod holds a token for its cluster's API server where its bundle declares that it calls that server, and each other pod's manifest says that it holds none"),
           test(MANIFEST_TOKENS, "cluster lower writes whether a pod holds a token, by what its bundle declares, and cluster k8s takes what it writes"),
+          test(MANIFEST_SCOPE, "a bundle's manifest holds no object of a kind of Kubernetes' own that is in no namespace, in a kubernetes bundle and in a Knative one"),
+          test(MANIFEST_SCOPE, "a manifest lists no address for a Service to answer at or to send its callers to, in a kubernetes bundle and in a Knative one"),
+          test(MANIFEST_RIGHTS, "no program is given a right by which it could change what holds it there, reach past its bundle, or give itself another"),
+          test(MANIFEST_RIGHTS, "a binding takes in no program but its bundle's own, by whichever name"),
           ci("lowered-kind", "smoke:lowered-kind"),
         ],
         gaps: [
           NAMES_ANYWHERE,
           POD_NO_MANIFEST_SHOWS("keeps the rights of root's that its runtime gives, and holds its account's token, unless what makes it says otherwise"),
-          API_ACCOUNT,
           gap(
             "A bundle that calls a Service cloister does not place may call any pod of that Service's namespace, and one " +
               "that calls a Knative Service any pod of the cluster: cloister reads neither what the Service selects nor " +
@@ -248,6 +246,9 @@ export const GUARANTEES = Object.freeze([
           test(PRIVILEGES, "knative: a lowered container is given no right, which Knative refuses: one that keeps any has the runtime's others taken from it by name"),
           test(K8S_PRIVILEGES, "a pod is held so in each kind of bundle: one a microVM dials, one that serves nothing, and a Knative one"),
           test(MANIFEST_TOKENS, "whatever runs a pod, its manifest says that it holds no token, in a kubernetes bundle and in a Knative one"),
+          test(MANIFEST_SCOPE, "a bundle's manifest holds no object of a kind of Kubernetes' own that is in no namespace, in a kubernetes bundle and in a Knative one"),
+          test(MANIFEST_RIGHTS, "no program is given a right by which it could change what holds it there, reach past its bundle, or give itself another"),
+          test(MANIFEST_RIGHTS, "a program is given no right in a namespace that another bundle is in"),
           ci("lowered-knative", "smoke:lowered-knative"),
         ],
         gaps: [
@@ -258,8 +259,12 @@ export const GUARANTEES = Object.freeze([
             "ADR-0082's boundary authenticates a caller on ingress, which is what telling them apart needs",
           ),
           NAMES_ANYWHERE,
+          gap(
+            "A Knative bundle's manifest may hold another way in from outside the cluster beside its Service, such as a Route, " +
+              "whatever its port's `expose` says (ADR-0078 §15)",
+            "`cluster k8s` holds each such object to the port's `expose`, as it holds the Service's label (ADR-0070 §2)",
+          ),
           POD_NO_MANIFEST_SHOWS("keeps the rights of root's that its runtime gives, and holds its account's token, unless what makes it says otherwise, and may ask for what is its node's"),
-          API_ACCOUNT,
         ],
       },
       cloudRun: {

@@ -376,12 +376,14 @@ none of root's rights
 On Kubernetes `cluster k8s` holds a manifest you wrote to that, and refuses one
 whose pods ask for what is their node's, such as a `hostPath` volume or a
 privileged container (§12). A pod holds a token for its cluster's API server only
-where its bundle declares a connection to that server (§14).
+where its bundle declares a connection to that server (§14). A manifest holds
+nothing that is the whole cluster's, such as a ClusterRole, and gives the
+bundle's program no right by which it could undo what holds it (§15).
 
 A `NetworkPolicy` admits whatever comes from a pod's node, so `cluster k8s`
 refuses `hostNetwork`. It takes a Service of type `NodePort` or `LoadBalancer`,
-`externalIPs` or a container's `hostPort` only for ports with `expose = "edge"`
-and for those a `microvm` bundle is declared to dial, through a node port
+or a container's `hostPort`, only for ports with `expose = "edge"` and for those
+a `microvm` bundle is declared to dial, through a node port
 ([ADR-0070](docs/adr/0070-placements-and-channel-strength.md)).
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the full table, including
 edges between Workers inside one `workerd`.

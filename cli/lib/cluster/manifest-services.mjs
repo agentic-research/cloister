@@ -47,7 +47,7 @@ const isLabelMap = (v) => isRecord(v) && Object.keys(v).length > 0 && Object.val
  *
  * @param {string} ns the bundle's name, which is its namespace
  * @param {Array<{path: string, label: string, objects: object[]}>} files the manifest, every file of it
- * @returns {Array<{name: string, path: string, where: string, type: string, labels: object, headless: boolean, externalIPs: unknown, ports: object[]}>}
+ * @returns {Array<{name: string, path: string, where: string, type: string, labels: object, headless: boolean, ports: object[]}>}
  *   `where` names it in a message, and `labels` are what it selects pods by
  */
 function servicesIn(ns, files) {
@@ -56,7 +56,7 @@ function servicesIn(ns, files) {
     if (!isObject(obj, SERVICE)) continue;
     const name = obj.metadata?.name ?? "<unnamed>";
     const where = `${label}: Service "${name}"`;
-    const { type: stated, selector, clusterIP, externalIPs, ports } = isRecord(obj.spec) ? obj.spec : {};
+    const { type: stated, selector, clusterIP, ports } = isRecord(obj.spec) ? obj.spec : {};
     const type = stated || "ClusterIP";
     if (!SERVICE_TYPES.includes(type)) {
       throw new Error(
@@ -80,7 +80,7 @@ function servicesIn(ns, files) {
     // kubectl applies both, and the later one takes the place of the other.
     const twin = services.find((s) => s.name === name);
     if (twin) throw new Error(`${where} is defined twice${twin.path === path ? "" : `, in ${twin.path} too`}, and the one applied last replaces the other. Leave one`);
-    services.push({ name, path, where, type, labels: selector, headless: clusterIP === "None", externalIPs, ports: (Array.isArray(ports) ? ports : []).filter(isRecord) });
+    services.push({ name, path, where, type, labels: selector, headless: clusterIP === "None", ports: (Array.isArray(ports) ? ports : []).filter(isRecord) });
   }
   return services;
 }
@@ -186,24 +186,12 @@ function holdRules(bundle, files, presented, podPorts, templates) {
   }
 }
 
-/** Whether a Service has a port on every node for each of its own. */
-const isOnNodes = ({ type }) => type === "NodePort" || type === "LoadBalancer";
-
-/**
- * How a Service publishes its ports outside the cluster's network, in words, with
- * what keeps it from that, or null for one that does not.
- */
-function publishing({ type, externalIPs }) {
-  if (isOnNodes({ type })) {
-    const how = type === "NodePort" ? '"exposed on one port of every node" (ServiceType, core/v1)' : 'which "builds on NodePort" (ServiceSpec.type, core/v1)';
-    return { how: `has type "${type}", ${how}`, fix: "Remove `type` and any `nodePort`, so the Service is ClusterIP" };
-  }
-  if (externalIPs === undefined || externalIPs === null || (Array.isArray(externalIPs) && externalIPs.length === 0)) return null;
-  return {
-    how: `lists externalIPs, addresses "for which nodes in the cluster will also accept traffic for this service" (ServiceSpec.externalIPs, core/v1)`,
-    fix: "Remove externalIPs",
-  };
-}
+/** The types of a Service that has a port on every node for each of its own, with how that publishes it outside the cluster's network, in the API's words. */
+const ON_NODES = Object.freeze({
+  NodePort: '"exposed on one port of every node" (ServiceType, core/v1)',
+  LoadBalancer: 'which "builds on NodePort" (ServiceSpec.type, core/v1)',
+});
+const isOnNodes = ({ type }) => Object.hasOwn(ON_NODES, type);
 
 /** Ports of a Service as a message names them. */
 const portWords = (ports, word) => ports.map((sp) => JSON.stringify(sp.name ?? sp.port ?? null)).join(` ${word} `);
@@ -222,9 +210,8 @@ const whereOpen = (opened) =>
  * bundle's NetworkPolicies refuse a caller that no declared edge names. That holds
  * for a caller inside the cluster's network. NetworkPolicy always admits traffic
  * from "the pod's local node" (`NetworkPolicySpec.ingress`, `networking/v1`), and a
- * caller through a node port or an external IP may arrive as that node: the API
- * promises the caller its own address only under `externalTrafficPolicy: Local`
- * (`ServiceSpec`, `core/v1`).
+ * caller through a node port may arrive as that node: the API promises the caller its
+ * own address only under `externalTrafficPolicy: Local` (`ServiceSpec`, `core/v1`).
  */
 const publishedWhy = (ns, opened, fix, which) =>
   `A caller from outside may reach the pod as its node, which NetworkPolicy always admits ("the pod's local node": ` +
@@ -267,15 +254,14 @@ function holdInside(ns, files, services, presented, opened, templates) {
     );
   }
   for (const service of services) {
-    const published = publishing(service);
-    const inside = published === null ? [] : service.ports.filter((sp) => openedBy(service, sp, opened, templates) === undefined);
+    const inside = isOnNodes(service) ? service.ports.filter((sp) => openedBy(service, sp, opened, templates) === undefined) : [];
     if (inside.length === 0) continue;
     const open = service.ports.filter((sp) => !inside.includes(sp));
     // After this one: kubectl applies a manifest's objects in order, and the API refuses a node port that another Service still has.
     const second = open.length === 0 ? "" : `, and publish ${portWords(open, "and")} by a second Service after it, for ${open.length === 1 ? "that port" : "those ports"} alone`;
     throw new Error(
-      `${service.where} ${published.how}, so it publishes its ports outside the cluster's network, ${portWords(inside, "and")} among them. ` +
-        publishedWhy(ns, opened, `${published.fix}${second}`, portWords(inside, "or")),
+      `${service.where} has type "${service.type}", ${ON_NODES[service.type]}, so it publishes its ports outside the cluster's network, ${portWords(inside, "and")} among them. ` +
+        publishedWhy(ns, opened, `Remove \`type\` and any \`nodePort\`, so the Service is ClusterIP${second}`, portWords(inside, "or")),
     );
   }
   // A container's port "to expose on the host" is held as a node port is.

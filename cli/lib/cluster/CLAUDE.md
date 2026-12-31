@@ -171,13 +171,13 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   the gateway names no network service. Give a network whose settings change
   another first word: no compose moves what runs on it to new settings (§13).
 - **A container keeps none of root's rights unless its bundle says that its
-  program needs root** (`needsRoot = true`, ADR-0078 §11,
-  `cli/lib/cluster/privileges.mjs`). So hold each container cloister writes to
-  that, whatever it is for, as a relay's is. `cluster k8s` holds a manifest's to
-  it, and refuses a pod that asks for what is its node's (§12,
-  `k8s-privileges.mjs`): give a pod field that does a rule there, and a row of
-  `cli/test/fixtures/pod-levels.mjs`. A pod holds a token for its cluster's API
-  server where its bundle declares that call alone (§14, `manifest-tokens.mjs`).
+  program needs root** (`needsRoot = true`, ADR-0078 §11, `privileges.mjs`). So
+  hold each container cloister writes to that, as a relay's is. `cluster k8s`
+  holds a manifest's to it, and refuses a pod that asks for what is its node's
+  (§12, `k8s-privileges.mjs`): give a pod field that does a rule there, and a row
+  of `cli/test/fixtures/pod-levels.mjs`. It refuses a token its bundle has no
+  declared use for (§14), and what is the whole cluster's or lets a program undo
+  what holds it (§15, `manifest-scope.mjs`, `manifest-rights.mjs`).
 - **What follows the declaration on Kubernetes is one object a bundle, always
   written** (ADR-0070 §4). `kubectl apply` removes nothing it is no longer given,
   so with an object for each connection, one taken out would go on being admitted.
