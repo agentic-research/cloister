@@ -138,6 +138,15 @@ Service whose endpoints are no pods of its namespace, such as one of type
 kind's does from 0.32
 ([ADR-0070](../adr/0070-placements-and-channel-strength.md) §4).
 
+A manifest may hold several Services: a second one for metrics, one with no
+address of its own beside one that has one, or one for each of two workloads. A
+Service presents a port of the bundle's when it has a TCP port of the same name,
+number and `appProtocol`, and each port that peers may reach is presented by one
+at least. The callers your connections name are admitted there. A Service that
+presents none is for the bundle's own pods. Each selects pods, and those that
+present the bundle's ports select by the same labels, or by labels that differ
+in one value ([ADR-0070](../adr/0070-placements-and-channel-strength.md) §2).
+
 A container keeps none of root's rights, whatever user its image starts it as. A
 bundle whose program needs them says so, `needsRoot = true` under its
 `[bundles.external]`: an official database image's does, which gives its data to
@@ -241,11 +250,29 @@ policy you apply apart from the manifest is not read
 ([ADR-0070](../adr/0070-placements-and-channel-strength.md) §3).
 
 What brings requests in from outside the cluster is an object of yours in the
-manifest: an Ingress, an HTTPRoute, or the type `NodePort` or `LoadBalancer` on
-the bundle's Service. A Service publishes every port it has, so that type is
-refused unless each of them has `expose = "edge"`. A caller through a node port
-may arrive with a node's address. To narrow the policy by the caller's own, set
-`externalTrafficPolicy: Local` on the Service.
+manifest: an Ingress, an HTTPRoute, or a Service of type `NodePort` or
+`LoadBalancer`. A Service publishes every port it has, so that type is refused
+unless each of them has `expose = "edge"`. Where the bundle has other ports too,
+leave the Service that `cluster lower` wrote as it is, and publish the open port
+by a second one, here in a file that the placement row lists in
+`extraManifests`:
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-outside
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: web
+  ports:
+    - port: 80
+      targetPort: 8080
+```
+
+A caller through a node port may arrive with a node's address. To narrow the
+policy by the caller's own, set `externalTrafficPolicy: Local` on the Service.
 
 After a change to `cluster.toml`, run `cluster k8s` again and apply what it
 writes. Each policy replaces the one before, so a connection you took out is

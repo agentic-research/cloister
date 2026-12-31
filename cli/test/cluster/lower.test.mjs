@@ -564,13 +564,15 @@ test("a Knative bundle exposed at the edge is lowered with a route from outside,
 // from rotting where a cluster-less gate can see it.
 test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the graph the smoke observes", async () => {
   // The whole directory, as the smoke copies it: reader's placement row lists
-  // two files of the operator's that lowering never writes, and ledger.yaml is
-  // a Service cloister does not place, which no row lists.
+  // two files of the operator's that lowering never writes, store's names one
+  // that is its whole manifest, and ledger.yaml is a Service cloister does not
+  // place, which no row lists.
   await inCopyOf(KIND_SMOKE, async (dir) => {
     const operators = readdirSync(dir).filter((name) => name !== "cluster.toml").sort();
-    assert.deepEqual(operators, ["ledger.yaml", "reader-namespace.yaml", "reader-secret.yaml"]);
+    assert.deepEqual(operators, ["ledger.yaml", "reader-namespace.yaml", "reader-secret.yaml", "store.yaml"]);
     const before = Object.fromEntries(operators.map((name) => [name, readFileSync(join(dir, name), "utf8")]));
-    const { written } = await lowerDir({ root: dir, env: "local" });
+    const { written, kept } = await lowerDir({ root: dir, env: "local" });
+    assert.deepEqual(kept, ["store.yaml"]);
     // vm is a microvm bundle: nothing is lowered for it here.
     assert.deepEqual(written, ["server.yaml", "caller.yaml", "probe.yaml", "reader.yaml", "stranger.yaml", "published.yaml", "front.yaml", "values.yaml"]);
     for (const name of operators) assert.equal(readFileSync(join(dir, name), "utf8"), before[name], `cluster lower changed ${name}`);
@@ -580,7 +582,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     assert.match(header(readFileSync(join(dir, "published.yaml"), "utf8")), /^The node port is yours to choose, in this file \(ADR-0070 §2\): give the Service `type: NodePort`\nand a `nodePort` on port "http"\./m);
     await assert.rejects(
       emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT }),
-      /Service "published" port "http": Service type is "ClusterIP"; an edge from a microvm needs the port published on the host/,
+      /a microvm bundle dials port "http" of bundle "published" at a node port on this host, and no Service states one for it: Service "published" has type "ClusterIP"\./,
     );
     asTheKindSmokeEdits(dir);
     smokeRuns(...SMOKE_NODE_PORT_LINES);
@@ -600,33 +602,55 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     // caller by an env binding, probe by a literal address in an argument, and
     // reader by the value of a Secret that is in a file of its own. caller's
     // second address names a Service cloister does not place, which its
-    // connection "ledger" declares, and its third a port that callers of any
-    // kind reach.
+    // connection "ledger" declares, its third a port that callers of any kind
+    // reach, and its fourth the Service store's operator named after the bundle.
     assert.deepEqual(checked.references.map((r) => [r.bundle, r.where, r.to ?? r.service, r.connections]), [
       ["caller", "env SERVER_URL", "server", ["server"]],
       ["caller", "env LEDGER_URL", { name: "ledger", namespace: "ops" }, ["ledger"]],
       ["caller", "env FRONT_URL", "front", ["front"]],
+      ["caller", "env STORE_URL", "store", ["store"]],
       ["probe", "args", "server", ["server"]],
       ["reader", 'env SERVER_URL (Secret "reader-env" key "server-url")', "server", ["server"]],
     ]);
     // Nothing is written for that Service: no directory, no policy and no copy
     // of the operator's file. The smoke applies the file itself.
-    assert.deepEqual(readdirSync(join(dir, "k8s")).sort(), ["apply.sh", "caller", "front", "kind.conf", "leftovers.sh", "probe", "published", "reader", "server", "stranger", "values"]);
+    assert.deepEqual(readdirSync(join(dir, "k8s")).sort(), ["apply.sh", "caller", "front", "kind.conf", "leftovers.sh", "probe", "published", "reader", "server", "store", "stranger", "values"]);
     assert.ok(smokeScript().includes('k apply -f "$WORK/ledger.yaml"'), "dev/lowered-kind.sh does not apply the Service cloister does not place");
     // The smoke's claims, as policy: caller, probe and reader are admitted, and stranger is not.
     const policy = readFileSync(join(dir, "k8s/server/20-networkpolicy.yaml"), "utf8");
     assert.deepEqual(admittedFrom(policy), ["caller", "probe", "reader"]);
     assert.ok(!stringsIn(objectsIn(policy)).some((s) => s.includes("stranger")));
     // Each of them is every pod of its namespace, and so is server, which its own
-    // may call. The smoke starts one there that no Service selects, in three of them.
+    // may call. The smoke starts one there that no Service selects, in four of them.
     const pods = objectsIn(policy).flatMap((p) => p.spec.ingress ?? []).map((rule) => rule.from.map((peer) => peer.podSelector));
     assert.deepEqual(pods, [[{}], [{}], [{}], [{}]]);
     const [service] = objectsIn(readFileSync(join(dir, "caller.yaml"), "utf8")).filter((o) => o.kind === "Service");
     assert.deepEqual(service.spec.selector, { "app.kubernetes.io/name": "caller" });
     smokeRuns(
-      'for bundle in server caller front; do k run second -n "$bundle" --image="$image" --restart=Never --command -- /agnhost pause; done',
+      'for bundle in server caller front store; do k run second -n "$bundle" --image="$image" --restart=Never --command -- /agnhost pause; done',
       `must_connect "caller's second pod → server, by caller's connection" caller pod/second "$hostport"`,
       `must_connect "server's second pod → server, which no connection can declare" server pod/second "$hostport"`,
+    );
+    // store's policy admits caller by the port's name, in the pods of either
+    // workload. Three of its operator's Services present the port, and the smoke
+    // has caller dial it at each, and at the port of the fourth, which cluster.toml
+    // does not declare: store's own pod is the one that is let in there.
+    const [, store] = objectsIn(readFileSync(join(dir, "k8s/store/20-networkpolicy.yaml"), "utf8"));
+    assert.deepEqual([store.metadata.name, store.spec.podSelector, store.spec.ingress.map((rule) => rule.ports)], [
+      "cloister-admits-store",
+      { matchLabels: { "app.kubernetes.io/name": "store" }, matchExpressions: [{ key: "role", operator: "In", values: ["primary", "replica"] }] },
+      [[{ protocol: "TCP", port: "http" }]],
+    ]);
+    const theirs = objectsIn(before["store.yaml"]);
+    assert.deepEqual(theirs.filter((o) => o.kind === "Service").map((o) => [o.metadata.name, o.spec.ports[0].port, o.spec.ports[0].appProtocol ?? null]), [
+      ["store", 8080, "art.http"], ["store-replica", 8080, "art.http"], ["store-primary", 8080, "art.http"], ["store-admin", 9090, null],
+    ]);
+    smokeRuns(
+      'store_hostport="$(given_hostport caller deployment/caller STORE_URL .spec.template.spec)"',
+      'store_services=("$store_hostport" store-replica.store.svc.cluster.local:8080 store-primary.store.svc.cluster.local:8080)',
+      `store_undeclared="store-admin.store.svc.cluster.local:9090"`,
+      'caller deployment/caller "$at"; done', 'default pod/passer-by "$at" & held+=("$!"); done',
+      'store pod/second "$store_undeclared"\n', 'caller deployment/caller "$store_undeclared" &',
     );
     // The smoke reads the caller's address back from this field.
     assert.equal(containerOf(readFileSync(join(dir, "caller.yaml"), "utf8")).env[0].value, "http://server.server.svc.cluster.local:8080");
@@ -683,7 +707,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     }
     const graph = clusterGraph(await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8")), "local");
     assert.deepEqual(graph.edges.map((e) => [e.from, toLabel(e), e.strength]), [
-      ["caller", "server", "policy"], ["probe", "server", "policy"], ["reader", "server", "policy"], ["vm", "published", "none"],
+      ["caller", "server", "policy"], ["probe", "server", "policy"], ["reader", "server", "policy"], ["caller", "store", "policy"], ["vm", "published", "none"],
       ["caller", "front", "none"], ["caller", 'Service "ledger" in namespace "ops", port 8080', "none"],
     ]);
     // front's port is reached by callers of any kind, which the policy lowering
@@ -708,10 +732,10 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     // And of hosts outside: reader declares that it calls them, and a policy holds each other bundle on the cluster.
     assert.deepEqual(graph.outside.map((row) => [row.bundle, row.declared, row.strength]), [
       ["server", "", "policy"], ["caller", "", "policy"], ["probe", "", "policy"], ["reader", "any", "none"], ["stranger", "", "policy"],
-      ["published", "", "policy"], ["vm", "", "capability"], ["front", "", "policy"], ["values", "", "policy"],
+      ["published", "", "policy"], ["vm", "", "capability"], ["front", "", "policy"], ["store", "", "policy"], ["values", "", "policy"],
     ]);
     const calls = (bundle) => objectsIn(readFileSync(join(dir, `k8s/${bundle}/20-networkpolicy.yaml`), "utf8")).find((p) => p.metadata.name === `cloister-calls-${bundle}`).spec;
-    assert.deepEqual(namespacesIn(calls("caller").egress), ["front", "ops", "server"]);
+    assert.deepEqual(namespacesIn(calls("caller").egress), ["front", "ops", "server", "store"]);
     assert.deepEqual(namespacesIn(calls("stranger").egress), []);
     assert.equal(calls("reader").egress, undefined);
     // values' process is read back, and held to what cluster.toml declares:
@@ -726,10 +750,10 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     assert.deepEqual(contexts.filter(([, context]) => context.capabilities.add !== undefined).map(([file]) => file), ["published.yaml"]);
     smokeRuns(
       'for bundle in server caller stranger; do must_keep "$bundle" "deployment/$bundle" "$NO_RIGHTS" refused; done',
-      'must_keep front deployment/front "$NO_RIGHTS" refused', 'must_keep published deployment/published "$ROOTS_RIGHTS" allowed',
+      'must_keep front deployment/front "$NO_RIGHTS" refused', 'must_keep store deployment/store-primary "$NO_RIGHTS" refused http', 'must_keep published deployment/published "$ROOTS_RIGHTS" allowed',
     );
     // And the script names the same bundles this file declares.
-    for (const bundle of ["server", "caller", "stranger", "probe", "reader", "published", "vm", "front", "values"]) assert.ok(smokeScript().includes(bundle), `dev/lowered-kind.sh does not mention "${bundle}"`);
+    for (const bundle of ["server", "caller", "stranger", "probe", "reader", "published", "vm", "front", "store", "values"]) assert.ok(smokeScript().includes(bundle), `dev/lowered-kind.sh does not mention "${bundle}"`);
   });
 });
 
@@ -849,7 +873,7 @@ test("the kind smoke's reader is evidenced only because its placement row lists 
     await lowerDir({ root: dir, env: "local" });
     asTheKindSmokeEdits(dir);
     const lenient = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
-    assert.deepEqual(lenient.references.map((r) => [r.bundle, r.where]), [["caller", "env SERVER_URL"], ["caller", "env LEDGER_URL"], ["caller", "env FRONT_URL"], ["probe", "args"]]);
+    assert.deepEqual(lenient.references.map((r) => [r.bundle, r.where]), [["caller", "env SERVER_URL"], ["caller", "env LEDGER_URL"], ["caller", "env FRONT_URL"], ["caller", "env STORE_URL"], ["probe", "args"]]);
     assert.deepEqual(lenient.notes.filter((n) => n.kind === "unknown").map((n) => n.text), [
       'connection "server" from "reader" to "server": cluster.toml says its address is in secret "reader-env" (env SERVER_URL), and no value read here names it, so this edge is declared, not observed',
     ]);
@@ -872,7 +896,7 @@ test("a cluster name in the namespace of a bundle that exposes no port is refuse
     writeFileSync(join(dir, "caller.yaml"), after);
     await assert.rejects(
       emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") }),
-      /bundle "caller" manifest caller\.yaml: container "caller" env SERVER_URL names stranger\.stranger\.svc\.cluster\.local:8080\. Namespace "stranger" is bundle "stranger"'s own, and it holds no Service: "stranger" exposes no port\. A kubernetes bundle is reached only through its one Service/,
+      /bundle "caller" manifest caller\.yaml: container "caller" env SERVER_URL names stranger\.stranger\.svc\.cluster\.local:8080\. Namespace "stranger" is bundle "stranger"'s own, and it holds no Service: "stranger" exposes no port\. A kubernetes bundle is reached only through a Service of its manifest/,
     );
   });
 });

@@ -487,7 +487,7 @@ struct KubernetesServiceTarget $Traits.doc("A Service in the cluster that is no 
   # KEP-5311's relaxed validation it also starts with a letter (DNS-1035), and
   # the Service exists already, so that is the cluster's to hold, not cloister's.
   name @0 :Text $Traits.doc("The Service's name, a DNS-1123 label.");
-  namespace @1 :Text $Traits.doc("The Service's namespace: a DNS-1123 label. Not the namespace of a bundle placed kubernetes, which holds only that bundle's Service.");
+  namespace @1 :Text $Traits.doc("The Service's namespace: a DNS-1123 label. Not the namespace of a bundle placed kubernetes, which holds the Services of that bundle's manifest alone.");
   port @2 :UInt16 $Traits.doc("The Service port a caller dials (its spec.ports[].port), 1-65535.");
 }
 

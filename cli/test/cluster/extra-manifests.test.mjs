@@ -211,6 +211,12 @@ test("a ConfigMap two files of one manifest define differently is not read, and 
 
 // ── checked: every rule reads the files as one ────────────────────────────
 
+/** What `cluster k8s` says of api's two files where no Service presents its declared port, and `lack` is why. */
+const presentsNone = (lack) => new Error(
+  `bundle "api" manifest api-service.yaml, api.yaml: no Service presents port "http" of bundle "api", which cluster.toml declares with expose "cluster". ` +
+    `${lack}. A Service presents it with a TCP port that has name "http", port 8080 and appProtocol "art.http"`,
+);
+
 test("the Service may be in a file of its own, and is held to the declared port there", async () => {
   const split = { ...FILES, "api.yaml": yamlOf(deployment("api")), "api-service.yaml": yamlOf(service("api")) };
   const row = { api: { extra: ["api-service.yaml"] } };
@@ -219,21 +225,27 @@ test("the Service may be in a file of its own, and is held to the declared port 
   const admits = objectIn(objectsIn(contentOf(lowered, "api/20-networkpolicy.yaml")), "NetworkPolicy", "cloister-admits-api");
   assert.deepEqual(admits.spec.podSelector, { matchLabels: { app: "api" } });
   assert.deepEqual(admittedFrom(contentOf(lowered, "api/20-networkpolicy.yaml")), ["web"]);
-  await refuses(
+  await assert.rejects(
     lower(toml(row), { ...split, "api-service.yaml": yamlOf(service("api", { appProtocol: "art.grpc" })) }),
-    /^bundle "api" manifest api-service\.yaml: Service "api" port "http" has appProtocol "art\.grpc", but cluster\.toml declares "art\.http"$/,
+    presentsNone('Service "api" (api-service.yaml) port "http" has appProtocol "art.grpc"'),
   );
 });
 
-test("a bundle's files hold exactly one Service between them, and the refusal says which files", async () => {
+test("the Services of a bundle's files are read together, and a refusal says which files it is of", async () => {
   const row = { api: { extra: ["api-service.yaml"] } };
+  // The two of one name are one object, and kubectl leaves the later one.
   await refuses(
     lower(toml(row), { ...FILES, "api-service.yaml": yamlOf(service("api")) }),
-    /^bundle "api" manifest api-service\.yaml, api\.yaml: bundle "api" must declare exactly one core v1 Service \(found 2, in api-service\.yaml and api\.yaml\); its selector is what the NetworkPolicies select$/,
+    /^bundle "api" manifest api\.yaml: Service "api" is defined twice, in api-service\.yaml too, and the one applied last replaces the other\. Leave one$/,
   );
-  await refuses(
+  await lower(toml(row), { ...FILES, "api-service.yaml": yamlOf(service("api-more")) });
+  await assert.rejects(
     lower(toml(row), { ...FILES, "api.yaml": yamlOf(deployment("api")), "api-service.yaml": yamlOf(configMap("api-config", {})) }),
-    /^bundle "api" manifest api-service\.yaml, api\.yaml: bundle "api" must declare exactly one core v1 Service \(found 0\); its selector is what the NetworkPolicies select$/,
+    presentsNone("The manifest holds no core v1 Service"),
+  );
+  await assert.rejects(
+    lower(toml(row), { ...FILES, "api.yaml": yamlOf(deployment("api"), service("api", { port: 80 })), "api-service.yaml": yamlOf(service("api-more", { appProtocol: "http" })) }),
+    presentsNone('Service "api-more" (api-service.yaml) port "http" has appProtocol "http", and Service "api" (api.yaml) port "http" has port 80'),
   );
 });
 

@@ -233,7 +233,8 @@ nothing, never overwrites one, and
 `cluster k8s` required exactly one Service per kubernetes bundle. A bundle
 that exposes no port (a job, a worker that only calls out) is reached by
 nothing, so it may now declare none. Its NetworkPolicies select every pod in
-its namespace, which is the same set: one namespace per bundle.
+its namespace, which is the same set: one namespace per bundle. *(Since
+2026-12-31 a manifest may hold several Services: below.)*
 
 **Amendment (2026-11-18): any forwarded placement may be a connection end.**
 The rule that a connection end must be `microvm`, `kubernetes` or `knative`
@@ -378,7 +379,8 @@ It reads addresses, not URLs. `http://orders.shop.svc`, a bare
 what makes an edge.
 
 - An address resolves to a bundle only by exact match on that bundle's Service
-  name and namespace. The cluster DNS name counts anywhere in a value, with or
+  name and namespace. *(Since 2026-12-31, on those of any Service of its
+  manifest: below.)* The cluster DNS name counts anywhere in a value, with or
   without `.cluster.local`. `<service>.<namespace>` and a bare `<service>`
   count only where the value puts them in host position (after a scheme or an
   `@`, or before a `:port`), and a bare name only in the source's own
@@ -418,7 +420,8 @@ enough to refuse without being asked.
 2. **A cluster DNS name in a `kubernetes` bundle's namespace that is not its
    Service fails the build.** That namespace is the bundle's own: its manifest
    is kept inside it and holds at most one Service, and no other manifest
-   puts an object there (3). So the run knows everything it applies in that
+   puts an object there (3). *(Since 2026-12-31 it may hold several, and the
+   run knows each: below.)* So the run knows everything it applies in that
    namespace, and the name is none of it. Where the cluster enforces
    NetworkPolicy, something applied there by hand would not answer either:
    the default-deny policy written in the namespace selects every pod in it,
@@ -520,7 +523,8 @@ extraManifests = ["web-config.yaml", "web-secrets.yaml"]
 
 1. **The files are one manifest.** Every rule of this section reads them
    together. A bundle that exposes a port declares exactly one core Service
-   across them, in whichever file. Each object is held to the bundle's
+   across them, in whichever file. *(Since 2026-12-31, one at least that
+   presents each port: below.)* Each object is held to the bundle's
    namespace. The address check reads the containers of every file, and
    resolves a reference among the ConfigMaps and Secrets of every file.
    `--locked` holds each file's images. The node port a microvm caller dials
@@ -723,6 +727,99 @@ and their node's network. With it, each kind of Kubernetes' own that runs pods
 is read. The OpenAPI document of its 1.37.0 API server has a pod's spec in one
 more, `PodTemplate`, which runs none.
 
+**Amendment (2026-12-31, `cloister-ca2582`): a bundle's manifest may hold
+several Services.** `cluster k8s` took one at most, and asked for exactly one
+where the bundle exposes a port. Of the 36 files above, 22 hold a Service, and
+16 of those hold several in one namespace: one for metrics beside the one that
+clients call (`argocd-server`), one that is published beside one that is not
+(`frontend` and `frontend-external`), or one for each workload. None of the 16
+could be the manifest of one bundle.
+
+It may hold as many as its operator runs, and each is held to this:
+
+1. **A Service presents a declared port when it has a port of that name, number
+   and `appProtocol`, over TCP.** What a Service is called is not read. Each
+   port that peers may reach is presented by one Service at least, or the build
+   fails and says what each Service lacks. In the files above 83 pairs of
+   Services in one namespace have a port of one name. In 52 of those it has
+   another number in each, so the name alone says nothing.
+2. **A headless Service presents one only where its pods answer at the declared
+   number.** It has no address of its own, and its name gives those of its pods,
+   so a caller arrives at a pod at the number it dials. "This field is ignored
+   for services with clusterIP=None", the API says of `targetPort`
+   (`ServicePort`, `core/v1`). On a kind cluster a caller of one with `port: 80`
+   and `targetPort: 8080` was refused at 80.
+3. **A Service that presents no declared port is for the bundle's own pods.**
+   They call each other on any port (§4), and the policies `cluster k8s` writes
+   admit nobody else there. `cluster.toml` says nothing of it.
+4. **Every Service selects pods.** One of type `ExternalName` and one with no
+   selector are refused, since a name in the bundle's namespace is read as the
+   bundle's own pods. So are two of one name: kubectl applies both, and the
+   later one takes the place of the other.
+5. **One selector names the pods that answer at the declared ports.** Who may
+   call a bundle is one policy (§4), with one `podSelector`, and each of its
+   rules holds for every pod that it selects.
+   - It takes the labels that the Services presenting those ports select by. A
+     Service that selects some of another's pods, by more labels, adds none.
+     Where the labels of the others differ in the value of one, the policy
+     selects by each of the values (`matchExpressions`, `operator: In`). Of the
+     151 pairs of Services in one namespace of the files above, 8 have the same
+     labels and 125 differ so. Where they differ otherwise the build fails: the
+     pods of one can be a bundle of their own.
+   - Services may send a declared port to different ports of their pods. The
+     rule for the port lists each, by the number or the name that the Service
+     gives. A name is each pod's own: on the same cluster a rule that named a
+     port admitted one pod at 8080 and another at 9090, as the containers of
+     each number it, and neither at the other. The build fails where the rule
+     would open some other port of a pod, one that no Service sends those
+     callers to. The way out is to name the port in the containers, and to give
+     that name as the `targetPort` of each Service that presents it.
+6. **What may be published is asked of each Service** (§3). One of type
+   `NodePort` or `LoadBalancer`, or with `externalIPs`, is taken where each of
+   its ports goes, in every pod it selects, to one with `expose = "edge"`. So a
+   bundle that has other ports too publishes that one by a second Service, as
+   the header `cluster lower` writes says. An `edge` port and another that go to
+   one port of a pod are refused, whichever Services send there.
+7. **An address names a Service that presents the port it is for.** The name of
+   any Service of a manifest is an address of that bundle. The build fails where
+   no declared connection reaches a port that this Service presents.
+8. **A microvm bundle dials the node port that one Service states.** Where none
+   states one for the port, or several do, the build fails: cloister does not
+   choose it.
+
+What a port means where a field of it is not set was asked of an API server on
+2026-12-31. A Service's `targetPort` that is absent, empty or 0 is the port's
+own number. A `protocol` that is absent or empty is TCP, on a Service's port and
+on a container's. On a NetworkPolicy's port an empty one is refused.
+
+Rejected:
+
+- **A field in `cluster.toml` that names the Service of each port.** The
+  manifest says it, and the two could disagree.
+- **A policy for each Service, or for each port**, with a selector of its own.
+  That needs none of point 5's limits. But `kubectl apply` removes no object it
+  is no longer given, so the policy of a port that is declared no more would go
+  on admitting (§4, amendment of 2026-12-30).
+- **A selector of every pod in the namespace.** It would open the number of a
+  declared port on pods that no Service presents, a database's beside a web
+  server's.
+- **Asking every Service to send a declared port to one port of the pods.** It
+  is simpler to hold, and refuses two Services that send one port to two ports
+  of the same pods (`kourier` and `kourier-internal`, in the files above).
+
+`cli/test/cluster/manifest-services.test.mjs` works out who gets through to
+which pod for each arrangement of Services, and holds each refusal. CI's kind
+job runs a bundle of two workloads behind four Services (`store`, in
+`test/e2e/lowered-kind/cluster.toml`). The caller that `cluster.toml` declares
+reaches the three that present the port, and is refused at the fourth, which is
+for the bundle's own pods. A pod that is no bundle's is refused at the three.
+Before this amendment `cluster k8s` refused that manifest.
+
+**Next:** a bundle that a microvm bundle dials. Every edge into one is `none`,
+since the Service that publishes the dialled port may publish the others too
+(§3, amendment of 2026-12-08). Now that the dialled port can have a Service of
+its own, the others can be kept off the nodes, and an edge into them held.
+
 ### 3. Channel strength is a property of the placement, and it is ordered
 
 ```
@@ -814,7 +911,8 @@ the meet of its ends, `policy`, and every other edge into the target as
   admits what comes from "the pod's local node" (`NetworkPolicySpec.ingress`),
   and the API promises a caller through a node port its own address only under
   `externalTrafficPolicy: Local` (`ServiceSpec`), which `cluster.toml` does not
-  state.
+  state. *(Since 2026-12-31 it may have several Services. The one that publishes
+  the dialled port may publish others too: §2.)*
 
 So every edge into such a bundle is `none`, and a `minStrength` above that
 fails the build with this reason. One function gives each edge between two
@@ -931,7 +1029,9 @@ manifest that opens it:
 - **Its Service may publish it.** A Service publishes every port it has or none.
   So on a bundle no microvm bundle dials, type `NodePort` or `LoadBalancer`, or
   `externalIPs`, is taken where each port of the Service has `expose = "edge"`,
-  and a container's `hostPort` where its port is one of those. `kind.conf`
+  and a container's `hostPort` where its port is one of those. *(Since
+  2026-12-31 that is asked of each Service a manifest holds, and in each pod:
+  §2.)* `kind.conf`
   publishes the node port that the Service states for such a port on the host's
   loopback, as it does the one a microvm bundle dials.
 - **One port of the pods has one `expose`.** A Service that sends an `edge` port
@@ -1172,7 +1272,9 @@ came of that, each seen on a kind cluster on 2026-12-30:
 
 So who may call a bundle is one object, `cloister-admits-<bundle>`, as what its
 pods may call is. It selects the pods the bundle's Service does, or every pod of
-the namespace where the bundle has no Service. It has a rule for each connection
+the namespace where the bundle has no Service. *(Since 2026-12-31, those of each
+Service that presents a declared port, or every pod where the bundle exposes
+none: §2.)* It has a rule for each connection
 into the bundle, and is written with none where nothing connects. So applying a
 bundle's directory replaces the one before: what is declared no more is refused,
 and nothing has to be deleted.
@@ -1375,8 +1477,9 @@ answered (tried on 2026-12-30).
   <name> --out <dir>`. For each bundle placed `kubernetes`, it:
   - reads the rendered manifest as kubectl does, every file of it (`manifest`
     and the row's `extraManifests`; §2 amendments of 2026-12-08 and 2026-12-30);
-  - requires exactly one Service, carrying every exposed port with the same
-    name, number and `appProtocol`;
+  - requires that a Service presents each exposed port, by the same name, number
+    and `appProtocol`, and that each Service selects pods (§2 amendment of
+    2026-12-31);
   - copies each file of the manifest byte-for-byte, under a name kubectl
     reads in a directory, in the order to apply them;
   - adds a Namespace named after the bundle, unless the manifest declares it,
@@ -1386,8 +1489,8 @@ answered (tried on 2026-12-30).
   - adds a NetworkPolicy that refuses every caller but the bundle's own pods;
   - adds one NetworkPolicy with a rule for each connection into the bundle (§4
     amendment of 2026-12-30), admitting every pod of the source's namespace, or
-    the pods of its Knative Service, to the pods the target's Service selects,
-    on the Service's `targetPort`, TCP;
+    the pods of its Knative Service, to the pods behind the target's Services
+    that present its ports, on the `targetPort` of each, TCP;
   - adds one NetworkPolicy on what the bundle's pods may call (§4 amendment of
     2026-12-30), as it does for a bundle placed `knative`;
   - refuses a NetworkPolicy in the manifest that admits a caller `cluster.toml`

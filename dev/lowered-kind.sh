@@ -37,6 +37,12 @@
 #       - a bundle whose address is in a Secret, which the operator keeps in a
 #         file of its own, reaches the server at the address the cluster gave
 #         it, in the Namespace the operator wrote (ADR-0070 §2, extraManifests)
+#       - a bundle whose operator wrote its manifest is called at each of its
+#         Services that presents the port cluster.toml declares: at two
+#         workloads, which answer it at numbers of their own, and by one that
+#         has no address. A port that the manifest alone names is reached by the
+#         bundle's own pods and by nobody else, a declared caller included
+#         (ADR-0070 §2, amendment of 2026-12-31)
 #       - an undeclared bundle is REFUSED by the cluster
 #       - the port a microvm bundle dials (a bridged edge, ADR-0072 §4) is
 #         published on the host's loopback, and nowhere else, by the kind.conf
@@ -329,9 +335,9 @@ if [ "$SCENARIO" = "drafted" ]; then
     || fail "the plan does not check clean against the drafted cluster.toml: the report above says why"
 else
   # The scenario's directory is the cluster directory, copied whole:
-  # cluster.toml, and each file of the operator's that a placement row lists
-  # beside the manifest lowering writes (extraManifests). Lowering writes none
-  # of those.
+  # cluster.toml, and each file of the operator's that a placement row lists:
+  # one beside the manifest lowering writes (extraManifests), or a whole
+  # manifest. Lowering writes none of those.
   cp -R "$(dirname "$ROOT/$INPUT")"/. "$WORK"/
 fi
 
@@ -448,12 +454,16 @@ if [ "$SCENARIO" != "knative" ]; then
   for bundle in "${bundles[@]}"; do
     k rollout status "deployment/$bundle" -n "$bundle" --timeout=180s
   done
+  if [ "$SCENARIO" = "kubernetes" ]; then
+    for workload in store-primary store-replica; do k rollout status "deployment/$workload" -n store --timeout=180s; done
+  fi
   hostport="$(given_hostport caller deployment/caller SERVER_URL .spec.template.spec)"
 
   say "each program keeps the rights of root's that its bundle asks for, and no others"
   for bundle in server caller stranger; do must_keep "$bundle" "deployment/$bundle" "$NO_RIGHTS" refused; done
   if [ "$SCENARIO" = "kubernetes" ]; then
     must_keep front deployment/front "$NO_RIGHTS" refused
+    must_keep store deployment/store-primary "$NO_RIGHTS" refused http
     must_keep published deployment/published "$ROOTS_RIGHTS" allowed
 
     say "the cluster refuses a pod that asks for what is its node's, in a namespace that cluster k8s wrote"
@@ -493,10 +503,24 @@ if [ "$SCENARIO" != "knative" ]; then
     # Job that prepares a database, or a worker. These stand for them, each in
     # its bundle's namespace, which is the bundle's own. kubectl gives each the
     # label run=second, and no other.
-    for bundle in server caller front; do k run second -n "$bundle" --image="$image" --restart=Never --command -- /agnhost pause; done
-    for bundle in server caller front; do k wait pod/second -n "$bundle" --for=condition=Ready --timeout=180s; done
+    for bundle in server caller front store; do k run second -n "$bundle" --image="$image" --restart=Never --command -- /agnhost pause; done
+    for bundle in server caller front store; do k wait pod/second -n "$bundle" --for=condition=Ready --timeout=180s; done
     must_connect "caller's second pod → server, by caller's connection" caller pod/second "$hostport"
     must_connect "server's second pod → server, which no connection can declare" server pod/second "$hostport"
+
+    say "a bundle is called at each Service of its manifest that presents the port cluster.toml declares"
+    # store's manifest is its operator's own, store.yaml. Three of its Services
+    # present the port. caller was given the address of the first, and its
+    # manifest could name either of the others as well. One rule of store's policy
+    # admits caller at all three, by the port's name, which is 8080 in the
+    # primary's pods and 8081 in the replica's.
+    store_hostport="$(given_hostport caller deployment/caller STORE_URL .spec.template.spec)"
+    store_services=("$store_hostport" store-replica.store.svc.cluster.local:8080 store-primary.store.svc.cluster.local:8080)
+    for at in "${store_services[@]}"; do must_connect "caller → store, at $at" caller deployment/caller "$at"; done
+    # The fourth is for store's own pods. That they get an answer there is what
+    # shows that the policy is what refuses the others, below.
+    store_undeclared="store-admin.store.svc.cluster.local:9090"
+    must_connect "store's second pod → store, at a port cluster.toml does not declare" store pod/second "$store_undeclared"
 
     say "a bundle given its address in a Secret, in a file of its own, reaches the server"
     # reader's manifest holds a reference to Secret "reader-env" and no
@@ -629,6 +653,8 @@ if [ "$SCENARIO" != "knative" ]; then
     must_be_refused "stranger ✗ front, by what it may call" stranger deployment/stranger "$front_hostport" & held+=("$!")
     must_be_refused "passer-by ✗ front, at a port cluster.toml does not declare" default pod/passer-by "$front_undeclared" & held+=("$!")
     must_be_refused "caller ✗ the cluster's API server, by what it may call" caller deployment/caller "$API_SERVER" & held+=("$!")
+    for at in "${store_services[@]}"; do must_be_refused "passer-by ✗ store, at $at" default pod/passer-by "$at" & held+=("$!"); done
+    must_be_refused "caller ✗ store, at a port cluster.toml does not declare" caller deployment/caller "$store_undeclared" & held+=("$!")
   fi
   all_held "${held[@]}"
 

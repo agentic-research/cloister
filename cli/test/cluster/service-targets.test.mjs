@@ -145,7 +145,7 @@ for (const [what, args, message] of [
     /Service "ledger" in namespace "ops" is dialled at its cluster DNS name, which is answered inside the cluster, and "app" is placed "compose" for env "compose"\. Only a bundle placed kubernetes or knative may dial a Service cloister does not place/],
   ["a caller placed microvm", { app: { kind: "microvm" } }, /"app" is placed "microvm" for env "local"\. Only a bundle placed kubernetes or knative may dial/],
   ["a kubernetes bundle's own namespace", { connection: { namespace: "db" }, more: bundle("db", { ports: HTTP_PORT }) },
-    /namespace "db" is bundle "db"'s own: `cluster k8s` places a kubernetes bundle in a namespace named after it, and the one Service there is that bundle's\. Target bundle "db" and its port/],
+    /namespace "db" is bundle "db"'s own: `cluster k8s` places a kubernetes bundle in a namespace named after it, and each Service there is that bundle's\. Target bundle "db" and its port/],
   ["a minStrength above none", { connection: { minStrength: "policy" } },
     /minStrength "policy" is not met — the edge's strength is "none": Service "ledger" in namespace "ops" is no bundle, so no NetworkPolicy cloister writes says who may reach it/],
 ]) {

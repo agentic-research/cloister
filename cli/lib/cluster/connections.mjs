@@ -216,10 +216,11 @@ export function bridgedTargets(bundles, connections, env) {
  *   source. A caller through a node port has no pod to select, and an ingress
  *   rule with no `from` "matches all sources" (`NetworkPolicyIngressRule`,
  *   `networking/v1` in `k8s.io/api`, read at v0.37.3).
- * - On any other port, the target's one Service publishes that port as well.
- *   Each port of a NodePort or LoadBalancer Service has a `nodePort`, "the
- *   port on each node on which this service is exposed" (`ServicePort`,
- *   `core/v1`). NetworkPolicy admits whatever comes from the pod's own node
+ * - On any other port, the Service that publishes the bridged one may publish
+ *   that port as well, and the manifest alone says whether it does. Each port
+ *   of a NodePort or LoadBalancer Service has a `nodePort`, "the port on each
+ *   node on which this service is exposed" (`ServicePort`, `core/v1`).
+ *   NetworkPolicy admits whatever comes from the pod's own node
  *   (`NetworkPolicySpec.ingress`), and the API promises a caller through a
  *   node port its own address only under `externalTrafficPolicy: Local`
  *   (`ServiceSpec`). So nothing the declaration states refuses a caller there.
@@ -271,8 +272,8 @@ function bridgedWhy(target, port, bridges) {
     return `port "${port}" of "${target}" is dialled from the host through its node port, for ${by(here)}. A caller ` +
       `through a node port has no pod to select, so the NetworkPolicy that lets it in admits every source on that port`;
   }
-  return `"${target}" publishes a node port for ${by(bridges)}, so its Service publishes port "${port}" outside the ` +
-    `cluster's network too, and a caller through a node port may reach the pod as its node, which NetworkPolicy always admits`;
+  return `"${target}" publishes a node port for ${by(bridges)}, and the Service that does may publish port "${port}" outside the ` +
+    `cluster's network too: a caller through a node port may reach the pod as its node, which NetworkPolicy always admits`;
 }
 
 /** The label Knative puts on every pod of a Service; its value is the Service's name. */
@@ -940,7 +941,7 @@ function assertServiceTarget(c, t, tw, bundles, byName) {
   if (owner) {
     throw new Error(
       `${tw}: namespace "${s.namespace}" is bundle "${owner.name}"'s own: \`cluster k8s\` places a kubernetes bundle in ` +
-        `a namespace named after it, and the one Service there is that bundle's. Target bundle "${owner.name}" and its port`,
+        `a namespace named after it, and each Service there is that bundle's. Target bundle "${owner.name}" and its port`,
     );
   }
   if (c.minStrength !== "" && c.minStrength !== "none") {

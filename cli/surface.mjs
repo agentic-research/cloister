@@ -511,14 +511,13 @@ export const COMMANDS = [
     summary: "Lower kubernetes placements to manifests + NetworkPolicy; check knative ones",
     detail:
       "For each bundle placed \"kubernetes\" in --env, checks its rendered " +
-      "manifest's Service against the ports cluster.toml declares (each port's number, " +
-      "appProtocol, and protocol, which is TCP: the NetworkPolicies admit TCP), copies the " +
+      "manifest's Services against the ports cluster.toml declares, copies the " +
       "manifest unchanged, and adds an overlay in a namespace named after the " +
       "bundle: the Namespace, which has the cluster refuse a pod that asks for what is its " +
       "node's (Kubernetes' level \"baseline\"), and three NetworkPolicies. One refuses every caller but the " +
       "bundle's own pods, one admits the pods of each bundle that declares a connection into it, " +
       "and one says what its pods may call. Its pods are every pod its manifest runs, whether or " +
-      "not its Service selects them. Each policy has one name whatever cluster.toml declares, so applying the directory again " +
+      "not a Service selects them. Each policy has one name whatever cluster.toml declares, so applying the directory again " +
       "replaces it, and a connection taken out of cluster.toml is refused (ADR-0070 §4). " +
       "The pods may call each other, the pods the bundle's connections reach, and port 53 of any address, " +
       "where names are looked up. A bundle that calls anything else, a host outside the cluster or the " +
@@ -534,7 +533,11 @@ export const COMMANDS = [
       "keeps the order they are applied in, which is a file that declares a " +
       "Namespace, then the listed files as written, then the manifest. Each is read as " +
       "kubectl reads it: a document with items is a list, << merges, and yes and no are " +
-      "booleans. What cannot be read alike is refused, by its line (ADR-0070 §2). For each bundle " +
+      "booleans. What cannot be read alike is refused, by its line (ADR-0070 §2). A manifest may hold several Services. " +
+      "One presents a declared port when it has a TCP port of that name, number and appProtocol, and each port " +
+      "that peers may reach is presented by one at least. One that presents none is for the bundle's own pods. " +
+      "Each selects pods, so type ExternalName and a Service with no selector are refused, and so is a type " +
+      "the API does not define. For each bundle " +
       "placed \"knative\", checks its Knative Service, copies its manifest unchanged and adds " +
       "the Namespace the Service names when the manifest does not declare it, and the " +
       "NetworkPolicy on what its pods may call. No policy says who may call it. Its pods are its " +
@@ -566,15 +569,13 @@ export const COMMANDS = [
       "knative target that nothing fences from in-cluster callers (strength \"none\"). " +
       "A connection that sets a higher minStrength than its edge has fails the build. " +
       "Across other placements, a microvm bundle may dial a kubernetes one through the " +
-      "node port its Service sets: the target's NetworkPolicy admits that port from every source, " +
+      "node port one of its Services states: the target's NetworkPolicy admits that port from every source, " +
       "since the dial has no pod to select, so every edge into that bundle has strength " +
       "\"none\", and `cluster up` refuses the edge until the host runtime runs LLO's " +
-      "broker. Any other edge to another placement is refused. The Service of a " +
+      "broker. Any other edge to another placement is refused. A Service of a " +
       "kubernetes bundle no microvm bundle dials keeps its ports inside the cluster, unless " +
-      "each of them has expose = \"edge\": type NodePort or LoadBalancer, or externalIPs, is " +
-      "refused there, and so is the hostPort of a container's port that has not. " +
-      "Type ExternalName, which reaches no pod, and a type the API does not define " +
-      "are refused for every bundle. " +
+      "each of them goes where one with expose = \"edge\" does: type NodePort or LoadBalancer, or externalIPs, is " +
+      "refused there otherwise, and so is the hostPort of any other port of a container. " +
       "Each pod of a bundle, kubernetes or knative, is a guest of its node (ADR-0078 §12): one that asks " +
       "for its node's network, processes or files, for a privileged container, or for less to hold it " +
       "there, is refused by the field that asks. Each container keeps what its bundle declares of root's " +
@@ -592,7 +593,8 @@ export const COMMANDS = [
       "DNS name no connection declares: a connection may target a Service " +
       "cloister does not place (kubernetesService), and the message says what " +
       "to declare. So do a cluster DNS name in a kubernetes bundle's namespace " +
-      "that is not that bundle's Service, and an object another bundle's " +
+      "that is no Service of that bundle's, or one that presents no port a declared " +
+      "connection reaches, and an object another bundle's " +
       "manifest puts in that namespace. An address is " +
       "any host, in a URL, a DSN or a bare host:port; values are never " +
       "printed. What the check cannot read is printed as a note that starts with " +

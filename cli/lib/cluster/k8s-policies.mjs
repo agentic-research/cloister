@@ -13,8 +13,8 @@
 //     name, and nothing else (`mayCall`), unless it declares that it calls
 //     hosts outside the cluster (`callsAny`).
 //
-// A kubernetes bundle is every pod its manifest runs, those its Service does not
-// select too: a Job, say, or a worker beside a web server. Its namespace holds
+// A kubernetes bundle is every pod its manifest runs, those no Service of its
+// selects too: a Job, say, or a worker beside a web server. Its namespace holds
 // them alone, so at both ends the namespace stands for the bundle.
 //
 // The two say different things. The first says which pods and which port, and
@@ -137,18 +137,19 @@ export const defaultDeny = (whose) =>
  * there (ADR-0070 §3).
  *
  * @param {WrittenFor} whose
- * @param {object} pods the labels its Service selects its pods by, or {} for every pod where it has no Service
- * @param {Array<{name: string, from: string, source: {namespace: string, labels: object} | null, port: number | string}>} callers
- *   the connections, each with its caller's pods, or null for a dial through a node port; the labels are {} for every
- *   pod of a namespace that is the caller's own
+ * @param {object} pods a LabelSelector of its pods that answer at the declared ports (`servicesOf`,
+ *   manifest-services.mjs), which selects every pod where it declares none
+ * @param {Array<{name: string, from: string, source: {namespace: string, labels: object} | null, ports: Array<number | string>}>} callers
+ *   the connections, each with its caller's pods, or null for a dial through a node port, and the ports of the bundle's
+ *   pods it reaches; the labels are {} for every pod of a namespace that is the caller's own
  */
 export function admits(whose, pods, callers) {
-  const spec = { podSelector: having(pods), policyTypes: ["Ingress"] };
+  const spec = { podSelector: pods, policyTypes: ["Ingress"] };
   const name = admitsName(whose.bundle);
   if (callers.length === 0) return policy(whose, name, whose.bundle, spec);
-  const ingress = callers.map(({ source, port }) => ({
+  const ingress = callers.map(({ source, ports }) => ({
     ...(source === null ? {} : { from: [{ ...podsIn(source.namespace), podSelector: having(source.labels) }] }),
-    ports: [{ protocol: "TCP", port }],
+    ports: ports.map((port) => ({ protocol: "TCP", port })),
   }));
   // Each rule's connection, for whoever reads the policy on the cluster.
   const rules = callers.map(({ name: connection, from, source }) =>
