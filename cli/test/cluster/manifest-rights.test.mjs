@@ -47,57 +47,72 @@ const lets = (...those) => those.map(([what, i, by]) => `bundle "app" manifest a
 
 const READ = rule("*", "*", ["get", "list", "watch"]);
 const [WRITE, CHANGES] = [["update", "patch"], ["create", "update", "patch", "delete", "deletecollection"]];
-const [NAMESPACE, POLICIES, QUOTAS, ADDRESS, TAKEN, SENT, OUTSIDE, ROOM, DEVICE, MORE] = [
+const [NAMESPACE, POLICIES, QUOTAS, ADDRESS, TAKEN, SENT, KNATIVES, OUTSIDE, ROOM, DEVICE, MORE] = [
   "change its Namespace", "change the NetworkPolicies there", "change the ResourceQuotas and LimitRanges there", "change the address that its pods are known by",
-  "take an address that is not its bundle's", "send its callers to an address that is not its bundle's", "publish its bundle outside the cluster",
+  "take an address that is not its bundle's", "send its callers to an address that is not its bundle's",
+  "have Knative run pods there", "publish its bundle outside the cluster",
   "say what room the cluster's storage has", "take a device that another bundle holds", "take rights that it was not given",
 ];
-const ALL = [NAMESPACE, POLICIES, QUOTAS, ADDRESS, TAKEN, SENT, OUTSIDE, ROOM, DEVICE, MORE];
+/** Those that a program is refused, by how its bundle is placed. */
+const ALL = Object.fromEntries([["kubernetes", KNATIVES], ["knative", OUTSIDE]].map(([placed, one]) => [placed, [NAMESPACE, POLICIES, QUOTAS, ADDRESS, TAKEN, SENT, one, ROOM, DEVICE, MORE]]));
 
 test("a program is given rights in its bundle's namespace by a Role that the manifest holds, in a kubernetes bundle and in a Knative one", async () => {
   const rules = [
     READ, rule("", ["pods", "secrets", "configmaps", "events", "serviceaccounts", "pods/exec", "serviceaccounts/token"], "*"), rule("coordination.k8s.io", "leases", CHANGES),
     rule("", ["services", "services/proxy", "endpoints"], ["get", "delete", "deletecollection"]), rule("discovery.k8s.io", "endpointslices", ["get", "delete", "deletecollection"]),
     rule(["apps", "batch", "example.com"], "*", "*"), rule("serving.knative.dev", ["services", "routes", "domainmappings"], ["get", "delete"]),
-    rule("serving.knative.dev", ["configurations", "revisions", "services/status"], "*"),
     rule("storage.k8s.io", "csistoragecapacities", ["get", "delete", "deletecollection"]), rule("resource.k8s.io", ["resourceclaims", "resourceclaimtemplates"], "*"),
     // A Role and a binding that it writes give no more than it has, and an account that it acts as is its bundle's.
     rule(GROUP, ["roles", "rolebindings"], ["get", ...CHANGES]), rule("", "serviceaccounts", "impersonate"),
   ];
+  // Who calls a kubernetes bundle is its policies' to say, whatever leads callers there.
+  const also = {
+    kubernetes: [rule("serving.knative.dev", ["routes", "domainmappings", "services/status"], "*"), rule(["networking.k8s.io", "networking.internal.knative.dev"], "ingresses", "*"), rule("gateway.networking.k8s.io", "*", "*")],
+    knative: [rule("serving.knative.dev", ["configurations", "revisions", "services/status"], "*"), rule("gateway.networking.k8s.io", ["gateways", "backendtlspolicies", "httproutes/status"], "*")],
+  };
   const inApp = { ...ACCOUNT, namespace: "app" };
   for (const placed of ["kubernetes", "knative"]) {
     // A Knative bundle's namespace is the one that its Service states.
     const stated = (docs) => { if (placed === "knative") objectIn(docs, "Service", "app").metadata.namespace = "app"; };
     for (const subject of [ACCOUNT, inApp, { ...ACCOUNT, namespace: "" }, { ...ACCOUNT, namespace: null }, user("system:serviceaccount:app:default"), group("system:serviceaccounts:app")]) {
-      const edit = (docs) => { stated(docs); holding(role(...rules), binding([subject]))(docs); };
+      const edit = (docs) => { stated(docs); holding(role(...rules, ...also[placed]), binding([subject]))(docs); };
       assert.deepEqual(await saidOf([bundle("app", placed)], { app: edit }), [], `${JSON.stringify(subject)}, ${placed}`);
     }
   }
 });
 
 test("no program is given a right by which it could change what holds it there, reach past its bundle, or give itself another", async () => {
-  const rights = [
+  const writes = (group, resources, what) => resources.map((resource) => [group, resource, ["create", ...WRITE], what]);
+  const both = [
     ["", "namespaces", [...WRITE, "delete"], [NAMESPACE]], ["", "namespaces/status", WRITE, [NAMESPACE]], ["", "namespaces/finalize", ["update"], [NAMESPACE]], ["", "*/finalize", ["update"], [NAMESPACE]],
     ["", "resourcequotas", CHANGES, [QUOTAS]], ["", "resourcequotas/status", WRITE, [QUOTAS]], ["", "limitranges", [...WRITE, "delete", "deletecollection"], [QUOTAS]],
-    ["", "pods/status", WRITE, [ADDRESS]], ["", "services", ["create", ...WRITE], [TAKEN]], ["", "services/status", WRITE, [TAKEN]], ["", "*/status", WRITE, [NAMESPACE, QUOTAS, ADDRESS, TAKEN]],
+    ["", "pods/status", WRITE, [ADDRESS]], ["", "services/status", WRITE, [TAKEN]], ["", "*/status", WRITE, [NAMESPACE, QUOTAS, ADDRESS, TAKEN]],
     ["", "endpoints", ["create", ...WRITE], [SENT]], ["discovery.k8s.io", "endpointslices", ["create", ...WRITE], [SENT]],
-    ["serving.knative.dev", "services", ["create", ...WRITE], [OUTSIDE]], ["serving.knative.dev", "routes", ["create", ...WRITE], [OUTSIDE]],
-    ["serving.knative.dev", "domainmappings", ["create", ...WRITE], [OUTSIDE]],
     ["storage.k8s.io", "csistoragecapacities", ["create", ...WRITE], [ROOM]], ["resource.k8s.io", "resourceclaims/status", WRITE, [DEVICE]], ["resource.k8s.io", "*/status", WRITE, [DEVICE]],
     ["networking.k8s.io", "networkpolicies", CHANGES, [POLICIES]], [GROUP, "roles", ["escalate", "bind"], [MORE]], [GROUP, "clusterroles", ["bind"], [MORE]],
   ];
+  // What Knative runs in a kubernetes bundle's namespace is called whatever the
+  // policies there say, and what leads callers to a Knative bundle no policy holds.
+  const rightsOf = {
+    kubernetes: [...both, ...writes("", ["services"], [TAKEN]), ...writes("serving.knative.dev", ["services", "configurations", "revisions"], [KNATIVES])],
+    knative: [
+      ...both, ...writes("", ["services"], [TAKEN, OUTSIDE]), ...writes("serving.knative.dev", ["services", "routes", "domainmappings"], [OUTSIDE]),
+      ...["networking.k8s.io", "networking.internal.knative.dev"].flatMap((group) => writes(group, ["ingresses"], [OUTSIDE])),
+      ...writes("gateway.networking.k8s.io", ["httproutes", "grpcroutes", "tlsroutes", "tcproutes", "udproutes", "referencegrants"], [OUTSIDE]),
+    ],
+  };
   // In every group, a name gives what it does in each.
-  const inEvery = (resource, verb) => ALL.filter((one) => rights.some(([, name, verbs, what]) => name === resource && (verb === "*" || verbs.includes(verb)) && what.includes(one)));
-  assert.deepEqual(inEvery("services", "create"), [TAKEN, OUTSIDE]);
-  for (const placed of ["kubernetes", "knative"]) for (const [apiGroup, resource, verbs, what] of rights) for (const verb of [...verbs, "*"]) {
-    for (const [of, all] of [[apiGroup, what], ["*", inEvery(resource, verb)]]) {
+  const inEvery = (placed, resource, verb) => ALL[placed].filter((one) => rightsOf[placed].some(([, name, verbs, what]) => name === resource && (verb === "*" || verbs.includes(verb)) && what.includes(one)));
+  assert.deepEqual(["kubernetes", "knative"].map((placed) => inEvery(placed, "services", "create")), [[TAKEN, KNATIVES], [TAKEN, OUTSIDE]]);
+  for (const placed of ["kubernetes", "knative"]) for (const [apiGroup, resource, verbs, what] of rightsOf[placed]) for (const verb of [...verbs, "*"]) {
+    for (const [of, all] of [[apiGroup, what], ["*", inEvery(placed, resource, verb)]]) {
       assert.deepEqual(await given([READ, rule(of, resource, verb)], placed), lets([all, 1, `"${verb}" on "${resource}"`]), `${verb} on ${resource} of ${JSON.stringify(of)}, ${placed}`);
     }
   }
   // The core group is one that is null too.
   assert.deepEqual(await given([rule([null], "namespaces", "patch")]), lets([NAMESPACE, 0, '"patch" on "namespaces"']));
   // A star gives each of them. Each is told by its rule, and by every name that gives it there.
-  assert.deepEqual(await given([rule("*", "*", "*")]), lets([ALL, 0, '"*" on "*"']));
+  for (const placed of ["kubernetes", "knative"]) assert.deepEqual(await given([rule("*", "*", "*")], placed), lets([ALL[placed], 0, '"*" on "*"']), placed);
   assert.deepEqual(await given([rule("", "*", ["get", "patch"])]), lets([[NAMESPACE, QUOTAS, ADDRESS, TAKEN, SENT], 0, '"patch" on "*"']));
   assert.deepEqual(await given([rule("", "*", ["get", "create"])]), lets([[QUOTAS, TAKEN, SENT], 0, '"create" on "*"']));
   assert.deepEqual(await given([READ, rule(["", "networking.k8s.io"], ["namespaces", "pods", "networkpolicies", "*/status"], ["get", "patch", "delete"]), rule(GROUP, ["roles", "clusterroles"], ["bind", "escalate"])]), lets(
@@ -127,7 +142,7 @@ test("a Role that people alone are bound to may let them do anything, and one th
   for (const bindings of [[], [binding([])], [object("RoleBinding", "app", { roleRef: { kind: "Role", name: "app" } })], [binding(people)], [binding(people, { kind: "ClusterRole", name: "admin" })]]) {
     assert.deepEqual(await saidOf([bundle("app")], { app: holding(everything, ...bindings) }), [], JSON.stringify(bindings));
   }
-  const told = lets([ALL, 0, '"*" on "*"']);
+  const told = lets([ALL.kubernetes, 0, '"*" on "*"']);
   assert.deepEqual(await saidOf([bundle("app")], { app: holding(everything, binding([...people, ACCOUNT])) }), told);
   // By any of its bindings.
   assert.deepEqual(await saidOf([bundle("app")], { app: holding(everything, binding(people), { ...binding(), metadata: { name: "too" } }) }), told);

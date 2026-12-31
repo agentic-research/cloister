@@ -82,6 +82,7 @@ const MANIFEST_SERVICES = "cli/test/cluster/manifest-services.test.mjs";
 const MANIFEST_TOKENS = "cli/test/cluster/manifest-tokens.test.mjs";
 const MANIFEST_SCOPE = "cli/test/cluster/manifest-scope.test.mjs";
 const MANIFEST_RIGHTS = "cli/test/cluster/manifest-rights.test.mjs";
+const KNATIVE_ROUTES = "cli/test/cluster/knative-routes.test.mjs";
 const STATE = "cli/test/cluster/state.test.mjs";
 const WORKSPACE = "cli/test/cluster/workspace.test.mjs";
 const NO_DEV_MODE = "lint/test/no-dev-mode.test.mjs";
@@ -219,7 +220,7 @@ export const GUARANTEES = Object.freeze([
           test(K8S_PRIVILEGES, "the Namespace that cluster k8s writes has the cluster refuse a pod that asks for what is its node's, by the rules of a named release"),
           test(MANIFEST_TOKENS, "a pod holds a token for its cluster's API server where its bundle declares that it calls that server, and each other pod's manifest says that it holds none"),
           test(MANIFEST_TOKENS, "cluster lower writes whether a pod holds a token, by what its bundle declares, and cluster k8s takes what it writes"),
-          test(MANIFEST_SCOPE, "a bundle's manifest holds no object of a kind of Kubernetes' own that is in no namespace, in a kubernetes bundle and in a Knative one"),
+          test(MANIFEST_SCOPE, "a bundle's manifest holds no object of a kind of Kubernetes' own or Knative's that is in no namespace, in a kubernetes bundle and in a Knative one"),
           test(MANIFEST_SCOPE, "a manifest lists no address for a Service to answer at or to send its callers to, in a kubernetes bundle and in a Knative one"),
           test(MANIFEST_RIGHTS, "no program is given a right by which it could change what holds it there, reach past its bundle, or give itself another"),
           test(MANIFEST_RIGHTS, "a binding takes in no program but its bundle's own, by whichever name"),
@@ -240,13 +241,15 @@ export const GUARANTEES = Object.freeze([
         checks: [
           test(LOWER, "the same bundle lowers to a Knative Service: dialled on 80, listening on its own port"),
           test(LOWER, "on Knative the placement's expose decides the visibility label"),
+          test(KNATIVE_ROUTES, "callers from outside the cluster reach a Knative bundle by a route of Knative's where its port says so, and by nothing else in its manifest"),
+          test(KNATIVE_ROUTES, "a Knative bundle that exposes no port says that its Service is the cluster's alone"),
           test(POD_CALLS, "a knative bundle's policy holds its own Service's pods, in the namespace the Service states"),
           test(MANIFEST_POLICIES, "a rule on what a bundle's pods may call is taken exactly when the policy written for the bundle admits each call it does"),
           test(K8S, "a knative bundle runs its Knative Service alone: any other workload in its manifest is refused, and an object that runs no pod is not"),
           test(PRIVILEGES, "knative: a lowered container is given no right, which Knative refuses: one that keeps any has the runtime's others taken from it by name"),
           test(K8S_PRIVILEGES, "a pod is held so in each kind of bundle: one a microVM dials, one that serves nothing, and a Knative one"),
           test(MANIFEST_TOKENS, "whatever runs a pod, its manifest says that it holds no token, in a kubernetes bundle and in a Knative one"),
-          test(MANIFEST_SCOPE, "a bundle's manifest holds no object of a kind of Kubernetes' own that is in no namespace, in a kubernetes bundle and in a Knative one"),
+          test(MANIFEST_SCOPE, "a bundle's manifest holds no object of a kind of Kubernetes' own or Knative's that is in no namespace, in a kubernetes bundle and in a Knative one"),
           test(MANIFEST_RIGHTS, "no program is given a right by which it could change what holds it there, reach past its bundle, or give itself another"),
           test(MANIFEST_RIGHTS, "a program is given no right in a namespace that another bundle is in"),
           ci("lowered-knative", "smoke:lowered-knative"),
@@ -260,9 +263,9 @@ export const GUARANTEES = Object.freeze([
           ),
           NAMES_ANYWHERE,
           gap(
-            "A Knative bundle's manifest may hold another way in from outside the cluster beside its Service, such as a Route, " +
-              "whatever its port's `expose` says (ADR-0078 §15)",
-            "`cluster k8s` holds each such object to the port's `expose`, as it holds the Service's label (ADR-0070 §2)",
+            "A Knative bundle's manifest may hold an object of another project's kind that leads callers there from outside the " +
+              "cluster, such as a mesh's own route: `cluster k8s` copies a kind that it does not know (ADR-0070 §2)",
+            "ADR-0082's boundary authenticates a caller on ingress, whichever way it came",
           ),
           POD_NO_MANIFEST_SHOWS("keeps the rights of root's that its runtime gives, and holds its account's token, unless what makes it says otherwise, and may ask for what is its node's"),
         ],
