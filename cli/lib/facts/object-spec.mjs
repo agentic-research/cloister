@@ -16,7 +16,8 @@
 // (spec/kubernetes-object-meta.schema.json, written by projectObjectMeta and
 // rebuilt in CI from the release it records).
 
-import { isObject, manifestObjects } from "../cluster/manifest-objects.mjs";
+import { isObject } from "../cluster/manifest-addresses.mjs";
+import { manifestObjects } from "../cluster/manifest-objects.mjs";
 import { objectKind } from "./mapping.mjs";
 
 /**

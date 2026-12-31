@@ -22,17 +22,7 @@
 import { LineCounter, Scalar, isAlias, isCollection, isMap, isScalar, isSeq, parseAllDocuments, visit } from "yaml";
 
 import { isRecord } from "../../../src/wire/json-object.ts";
-
-/**
- * A Kubernetes object is identified by its API GROUP and kind, never by kind
- * alone: `Service` is a core object and also a Knative one, and the two share
- * nothing but the word. The version is not part of identity.
- */
-const groupOf = (apiVersion) => {
-  const slash = apiVersion.lastIndexOf("/");
-  return slash === -1 ? "" : apiVersion.slice(0, slash);
-};
-export const isObject = (obj, id) => obj.kind === id.kind && groupOf(obj.apiVersion) === id.group;
+import { isObject } from "./manifest-addresses.mjs";
 
 /**
  * What ends a line for kubectl and not for the `yaml` package. What follows one in

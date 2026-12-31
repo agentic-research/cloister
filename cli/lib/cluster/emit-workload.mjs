@@ -54,7 +54,6 @@ import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "
 import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
 import { dialerOf, placedConnections, placedEnvRows } from "./hosts.mjs";
-import { securityContext } from "./k8s-privileges.mjs";
 import { needsRoot, rightsOf } from "./privileges.mjs";
 import { hostStart, workerConnections } from "./worker-connections.mjs";
 
@@ -298,6 +297,43 @@ function resourcesOf(bundle) {
   return Object.keys(limits).length ? { limits } : {};
 }
 
+/**
+ * The rights a container runtime gives a container whose manifest names none,
+ * by the names Linux gives them: containerd's, as kind 0.33.0 gives them.
+ */
+const RUNTIME_RIGHTS = Object.freeze([
+  "AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "MKNOD",
+  "NET_BIND_SERVICE", "NET_RAW", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT",
+]);
+
+/**
+ * A container's `securityContext`: the rights its program keeps (`rightsOf`,
+ * ADR-0078 §11), no way to gain another, and the filter on system calls that a
+ * runtime applies to a container unless Kubernetes tells it not to, which is
+ * its default. A bundle that needs root is started as user 0, whatever user its
+ * image names.
+ *
+ * Kubernetes takes every right from a container and gives back those it keeps.
+ * Knative 1.24.0 refuses a Service that gives its container a right, so one
+ * that keeps any has the runtime's others taken from it by name.
+ *
+ * @param {object} bundle
+ * @param {string} env
+ * @param {"kubernetes" | "knative"} kind
+ */
+function securityContext(bundle, env, kind) {
+  const kept = rightsOf(bundle, env);
+  const capabilities = kind === "knative" && kept.length > 0
+    ? { drop: RUNTIME_RIGHTS.filter((right) => !kept.includes(right)) }
+    : { ...(kept.length > 0 ? { add: kept } : {}), drop: ["ALL"] };
+  return {
+    ...(needsRoot(bundle) ? { runAsUser: 0 } : {}),
+    allowPrivilegeEscalation: false,
+    capabilities,
+    seccompProfile: { type: "RuntimeDefault" },
+  };
+}
+
 /** What a lowered manifest's header says of the rights its program keeps. */
 const rightsLines = (bundle) => needsRoot(bundle)
   ? [
@@ -411,7 +447,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
     ...(ports.length ? { ports: ports.map((p) => ({ name: p.name, containerPort: p.listen })) } : {}),
     ...(rows.length ? { env: rows } : {}),
     ...(resources.limits ? { resources } : {}),
-    securityContext: securityContext({ root: needsRoot(bundle), rights: rightsOf(bundle, env) }, "kubernetes"),
+    securityContext: securityContext(bundle, env, "kubernetes"),
   };
   const labels = () => ({ [LABEL]: name });
   const metadata = () => ({ name, namespace: name, labels: labels() });
@@ -510,7 +546,7 @@ export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, 
     ports: [{ name: wires[0], containerPort: port.listen }],
     ...(rows.length ? { env: rows } : {}),
     ...(resources.limits ? { resources } : {}),
-    securityContext: securityContext({ root: needsRoot(bundle), rights: rightsOf(bundle, env) }, "knative"),
+    securityContext: securityContext(bundle, env, "knative"),
   };
   const service = {
     apiVersion: "serving.knative.dev/v1",

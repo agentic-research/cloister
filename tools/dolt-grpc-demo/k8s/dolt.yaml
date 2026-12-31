@@ -28,15 +28,6 @@ spec:
           env:
             - name: DOLT_ROOT_HOST
               value: "%"
-          # What each container of a bundle says of itself: it keeps none of
-          # root's rights that cluster.toml does not declare, and can gain none
-          # (ADR-0078 §12). The image starts as root, and asks for none of them.
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
-            seccompProfile:
-              type: RuntimeDefault
           ports:
             - name: mysql
               containerPort: 3306

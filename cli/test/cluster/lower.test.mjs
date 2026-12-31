@@ -648,15 +648,9 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     for (const [copy, source] of [["10-1-reader-namespace.yaml", "reader-namespace.yaml"], ["10-2-reader-secret.yaml", "reader-secret.yaml"], ["10-3-reader.yaml", "reader.yaml"]]) {
       assert.equal(readFileSync(join(dir, "k8s/reader", copy), "utf8"), readFileSync(join(dir, source), "utf8"), `${copy} is not ${source}, byte for byte`);
     }
-    // The label the smoke looks for on the Namespace is the one the operator's
-    // file gives it. That file asks for the level that cloister's own ask for,
-    // and the smoke asks the API server what server's refuses (ADR-0078 §12).
-    const LEVEL = "pod-security.kubernetes.io/enforce";
+    // The label the smoke looks for on the Namespace is the one the operator's file gives it.
     const [namespace] = objectsIn(before["reader-namespace.yaml"]);
-    assert.deepEqual([namespace.kind, namespace.metadata.name, namespace.metadata.labels], ["Namespace", "reader", { purpose: "lowered-kind-smoke", [LEVEL]: "baseline" }]);
-    const [ofServer] = objectsIn(readFileSync(join(dir, "k8s/server/00-namespace.yaml"), "utf8"));
-    assert.deepEqual([ofServer.metadata.name, ofServer.metadata.labels[LEVEL]], ["server", "baseline"]);
-    smokeRuns('node "$ROOT/dev/pod-levels.mjs" "$CONTEXT" server\n');
+    assert.deepEqual([namespace.kind, namespace.metadata.name, namespace.metadata.labels], ["Namespace", "reader", { purpose: "lowered-kind-smoke" }]);
     assert.ok(smokeScript().includes('"lowered-kind-smoke"'), "dev/lowered-kind.sh does not look for the label the operator's Namespace carries");
     // kind.conf publishes the node port vm dials on the host's loopback, and
     // front's, where the smoke looks for each and dials it.

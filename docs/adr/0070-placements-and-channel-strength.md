@@ -845,7 +845,7 @@ declared connection reaches the bundle too, as `none` says.
 
 **A pod on its node's network is refused too.** `cluster k8s` reads the pod
 template of each workload in a bundle's manifest, of the kinds it knows
-(`WORKLOADS`, `cli/lib/cluster/manifest-pods.mjs`):
+(`WORKLOADS`, `cli/lib/cluster/manifest-addresses.mjs`):
 
 - A pod with `hostNetwork` uses "the host's network namespace" (`PodSpec`,
   `core/v1`). What it sends comes from its node, which every NetworkPolicy
@@ -864,9 +864,6 @@ template of each workload in a bundle's manifest, of the kinds it knows
 platform runs in a node's network namespace (the network plugin's and
 kube-proxy's own pods do), because a pod there is the node to NetworkPolicy.
 And a workload of a kind it does not know has pods it does not read.
-*Amended 2026-12-31:* the Namespace that `cluster k8s` writes has the API server
-refuse a pod there that asks for its node's network, whatever made it
-([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §12).
 
 **Amendment (2026-12-08): an edge to a Service cloister does not place is
 `none`.** Strength is a property of the target: can something that is not a
@@ -1380,9 +1377,7 @@ answered (tried on 2026-12-30).
   - copies each file of the manifest byte-for-byte, under a name kubectl
     reads in a directory, in the order to apply them;
   - adds a Namespace named after the bundle, unless the manifest declares it,
-    which has the API server refuse a pod there that asks for what is its node's
-    ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
-    §12), and refuses objects in any other namespace;
+    and refuses objects in any other namespace;
   - adds a NetworkPolicy that refuses every caller but the bundle's own pods;
   - adds one NetworkPolicy with a rule for each connection into the bundle (§4
     amendment of 2026-12-30), admitting every pod of the source's namespace, or
@@ -1401,9 +1396,6 @@ answered (tried on 2026-12-30).
     2026-12-30);
   - refuses a pod with `hostNetwork` in any bundle, and a container
     `hostPort` where it refuses a node port (the same amendments);
-  - refuses a pod in any bundle that asks for anything else of its node's, and a
-    container that keeps a right of root's its bundle does not declare (ADR-0078
-    §12);
   - holds each container's addresses to the declared connections, and
     refuses a cluster DNS name no connection declares (§2 amendment of
     2026-12-08).

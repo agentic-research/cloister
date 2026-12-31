@@ -102,13 +102,8 @@ bundles `kubernetes` for env `local` and declares the `orders-db` connection
 with `minStrength = "policy"`. [`k8s/dolt.yaml`](k8s/dolt.yaml) and
 [`k8s/orders.yaml`](k8s/orders.yaml) are the operator's rendered manifests.
 `cloister cluster k8s` checks each manifest's Service against the declared
-ports, and what each container says that it keeps of root's rights, which is
-none: neither bundle declares that it needs root, and Dolt runs without, though
-its image starts it as root
-([ADR-0078](../../docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)
-§12). It copies the manifest unchanged, and adds a namespace for each bundle,
-which has the cluster refuse a pod that asks for what is its node's. In it are
-three NetworkPolicies. One refuses every caller but the bundle's own pods.
+ports and copies it unchanged. It then adds a namespace for each bundle, with
+three NetworkPolicies in it. One refuses every caller but the bundle's own pods.
 One admits the declared ones: `orders` pods to `dolt` pods on 3306, and nobody to
 `orders`. One says what the bundle's pods may call: `orders` calls `dolt`, and
 `dolt` calls no other bundle.

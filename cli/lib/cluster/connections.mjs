@@ -1904,7 +1904,6 @@ export function checkableBundle(b) {
     placements: b?.placements ?? [],
     perTenant: b?.perTenant === true,
     outside: b?.kind?.external?.outside ?? "",
-    needsRoot: b?.kind?.external?.needsRoot === true,
   };
 }
 

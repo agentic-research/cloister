@@ -31,15 +31,12 @@ import { workspaceAccess } from "./workspace.mjs";
 const FILES_AND_USERS = Object.freeze(["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID"]);
 
 /** The right to listen at a port below FIRST_OPEN_PORT. */
-export const LOW_PORTS = "NET_BIND_SERVICE";
+const LOW_PORTS = "NET_BIND_SERVICE";
 /** The first port any user may listen at, unless the kernel is told another. */
-export const FIRST_OPEN_PORT = 1024;
+const FIRST_OPEN_PORT = 1024;
 
-/**
- * Whether a bundle declares that its program needs root: a validated one (the zod
- * shape), or one as `checkableBundle` gives it.
- */
-export const needsRoot = (bundle) => (bundle?.kind?.external?.needsRoot ?? bundle?.needsRoot) === true;
+/** Whether a bundle declares that its program needs root. */
+export const needsRoot = (bundle) => bundle?.kind?.external?.needsRoot === true;
 
 /** The rights a program keeps that needs `root` or not, and listens at `ports`. */
 export const rightsKept = ({ root, ports }) => [

@@ -22,9 +22,6 @@ export const CLUSTER = "pod-calls";
 export const ENV = "prod";
 export const KNATIVE_POD = "serving.knative.dev/service";
 
-/** What a container says of itself whose bundle declares no need of root's (ADR-0078 §12): a value of its own each time, since a YAML writer gives one written twice as an alias. */
-export const held = () => ({ allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] }, seccompProfile: { type: "RuntimeDefault" } });
-
 /** The port a bundle serves, which a Knative Service's peers dial on 80. */
 export const HTTP = Object.freeze({ name: "http", port: 8080, appProtocol: "art.http", expose: "cluster" });
 

@@ -31,8 +31,7 @@ import { isDeepStrictEqual } from "node:util";
 import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
 import { KNATIVE_POD_LABEL } from "./connections.mjs";
 import { MANAGED_BY, knativePods, policyNames } from "./k8s-policies.mjs";
-import { isObject } from "./manifest-objects.mjs";
-import { podTemplates, portNumbers, servicePods } from "./manifest-pods.mjs";
+import { isObject, podTemplates, portNumbers, servicePods } from "./manifest-addresses.mjs";
 
 const NETWORK_POLICY = Object.freeze({ group: "networking.k8s.io", kind: "NetworkPolicy" });
 

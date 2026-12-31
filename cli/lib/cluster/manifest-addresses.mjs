@@ -15,12 +15,145 @@
 // Secret in the manifest is read here for the address in it. Only the host and
 // port that were recognised reach a message.
 
-import { isRecord } from "../../../src/wire/json-object.ts";
+import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
 import { kubeletExpand } from "./kubelet-values.mjs";
-import { isObject } from "./manifest-objects.mjs";
-import { podsIn } from "./manifest-pods.mjs";
 
+/**
+ * A Kubernetes object is identified by its API GROUP and kind, never by kind
+ * alone: `Service` is a core object and also a Knative one, and the two share
+ * nothing but the word. The version is not part of identity.
+ */
+export const groupOf = (apiVersion) => {
+  const slash = apiVersion.lastIndexOf("/");
+  return slash === -1 ? "" : apiVersion.slice(0, slash);
+};
+export const isObject = (obj, id) => obj.kind === id.kind && groupOf(obj.apiVersion) === id.group;
+
+const POD_TEMPLATE = Object.freeze(["spec", "template", "spec"]);
+
+/**
+ * The objects that carry a pod spec, and where it is. Data, so a workload
+ * kind this does not know is an entry to add, and an unknown one is simply
+ * not read: its addresses are not checked, and nothing is assumed about them.
+ */
+export const WORKLOADS = Object.freeze([
+  { group: "", kind: "Pod", path: ["spec"] },
+  { group: "apps", kind: "Deployment", path: POD_TEMPLATE },
+  { group: "apps", kind: "StatefulSet", path: POD_TEMPLATE },
+  { group: "apps", kind: "DaemonSet", path: POD_TEMPLATE },
+  { group: "apps", kind: "ReplicaSet", path: POD_TEMPLATE },
+  { group: "", kind: "ReplicationController", path: POD_TEMPLATE },
+  { group: "batch", kind: "Job", path: POD_TEMPLATE },
+  { group: "batch", kind: "CronJob", path: ["spec", "jobTemplate", "spec", "template", "spec"] },
+  { group: "serving.knative.dev", kind: "Service", path: POD_TEMPLATE },
+  { group: "serving.knative.dev", kind: "Configuration", path: POD_TEMPLATE },
+  { group: "serving.knative.dev", kind: "Revision", path: ["spec"] },
+]);
+
+const at = (obj, path) => path.reduce((o, key) => (o && typeof o === "object" ? o[key] : undefined), obj);
 const list = (v) => (Array.isArray(v) ? v : []);
+
+/**
+ * Every image a manifest's workloads run: each init and app container's, by
+ * workload and container name (ADR-0083 §5).
+ *
+ * @returns {Array<{workload: string, container: string, image: string}>}
+ */
+export function containerImages(objects) {
+  const images = [];
+  for (const obj of objects) {
+    const workload = WORKLOADS.find((id) => isObject(obj, id));
+    if (!workload) continue;
+    const pod = at(obj, workload.path);
+    const name = `${obj.kind} "${obj.metadata?.name ?? "<unnamed>"}"`;
+    for (const c of [...list(pod?.initContainers), ...list(pod?.containers)]) {
+      if (!isRecord(c)) continue;
+      images.push({ workload: name, container: typeof c.name === "string" ? c.name : "", image: typeof c.image === "string" ? c.image : "" });
+    }
+  }
+  return images;
+}
+
+/**
+ * Each pod a manifest's workloads run, by the labels its template gives it, and
+ * the names its init and app containers give their TCP ports. A container need
+ * not list a port it listens on, so this says which number a name is, and not
+ * what a pod answers at. An unknown workload kind is not read, as everywhere in
+ * this module.
+ *
+ * @returns {Array<{labels: object, ports: Array<{name: string, number: number}>}>}
+ */
+export function podTemplates(objects) {
+  const pods = [];
+  for (const obj of objects) {
+    const workload = WORKLOADS.find((id) => isObject(obj, id));
+    const pod = workload && at(obj, workload.path);
+    if (!isRecord(pod)) continue;
+    const labels = at(obj, [...workload.path.slice(0, -1), "metadata", "labels"]);
+    const listed = [...list(pod.initContainers), ...list(pod.containers)].flatMap((c) => list(c?.ports));
+    pods.push({
+      labels: isRecord(labels) ? labels : {},
+      ports: listed
+        .filter((p) => typeof p?.name === "string" && typeof p.containerPort === "number" && (p.protocol ?? "TCP") === "TCP")
+        .map((p) => ({ name: p.name, number: p.containerPort })),
+    });
+  }
+  return pods;
+}
+
+/** The pods of a manifest that a Service selects by `selector`. */
+export const servicePods = (objects, selector) =>
+  podTemplates(objects).filter(({ labels }) => Object.entries(selector).every(([key, value]) => ownMember(labels, key) === value));
+
+/**
+ * What `port` is in `pods`: its number, or for a name each number their
+ * containers give it. A name that none of them states stands for itself.
+ *
+ * @param {number | string} port
+ * @param {ReturnType<typeof podTemplates>} pods
+ * @returns {Array<number | string>}
+ */
+export function portNumbers(port, pods) {
+  const stated = new Set(pods.flatMap(({ ports }) => ports.filter((p) => p.name === port).map((p) => p.number)));
+  return stated.size === 0 ? [port] : [...stated];
+}
+
+/**
+ * What a manifest's workloads open on their node's network, from the pod spec
+ * (`PodSpec` and `ContainerPort`, `core/v1` in `k8s.io/api`, read at
+ * v0.37.3): a pod that uses "the host's network namespace" (`hostNetwork`),
+ * and a container port "to expose on the host" (`hostPort`), of an init or
+ * app container.
+ *
+ * A field is reported when it is present and is not the API's "not set":
+ * `false` for hostNetwork, `0` for hostPort, or null. So a value the API
+ * would refuse is reported, never read as unset. An unknown workload kind is
+ * not read, as everywhere in this module.
+ *
+ * @returns {Array<{workload: string, field: "hostNetwork" | "hostPort", container?: string, port?: unknown, protocol?: unknown, value: unknown}>}
+ *   `port` and `protocol` are those of the container's port that a `hostPort` exposes
+ */
+export function nodeNetworking(objects) {
+  const found = [];
+  const set = (value, unset) => value !== undefined && value !== null && value !== unset;
+  for (const obj of objects) {
+    const workload = WORKLOADS.find((id) => isObject(obj, id));
+    if (!workload) continue;
+    const pod = at(obj, workload.path);
+    if (!isRecord(pod)) continue;
+    const name = `${obj.kind} "${obj.metadata?.name ?? "<unnamed>"}"`;
+    if (set(pod.hostNetwork, false)) found.push({ workload: name, field: "hostNetwork", value: pod.hostNetwork });
+    for (const c of [...list(pod.initContainers), ...list(pod.containers)]) {
+      if (!isRecord(c)) continue;
+      for (const p of list(c.ports)) {
+        if (isRecord(p) && set(p.hostPort, 0)) {
+          found.push({ workload: name, field: "hostPort", container: typeof c.name === "string" ? c.name : "", port: p.containerPort, protocol: p.protocol ?? "TCP", value: p.hostPort });
+        }
+      }
+    }
+  }
+  return found;
+}
 
 const CONFIG_MAP = Object.freeze({ group: "", kind: "ConfigMap" });
 const SECRET = Object.freeze({ group: "", kind: "Secret" });
@@ -107,58 +240,65 @@ export function containerStrings(objects, { namespace, sources = configSources(o
   const strings = [];
   const unread = [];
 
-  for (const { name: container, spec: c } of podsIn(objects).flatMap(({ containers }) => containers)) {
-    const env = new Map();
-    const source = (ref, where, variable) => {
-      const id = ref.kind === "Secret" ? SECRET : CONFIG_MAP;
-      const found = typeof ref.name === "string"
-        ? sources.filter((s) => isObject(s.object, id) && s.object.metadata?.name === ref.name && s.namespace === namespace)
-        : [];
-      const entries = found.map((s) => entriesOf(s.object));
-      // The same object read twice (one file shared by two bundles) is one answer.
-      const answers = new Set(entries.map((e) => JSON.stringify([...e].sort())));
-      if (answers.size === 1) return entries[0];
-      unread.push({
-        container,
-        where,
-        kind: ref.kind,
-        name: String(ref.name ?? ""),
-        ...(variable === undefined ? {} : { variable, key: String(ref.key ?? "") }),
-        ...(typeof namespace === "string" ? { namespace } : {}),
-        ...(answers.size > 1 ? { definedIn: [...new Set(found.map((s) => s.path ?? ""))] } : {}),
-      });
-      return null;
-    };
+  for (const obj of objects) {
+    const workload = WORKLOADS.find((id) => isObject(obj, id));
+    if (!workload) continue;
+    const pod = at(obj, workload.path);
+    for (const c of [...list(pod?.initContainers), ...list(pod?.containers)]) {
+      if (!isRecord(c)) continue;
+      const container = typeof c.name === "string" ? c.name : "";
+      const env = new Map();
+      const source = (ref, where, variable) => {
+        const id = ref.kind === "Secret" ? SECRET : CONFIG_MAP;
+        const found = typeof ref.name === "string"
+          ? sources.filter((s) => isObject(s.object, id) && s.object.metadata?.name === ref.name && s.namespace === namespace)
+          : [];
+        const entries = found.map((s) => entriesOf(s.object));
+        // The same object read twice (one file shared by two bundles) is one answer.
+        const answers = new Set(entries.map((e) => JSON.stringify([...e].sort())));
+        if (answers.size === 1) return entries[0];
+        unread.push({
+          container,
+          where,
+          kind: ref.kind,
+          name: String(ref.name ?? ""),
+          ...(variable === undefined ? {} : { variable, key: String(ref.key ?? "") }),
+          ...(typeof namespace === "string" ? { namespace } : {}),
+          ...(answers.size > 1 ? { definedIn: [...new Set(found.map((s) => s.path ?? ""))] } : {}),
+        });
+        return null;
+      };
 
-    for (const from of list(c.envFrom)) {
-      const ref = isRecord(from?.secretRef) ? { kind: "Secret", name: from.secretRef.name }
-        : isRecord(from?.configMapRef) ? { kind: "ConfigMap", name: from.configMapRef.name } : null;
-      if (!ref) continue;
-      const prefix = typeof from.prefix === "string" ? from.prefix : "";
-      for (const [key, value] of source(ref, "envFrom") ?? []) {
-        env.set(prefix + key, { value, where: `env ${prefix + key} (${ref.kind} ${JSON.stringify(ref.name)})` });
+      for (const from of list(c.envFrom)) {
+        const ref = isRecord(from?.secretRef) ? { kind: "Secret", name: from.secretRef.name }
+          : isRecord(from?.configMapRef) ? { kind: "ConfigMap", name: from.configMapRef.name } : null;
+        if (!ref) continue;
+        const prefix = typeof from.prefix === "string" ? from.prefix : "";
+        for (const [key, value] of source(ref, "envFrom") ?? []) {
+          env.set(prefix + key, { value, where: `env ${prefix + key} (${ref.kind} ${JSON.stringify(ref.name)})` });
+        }
       }
-    }
-    for (const e of list(c.env)) {
-      if (!isRecord(e) || typeof e.name !== "string") continue;
-      // Whatever this entry turns out to be, it replaces an earlier one.
-      env.delete(e.name);
-      if (typeof e.value === "string") {
-        env.set(e.name, { value: expand(e.value, env), where: `env ${e.name}` });
-        continue;
+      for (const e of list(c.env)) {
+        if (!isRecord(e) || typeof e.name !== "string") continue;
+        // Whatever this entry turns out to be, it replaces an earlier one.
+        env.delete(e.name);
+        if (typeof e.value === "string") {
+          env.set(e.name, { value: expand(e.value, env), where: `env ${e.name}` });
+          continue;
+        }
+        const keyRef = isRecord(e.valueFrom?.secretKeyRef) ? { ...e.valueFrom.secretKeyRef, kind: "Secret" }
+          : isRecord(e.valueFrom?.configMapKeyRef) ? { ...e.valueFrom.configMapKeyRef, kind: "ConfigMap" } : null;
+        if (!keyRef) continue;
+        const value = source(keyRef, `env ${e.name}`, e.name)?.get(keyRef.key);
+        if (typeof value === "string") {
+          env.set(e.name, { value, where: `env ${e.name} (${keyRef.kind} ${JSON.stringify(keyRef.name)} key ${JSON.stringify(keyRef.key)})` });
+        }
       }
-      const keyRef = isRecord(e.valueFrom?.secretKeyRef) ? { ...e.valueFrom.secretKeyRef, kind: "Secret" }
-        : isRecord(e.valueFrom?.configMapKeyRef) ? { ...e.valueFrom.configMapKeyRef, kind: "ConfigMap" } : null;
-      if (!keyRef) continue;
-      const value = source(keyRef, `env ${e.name}`, e.name)?.get(keyRef.key);
-      if (typeof value === "string") {
-        env.set(e.name, { value, where: `env ${e.name} (${keyRef.kind} ${JSON.stringify(keyRef.name)} key ${JSON.stringify(keyRef.key)})` });
-      }
-    }
 
-    for (const { value, where } of env.values()) strings.push({ container, where, value });
-    for (const key of ["command", "args"]) {
-      for (const value of list(c[key])) if (typeof value === "string") strings.push({ container, where: key, value: expand(value, env) });
+      for (const { value, where } of env.values()) strings.push({ container, where, value });
+      for (const key of ["command", "args"]) {
+        for (const value of list(c[key])) if (typeof value === "string") strings.push({ container, where: key, value: expand(value, env) });
+      }
     }
   }
   return { strings, unread };

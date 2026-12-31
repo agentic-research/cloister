@@ -28,9 +28,11 @@ union's members: it holds every key to the published cluster.toml schema, and
 reads each union and each struct a file leaves out by the capnp one
 (`cli/lib/cluster/toml-shape.mjs`).
 
-The writer (`cluster-to-toml.mjs`) still lists fields by hand, which once erased
-a typo'd `[inputs.*]` key, so a test holds it to the parser's read for every key
-the schema offers (`cli/test/cluster/roundtrip-every-key.test.mjs`).
+Hand-enumerating is how a typo'd `[inputs.*]` key was silently *erased* from
+cluster.toml by the round-trip. The writer (`cluster-to-toml.mjs`) still lists
+fields by hand, so a test holds it to the parser's read for every key the
+published schema offers, at each value it takes
+(`cli/test/cluster/roundtrip-every-key.test.mjs`).
 
 A default is declared once, in the schema (`= value`). capnp has no required
 fields, so `toml-to-cluster`'s check 4z lists those: the one list that is right.
@@ -117,10 +119,11 @@ Every command reads `cluster.lock.toml` through `readLock`
 `struct ClusterLock` declares, read strictly by the schema generated from it,
 and `heldLock` holds them to the rows the lock's writers write, naming a row it
 refuses. Every writer writes the lock through `lockText`, and a regeneration
-reads the lock it replaces with `previousLock` (ADR-0083, amended 2026-12-22).
-Don't parse the lock anywhere else. Pass `writeLockfile` the cluster as the
-parser reads it, so declared rows survive: `operatorImages` refuses one read as
-TOML alone, whose bundles name no image.
+reads the lock it replaces with `previousLock` (ADR-0083, amended 2026-12-22:
+the lock is read one way, and its rows are declared). Don't parse the lock
+anywhere else. Pass `writeLockfile` the cluster as the parser reads it, so
+declared rows survive: `operatorImages` refuses one read as TOML alone, whose
+bundles name no image.
 
 A command that acts on `cluster.toml` too reads the two together, by
 `readResolvedCluster` (`cli/lib/cluster/cluster-lock.mjs`), which refuses a lock
@@ -173,10 +176,7 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
 - **A container keeps none of root's rights unless its bundle says that its
   program needs root** (`needsRoot = true`, ADR-0078 §11,
   `cli/lib/cluster/privileges.mjs`). So hold each container cloister writes to
-  that, whatever it is for, as a relay's is. `cluster k8s` holds a manifest's to
-  it, and refuses a pod that asks for what is its node's (§12,
-  `k8s-privileges.mjs`): give a pod field that does a rule there, and a row of
-  `cli/test/fixtures/pod-levels.mjs`.
+  that, whatever it is for, as a relay's is.
 - **What follows the declaration on Kubernetes is one object a bundle, always
   written** (ADR-0070 §4). `kubectl apply` removes nothing it is no longer given,
   so with an object for each connection, one taken out would go on being admitted.

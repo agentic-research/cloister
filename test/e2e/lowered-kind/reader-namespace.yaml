@@ -9,6 +9,3 @@ metadata:
   name: reader
   labels:
     purpose: lowered-kind-smoke
-    # The level of the Namespaces that `cluster k8s` writes: a pod here that asks
-    # for what is its node's is refused, whoever makes it (ADR-0078 §12).
-    pod-security.kubernetes.io/enforce: baseline
