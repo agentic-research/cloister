@@ -6,13 +6,13 @@ name: measure
 permissions:
   contents: read
 jobs:
-  hold:
+  held:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
     - name: file
       run: |
-        cat > /tmp/hold.sh <<'END_OF_FILE'
+        cat > /tmp/hold2.sh <<'END_OF_FILE'
         # Whether a pod that says it has another address is still held by the policies that select it, whom a Service of a program's may answer for, and what is deleted first with a Namespace.
         # bash hold.sh [node image]
         set +e
@@ -48,7 +48,7 @@ jobs:
         }
         MINE=$(ip web mine); CALLS=$(ip web calls); OTHER=$(ip other server)
         tell() { as_a patch pod "$1" -n web --subresource=status --type=merge -p "{\"status\":{\"podIP\":\"$2\",\"podIPs\":[{\"ip\":\"$2\"}]}}" | cut -c1-120; }
-        role '[{ apiGroups: [""], resources: [pods], verbs: [get] }, { apiGroups: [""], resources: [pods/status], verbs: [patch] }]'
+        role '[{ apiGroups: [""], resources: [pods], verbs: [get] }, { apiGroups: [""], resources: [pods/status], verbs: [get, patch] }]'
         say "a pod that no policy lets anybody call, called by a pod of another namespace"
         echo "  by one on its node: $(from default near "$MINE:8080") | by one on another node: $(from default far "$MINE:8080")"
         echo "  its status says 10.244.1.250: $(tell mine 10.244.1.250) | by one on its node: $(from default near "$MINE:8080") | by one on another: $(from default far "$MINE:8080") | the status is now $(ip web mine)"
@@ -63,31 +63,23 @@ jobs:
         role '[{ apiGroups: [""], resources: [services, services/status], verbs: [get, create, patch] }]'
         $K -n web delete networkpolicy nobody > /dev/null; sleep 3
         echo "  203.0.113.7 before: $(from default near 203.0.113.7:80)"
-        printf '{apiVersion: v1, kind: Service, metadata: {name: taker, namespace: web}, spec: {selector: {app: mine}, externalIPs: ["203.0.113.7", "%s"], ports: [{port: 80, targetPort: 8080}, {name: more, port: 8080, targetPort: 8080}]}}' "$OTHER" | as_a create -f -; sleep 4
+        printf '{apiVersion: v1, kind: Service, metadata: {name: taker, namespace: web}, spec: {selector: {app: mine}, externalIPs: ["203.0.113.7", "%s"], ports: [{name: http, port: 80, targetPort: 8080}, {name: more, port: 8080, targetPort: 8080}]}}' "$OTHER" | as_a create -f -; sleep 4
         echo "  203.0.113.7 now: $(from default near 203.0.113.7:80) | another pod's own address, from a third: $(from default near "$OTHER:8080")"
         printf '{apiVersion: v1, kind: Service, metadata: {name: balanced, namespace: web}, spec: {type: LoadBalancer, selector: {app: mine}, ports: [{port: 80, targetPort: 8080}]}}' | as_a create -f -
         echo "  by its status: $(as_a patch service balanced -n web --subresource=status --type=merge -p '{"status":{"loadBalancer":{"ingress":[{"ip":"203.0.113.8"}]}}}')"; sleep 4
         echo "  203.0.113.8 now: $(from default near 203.0.113.8:80)"
-        say "a rule whose group is null"
-        role '[{ apiGroups: [null], resources: [configmaps], verbs: [create] }]'; echo "  given: $($K -n web get role r -o jsonpath='{.rules}') | $(as_a create configmap c -n web)"
-        say "what goes first with a Namespace that a program deletes"
-        policy nobody web Ingress; sleep 6; STAYS=$(ip web stays)
-        echo "  before, a pod that is nobody's calls stays: $(from default near "$STAYS:8080")"
-        role '[{ apiGroups: [""], resources: [namespaces], verbs: [delete] }]'
-        echo "  $(as_a delete namespace web --wait=false)"
-        for n in 1 2 3; do sleep 4; echo "  $((n * 4)) s after: policies: [$($K -n web get networkpolicy -o name 2>&1 | tr '\n' ' ')] stays: $($K -n web get pod stays -o jsonpath='{.status.phase}, asked to stop by {.metadata.deletionTimestamp}' 2>&1 | cut -c1-120) | the same call: $(from default near "$STAYS:8080")"; done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/hold.sh
-  older:
+        bash /tmp/hold2.sh
+  heldbefore:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
     - name: file
       run: |
-        cat > /tmp/hold.sh <<'END_OF_FILE'
+        cat > /tmp/hold2.sh <<'END_OF_FILE'
         # Whether a pod that says it has another address is still held by the policies that select it, whom a Service of a program's may answer for, and what is deleted first with a Namespace.
         # bash hold.sh [node image]
         set +e
@@ -123,7 +115,7 @@ jobs:
         }
         MINE=$(ip web mine); CALLS=$(ip web calls); OTHER=$(ip other server)
         tell() { as_a patch pod "$1" -n web --subresource=status --type=merge -p "{\"status\":{\"podIP\":\"$2\",\"podIPs\":[{\"ip\":\"$2\"}]}}" | cut -c1-120; }
-        role '[{ apiGroups: [""], resources: [pods], verbs: [get] }, { apiGroups: [""], resources: [pods/status], verbs: [patch] }]'
+        role '[{ apiGroups: [""], resources: [pods], verbs: [get] }, { apiGroups: [""], resources: [pods/status], verbs: [get, patch] }]'
         say "a pod that no policy lets anybody call, called by a pod of another namespace"
         echo "  by one on its node: $(from default near "$MINE:8080") | by one on another node: $(from default far "$MINE:8080")"
         echo "  its status says 10.244.1.250: $(tell mine 10.244.1.250) | by one on its node: $(from default near "$MINE:8080") | by one on another: $(from default far "$MINE:8080") | the status is now $(ip web mine)"
@@ -138,21 +130,13 @@ jobs:
         role '[{ apiGroups: [""], resources: [services, services/status], verbs: [get, create, patch] }]'
         $K -n web delete networkpolicy nobody > /dev/null; sleep 3
         echo "  203.0.113.7 before: $(from default near 203.0.113.7:80)"
-        printf '{apiVersion: v1, kind: Service, metadata: {name: taker, namespace: web}, spec: {selector: {app: mine}, externalIPs: ["203.0.113.7", "%s"], ports: [{port: 80, targetPort: 8080}, {name: more, port: 8080, targetPort: 8080}]}}' "$OTHER" | as_a create -f -; sleep 4
+        printf '{apiVersion: v1, kind: Service, metadata: {name: taker, namespace: web}, spec: {selector: {app: mine}, externalIPs: ["203.0.113.7", "%s"], ports: [{name: http, port: 80, targetPort: 8080}, {name: more, port: 8080, targetPort: 8080}]}}' "$OTHER" | as_a create -f -; sleep 4
         echo "  203.0.113.7 now: $(from default near 203.0.113.7:80) | another pod's own address, from a third: $(from default near "$OTHER:8080")"
         printf '{apiVersion: v1, kind: Service, metadata: {name: balanced, namespace: web}, spec: {type: LoadBalancer, selector: {app: mine}, ports: [{port: 80, targetPort: 8080}]}}' | as_a create -f -
         echo "  by its status: $(as_a patch service balanced -n web --subresource=status --type=merge -p '{"status":{"loadBalancer":{"ingress":[{"ip":"203.0.113.8"}]}}}')"; sleep 4
         echo "  203.0.113.8 now: $(from default near 203.0.113.8:80)"
-        say "a rule whose group is null"
-        role '[{ apiGroups: [null], resources: [configmaps], verbs: [create] }]'; echo "  given: $($K -n web get role r -o jsonpath='{.rules}') | $(as_a create configmap c -n web)"
-        say "what goes first with a Namespace that a program deletes"
-        policy nobody web Ingress; sleep 6; STAYS=$(ip web stays)
-        echo "  before, a pod that is nobody's calls stays: $(from default near "$STAYS:8080")"
-        role '[{ apiGroups: [""], resources: [namespaces], verbs: [delete] }]'
-        echo "  $(as_a delete namespace web --wait=false)"
-        for n in 1 2 3; do sleep 4; echo "  $((n * 4)) s after: policies: [$($K -n web get networkpolicy -o name 2>&1 | tr '\n' ' ')] stays: $($K -n web get pod stays -o jsonpath='{.status.phase}, asked to stop by {.metadata.deletionTimestamp}' 2>&1 | cut -c1-120) | the same call: $(from default near "$STAYS:8080")"; done
         true
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/hold.sh kindest/node:v1.32.2 kindest/node:v1.32.0 kindest/node:v1.31.4
+        bash /tmp/hold2.sh kindest/node:v1.32.2 kindest/node:v1.32.0 kindest/node:v1.31.4
