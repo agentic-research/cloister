@@ -449,6 +449,32 @@ test("a literal is compared as text, and a variable the bundle does not declare 
   assert.deepEqual(one(check(plan(), await logLevel(null)), "caller", "env", "LOG_LEVEL"), ["undeclared", "the workload sets it, and the bundle declares no such variable"]);
 });
 
+test("a value is compared and drafted as it is written, whatever characters it holds", async () => {
+  // A line break and a tab, as a script or a configuration has, and characters that a terminal acts on.
+  const TEXT = "first\n\tsecond\u001b[2J\u0085third\u2028";
+  const doc = plan();
+  const { planned: has, written: wrote } = container(doc, CALLER);
+  has.env.find((e) => e.name === "LOG_LEVEL").value = TEXT;
+  wrote.env.find((e) => e.name.constant_value === "LOG_LEVEL").value.constant_value = TEXT;
+  has.args = [TEXT];
+  const { toml } = draftOf(doc);
+  const drafted = bundleIn(parseToml(toml), "caller").external;
+  assert.deepEqual(drafted.args, [TEXT]);
+  assert.equal(drafted.env.find((e) => e.name === "LOG_LEVEL").value, TEXT);
+  assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/.test(toml), "a draft is printed, and holds no such character itself");
+  const found = async (edit) => {
+    const report = check(doc, await clusterOf(doc, edit));
+    return [one(report, "caller", "command"), one(report, "caller", "env", "LOG_LEVEL")];
+  };
+  assert.deepEqual(await found(), [["evidenced", "the same command and arguments"], ["evidenced", "the same text"]]);
+  // Another such character is another text.
+  const other = TEXT.replace("\n", () => "\r");
+  assert.deepEqual(await found((file) => {
+    bundleIn(file, "caller").external.args = [other];
+    setEnv(file, "caller", "LOG_LEVEL", { value: other });
+  }), [["contradicted", "its command and arguments differ"], ["contradicted", "its text differs"]]);
+});
+
 test("a literal that names a port's address is compared as the workload's placement gives the port", async () => {
   // As an argument is, above: Cloud Run gives the server's port http1 every
   // address, at the port's own number (ADR-0078 §5).

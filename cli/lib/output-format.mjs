@@ -13,6 +13,7 @@
 import { isDeepStrictEqual } from "node:util";
 
 import LOCK from "../../schema/cli-formats.lock.json" with { type: "json" };
+import { printedLine } from "./printed-text.mjs";
 
 /**
  * The format version of an output, as recorded in the lock.
@@ -55,4 +56,16 @@ export async function declaredOutput(name, body) {
     throw new Error(`output-format: this ${name} lacks fields manifest/cli.capnp declares (the schema filled in defaults)`);
   }
   return value;
+}
+
+/**
+ * The text of the output `name` as its command prints it: `declaredOutput`'s
+ * value, as JSON over several lines. JSON escapes the control characters below
+ * U+0020 and leaves the others, so each line is printed by `printedLine`.
+ *
+ * @param {string} name the output's struct name in manifest/cli.capnp
+ * @param {object} body the output, without formatVersion
+ */
+export async function printedOutput(name, body) {
+  return JSON.stringify(await declaredOutput(name, body), null, 2).split("\n").map(printedLine).join("\n");
 }

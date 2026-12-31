@@ -26,11 +26,29 @@ export function shellWord(value) {
 }
 
 /**
+ * One UTF-16 unit as its `\u` escape, as JSON and TOML write it.
+ *
+ * @param {string} unit
+ */
+const escaped = (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`;
+
+/**
  * `text` in printable ASCII and nothing else: every other UTF-16 unit is
  * written as its `\u` escape. So a terminal acts on none of it, and none of it
  * ends the line it is written on.
  *
  * @param {string} text
  */
-export const asciiText = (text) =>
-  text.replace(/[^\x20-\x7e]/g, (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`);
+export const asciiText = (text) => text.replace(/[^\x20-\x7e]/g, (unit) => escaped(unit));
+
+/**
+ * `text` as one printed line, whatever it holds: each control character in it,
+ * a line's end among them, is written as its `\u` escape, and the rest as it
+ * is. A name in a document of someone else's may hold a line break, by which it
+ * would start a line of its own, such as a finding nobody made, or a terminal's
+ * escape, by which it would repaint the screen. A string in a line of JSON or
+ * of TOML reads back the same.
+ *
+ * @param {string} text
+ */
+export const printedLine = (text) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (unit) => escaped(unit));

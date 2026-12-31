@@ -36,6 +36,7 @@ import { stringify as stringifyToml } from "smol-toml";
 import { DEFAULT_SECRET_KEY } from "../cluster/connections.mjs";
 import { LIMIT_FIELDS, limitValue } from "../cluster/limits.mjs";
 import { clusterNameProblem, dnsLabelProblem } from "../cluster/names.mjs";
+import { printedLine } from "../printed-text.mjs";
 import { AFTER_APPLY, SENSITIVE } from "./facts.mjs";
 import { sectionsOf, untextedForm } from "./report.mjs";
 
@@ -200,7 +201,7 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     ...[...chosen].filter(([workloadName]) => refusedContainer.has(workloadName)).map(([workloadName, container]) => `--container ${workloadName}=${container}: ${refusedContainer.get(workloadName)}`),
     ...[...given].filter(([workloadName]) => refusedBundle.has(workloadName)).map(([workloadName, bundleName]) => `--bundle ${workloadName}=${bundleName}: ${refusedBundle.get(workloadName)}`),
   ];
-  if (refusals.length) throw new DraftChoiceError(refusals.join("; "));
+  if (refusals.length) throw new DraftChoiceError(refusals.map(printedLine).join("; "));
   // What the draft calls a workload these inputs name: its bundle's name when
   // it is drafted, and its own otherwise.
   const called = (workloadName) => (drafted.has(workloadName) ? nameOf(workloadName) : workloadName);
@@ -432,5 +433,5 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     ...(notes.length ? ["#", "# Read these first:", ...notes.map((n) => `#   - ${n}`)] : ["#", "# Nothing in the inputs was left out."]),
     "",
   ];
-  return { toml: `${header.join("\n")}\n${body}`, bundles: bundles.length, connections: connections.length, notes };
+  return { toml: [...header, ...body.split("\n")].map(printedLine).join("\n"), bundles: bundles.length, connections: connections.length, notes };
 }

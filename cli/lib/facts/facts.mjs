@@ -68,7 +68,9 @@ export function atRow(row, at, paired = false) {
 export const within = (inner, outer) => typeof inner === "string" && typeof outer === "string" && inner.startsWith(`${outer}.`);
 
 /**
- * Build one frozen fact.
+ * Build one frozen fact. It keeps each text as its document has it, since a
+ * value is compared and drafted as it is written. The document is someone
+ * else's, so whatever prints a piece of one prints it by `printedLine`.
  *
  * `attrs` is a flat or shallow-nested record of allowlisted, non-secret
  * values. `relations` inside attrs are OBSERVATIONS ("this script's config
@@ -91,35 +93,15 @@ export function makeFact(fields, { entry } = {}) {
       throw new Error(`a resource fact needs a non-empty "${key}"`);
     }
   }
-  const fact = printable({
+  const fact = {
     source: fields.source,
     address: fields.address,
     type: fields.type,
     name: typeof fields.name === "string" ? fields.name : "",
     attrs: fields.attrs ?? {},
-  });
+  };
   if (entry !== undefined) Object.defineProperty(fact, ENTRY, { value: entry, enumerable: false });
   return deepFreeze(fact);
-}
-
-/**
- * Every string in a fact comes from a document someone else wrote, and the
- * report prints it. A name holding a newline or a terminal escape could forge
- * a report line (a fake "evidenced" finding) or repaint the screen. So control
- * characters, including line breaks, become U+FFFD before a fact exists. The
- * JSON report gets the same strings.
- */
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
-function printable(value) {
-  if (typeof value === "string") return value.replace(CONTROL, "\ufffd");
-  if (Array.isArray(value)) return value.map(printable);
-  if (value && typeof value === "object") {
-    const out = Object.fromEntries(Object.entries(value).map(([k, v]) => [printable(k), printable(v)]));
-    // A row's place is not a field, and is carried over as one is not.
-    if (rowAt(value) !== undefined) atRow(out, rowAt(value), pairedRow(value));
-    return out;
-  }
-  return value;
 }
 
 export function deepFreeze(value) {

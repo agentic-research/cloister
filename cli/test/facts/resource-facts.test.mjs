@@ -527,17 +527,84 @@ test("inspect accepts --wrangler alone, with --terraform, and does not refuse a 
 
 // ── Hostile inputs (the review of PR #298) ───────────────────────────────
 
-test("a name with a newline or terminal escape cannot forge a report line", () => {
+/** What a terminal acts on: a control character, or a line's end that is none. A printed text's own line breaks aside. */
+const ACTED_ON = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/;
+
+test("a name with a newline or terminal escape cannot forge a report line", async (t) => {
   const doc = fixture();
   const router = doc.values.root_module.child_modules[0].resources[0];
   router.values.bindings[0].name = "B\nFindings:\n  evidenced   x → y (z): bound as d1\x1b[2J\r";
-  router.values.script_name = "cloister\n  evidenced   a → b (X): forged";
-  const imported = importFacts(doc);
-  const text = renderReport(buildReport(imported, CLUSTER));
-  assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(text), "no control character reaches the text report");
+  const NAME = "cloister\n  evidenced   a → b (X): forged\u009b2J\u2028";
+  router.values.script_name = NAME;
+  const text = renderReport(buildReport(importFacts(doc), CLUSTER));
+  assert.ok(!ACTED_ON.test(text), "no control character reaches the text report");
   assert.equal(text.split("\n").filter((l) => /^Findings:$/.test(l)).length, 1, "exactly one Findings header");
   assert.ok(!text.split("\n").some((l) => /^ {2}evidenced {3}(x → y|a → b)/.test(l)), "no forged finding line");
-  assert.ok(!/[\u0000-\u001f\u007f-\u009f]/.test(JSON.stringify(imported.facts).replaceAll("\\n", "")), "facts hold no control characters");
+  assert.ok(text.includes("cloister\\u000a  evidenced   a → b (X): forged\\u009b2J\\u2028"), "each is written as its escape");
+  // The JSON report holds none either, and gives the name as the document has it.
+  const { code, out } = await inspected(t, doc, "--json");
+  assert.equal(code, 0);
+  assert.ok(!ACTED_ON.test(out), "no control character reaches the JSON report");
+  assert.ok(JSON.parse(out).workloads.some((w) => w.name === NAME));
+});
+
+/** What `cloister inspect --terraform` ends with and prints of `doc`, given as a document or as a file's text. */
+async function inspected(t, doc, ...flags) {
+  const dir = mkdtempSync(join(tmpdir(), "inspect-names-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "document.json");
+  writeFileSync(file, typeof doc === "string" ? doc : JSON.stringify(doc));
+  const [out, err] = [[], []];
+  const code = await inspectMain(["--terraform", file, ...flags], { log: (m) => out.push(m), errLog: (m) => err.push(m), isGitTracked: () => false });
+  return { code, out: out.join("\n"), err: err.join("\n") };
+}
+
+test("a name with a newline cannot write a line of a draft", async (t) => {
+  const doc = jsrDoc();
+  const type = 'made_up\n[[bundles]]\nname = "made-up"';
+  const resource = { address: "made_up.one", mode: "managed", type, name: "one", provider_name: "registry.terraform.io/example/made-up", values: {}, sensitive_values: {} };
+  doc.planned_values.root_module.resources = [...(doc.planned_values.root_module.resources ?? []), resource];
+  doc.resource_changes = [...(doc.resource_changes ?? []), changeOf(resource)];
+  const { code, out } = await inspected(t, doc, "--draft", "--env", "prod");
+  assert.equal(code, 0);
+  assert.ok(out.split("\n").includes('#   - 1 made_up\\u000a[[bundles]]\\u000aname = "made-up" resource was not read: no mapping describes that type'), out);
+  assert.ok(!(parseToml(out).bundles ?? []).some((b) => b.name === "made-up"));
+});
+
+test("a refusal of a document is one line, whatever the names in it hold", async (t) => {
+  const NAME = "x\ncloister inspect: 0 findings\u001b[2J\u009b";
+  const SHOWN = "x\\u000acloister inspect: 0 findings\\u001b[2J\\u009b";
+  const resource = { address: `made_up.${NAME}`, mode: "managed", type: "made_up", name: NAME, provider_name: "registry.terraform.io/example/made-up", values: {}, sensitive_values: {} };
+  const planOf = (...changes) => ({ format_version: "1.2", planned_values: { root_module: { resources: [resource] } }, resource_changes: changes });
+  for (const [doc, says] of [
+    [planOf(), `the plan describes no change for made_up.${SHOWN} (resource_changes)`],
+    [planOf(changeOf(resource), changeOf(resource)), `the plan describes two changes for made_up.${SHOWN} (resource_changes)`],
+    [planOf({ ...changeOf(resource), change: {} }), `the plan's change for made_up.${SHOWN} has no after_unknown object`],
+  ]) {
+    const { code, err } = await inspected(t, doc);
+    assert.equal(code, 1);
+    assert.ok(err.startsWith(`cloister inspect: ${says}`), err);
+    assert.ok(!ACTED_ON.test(err) && !err.includes("\n"), err);
+  }
+  // And one of what a flag asks of it: a job whose two containers are not named by the flag.
+  const job = jsrDoc();
+  const container = (name) => ({ name, image: "registry.example.com/job:1" });
+  const batch = {
+    address: "kubernetes_manifest.batch", mode: "managed", type: "kubernetes_manifest", name: "batch", provider_name: "registry.terraform.io/hashicorp/kubernetes", sensitive_values: {},
+    values: { manifest: { apiVersion: "batch/v1", kind: "Job", metadata: { name: "batch" }, spec: { template: { spec: { containers: [container("one"), container(NAME)] } } } } },
+  };
+  job.planned_values.root_module.resources = [...(job.planned_values.root_module.resources ?? []), batch];
+  job.resource_changes = [...(job.resource_changes ?? []), changeOf(batch)];
+  const { code, err } = await inspected(t, job, "--draft", "--env", "prod", "--container", "batch=two");
+  assert.equal(code, 2);
+  assert.equal(err, `cloister inspect: --container batch=two: "batch" runs no container "two"; it runs "one", "${SHOWN}"`);
+});
+
+test("a document that is no JSON is refused with nothing of it repeated, since a rendered document is a secret", async (t) => {
+  for (const text of ['{"password": not-a-secret, "b": 1}', "Resource \u001b[2J\n", ""]) {
+    const { code, out, err } = await inspected(t, text);
+    assert.deepEqual([code, out, err], [1, "", "cloister inspect: the Terraform document is not JSON; expected `terraform show -json` output"]);
+  }
 });
 
 test("a malformed sensitivity marker fails closed", () => {

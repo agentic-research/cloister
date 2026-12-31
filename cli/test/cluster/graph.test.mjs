@@ -19,6 +19,7 @@ import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { clusterGraph, renderGraph } from "../../lib/cluster/graph.mjs";
 import { GATEWAY_WORKER, hostStartProblem } from "../../lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
+import { formatVersion } from "../../lib/output-format.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const cluster = async (path) => parseTomlToCluster(readFileSync(resolve(ROOT, path), "utf8"));
@@ -515,7 +516,8 @@ test("`cloister cluster graph` prints the graph, and --json prints it as data", 
   assert.match(lines.join("\n"), /caller → server {3}\[policy\] {3}connection "server"\n {2}role: {4}peer, both ends in one tier\n/);
   lines.length = 0;
   assert.equal(await clusterMain(["graph", "--dir", resolve(ROOT, "test/e2e/lowered-kind"), "--json"], deps), 0);
-  const edges = JSON.parse(lines.join("\n")).edges;
+  const { formatVersion: format, edges } = JSON.parse(lines.join("\n"));
+  assert.equal(format, formatVersion("Graph"));
   assert.deepEqual(edges.map((e) => e.role), ["peer", "peer", "peer", "peer", "peer", "peer", "peer", "unplaced", "unplaced"]);
   // An edge to a Service names it as data, and a bundle edge names none.
   assert.deepEqual(edges.map((e) => [e.to, e.service]).slice(-3), [
