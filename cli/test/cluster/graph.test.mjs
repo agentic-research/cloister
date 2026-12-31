@@ -385,7 +385,7 @@ test("a connection's strength is what its two placements deliver, with the mecha
   // placement delivers anything there, so it is "none", and says why
   // (ADR-0069 §1 and ADR-0070 §3, amendments of 2026-12-08).
   assert.deepEqual(kind.edges.map((e) => [e.from, toLabel(e), e.strength]), [
-    ["caller", "server", "policy"], ["probe", "server", "policy"], ["reader", "server", "policy"], ["caller", "store", "policy"], ["vm", "published", "none"], ["caller", "published", "policy"],
+    ["caller", "server", "policy"], ["probe", "server", "policy"], ["reader", "server", "policy"], ["caller", "store", "policy"], ["vm", "published", "none"],
     ["caller", "front", "none"], ["caller", 'Service "ledger" in namespace "ops", port 8080', "none"],
   ]);
   // Who reaches a port with expose = "edge" is its manifest's to say. The reason of each other edge is a NetworkPolicy's.
@@ -516,7 +516,7 @@ test("`cloister cluster graph` prints the graph, and --json prints it as data", 
   lines.length = 0;
   assert.equal(await clusterMain(["graph", "--dir", resolve(ROOT, "test/e2e/lowered-kind"), "--json"], deps), 0);
   const edges = JSON.parse(lines.join("\n")).edges;
-  assert.deepEqual(edges.map((e) => e.role), ["peer", "peer", "peer", "peer", "peer", "peer", "peer", "unplaced"]);
+  assert.deepEqual(edges.map((e) => e.role), ["peer", "peer", "peer", "peer", "peer", "peer", "unplaced"]);
   // An edge to a Service names it as data, and a bundle edge names none.
   assert.deepEqual(edges.map((e) => [e.to, e.service]).slice(-2), [
     ["front", { name: "", namespace: "", port: 0 }], ["", { name: "ledger", namespace: "ops", port: 8080 }],

@@ -358,40 +358,30 @@ const opened = (policy, edge, kept) => [
 
 /**
  * What `cluster k8s` admits to a kubernetes bundle, for its manifest's header.
- * A port a microvm bundle dials is reached through a node port, so every source
- * is admitted there, and an edge into it is "none" (ADR-0070 §3, amendment of
- * 2026-12-08). Which node port is the operator's to write in the manifest
- * (ADR-0070 §2), and this says so.
+ * A port a microvm bundle dials is reached through the node port its Service
+ * publishes, so every source is admitted there, and every edge into the
+ * bundle is "none" (ADR-0070 §3, amendment of 2026-12-08). Which node port is
+ * the operator's to write in the manifest (ADR-0070 §2), and this says so.
  *
+ * @param {string} name
  * @param {string[]} callers every bundle whose pods dial this one, for a
  *   connection into it
  * @param {Array<{dialer: string, port: string}>} bridges the bridged edges into it (`bridgedConnections`)
- * @param {string[]} kept the ports that keep the bundle's Service inside the
- *   cluster's network, as `opened` has them
  * @returns {string[]} the header's last lines
  */
-function admitted(callers, bridges, kept) {
+function admitted(name, callers, bridges) {
   if (bridges.length === 0) return [`\`cloister cluster k8s\` admits only its declared callers: ${callers.length ? callers.join(", ") : "none"}.`];
   const ports = [...new Set(bridges.map((e) => e.port))];
   const port = portNames(ports);
   const sources = [...new Set(bridges.map((e) => e.dialer))];
   return [
     `\`cloister cluster k8s\` admits its declared callers: ${callers.join(", ")}, and on ${port} every source.`,
-    `${quoted(sources)} dial${sources.length === 1 ? "s" : ""} it from the host, through a node port that a Service states, and a caller`,
-    `through a node port has no pod to select. So an edge into ${port} is "none" (ADR-0070 §3).`,
+    `${quoted(sources)} dial${sources.length === 1 ? "s" : ""} it from the host, through the node port its Service publishes, and a caller`,
+    `through a node port has no pod to select. So every edge into "${name}" is "none" (ADR-0070 §3).`,
     "",
-    ...(kept.length === 0
-      ? [
-        "The node port is yours to choose, in this file (ADR-0070 §2): give the Service `type: NodePort`",
-        `and a \`nodePort\` on ${port}. \`cloister cluster k8s\` reads it here, and refuses the Service`,
-        "until it has one.",
-      ]
-      : [
-        "The node port is yours to choose, in this file (ADR-0070 §2): add a second Service, of",
-        `\`type: NodePort\`, for ${port} alone, with a \`nodePort\`. \`cloister cluster k8s\` reads it here,`,
-        `and refuses the manifest until it has one. The Service here stays ClusterIP: it has ${portNames(kept)}`,
-        "too, which cluster.toml lets nobody outside the cluster reach.",
-      ]),
+    "The node port is yours to choose, in this file (ADR-0070 §2): give the Service `type: NodePort`",
+    `and a \`nodePort\` on ${port}. \`cloister cluster k8s\` reads it here, and refuses the Service`,
+    "until it has one.",
   ];
 }
 
@@ -460,7 +450,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
   const bridges = bridgedConnections(bundles, connections, env).filter((e) => e.to === name);
   const edge = ports.filter((p) => p.expose === "edge" && !bridges.some((e) => e.port === p.name));
   const policy = `${name}-edge`;
-  const kept = ports.filter((p) => p.expose !== "edge" && !bridges.some((e) => e.port === p.name)).map((p) => p.name);
+  const kept = bridges.length > 0 ? [] : ports.filter((p) => p.expose !== "edge").map((p) => p.name);
   if (edge.length) {
     objects.push({
       apiVersion: "networking.k8s.io/v1",
@@ -482,7 +472,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
   const header = headerOf({
     name, env, external, source, literal, bound, secrets, inside, pinnedBy, resources,
     what: `a ${job ? "Job" : "Deployment"}${edge.length ? ", a Service and a NetworkPolicy" : ports.length ? " and a Service" : ""}`,
-    tail: [...rightsLines(bundle), "", ...admitted(callers, bridges, kept), ...(edge.length ? ["", ...opened(policy, edge.map((p) => p.name), kept)] : [])],
+    tail: [...rightsLines(bundle), "", ...admitted(name, callers, bridges), ...(edge.length ? ["", ...opened(policy, edge.map((p) => p.name), kept)] : [])],
   });
   return yamlStreamText(header, objects, `the manifest lowered for "${name}"`);
 }

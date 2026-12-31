@@ -6,9 +6,9 @@ name: measure
 permissions:
   contents: read
 jobs:
-  upgrade:
+  count:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -26,164 +26,244 @@ jobs:
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
       run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: file ways/cluster.toml
+    - name: files
       run: |
-        mkdir -p $(dirname /tmp/ways/cluster.toml)
-        cat > /tmp/ways/cluster.toml <<'END_OF_FILE'
-        [metadata]
-        name = "ways"
-        version = "0.1.0"
-
-        # vm dials web's port http through a node port, and ops its port admin.
-        [[bundles]]
-        name = "web"
-        description = "Answers a microVM at one port, and ops at another."
-        tier = "cluster"
-        kind = "external"
-
-        [[bundles.ports]]
-        name = "http"
-        port = 8080
-        appProtocol = "art.http"
-        expose = "cluster"
-
-        [[bundles.ports]]
-        name = "admin"
-        port = 9090
-        appProtocol = "art.http"
-        expose = "cluster"
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "kubernetes"
-        manifest = "web.yaml"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        entryPoint = "/bin/sh"
-        args = ["-c", "/agnhost netexec --http-port=9090 --udp-port=-1 & exec /agnhost netexec --http-port=8080 --udp-port=-1"]
-
-        [[bundles]]
-        name = "ops"
-        description = "Calls web at its admin port."
-        tier = "cluster"
-        kind = "external"
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "kubernetes"
-        manifest = "ops.yaml"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        entryPoint = "/agnhost"
-        args = ["pause"]
-
-        [[bundles.external.env]]
-        name = "WEB_ADMIN"
-        connection = "web-admin"
-
-        [[bundles]]
-        name = "vm"
-        description = "A guest on this machine that dials web."
-        tier = "cluster"
-        kind = "external"
-
-        [[bundles.placements]]
-        env = "local"
-        kind = "microvm"
-
-        [bundles.external]
-        image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-        executionMode = "microvm"
-
-        [[connections]]
-        from = "ops"
-        name = "web-admin"
-        appProtocol = "art.http"
-
-        [[connections.targets]]
-        env = "local"
-        bundle = "web"
-        port = "admin"
-
-        [[connections]]
-        from = "vm"
-        name = "web"
-        appProtocol = "art.http"
-
-        [[connections.targets]]
-        env = "local"
-        bundle = "web"
-        port = "http"
+        cat > /tmp/accounts.mjs <<'END_OF_FILE'
+        // What published manifests' pods may ask of their cluster's API: node accounts.mjs <dir of manifests> <checkout>
+        import { readFileSync, readdirSync } from "node:fs";
+        import { join } from "node:path";
+        const [dir, root] = process.argv.slice(2);
+        const { manifestObjects } = await import(join(root, "cli/lib/cluster/manifest-objects.mjs"));
+        const list = (v) => (Array.isArray(v) ? v : []);
+        const POD = { Pod: ["spec"], CronJob: ["spec", "jobTemplate", "spec", "template", "spec"] };
+        const KINDS = new Set(["Deployment", "DaemonSet", "StatefulSet", "ReplicaSet", "Job", "ReplicationController", "Pod", "CronJob"]);
+        const at = (o, path) => path.reduce((v, k) => v?.[k], o);
+        const READS = new Set(["get", "list", "watch"]);
+        const count = {}; const add = (key, n = 1) => { count[key] = (count[key] ?? 0) + n; };
+        const kinds = {};
+        for (const f of readdirSync(dir).sort()) {
+          let objects;
+          try { objects = manifestObjects(readFileSync(join(dir, f), "utf8"), f); } catch (e) { console.log(`${f}: not read: ${String(e.message).slice(0, 160)}`); continue; }
+          const workloads = objects.filter((o) => KINDS.has(o.kind));
+          for (const k of new Set(objects.map((o) => `${o.apiVersion?.includes("/") ? o.apiVersion.split("/")[0] + " " : ""}${o.kind}`))) (kinds[k] ??= new Set()).add(f.replace(".yaml", ""));
+          if (workloads.length === 0) continue;
+          add("files with workloads");
+          const roles = new Map(objects.filter((o) => o.kind === "Role" || o.kind === "ClusterRole").map((o) => [`${o.kind}/${o.metadata?.name}`, list(o.rules)]));
+          const bindings = objects.filter((o) => o.kind === "RoleBinding" || o.kind === "ClusterRoleBinding");
+          if (bindings.length) add("files with a binding");
+          const accounts = objects.filter((o) => o.kind === "ServiceAccount");
+          const own = new Set(accounts.map((o) => o.metadata?.name));
+          const others = bindings.flatMap((b) => list(b.subjects).filter((s) => s.kind !== "ServiceAccount" || !own.has(s.name)).map((s) => `${s.kind}/${s.name}`));
+          const rows = [];
+          for (const w of workloads) {
+            const spec = at(w, POD[w.kind] ?? ["spec", "template", "spec"]) ?? {};
+            const name = spec.serviceAccountName ?? spec.serviceAccount ?? "default";
+            const account = accounts.find((a) => a.metadata?.name === name);
+            const mounts = spec.automountServiceAccountToken ?? account?.automountServiceAccountToken ?? "unsaid";
+            const projected = list(spec.volumes).flatMap((v) => list(v.projected?.sources).filter((s) => s.serviceAccountToken).map((s) => s.serviceAccountToken.audience ?? "(the API's)"));
+            const held = bindings.filter((b) => list(b.subjects).some((s) => (s.kind === "ServiceAccount" && s.name === name) || (s.kind === "Group" && /^system:(serviceaccounts|authenticated)/.test(s.name))));
+            const rules = held.flatMap((b) => (roles.get(`${b.roleRef?.kind}/${b.roleRef?.name}`) ?? [{ builtin: b.roleRef?.name }]).map((r) => ({ ...r, whole: b.kind === "ClusterRoleBinding" })));
+            const writes = rules.filter((r) => r.builtin || list(r.verbs).some((v) => !READS.has(v)));
+            const secrets = rules.filter((r) => list(r.resources).some((x) => x === "secrets" || x === "*"));
+            const strong = rules.filter((r) => (r.builtin && !/view|reader|auth-delegator|system:/.test(r.builtin)) || (list(r.verbs).some((v) => !READS.has(v)) && (list(r.apiGroups).some((g) => ["*", "rbac.authorization.k8s.io", "networking.k8s.io"].includes(g)) || list(r.resources).some((x) => ["*", "pods", "deployments", "daemonsets", "namespaces", "secrets", "serviceaccounts"].includes(x)))));
+            const what = held.length === 0 ? "bound to nothing" : strong.length ? "writes what holds others" : writes.length ? "writes" : secrets.length ? "reads secrets" : "reads";
+            add("workloads"); add(`token: ${mounts}`); add(`rights: ${what}`); if (name === "default") add("runs as the default account");
+            if (mounts !== false && held.length === 0) add("holds a token bound to nothing");
+            if (mounts === false && held.length > 0) add("bound, and holds no token");
+            if (projected.length) add("mounts a token by a volume");
+            rows.push(`   ${w.kind}/${w.metadata?.name}: as ${name}, token ${mounts}${projected.length ? `, by a volume for ${projected.join(", ")}` : ""}, ${what}${rules.some((r) => r.whole) ? " (cluster-wide)" : ""}`);
+          }
+          console.log(`== ${f.replace(".yaml", "")}: ${workloads.length} workloads, ${bindings.length} bindings${others.length ? `, for others too: ${[...new Set(others)].join(", ")}` : ""}`);
+          for (const r of rows) console.log(r);
+        }
+        console.log("== in all"); for (const [k, v] of Object.entries(count)) console.log(`   ${k}: ${v}`);
+        console.log("== files with each kind"); for (const [k, v] of Object.entries(kinds).sort((a, b) => b[1].size - a[1].size)) console.log(`   ${v.size} ${k}`);
         END_OF_FILE
-    - name: file edit.mjs
-      run: |
-        mkdir -p $(dirname /tmp/edit.mjs)
-        cat > /tmp/edit.mjs <<'END_OF_FILE'
-        // The operator's edits of web's manifest: as it stood before the upgrade, and as the upgrade note has it, in either order.
-        import { readFileSync, writeFileSync } from "node:fs";
-        import { createRequire } from "node:module";
-        const { parseAllDocuments, stringify } = createRequire(process.argv[2] + "/package.json")("yaml");
-        const [from, to, step] = process.argv.slice(3);
-        const docs = parseAllDocuments(readFileSync(from, "utf8")).map((d) => d.toJS());
-        const at = docs.findIndex((d) => d.kind === "Service" && d.metadata.name === "web");
-        const service = docs[at];
-        const http = service.spec.ports.find((p) => p.name === "http");
-        const second = () => ({ apiVersion: "v1", kind: "Service", metadata: { name: "web-http" }, spec: { type: "NodePort", selector: service.spec.selector, ports: [{ ...http, nodePort: 30080 }] } });
-        const inside = () => { delete service.spec.type; for (const p of service.spec.ports) delete p.nodePort; };
-        const steps = {
-          before() { service.spec.type = "NodePort"; http.nodePort = 30080; },
-          after() { const other = second(); inside(); docs.push(other); },
-          first() { const other = second(); inside(); docs.splice(at, 0, other); },
-        };
-        steps[step]();
-        writeFileSync(to, docs.map((d) => stringify(d)).join("---\n"));
+        cat > /tmp/real.txt <<'END_OF_FILE'
+        knative-crds https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-crds.yaml
+        knative-core https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-core.yaml
+        kourier https://github.com/knative-extensions/net-kourier/releases/download/knative-v1.24.0/kourier.yaml
+        cert-manager https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml
+        ingress-nginx https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.12.0/deploy/static/provider/kind/deploy.yaml
+        metallb https://raw.githubusercontent.com/metallb/metallb/v0.14.9/config/manifests/metallb-native.yaml
+        calico https://raw.githubusercontent.com/projectcalico/calico/v3.29.1/manifests/calico.yaml
+        argo-cd https://raw.githubusercontent.com/argoproj/argo-cd/v2.13.2/manifests/install.yaml
+        flux https://github.com/fluxcd/flux2/releases/download/v2.4.0/install.yaml
+        prometheus-operator https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.79.2/bundle.yaml
+        metrics-server https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
+        strimzi https://github.com/strimzi/strimzi-kafka-operator/releases/download/0.45.0/strimzi-cluster-operator-0.45.0.yaml
+        bookinfo https://raw.githubusercontent.com/istio/istio/1.24.2/samples/bookinfo/platform/kube/bookinfo.yaml
+        guestbook https://raw.githubusercontent.com/kubernetes/examples/master/guestbook/all-in-one/guestbook-all-in-one.yaml
+        online-boutique https://raw.githubusercontent.com/GoogleCloudPlatform/microservices-demo/v0.10.2/release/kubernetes-manifests.yaml
+        longhorn https://raw.githubusercontent.com/longhorn/longhorn/v1.7.2/deploy/longhorn.yaml
+        gateway-api https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.2.1/experimental-install.yaml
+        contour https://raw.githubusercontent.com/projectcontour/contour/v1.30.1/examples/render/contour.yaml
+        keda https://github.com/kedacore/keda/releases/download/v2.16.1/keda-2.16.1.yaml
+        rook-crds https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/crds.yaml
+        rook-operator https://raw.githubusercontent.com/rook/rook/v1.16.0/deploy/examples/operator.yaml
+        cnpg https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.25/releases/cnpg-1.25.0.yaml
+        tekton https://storage.googleapis.com/tekton-releases/pipeline/previous/v0.66.0/release.yaml
+        emojivoto https://run.linkerd.io/emojivoto.yml
+        cassandra https://raw.githubusercontent.com/kubernetes/examples/master/cassandra/cassandra-statefulset.yaml
+        flannel https://github.com/flannel-io/flannel/releases/download/v0.26.2/kube-flannel.yml
+        kured https://github.com/kubereboot/kured/releases/download/1.17.0/kured-1.17.0-dockerhub.yaml
+        sealed-secrets https://github.com/bitnami-labs/sealed-secrets/releases/download/v0.27.3/controller.yaml
+        external-secrets-crds https://raw.githubusercontent.com/external-secrets/external-secrets/v0.12.1/deploy/crds/bundle.yaml
+        dashboard https://raw.githubusercontent.com/kubernetes/dashboard/v2.7.0/aio/deploy/recommended.yaml
+        argo-workflows https://github.com/argoproj/argo-workflows/releases/download/v3.6.2/install.yaml
+        node-problem https://raw.githubusercontent.com/kubernetes/node-problem-detector/v0.8.20/deployment/node-problem-detector.yaml
+        nvidia-plugin https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.0/deployments/static/nvidia-device-plugin.yml
+        local-path https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.30/deploy/local-path-storage.yaml
+        kyverno https://github.com/kyverno/kyverno/releases/download/v1.13.2/install.yaml
+        gatekeeper https://raw.githubusercontent.com/open-policy-agent/gatekeeper/v3.18.1/deploy/gatekeeper.yaml
+        vitess https://raw.githubusercontent.com/vitessio/vitess/v21.0.1/examples/operator/operator.yaml
+        elastic https://download.elastic.co/downloads/eck/2.16.0/crds.yaml
         END_OF_FILE
-    - name: file upgrade.sh
+    - name: fetch
       run: |
-        mkdir -p $(dirname /tmp/upgrade.sh)
-        cat > /tmp/upgrade.sh <<'END_OF_FILE'
-        # What the upgrade note says, on a cluster that runs what the code before wrote. $1: the new checkout, $2: the old one, $3: the cluster directory.
+        mkdir -p /tmp/real
+        while read -r name url; do
+          [ -n "$name" ] || continue
+          curl -fsSL --retry 2 -m 60 -o "/tmp/real/$name.yaml" "$url" || { echo "not fetched: $name"; rm -f "/tmp/real/$name.yaml"; }
+        done < /tmp/real.txt
+        ls /tmp/real | wc -l
+    - name: count
+      run: |
+        node /tmp/accounts.mjs /tmp/real "$PWD"
+  token:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - name: file
+      run: |
+        cat > /tmp/token.sh <<'END_OF_FILE'
+        # What a pod is given of its cluster's API when its manifest says nothing, and what takes it away.
         set +e
         say() { echo "== $*"; }
-        NEW="node $1/bin/cloister.mjs"; OLD="node $2/bin/cloister.mjs"; D=$3; T=/tmp/up; H=$(dirname "$0")
-        mkdir -p $T
-        $OLD cluster lower --dir $D --env local; echo "  the old code's lower ended $?"
-        node $H/edit.mjs $1 $D/web.yaml $D/web.yaml before; cp $D/web.yaml $T/before.yaml
-        $OLD cluster k8s --dir $D --env local --out $T/out-before --fail-on unknown > $T/said 2>&1; echo "== the old code, one Service that publishes both ports: ended $?"
-        $NEW cluster k8s --dir $D --env local --out $T/out-refused --fail-on unknown > $T/said 2>&1; echo "== the new code, the same manifest: ended $?"; tail -n 1 $T/said | cut -c1-200
-        for order in after first; do
-          node $H/edit.mjs $1 $T/before.yaml $D/web.yaml $order
-          $NEW cluster k8s --dir $D --env local --out $T/out-$order --fail-on unknown > $T/said 2>&1; echo "== the new code, the dialled port's Service $order: ended $?"
-          grep -hE "^kind:|^  name:|type:|nodePort" $T/out-$order/web/10-web.yaml | tr '\n' ' '; echo
+        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
+        kind create cluster --name token --wait 120s 2>&1 | tail -1
+        K="kubectl --context kind-token"
+        $K version 2>/dev/null | tail -2
+        $K create namespace web; $K create namespace ops
+        pod() { # name, the account, the pod's own word, further spec
+          cat <<END
+        apiVersion: v1
+        kind: Pod
+        metadata: { name: $1, namespace: web, labels: { app: $1 } }
+        spec:
+          $2
+          $3
+          $4
+          containers: [{ name: main, image: "$IMAGE", args: [pause] }]
+        ---
+        END
+        }
+        {
+          printf 'apiVersion: v1\nkind: ServiceAccount\nmetadata: { name: quiet, namespace: web }\nautomountServiceAccountToken: false\n---\n'
+          pod unsaid "" "" ""
+          pod said-false "" "automountServiceAccountToken: false" ""
+          pod account-false "serviceAccountName: quiet" "" ""
+          pod account-false-pod-true "serviceAccountName: quiet" "automountServiceAccountToken: true" ""
+        } > /tmp/pods.yaml
+        sleep 5; $K apply -f /tmp/pods.yaml; $K -n web wait pod --all --for=condition=Ready --timeout=180s
+        in_pod() { $K -n web exec "$1" -- sh -c "$2" 2>&1; }
+        D=/var/run/secrets/kubernetes.io/serviceaccount
+        for p in unsaid said-false account-false account-false-pod-true; do
+          say "$p"
+          echo "  volumes: $($K -n web get pod $p -o jsonpath='{range .spec.volumes[*]}{.name}{" "}{range .projected.sources[*]}{.serviceAccountToken.path}{.configMap.name}{.downwardAPI.items[*].path}{" "}{end}{end}')"
+          echo "  in the container: $(in_pod $p "ls $D" | tr '\n' ' ')"
+          echo "  its environment: $(in_pod $p 'env | grep -c ^KUBERNETES_') names begin KUBERNETES_"
         done
-        [ "$4" = only-files ] && exit 0
-        K="kubectl --context kind-up"
-        kind create cluster --name up --config $T/out-before/kind.conf --wait 120s 2>&1 | tail -1
-        node=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' up-control-plane)
-        services() { $K get services -n web -o custom-columns=NAME:.metadata.name,TYPE:.spec.type,PORTS:.spec.ports[*].port,NODEPORTS:.spec.ports[*].nodePort; }
-        ask() { out=$($K exec -n "$2" "$3" -- /agnhost connect --timeout=3s "$4" 2>&1); echo "  $1 → $4: ${out:-connected}" | head -1; }
-        host() { echo "  the host → $1: $(curl -s -m 5 http://$1/hostname) (exit $?)"; }
-        apply() { sh $T/out-$1/apply.sh --context kind-up > $T/applied 2>&1; echo "  apply ended $?"; grep -hiE "error|invalid|service/" $T/applied | cut -c1-300; }
-        all() { services; sleep 4; host 127.0.0.1:30080; a=$($K -n ops get deployment ops -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="WEB_ADMIN")].value}'); ask ops ops deployment/ops "${a#http://}"; ask passer-by default pod/passer-by web.web.svc.cluster.local:9090; }
-        say "what the old code wrote, applied"; apply before
-        for b in web ops; do $K -n $b rollout status deployment/$b --timeout=150s | tail -1; done
-        $K run passer-by -n default --image=registry.k8s.io/e2e-test-images/agnhost:2.53 --restart=Never --command -- /agnhost pause
-        $K wait pod/passer-by -n default --for=condition=Ready --timeout=120s
-        sleep 4; all
-        say "the upgrade, the new Service after the one that has the others"; apply after; all
-        say "back to what the old code wrote"; $K -n web delete service web-http; apply before; services
-        say "the upgrade, the new Service before the one that has the others"; apply first; all
-        say "the same directory applied once more"; apply first; all
+        say "what the default account may do"
+        $K auth can-i --list --as=system:serviceaccount:web:default -n web
+        say "with its token, from its pod: the status of each answer"
+        for path in /version /api /apis /openapi/v3 /api/v1/namespaces /api/v1/namespaces/web/pods /api/v1/namespaces/web/secrets; do
+          echo "  $path: $(in_pod unsaid "curl -sk -m 5 -o /dev/null -w '%{http_code}' -H \"Authorization: Bearer \$(cat $D/token)\" https://kubernetes.default.svc$path") with it, $(in_pod said-false "curl -sk -m 5 -o /dev/null -w '%{http_code}' https://kubernetes.default.svc$path") with none"
+        done
+        say "where the API server is"
+        $K get service kubernetes -n default -o wide; $K get endpointslices -n default -l kubernetes.io/service-name=kubernetes -o custom-columns=ADDR:.endpoints[*].addresses,PORT:.ports[*].port --no-headers
+        at=$($K get endpointslices -n default -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].endpoints[0].addresses[0]}')
+        calls() { cat <<END
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: { name: calls, namespace: web }
+        spec:
+          podSelector: {}
+          policyTypes: [Egress]
+          egress:
+            - ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+        $1
+        END
+        }
+        ask() { out=$($K -n web exec unsaid -- /agnhost connect --timeout=3s kubernetes.default.svc.cluster.local:443 2>&1); echo "  $1: ${out:-connected}" | head -1; }
+        say "which policy lets a pod call the API server"
+        ask "no policy"
+        calls "" | $K apply -f - > /dev/null; sleep 5; ask "port 53 alone"
+        calls '    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: default } } }]' | $K apply -f - > /dev/null; sleep 5; ask "namespace default, where its Service is"
+        calls '    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]' | $K apply -f - > /dev/null; sleep 5; ask "namespace kube-system, where its pod is"
+        calls "    - to: [{ ipBlock: { cidr: $at/32 } }]" | $K apply -f - > /dev/null; sleep 5; ask "the address of its endpoint"
+        calls '    - to: [{ ipBlock: { cidr: 0.0.0.0/0 } }]' | $K apply -f - > /dev/null; sleep 5; ask "any address"
+        $K -n web delete networkpolicy calls; sleep 5; ask "no policy again"
+        say "what the level and the server say of the field"
+        for v in '"false"' 'null' '"no"' '0'; do pod try "" "automountServiceAccountToken: $v" "" | $K apply --dry-run=server -o jsonpath='{.spec.automountServiceAccountToken}{"\n"}' -f - 2>&1 | head -1 | cut -c1-200 | sed "s/^/  $v: /"; done
+        say "the API's own words"
+        $K explain pod.spec.automountServiceAccountToken | tail -n +5
+        $K explain serviceaccount.automountServiceAccountToken | tail -n +5
+        $K explain pod.spec.serviceAccountName | tail -n +5
+        $K explain pod.spec.volumes.projected.sources.serviceAccountToken | tail -n +5
         true
         END_OF_FILE
-    - name: old
-      run: |
-        git fetch -q --depth=1 origin 2a6ddfa7c8a8ad0f9fafe9ec930e5dc7bd3f494f
-        mkdir -p /tmp/old
-        git archive 2a6ddfa7c8a8ad0f9fafe9ec930e5dc7bd3f494f | tar -x -C /tmp/old
-        ln -s $PWD/node_modules /tmp/old/node_modules
     - name: ask
       run: |
-        bash /tmp/upgrade.sh $PWD /tmp/old /tmp/ways
+        bash /tmp/token.sh
+  knative:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - name: file
+      run: |
+        cat > /tmp/knative.sh <<'END_OF_FILE'
+        # Whether a Knative Service may say that its pods get no token, and whether it serves then.
+        set +e
+        say() { echo "== $*"; }
+        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
+        V=knative-v1.24.0
+        kind create cluster --name kn --wait 120s 2>&1 | tail -1
+        K="kubectl --context kind-kn"
+        for url in https://github.com/knative/serving/releases/download/$V/serving-crds.yaml https://github.com/knative/serving/releases/download/$V/serving-core.yaml https://github.com/knative-extensions/net-kourier/releases/download/$V/kourier.yaml; do
+          curl -fsSL --retry 2 -m 60 -o /tmp/part.yaml "$url" || echo "not fetched: $url"
+          $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1 || { sleep 5; $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1; echo "applied again: $?"; }
+        done
+        $K wait --for=condition=Available deployment --all -n knative-serving --timeout=300s | tail -1
+        $K wait --for=condition=Available deployment --all -n kourier-system --timeout=300s | tail -1
+        $K patch configmap/config-network -n knative-serving --type merge --patch '{"data":{"ingress-class":"kourier.ingress.networking.knative.dev"}}'
+        $K create namespace web
+        ksvc() { cat <<END
+        apiVersion: serving.knative.dev/v1
+        kind: Service
+        metadata: { name: $1, namespace: web }
+        spec:
+          template:
+            metadata: { annotations: { autoscaling.knative.dev/min-scale: "1" } }
+            spec:
+              $2
+              $3
+              containers: [{ name: main, image: "$IMAGE", args: [netexec, --http-port=8080, --udp-port=-1], ports: [{ name: http1, containerPort: 8080 }] }]
+        ---
+        END
+        }
+        { ksvc unsaid "" ""; ksvc said-false "automountServiceAccountToken: false" ""; } > /tmp/kn.yaml
+        for i in 1 2 3; do $K apply -f /tmp/kn.yaml && break; sleep 10; done
+        $K -n web wait ksvc --all --for=condition=Ready --timeout=240s
+        for s in unsaid said-false; do
+          say "$s"
+          p=$($K -n web get pod -l serving.knative.dev/service=$s -o jsonpath='{.items[0].metadata.name}')
+          echo "  volumes: $($K -n web get pod $p -o jsonpath='{range .spec.volumes[*]}{.name}{" "}{end}')"
+          $K -n web get pod $p -o jsonpath='{range .spec.containers[*]}{"  "}{.name}{": "}{range .volumeMounts[*]}{.mountPath}{" "}{end}{"\n"}{end}'
+          echo "  answers: $($K -n web run ask-$s --rm -i --restart=Never --image=$IMAGE --quiet --command -- curl -s -m 20 http://$s.web.svc.cluster.local/hostname 2>&1 | tail -1)"
+        done
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        bash /tmp/knative.sh

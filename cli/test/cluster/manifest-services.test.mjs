@@ -14,9 +14,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { bridgedEdges } from "../../lib/cluster/emit-k8s.mjs";
-import { clusterGraph } from "../../lib/cluster/graph.mjs";
 import { ENV, HTTP, OUTSIDE, bundle, declared, goesThrough, guest, held, lowered, nodePort, to } from "../fixtures/kubernetes-cluster.mjs";
-import { editYaml, headerOf, objectIn, objectsIn } from "../fixtures/parsed.mjs";
+import { editYaml, objectIn, objectsIn } from "../fixtures/parsed.mjs";
 
 const NAME = "app.kubernetes.io/name";
 const POD_NAME = "statefulset.kubernetes.io/pod-name";
@@ -68,8 +67,6 @@ const NUMBERS = [5556, 8080, 8081, 9090];
 const podOf = ({ spec: { template } }) => ({
   namespace: "shop", labels: template.metadata.labels, ports: Object.fromEntries(template.spec.containers[0].ports.map((p) => [p.name, p.containerPort])),
 });
-/** The same of the Deployment `name` in a manifest's text. */
-const podAt = (text, name) => ({ ...podOf(objectIn(objectsIn(text), "Deployment", name)), namespace: name });
 const one = (labels) => ({ matchLabels: labels });
 const eitherOf = (key, ...values) => ({ key, operator: "In", values });
 
@@ -233,31 +230,31 @@ test("a second Service may publish a port with expose = \"edge\", and kind.conf 
 const IN = 'so it publishes its ports outside the cluster\'s network, ';
 const WHY = 'A caller from outside may reach the pod as its node, which NetworkPolicy always admits ("the pod\'s local node": NetworkPolicySpec.ingress, networking/v1). ' +
   'An edge into such a port of "shop" would then not be held at "policy" (ADR-0070 §3). ';
-/** The other way out, with where the open port is: at the pods of `services`, or nowhere. */
-const ways = (which, services = 'Service "web"') => ` Or, if ${which} is to be reached from outside the cluster, say so in cluster.toml: by expose = "edge", or by the connection of the ` +
-  `microvm bundle that dials it through a node port. An edge into it is then "none"${services ? ` (one into port "http" is, at port 8080 of the pods of ${services})` : ""}`;
+const ways = (which, services = 'Service "web"') => ` Or, if ${which} is to be reached from outside the cluster, declare it with expose = "edge": an edge into it is then "none" ` +
+  `(port "http" has it, at port 8080 of the pods of ${services}). Or, if a microvm bundle dials "shop" through a node port, declare that connection: every edge into "shop" is then "none"`;
 const BY_NODE = 'has type "NodePort", "exposed on one port of every node" (ServiceType, core/v1), ';
-const STAYS_INSIDE = "Remove `type` and any `nodePort`, so the Service is ClusterIP";
 
 for (const [what, more, says, labels] of [
   ["a port of the pods that is not open, beside one that is", [outside([http(), { name: "admin", port: 9090, nodePort: 30091 }])],
-    `Service "web-outside" ${BY_NODE}${IN}"admin" among them. ${WHY}${STAYS_INSIDE}, and publish "http" by a second Service, for that port alone.${ways('"admin"', 'Service "web" and Service "web-outside"')}`],
+    `Service "web-outside" ${BY_NODE}${IN}"admin" among them. ${WHY}Remove \`type\`, so the Service is ClusterIP, and publish "http" by a second Service, for that port alone.${ways('"admin"', 'Service "web" and Service "web-outside"')}`],
   ["two such ports beside two that are", [outside([http(), { port: 80, targetPort: "http" }, { name: "admin", port: 9090 }, { port: 9200 }])],
-    `Service "web-outside" ${BY_NODE}${IN}"admin" and 9200 among them. ${WHY}${STAYS_INSIDE}, and publish "http" and 80 by a second Service, for those ports alone.` +
+    `Service "web-outside" ${BY_NODE}${IN}"admin" and 9200 among them. ${WHY}Remove \`type\`, so the Service is ClusterIP, and publish "http" and 80 by a second Service, for those ports alone.` +
       ways('"admin" or 9200', 'Service "web" and Service "web-outside"')],
-  ["a port that has the open one's name alone", [outside([unmarked({ targetPort: 9090 })])], `Service "web-outside" ${BY_NODE}${IN}"http" among them. ${WHY}${STAYS_INSIDE}.${ways('"http"')}`],
-  ["the open port's number over UDP", [outside([{ port: 8080, protocol: "UDP" }])], `Service "web-outside" ${BY_NODE}${IN}8080 among them. ${WHY}${STAYS_INSIDE}.${ways("8080")}`],
+  ["a port that has the open one's name alone", [outside([unmarked({ targetPort: 9090 })])], `Service "web-outside" ${BY_NODE}${IN}"http" among them. ${WHY}Remove \`type\`, so the Service is ClusterIP.${ways('"http"')}`],
+  ["the open port's number over UDP", [outside([{ port: 8080, protocol: "UDP" }])], `Service "web-outside" ${BY_NODE}${IN}8080 among them. ${WHY}Remove \`type\`, so the Service is ClusterIP.${ways("8080")}`],
   ["the open port's number of other pods", [workload("cache", { [NAME]: "cache" }, { http: 8080 }), outside([unmarked()], { type: "NodePort" }, { [NAME]: "cache" })],
-    `Service "web-outside" ${BY_NODE}${IN}"http" among them. ${WHY}${STAYS_INSIDE}.${ways('"http"')}`],
+    `Service "web-outside" ${BY_NODE}${IN}"http" among them. ${WHY}Remove \`type\`, so the Service is ClusterIP.${ways('"http"')}`],
   ["the open port of more pods than the Service that presents it sends to", [workload("cache", { [NAME]: "cache", app: "shop" }, { http: 8080 }), outside([unmarked()], { type: "NodePort" }, { app: "shop" })],
-    `Service "web-outside" ${BY_NODE}${IN}"http" among them. ${WHY}${STAYS_INSIDE}.${ways('"http"')}`, { ...WEB, app: "shop" }],
+    `Service "web-outside" ${BY_NODE}${IN}"http" among them. ${WHY}Remove \`type\`, so the Service is ClusterIP.${ways('"http"')}`, { ...WEB, app: "shop" }],
   ["a port that is not open, of a pod that no manifest shows", [outside([{ name: "admin", port: 9090 }], { type: "NodePort" }, { ...WEB, [POD_NAME]: "web-0" })],
-    `Service "web-outside" ${BY_NODE}${IN}"admin" among them. ${WHY}${STAYS_INSIDE}.${ways('"admin"')}`],
+    `Service "web-outside" ${BY_NODE}${IN}"admin" among them. ${WHY}Remove \`type\`, so the Service is ClusterIP.${ways('"admin"')}`],
 ]) {
   test(`cluster k8s refuses a Service that publishes ${what}`, async () => {
     await refused(open(more, { labels }), says);
-    // The same where a microvm bundle's connection, and no `expose`, says that "http" is reached from outside.
-    await refused(open(more, { labels, ports: [HTTP, ADMIN], bundles: [guest("vm")], connections: [to("vm", "shop")] }), says);
+    // Every edge into a bundle that a microvm bundle dials is "none", so it may publish any. kind.conf publishes the open one alone.
+    const bridge = service("web-bridge", labels ?? WEB, [http({ nodePort: 30099 })], { type: "NodePort" });
+    const { published } = await open([...more, bridge], { labels, bundles: [guest("vm")], connections: [to("vm", "shop")] });
+    assert.deepEqual(published, [{ bundle: "shop", port: "http", hostPort: 30099 }]);
   });
 }
 
@@ -266,23 +263,15 @@ test("a Service publishes an open port by its number only where it is that in ea
   const beside = (labels, sp) => shop([...turns, service("web", WEB, [http({ targetPort: "http" })]), outside([sp], { type: "NodePort" }, labels)], { ports: [EDGE] });
   await beside(WEB, unmarked({ targetPort: "http" }));
   await beside({ ...WEB, turn: "a" }, unmarked());
-  for (const labels of [WEB, { ...WEB, turn: "b" }]) await assert.rejects(beside(labels, unmarked()), /Service "web-outside" has type "NodePort", .*, "http" among them\. .* \(one into port "http" is, at port "http" of the pods of Service "web"\)$/);
+  for (const labels of [WEB, { ...WEB, turn: "b" }]) await assert.rejects(beside(labels, unmarked()), /Service "web-outside" has type "NodePort", .*, "http" among them\. .* \(port "http" has it, at port "http" of the pods of Service "web"\)\./);
 });
 
-/** What makes shop's "http" a port reached from outside the cluster: its `expose`, or the connection of a microvm bundle. */
-const OPEN = [
-  ['cluster.toml gives the second alone expose = "edge"', { ports: [EDGE, ADMIN] }],
-  ["a microvm bundle dials the second alone, through a node port", { ports: [HTTP, ADMIN], bundles: [guest("vm")], connections: [to("vm", "shop")] }],
-];
-
 test("a port that two Services send to is open or not at each alike", async () => {
-  const both = (inside, open, how = OPEN[0][0]) => `Service "${inside}" port "admin" goes to the port of its pods that port "http" of Service "${open}" goes to (8080), and ${how}. ` +
-    'Whoever reaches the second reaches the first, so an edge into "admin" would not be held at "policy" (ADR-0070 §3). Give each a port of its own, or give "admin" expose = "edge" too';
-  for (const [how, options] of OPEN) {
-    const split = (targetPort) => shop([web, service("web", WEB, [http()]), service("web-admin", WEB, [admin({ targetPort })])], options);
-    await split("admin");
-    for (const targetPort of [8080, "http"]) await refused(split(targetPort), both("web-admin", "web", how));
-  }
+  const split = (targetPort) => shop([web, service("web", WEB, [http()]), service("web-admin", WEB, [admin({ targetPort })])], { ports: [EDGE, ADMIN] });
+  const both = (inside, open) => `Service "${inside}" port "admin" goes to the port of its pods that port "http" of Service "${open}" goes to (8080), and cluster.toml gives the second alone ` +
+    'expose = "edge". Whoever reaches the second reaches the first, so an edge into "admin" would not be held at "policy" (ADR-0070 §3). Give the two one expose, or a port each';
+  await split("admin");
+  for (const targetPort of [8080, "http"]) await refused(split(targetPort), both("web-admin", "web"));
   // It is told of the Service that sends to those pods, where another has the open port too.
   const replica = (...ports) => service(`replica${ports[0].name === "admin" ? "-admin" : ""}`, { [NAME]: "replica" }, ports);
   await refused(shop([
@@ -416,86 +405,4 @@ test("a microvm bundle dials the node port of the Service that presents the port
   assert.deepEqual(read(beside([http({ port: 80, targetPort: 8080, nodePort: 30090 })])), [30090]);
   // One of the declared number is not what is dialled in this env.
   assert.throws(() => read(beside([http({ nodePort: 30090 })])), /^Error: bundle "shop" manifest shop\.yaml: a microvm bundle dials port "http" of bundle "shop" at a node port on this host, and no Service states one for it: Service "shop" has type "ClusterIP"\. /);
-});
-
-test("the port a microvm bundle dials has a Service of its own, as its manifest's header says, and the bundle's others are held", async () => {
-  const { cluster, manifests } = await declared(
-    [{ ...bundle("shop"), ports: [HTTP, ADMIN] }, bundle("ops"), guest("vm")],
-    [to("vm", "shop"), { ...to("ops", "shop", "shop", "admin"), minStrength: "policy" }],
-  );
-  const says = 'bundle "shop" manifest shop.yaml: ';
-  assert.deepEqual(headerOf(manifests.shop).slice(-8), [
-    '`cloister cluster k8s` admits its declared callers: vm, ops, and on port "http" every source.',
-    '"vm" dials it from the host, through a node port that a Service states, and a caller',
-    'through a node port has no pod to select. So an edge into port "http" is "none" (ADR-0070 §3).',
-    "",
-    "The node port is yours to choose, in this file (ADR-0070 §2): add a second Service, of",
-    '`type: NodePort`, for port "http" alone, with a `nodePort`. `cloister cluster k8s` reads it here,',
-    'and refuses the manifest until it has one. The Service here stays ClusterIP: it has port "admin"',
-    "too, which cluster.toml lets nobody outside the cluster reach.",
-  ]);
-  const place = (change = () => {}) => {
-    const made = { ...manifests, shop: editYaml(manifests.shop, change) };
-    const [edge] = bridgedEdges({ bundles: cluster.bundles, connections: cluster.connections, env: ENV, readManifest: (path) => made[path.replace(/\.yaml$/, "")] });
-    return { edge, ...lowered({ cluster, manifests: made }) };
-  };
-  const at = `${says}a microvm bundle dials port "http" of bundle "shop" at a node port on this host, and no Service states one for it: Service "shop" has type "ClusterIP". `;
-  assert.throws(() => place(), new Error(`${at}Cloister reads the port from the operator's manifest and does not choose it: add a Service of \`type: NodePort\` for port "http" alone, with a \`nodePort\``));
-  // The Service that has both would put both on the nodes.
-  assert.throws(() => place(nodePort("shop")), new Error(
-    `${says}Service "shop" ${BY_NODE}${IN}"admin" among them. ${WHY}${STAYS_INSIDE}, and publish "http" by a second Service, for that port alone.${ways('"admin"', 'Service "shop"')}`,
-  ));
-
-  const { edge, files, published } = place((docs) => {
-    const { spec } = objectIn(docs, "Service", "shop");
-    docs.push(service("shop-http", spec.selector, [{ ...spec.ports[0], nodePort: 30080 }], { type: "NodePort" }));
-  });
-  assert.deepEqual([edge.port, edge.hostPort, published], ["http", 30080, []]);
-  const policies = files.filter(({ path }) => path.endsWith("/20-networkpolicy.yaml")).flatMap(({ content }) => objectsIn(content));
-  const pod = podAt(manifests.shop, "shop");
-  const reached = [["ops", podAt(manifests.ops, "ops")], ["a pod that is no bundle's", PASSER_BY], ["the host", OUTSIDE]]
-    .map(([from, caller]) => [from, NUMBERS.filter((port) => goesThrough(policies, caller, pod, port))]);
-  assert.deepEqual(reached, [["ops", [8080, 9090]], ["a pod that is no bundle's", [8080]], ["the host", [8080]]]);
-  assert.deepEqual(clusterGraph(cluster, ENV).edges.map((e) => [e.from, e.carrier.match(/port "[a-z]+"/)[0], e.strength]), [["vm", 'port "http"', "none"], ["ops", 'port "admin"', "policy"]]);
-});
-
-test("a port is dialled in the bundle that a microvm bundle's connection names, and in no other that has one of its name", async () => {
-  const published = [web, service("web", WEB, [http()], { type: "NodePort" })];
-  const dialled = (target) => shop(published, { bundles: [bundle("other"), guest("vm")], connections: [to("vm", target)] });
-  await dialled("shop");
-  await refused(dialled("other"), `Service "web" ${BY_NODE}${IN}"http" among them. ${WHY}${STAYS_INSIDE}.${ways('"http"', null)}`);
-});
-
-test("each microvm bundle that dials a port is named, in its manifest's header and in the reason cluster graph gives", async () => {
-  const { cluster, manifests } = await declared([bundle("shop"), guest("vm"), guest("other")], [to("vm", "shop"), to("other", "shop", "till")]);
-  assert.ok(headerOf(manifests.shop).includes('"vm", "other" dial it from the host, through a node port that a Service states, and a caller'));
-  for (const { strength, why } of clusterGraph(cluster, ENV).edges) {
-    assert.equal(strength, "none");
-    assert.ok(why.startsWith('port "http" of "shop" is dialled from the host through its node port, for "vm"\'s connection "shop" and "other"\'s connection "till". '), why);
-  }
-});
-
-test("a lowered manifest's header and cluster k8s say alike which Service states a dialled port's node port", async () => {
-  const [IT, SECOND] = ["give the Service `type: NodePort`", "add a second Service, of"];
-  const STATE = 'state a `nodePort` on that port of Service "shop"';
-  const ADD = 'add a Service of `type: NodePort` for port "http" alone, with a `nodePort`';
-  for (const [what, ports, connections, header, says] of [
-    ["the bundle's one port", [HTTP], [], IT, `${STATE}, with \`type: NodePort\``],
-    ["one beside a port that callers of any kind reach", [HTTP, { ...ADMIN, expose: "edge" }], [], IT, `${STATE}, with \`type: NodePort\``],
-    ["one beside another that is dialled", [HTTP, ADMIN], [to("vm", "shop", "second", "admin")], IT, `${STATE}, with \`type: NodePort\``],
-    ["one beside a port that nobody outside the cluster reaches", [HTTP, ADMIN], [], SECOND, ADD],
-  ]) {
-    const { cluster, manifests } = await declared([{ ...bundle("shop"), ports }, guest("vm")], [to("vm", "shop"), ...connections]);
-    const line = headerOf(manifests.shop).find((l) => l.startsWith("The node port is yours to choose"));
-    assert.equal(line, `The node port is yours to choose, in this file (ADR-0070 §2): ${header}`, what);
-    const read = (text) => bridgedEdges({ bundles: cluster.bundles, connections: cluster.connections, env: ENV, readManifest: () => text }).map((e) => [e.port, e.hostPort]);
-    const refusal = (port, advice) => (error) => error.message.startsWith(`bundle "shop" manifest shop.yaml: a microvm bundle dials port "${port}" of bundle "shop" `) && error.message.endsWith(`does not choose it: ${advice}`);
-    assert.throws(() => read(manifests.shop), refusal("http", says), what);
-    if (header === SECOND) continue; // The test above adds it.
-    const published = editYaml(manifests.shop, nodePort("shop"));
-    // A second port that is dialled states one too, on the Service that has the type now.
-    if (connections.length > 0) assert.throws(() => read(published), refusal("admin", STATE), what);
-    else assert.deepEqual(read(published), [["http", 30080]], what);
-    lowered({ cluster, manifests: { ...manifests, shop: published } });
-  }
 });

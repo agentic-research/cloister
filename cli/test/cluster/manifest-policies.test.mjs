@@ -47,7 +47,7 @@ const serviceOf = (ports, selector, at, name = "web") => ({
   spec: { selector, ports: ports.map((p) => ({ name: p.name, port: p.port, appProtocol: p.appProtocol, targetPort: at(p.name) })) },
 });
 /** Which numbers each of `ports` is in a pod of a manifest that holds `objects` (`servicesOf`). */
-const numbersIn = (ports, objects) => servicesOf({ name: "web", ports }, [{ path: "web.yaml", label: "web.yaml", objects }], { dialled: new Set() }).numbersIn;
+const numbersIn = (ports, objects) => servicesOf({ name: "web", ports }, [{ path: "web.yaml", label: "web.yaml", objects }], { bridged: false }).numbersIn;
 const declaredPort = (name, port, expose) => ({ name, port, appProtocol: "art.http", expose });
 
 /** Who is declared to reach web, and where: every pod of orders and of billing, and those of the Knative Service queue. */
@@ -301,14 +301,14 @@ test("whom a manifest admits to a port with expose = \"edge\" is a note, and tha
 
 test("a port a microvm bundle dials admits every source already, so no note is made of it and none need be lowered for it", async () => {
   const bundles = [...SHOP, guest("vm")];
+  const publish = (docs) => {
+    const { spec } = objectIn(docs, "Service", "web");
+    spec.type = "NodePort";
+    for (const [i, port] of spec.ports.entries()) port.nodePort = 30080 + i;
+  };
   const run = async (port, edit = () => {}) => {
     const { cluster, manifests } = await declared(bundles, [...INTO_ADMIN, to("vm", "web", "dial", port)]);
-    const web = editYaml(manifests.web, (docs) => {
-      const { spec } = objectIn(docs, "Service", "web");
-      const dialled = { ...named(spec.ports, port, "ports"), nodePort: 30080 };
-      docs.push({ apiVersion: "v1", kind: "Service", metadata: { name: "web-outside" }, spec: { type: "NodePort", selector: { ...spec.selector }, ports: [dialled] } });
-      edit(docs);
-    });
+    const web = editYaml(manifests.web, (docs) => { publish(docs); edit(docs); });
     return { lowered: manifests.web, ...lowered({ cluster, manifests: { ...manifests, web } }) };
   };
   const dialled = await run("http");
@@ -316,7 +316,7 @@ test("a port a microvm bundle dials admits every source already, so no note is m
   // Any source may be named at that port, and at no other of the bundle's.
   await run("admin", having(policy("theirs", { ports: [{ port: 9090 }] })));
   await assert.rejects(run("http", having(policy("theirs", { ports: [{ port: 9090 }] }))), /NetworkPolicy "theirs" admits every source at TCP port 9090, .*callers of any kind may reach "http" \(TCP port 8080 of its pods\) of "web"/);
-  // With an edge port beside the one it dials, that one's policy is lowered. No other port keeps the Service inside.
+  // With an edge port beside the one it dials, that one's policy is lowered. The Service publishes each of its ports whatever they are.
   const both = await run("admin");
   assert.deepEqual(objectsIn(both.lowered).map((o) => o.metadata.name), ["web", "web", "web-edge"]);
   assert.deepEqual(both.edgePorts.map(({ port, admitted }) => [port, admitted.map((a) => a.source)]), [["http", ["every source"]]]);
@@ -549,7 +549,7 @@ test("a Service whose every port has expose = \"edge\" may publish them, and one
   assert.deepEqual(await publishedBy(ONE_PORT, serving({}, { nodePort: 30081 })), []);
   await assert.rejects(publishedBy(ONE_PORT, serving({ type: "NodePort" }, { nodePort: "30081" })), /Service "web" port "http" has nodePort "30081", which is not an integer 1-65535/);
   for (const spec of ways) {
-    await assert.rejects(publishedBy([WEB], serving(spec)), /so it publishes its ports outside the cluster's network, "admin" among them\..*say so in cluster\.toml: by expose = "edge"/s);
+    await assert.rejects(publishedBy([WEB], serving(spec)), /so it publishes its ports outside the cluster's network, "admin" among them\..*declare it with expose = "edge"/s);
   }
   // A port of the Service that cluster.toml does not declare is published with the rest.
   const extra = (docs) => { serving({ type: "NodePort" })(docs); objectIn(docs, "Service", "web").spec.ports.push({ name: "metrics", port: 9100 }, { port: 9200 }); };
@@ -572,7 +572,7 @@ test("two ports of a Service that reach one port of its pods have one expose", a
   for (const targetPort of [8080, "http"]) {
     await assert.rejects(
       publishedBy([WEB], same(targetPort)),
-      /: Service "web" port "admin" goes to the port of its pods that port "http" goes to \(8080\), and cluster\.toml gives the second alone expose = "edge"\. Whoever reaches the second reaches the first, so an edge into "admin" would not be held at "policy" \(ADR-0070 §3\)\. Give each a port of its own, or give "admin" expose = "edge" too$/,
+      /: Service "web" port "admin" goes to the port of its pods that port "http" goes to \(8080\), and cluster\.toml gives the second alone expose = "edge"\. Whoever reaches the second reaches the first, so an edge into "admin" would not be held at "policy" \(ADR-0070 §3\)\. Give the two one expose, or a port each$/,
     );
   }
   const open = { ...WEB, ports: WEB.ports.map((p) => ({ ...p, expose: "edge" })) };

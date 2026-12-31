@@ -28,7 +28,7 @@ import { parseAllDocuments } from "yaml";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { publishNodePort } from "./publish-node-port.mjs";
 
-/** Each node port the smoke publishes a port at, in a manifest `cluster lower` writes: the file, the Service port, and the number. */
+/** Each node port the smoke gives a Service `cluster lower` writes: the file, the Service port, and the number. */
 export const KIND_SMOKE_NODE_PORTS = Object.freeze({
   published: Object.freeze({ file: "published.yaml", port: "http", nodePort: 30080 }),
   front: Object.freeze({ file: "front.yaml", port: "http", nodePort: 30081 }),
@@ -53,8 +53,8 @@ export function asTheKindSmokeEdits(dir) {
 /**
  * Take out of the scenario's cluster.toml that `vm` dials `published`, that
  * `reader` calls hosts outside the cluster, and the bundle `values`. No microVM
- * dials `published` then, so no Service of its states a node port: the manifest
- * that holds one is removed, for `cluster lower` to write again. And name whom
+ * dials `published` then, so its Service publishes no node port: the manifest
+ * that gave it one is removed, for `cluster lower` to write again. And name whom
  * the policy in `front`'s manifest admits, where it admitted every source.
  *
  * @param {string} dir the cluster directory
