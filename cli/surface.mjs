@@ -562,11 +562,8 @@ export const COMMANDS = [
       "port must be dialled on 80 (set with [[bundles.placements.ports]] when the " +
       "workload listens elsewhere), the appProtocol must match the http1 or h2c wire, " +
       "and `expose` must agree with the Service's route visibility. expose = " +
-      "\"edge\" requires the label networking.knative.dev/visibility: cluster-local absent, " +
-      "and any other bundle requires it, one that exposes no port too. Nothing else in the manifest " +
-      "leads callers there from outside the cluster (ADR-0070 §2): a DomainMapping and a Route are refused " +
-      "unless they lead to a Knative Service whose port has expose = \"edge\", and an Ingress, a route of the " +
-      "Gateway API and a Service of type NodePort or LoadBalancer are refused. An edge between a kubernetes and a " +
+      "\"cluster\" requires the label networking.knative.dev/visibility: cluster-local, " +
+      "and expose = \"edge\" requires it absent. An edge between a kubernetes and a " +
       "knative bundle is lowered: a knative caller is admitted by the kubernetes " +
       "target's NetworkPolicy (strength \"policy\"), and a kubernetes caller reaches a " +
       "knative target that nothing fences from in-cluster callers (strength \"none\"). " +

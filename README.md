@@ -202,8 +202,7 @@ It prints each one, exits 3 and writes nothing.
 
 A Knative Service is checked the same way, and so are its route's visibility
 and port. Its manifest is copied, and a policy holds what its pods may call. No
-policy says who may call it, so nothing else in its manifest may lead callers
-there from outside the cluster.
+policy says who may call it.
 
 `apply.sh` applies each directory in its namespace, and `kind.conf` describes a
 kind cluster to apply them to. Cloister prints how to run them and runs
@@ -594,8 +593,7 @@ for its agent through the shim.
   checked, and waits on ley-line-open's broker.
 - **A secret reaches a microVM only through the vault.** A launch plan carries
   no secret, so a secret env row on a microVM bundle is refused.
-- **Nothing holds who calls a `knative` bundle from inside its cluster.** A
-  `cloudRun` one is compared with its plan, and nothing is enforced.
+- **`knative` and `cloudRun` are checked, not enforced.**
 - **Launch plans are pinned by digest**, not signed.
 - **Receipts go back to the caller.** The gateway keeps no copy.
 - **An editor has no signer of its own.** Outside `cloister run`, a client of

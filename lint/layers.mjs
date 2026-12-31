@@ -279,7 +279,6 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/k8s-privileges.mjs": "driver/kubernetes",
   "cli/lib/cluster/emit-workload.mjs": "driver/kubernetes",
   "cli/lib/cluster/k8s-run.mjs": "driver/kubernetes",
-  "cli/lib/cluster/knative-routes.mjs": "driver/kubernetes",
   "cli/lib/cluster/manifest-addresses.mjs": "driver/kubernetes",
   "cli/lib/cluster/manifest-objects.mjs": "driver/kubernetes",
   "cli/lib/cluster/manifest-pods.mjs": "driver/kubernetes",

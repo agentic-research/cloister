@@ -20,11 +20,10 @@ import { isObject } from "./manifest-objects.mjs";
 import { SERVICE } from "./manifest-services.mjs";
 
 /**
- * The kinds of Kubernetes' own, and of Knative's, whose objects are in no namespace,
- * by their API group and whatever the version: each that the API server of kind
- * 0.33.0, which is release 1.37.0, has with all of its APIs turned on, and the one
- * that Knative Serving 1.24.0 adds. An object of one that states a namespace is taken
- * all the same, and is in none. CI asks the servers it runs again
+ * Kubernetes' own kinds whose objects are in no namespace, by their API group and
+ * whatever the version: each that the API server of kind 0.33.0, which is release
+ * 1.37.0, has with all of its APIs turned on. An object of one that states a
+ * namespace is taken all the same, and is in none. CI asks the server it runs again
  * (dev/cluster-kinds.mjs).
  */
 export const OF_THE_CLUSTER = Object.freeze(Object.entries({
@@ -40,7 +39,6 @@ export const OF_THE_CLUSTER = Object.freeze(Object.entries({
   "certificates.k8s.io": ["CertificateSigningRequest", "ClusterTrustBundle"],
   "flowcontrol.apiserver.k8s.io": ["FlowSchema", "PriorityLevelConfiguration"],
   "internal.apiserver.k8s.io": ["StorageVersion"],
-  "networking.internal.knative.dev": ["ClusterDomainClaim"],
   "networking.k8s.io": ["IPAddress", "IngressClass", "ServiceCIDR"],
   "node.k8s.io": ["RuntimeClass"],
   "rbac.authorization.k8s.io": ["ClusterRole", "ClusterRoleBinding"],
@@ -51,9 +49,8 @@ export const OF_THE_CLUSTER = Object.freeze(Object.entries({
 }).flatMap(([group, kinds]) => kinds.map((kind) => Object.freeze({ group, kind }))));
 
 const APART = "An object that is in no namespace is for whoever runs the cluster to apply, before these manifests and apart from them.";
-const ADDRESSES = "The cluster gives a Service its addresses. Where callers outside it reach a port (expose = \"edge\") of a bundle placed kubernetes, give that port's Service " +
-  "type LoadBalancer, or NodePort for a port of each node. One placed knative needs none for it, since Knative gives it a route. Whoever runs the cluster may apply a Service that lists " +
-  "an address, apart from these manifests.";
+const ADDRESSES = "The cluster gives a Service its addresses. Where callers outside it reach a port (expose = \"edge\"), give that port's Service type LoadBalancer, " +
+  "or NodePort for a port of each node. Whoever runs the cluster may apply one that lists an address, apart from these manifests.";
 const ENDS = "The cluster writes by itself which pods answer for a Service, from its selector. A program that calls a host outside the cluster is given that host's address, and needs no Service for it.";
 const RIGHTS = "What a bundle's account may do in the bundle's own namespace is for a Role and a RoleBinding, which its manifest may hold.";
 const CONTROLLER = "What answers for the whole cluster, such as a controller with kinds of its own, is no bundle: apply all of it apart, and name " +
@@ -63,8 +60,6 @@ const INSTEAD = Object.freeze({
   Namespace: "A Knative bundle's manifest may declare the Namespace that its Service states (metadata.namespace), and no other.",
   PersistentVolume: "A pod takes a PersistentVolume by a claim (persistentVolumeClaim), which its manifest may hold. " +
     "The volume is to name that claim (claimRef), since the first that fits takes one that names none, another bundle's too.",
-  ClusterDomainClaim: "A bundle's manifest asks for a name outside the cluster by a DomainMapping. Whoever runs the cluster gives the bundle's namespace that " +
-    "name, or lets each namespace take one (autocreate-cluster-domain-claims, in Knative's config-network).",
   ClusterRole: RIGHTS,
   ClusterRoleBinding: RIGHTS,
   APIService: CONTROLLER,

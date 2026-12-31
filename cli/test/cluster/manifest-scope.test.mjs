@@ -37,7 +37,7 @@ const holding = (...objects) => (docs) => { docs.push(...structuredClone(objects
 const RBAC = "rbac.authorization.k8s.io/v1";
 const of = (name, kind, file = name) => `bundle "${name}" manifest ${file}.yaml: ${kind}`;
 
-test("a bundle's manifest holds no object of a kind of Kubernetes' own or Knative's that is in no namespace, in a kubernetes bundle and in a Knative one", async () => {
+test("a bundle's manifest holds no object of a kind of Kubernetes' own that is in no namespace, in a kubernetes bundle and in a Knative one", async () => {
   const stated = [
     ["v1", "PersistentVolume"], ["v1", "Node"], [RBAC, "ClusterRole"], [RBAC, "ClusterRoleBinding"], ["apiextensions.k8s.io/v1", "CustomResourceDefinition"],
     ["admissionregistration.k8s.io/v1", "MutatingWebhookConfiguration"], ["admissionregistration.k8s.io/v1", "ValidatingWebhookConfiguration"],
@@ -45,11 +45,9 @@ test("a bundle's manifest holds no object of a kind of Kubernetes' own or Knativ
     ["storage.k8s.io/v1", "StorageClass"], ["networking.k8s.io/v1", "IngressClass"], ["node.k8s.io/v1", "RuntimeClass"],
     // Whatever the version.
     ["storage.k8s.io/v1beta1", "StorageClass"], ["resource.k8s.io/v1alpha3", "DeviceClass"],
-    // Knative's own, by which a namespace has a name outside the cluster.
-    ["networking.internal.knative.dev/v1alpha1", "ClusterDomainClaim"],
   ];
   const all = OF_THE_CLUSTER.filter(({ kind }) => kind !== "Namespace").map(({ group, kind }) => [group === "" ? "v1" : `${group}/v1`, kind]);
-  assert.equal(all.length, 39);
+  assert.equal(all.length, 38);
   for (const placed of ["kubernetes", "knative"]) for (const [apiVersion, kind] of [...stated, ...all]) {
     assert.deepEqual(await saidOf([bundle("app", placed)], { app: holding(object(apiVersion, kind)) }), [of("app", `${kind} "it"`)], `${apiVersion} ${kind}, ${placed}`);
   }
@@ -62,9 +60,9 @@ test("an object that is the whole cluster's is so whatever namespace it states",
   }
 });
 
-test("a manifest may hold what is in a namespace, and cloister does not know a kind that is neither Kubernetes' own nor Knative's", async () => {
+test("a manifest may hold what is in a namespace, and cloister does not know a kind that is not Kubernetes' own", async () => {
   const objects = [
-    object("v1", "PersistentVolumeClaim"), object("v1", "ServiceAccount"), object(RBAC, "Role"), object(RBAC, "RoleBinding"),
+    object("v1", "PersistentVolumeClaim"), object("v1", "ServiceAccount"), object(RBAC, "Role"), object(RBAC, "RoleBinding"), object("networking.k8s.io/v1", "Ingress"),
     object("autoscaling/v2", "HorizontalPodAutoscaler"), object("policy/v1", "PodDisruptionBudget"), object("scheduling.k8s.io/v1beta1", "PodGroup"),
     // Of these, only the object that defines the kind says whether it is in a namespace.
     object("example.com/v1", "ClusterRole"), object("example.com/v1", "Namespace"), object("cert-manager.io/v1", "Certificate"),
@@ -136,7 +134,7 @@ test("the refusal names each such thing at once, with what to do, and what it sa
   const wide = [
     object("apiextensions.k8s.io/v1", "CustomResourceDefinition", "widgets.example.com"), object(RBAC, "ClusterRole", "app"), object(RBAC, "ClusterRoleBinding", "app"),
     object("v1", "PersistentVolume", "data"), { ...object("v1", "Service", "front"), spec: { selector: { app: "front" }, externalIPs: ["203.0.113.7"] } },
-    object("discovery.k8s.io/v1", "EndpointSlice", "front"), object("networking.internal.knative.dev/v1alpha1", "ClusterDomainClaim", "app.example.org"), object("scheduling.k8s.io/v1", "PriorityClass", "first"),
+    object("discovery.k8s.io/v1", "EndpointSlice", "front"), object("scheduling.k8s.io/v1", "PriorityClass", "first"),
   ];
   const untold = (docs) => { delete objectIn(docs, "Deployment", "db").spec.template.spec.automountServiceAccountToken; };
   const APART = "Take each out of its manifest.\nAn object that is in no namespace is for whoever runs the cluster to apply, before these manifests and apart from them.";
@@ -151,7 +149,6 @@ a bundle's manifest holds what is in its own namespace, and nothing that is the 
   bundle "app" manifest app.yaml: PersistentVolume "data"
   bundle "app" manifest app.yaml: the addresses that Service "front" lists (externalIPs)
   bundle "app" manifest app.yaml: the addresses that EndpointSlice "front" lists
-  bundle "app" manifest app.yaml: ClusterDomainClaim "app.example.org"
   bundle "app" manifest app.yaml: PriorityClass "first"
   bundle "web" manifest web.yaml: Namespace "shop"
 ${APART}
@@ -159,12 +156,9 @@ What answers for the whole cluster, such as a controller with kinds of its own, 
 (kubernetesService, ADR-0069 §1).
 What a bundle's account may do in the bundle's own namespace is for a Role and a RoleBinding, which its manifest may hold.
 A pod takes a PersistentVolume by a claim (persistentVolumeClaim), which its manifest may hold. The volume is to name that claim (claimRef), since the first that fits takes one that names none, another bundle's too.
-The cluster gives a Service its addresses. Where callers outside it reach a port (expose = "edge") of a bundle placed kubernetes, give that port's Service \
-type LoadBalancer, or NodePort for a port of each node. One placed knative needs none for it, since Knative gives it a route. Whoever runs the cluster may apply a Service that lists \
-an address, apart from these manifests.
+The cluster gives a Service its addresses. Where callers outside it reach a port (expose = "edge"), give that port's Service type LoadBalancer, or NodePort for a port \
+of each node. Whoever runs the cluster may apply one that lists an address, apart from these manifests.
 The cluster writes by itself which pods answer for a Service, from its selector. A program that calls a host outside the cluster is given that host's address, and needs no Service for it.
-A bundle's manifest asks for a name outside the cluster by a DomainMapping. Whoever runs the cluster gives the bundle's namespace that name, or lets each namespace take one \
-(autocreate-cluster-domain-claims, in Knative's config-network).
 A Knative bundle's manifest may declare the Namespace that its Service states (metadata.namespace), and no other.`);
     return true;
   });

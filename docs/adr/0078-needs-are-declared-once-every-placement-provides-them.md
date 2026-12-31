@@ -73,10 +73,6 @@ Amended a fifth time 2026-12-31 (§12, §14, §15): a bundle's manifest holds
 nothing that is the whole cluster's, and lets no program of its bundle undo what
 holds it.
 
-Amended a sixth time 2026-12-31 (§15): no program leads callers outside the
-cluster to a Knative bundle, or has Knative run pods in a `kubernetes` one's
-namespace.
-
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -1255,9 +1251,7 @@ kubernetes bundle's manifest and in a Knative one's, but for the bundle's own
 Namespace. A Knative bundle's is the one that its Service states. The kinds are
 Kubernetes' own: 39 of them, as the API server of kind 0.33.0, which is release
 1.37.0, lists them with all of its APIs turned on
-(`cli/lib/cluster/manifest-scope.mjs`). *Amended the same day:* and the one that
-Knative Serving 1.24.0 adds, a ClusterDomainClaim, which gives a namespace a
-name outside the cluster.
+(`cli/lib/cluster/manifest-scope.mjs`).
 
 Whoever runs the cluster applies such an object, before these manifests and
 apart from them. What a bundle wants of one has a way of its own in a manifest:
@@ -1293,8 +1287,7 @@ these. Each was tried, on kind 0.33.0 or on the release named.
 | change the address its pods are known by | a write of a pod's `status` | The cluster's network knows a pod by the address that its status states. While that was another, until its node put the right one back, a pod that nobody may call was called, and one that may call nobody called another namespace's |
 | take an address that is not its bundle's | a new or changed Service, or a write of its `status` | As above. A Service answers at an address that its status states, too |
 | send its callers to an address that is not its bundle's | a new or changed EndpointSlice or Endpoints | As above, and a host outside the cluster was sent part of the calls as well, where the caller may call one. A Knative bundle's calls all went where its revision's Endpoints said |
-| publish its bundle outside the cluster, for a Knative bundle | a new or changed Knative Service, Route or DomainMapping. *Amended the same day:* or whatever else leads callers there from outside, such as an Ingress or a Service (ADR-0070 §2) | A port's `expose` says whether a Knative bundle answers outside, and its Service's label holds that (ADR-0070 §2). A program took the label off, and its bundle answered there. It did so by a Route that the program wrote too, and by a DomainMapping, where the cluster lets one claim its name |
-| *Added the same day:* have Knative run pods there, for a `kubernetes` bundle | a new or changed Knative Service, Configuration or Revision | A Knative Service in the namespace of such a bundle was answered from outside the cluster, though the policies there admit nobody (ADR-0070 §2) |
+| publish its bundle outside the cluster | a new or changed Knative Service, Route or DomainMapping | A port's `expose` says whether a Knative bundle answers outside, and its Service's label holds that (ADR-0070 §2). A program took the label off, and its bundle answered there. It did so by a Route that the program wrote too, and by a DomainMapping, where the cluster lets one claim its name |
 | say what room the cluster's storage has | a new or changed CSIStorageCapacity | The scheduler goes by one in any namespace. It chose a node for another bundle's pod on the word of one |
 | take a device that another bundle holds | a write of a ResourceClaim's `status` | On release 1.34.0 a claim whose status named the device of another's was given it. Release 1.37.0 asks for a right that no Role gives |
 | take rights that it was not given | `escalate` on a Role, `bind` on one or on a ClusterRole | The API server lets an account give no more than it has, but for these two |
@@ -1319,14 +1312,12 @@ these manifests.
 - what §12 and §14 leave open of a pod that no manifest shows, which a program
   makes by its rights too;
 - another way in to a Knative bundle that its manifest holds beside its Service,
-  such as a Route, whatever its port's `expose` says (ADR-0070 §2). *Amended the
-  same day:* each is held to the port now;
-- the name of a host that an Ingress or a DomainMapping states, which another
-  bundle's may state too, in a manifest or as a program writes one;
-- a kind that is neither Kubernetes' own nor Knative's. Its
-  CustomResourceDefinition says whether it is in a namespace, and no bundle's
-  manifest holds one. Nor is a rule read that names a network plugin's own
-  policies (ADR-0070 §4);
+  such as a Route, whatever its port's `expose` says (ADR-0070 §2);
+- the name of a host that an Ingress states, which another bundle's may state
+  too, in a manifest or as a program writes one;
+- a kind that is not Kubernetes' own. Its CustomResourceDefinition says whether
+  it is in a namespace, and no bundle's manifest holds one. Nor is a rule read
+  that names a network plugin's own policies (ADR-0070 §4);
 - rights that somebody gives a bundle's account apart from these manifests;
 - a kind that a later release adds, until the list has it. CI asks the API
   server it runs;
@@ -1378,11 +1369,10 @@ Rejected:
 
 Held by `cli/test/cluster/manifest-scope.test.mjs` and
 `cli/test/cluster/manifest-rights.test.mjs`. CI's lowered-kind job asks the API
-server it runs which kinds are in no namespace (`dev/cluster-kinds.mjs`), and
-its lowered-knative job asks one that has Knative. The first also has a program
-that may write Roles and bindings there ask to change its Namespace, the
-policies and quotas there and its pod's address, to write a Service and an
-EndpointSlice, and to give itself more. It is refused each.
+server it runs which kinds are in no namespace (`dev/cluster-kinds.mjs`). It
+also has a program that may write Roles and bindings there ask to change its
+Namespace, the policies and quotas there and its pod's address, to write a
+Service and an EndpointSlice, and to give itself more. It is refused each.
 
 ## Consequences
 

@@ -20,9 +20,9 @@
 and binding, with what to do. Take what is the whole cluster's out of the
 manifest, and have whoever runs the cluster apply it before these manifests. One
 that is on the cluster stays there until somebody deletes it. A PersistentVolume
-that was in a manifest names the claim it is for (`claimRef`). A Service of a
-`kubernetes` bundle that listed `externalIPs` gets type `LoadBalancer` or
-`NodePort`. In place of a ClusterRole and its binding, write a Role and a
-RoleBinding that give what the program needs in its own namespace. The API
-server doesn't change which role a binding gives (`roleRef`): delete a binding
-that is to give another one before you apply it.
+that was in a manifest names the claim it is for (`claimRef`). A Service that
+listed `externalIPs` gets type `LoadBalancer` or `NodePort`. In place of a
+ClusterRole and its binding, write a Role and a RoleBinding that give what the
+program needs in its own namespace. The API server doesn't change which role a
+binding gives (`roleRef`): delete a binding that is to give another one before
+you apply it.

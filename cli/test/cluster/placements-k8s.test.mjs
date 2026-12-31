@@ -351,10 +351,6 @@ const manifestRefusals = [
   ["a Knative Service in place of the core Service",
     (m) => doltServiceIn(m, (service) => { service.apiVersion = "serving.knative.dev/v1beta1"; }),
     /Knative Service "dolt" \(serving\.knative\.dev\/v1beta1\) cannot be a "kubernetes" placement/],
-  // Knative's activator calls the pods of either as it does a Service's.
-  ...["Configuration", "Revision"].map((kind) => [`a Knative ${kind} written by itself`,
-    (m) => `${m}---\napiVersion: serving.knative.dev/v1\nkind: ${kind}\nmetadata:\n  name: worker\n`,
-    new RegExp(`Knative ${kind} "worker" \\(serving\\.knative\\.dev/v1\\) cannot be a "kubernetes" placement\\. Knative's own ingress and activator call its pods`)]),
   ["a Service of an unknown API group in place of the core Service",
     (m) => doltServiceIn(m, (service) => { service.apiVersion = "example.com/v1"; }),
     presentsNone("The manifest holds no core v1 Service")],
@@ -1584,11 +1580,11 @@ test("a short name in that namespace that matches nothing is still not read: it 
   assert.deepEqual(references, []);
 });
 
-test("a Knative Service in a kubernetes bundle's namespace is refused: that namespace's default-deny refuses Knative's ingress and activator", async () => {
+test("a Knative Service in a kubernetes bundle's namespace is refused: that namespace's default-deny would cut Knative off from it", async () => {
   const mixed = KN_HEAD + knBundle("workqueue") + knBundle("reconciler", { kind: "kubernetes" }) + knConnection("policy");
   await assert.rejects(
     lowerKn(mixed, { "workqueue.yaml": ksvc("workqueue", { namespace: "reconciler" }), "reconciler.yaml": CORE_RECONCILER }),
-    /bundle "workqueue" manifest workqueue\.yaml: Knative Service "workqueue" is in namespace "reconciler", which is kubernetes bundle "reconciler"'s own \(one namespace per bundle, named after it\)\. The default-deny NetworkPolicy written there selects every pod in the namespace, and refuses Knative's ingress and activator, which call this Service's pods\. Give the Service another namespace/,
+    /bundle "workqueue" manifest workqueue\.yaml: Knative Service "workqueue" is in namespace "reconciler", which is kubernetes bundle "reconciler"'s own \(one namespace per bundle, named after it\)\. The default-deny NetworkPolicy written there selects every pod in the namespace, so Knative's ingress and activator could not reach this Service's pods\. Give the Service another namespace/,
   );
   // In its own namespace the same pair lowers (the test above this section).
   await lowerKn(mixed, { ...KN_MANIFESTS, "reconciler.yaml": CORE_RECONCILER });

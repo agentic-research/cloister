@@ -94,14 +94,9 @@
 #         that `cluster k8s` refuses in a bundle's manifest (ADR-0078 §15)
 #
 #   knative                test/e2e/lowered-knative/cluster.toml
-#       Knative Serving and Kourier are installed first, in a cluster that has a
-#       domain of its own.
-#       - a Knative Service whose port has expose = "edge" answers a host outside
-#         the cluster, by its own name and by the one that its operator's
-#         DomainMapping gives it (ADR-0070 §2)
-#       - one whose port has not is ready too, and that host finds nothing at its
-#         name
-#       - a kubernetes pod reaches that one over HTTP, through Knative's ingress
+#       Knative Serving and Kourier are installed first.
+#       - the Knative Service becomes ready, and has no route from outside
+#       - a kubernetes pod reaches it over HTTP, through Knative's ingress
 #       - and, as `cluster graph` says ("none"), a pod that is no bundle's
 #         reaches it too. An undeclared bundle does not: its own policy admits
 #         no pod of Knative's ingress
@@ -110,9 +105,6 @@
 #         token for it, by which that server knows it, though Knative takes no
 #         Service that asks for one (ADR-0078 §14)
 #       - an undeclared bundle is REFUSED by that kubernetes Service
-#       - and each kind the cluster has whose objects are in no namespace,
-#         Knative's own among them, is one that `cluster k8s` refuses in a bundle's
-#         manifest (ADR-0078 §15)
 #
 #   drafted                test/e2e/drafted-kind/plan.show.json
 #       A system that lives in GCP, started here as well. Nobody wrote this
@@ -282,30 +274,6 @@ must_answer_on_loopback() { # <bundle> <node port>
     sleep 2
   done
   fail "$1 did not answer at 127.0.0.1:$2, its Service's node port: ${served:-no response}"
-}
-# What the host outside the cluster is answered where it asks Knative's ingress for
-# a name, at the port of the kind node where a load balancer in front of the cluster
-# would: the name of the pod that served it, and the status.
-asked_from_outside() { # <name>
-  docker exec "$OUTSIDE_NAME" curl -sS --max-time 20 -w ' %{http_code}' -H "Host: $1" "http://$EDGE/hostname" 2>&1
-}
-must_answer_outside() { # <bundle> <name>
-  local said=""
-  for _ in $(seq 1 30); do
-    said="$(asked_from_outside "$2")" || true
-    case "$said" in "$1"-*" 200") echo "ok: a host outside the cluster → $1 at $2, answered by ${said% *}"; return 0 ;; esac
-    sleep 2
-  done
-  fail "$1 did not answer a host outside the cluster at $2: $said"
-}
-must_have_no_name() { # <bundle> <name>
-  local said
-  for _ in 1 2 3; do
-    said="$(asked_from_outside "$2")" || true
-    [ "$said" = " 404" ] || fail "a host outside the cluster asks for $1 at $2, and is not told that nothing is there: $said"
-    sleep 2
-  done
-  echo "ok: a host outside the cluster finds nothing at $2"
 }
 # The rights of root's a program keeps, as the kernel writes them: none, those
 # over its container's files and users, and the one to listen below port 1024.
@@ -490,14 +458,10 @@ if [ "$SCENARIO" = "knative" ]; then
   done
   k wait --for=condition=Available deployment --all -n knative-serving --timeout=300s
   k wait --for=condition=Available deployment --all -n kourier-system --timeout=300s
-  # After the wait: Knative's webhook validates these ConfigMaps, and refuses a
-  # change while it is still starting. Beside the ingress, they hold what whoever
-  # runs a cluster sets for a Service to answer outside it: a domain, since with none
-  # no Service does, whatever its label says, and that a namespace takes the name its
-  # DomainMapping asks for.
+  # After the wait: Knative's webhook validates this ConfigMap, and refuses the
+  # change while it is still starting.
   k patch configmap/config-network -n knative-serving --type merge \
-    --patch '{"data":{"ingress-class":"kourier.ingress.networking.knative.dev","autocreate-cluster-domain-claims":"true"}}' >/dev/null
-  k patch configmap/config-domain -n knative-serving --type merge --patch '{"data":{"example.com":""}}' >/dev/null
+    --patch '{"data":{"ingress-class":"kourier.ingress.networking.knative.dev"}}' >/dev/null
 fi
 
 if [ "$SCENARIO" = "kubernetes" ]; then
@@ -850,28 +814,14 @@ else
   for bundle in api client outsider; do
     k rollout status "deployment/$bundle" -n "$bundle" --timeout=180s
   done
-  for bundle in web watcher site; do k wait "ksvc/$bundle" -n "$bundle" --for=condition=Ready --timeout=300s; done
-  k wait domainmapping/site.example.org -n site --for=condition=Ready --timeout=180s
+  for bundle in web watcher; do k wait "ksvc/$bundle" -n "$bundle" --for=condition=Ready --timeout=300s; done
 
-  say "a Knative Service answers a host outside the cluster where its port says so, by its own name and by the one mapped to it"
-  # The port has expose = "edge", so lowering wrote no visibility label, and Knative
-  # gives the Service a name in the cluster's domain. The other name is its
-  # operator's, by a DomainMapping (test/e2e/lowered-knative/site-name.yaml).
-  url="$(k get ksvc site -n site -o jsonpath='{.status.url}')"
-  [ "$url" = "http://site.site.example.com" ] || fail "site's URL is \"$url\", not a name in the cluster's domain"
-  EDGE="$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' "${CLUSTER_NAME}-control-plane"):$(k get service kourier -n kourier-system -o jsonpath='{.spec.ports[?(@.port==80)].nodePort}')"
-  must_answer_outside site site.site.example.com
-  must_answer_outside site site.example.org
-  site="$(k get pods -n site -l serving.knative.dev/service=site --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')"
-  must_keep site "pod/$site" "$NO_RIGHTS" refused site
-  must_hold site "pod/$site" "no token" site
-
-  say "one whose port does not has no name there"
+  say "the Knative Service has no route from outside the cluster"
   # expose = "cluster" was lowered to Knative's visibility label. Knative shows
   # what it made of it in the URL it gives the Service: a cluster-local name.
   url="$(k get ksvc web -n web -o jsonpath='{.status.url}')"
   [ "$url" = "http://web.web.svc.cluster.local" ] || fail "web's URL is \"$url\", not a cluster-local one: it has a route from outside"
-  for name in web.web.example.com web.web.svc.cluster.local; do must_have_no_name web "$name"; done
+  echo "ok: web is reached at $url only"
 
   say "a kubernetes pod reaches the Knative Service, over HTTP"
   # The request is made from inside the client's pod, to the URL in the env var
@@ -952,9 +902,6 @@ else
   all_held "${held[@]}"
 
   must_connect "web → api, still" web "pod/$pod" "$api_hostport" web
-
-  say "each kind here whose objects are in no namespace is one that cluster k8s refuses in a bundle's manifest, Knative's own among them"
-  node "$ROOT/dev/cluster-kinds.mjs" "$CONTEXT"
 fi
 
 say "PASS ($SCENARIO): lowered manifests run on a real cluster, and the declared graph is what the cluster enforces"

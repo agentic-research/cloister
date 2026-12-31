@@ -15,7 +15,7 @@ applied to a different place:
 | Kubernetes | cloister writes the workload, NetworkPolicies that admit only its own pods and its declared callers, and one that holds its pods to the calls it declares. The policies in its manifest are held to the same callers and calls | `policy` |
 | Kubernetes, a port with `expose = "edge"` | the same, and the policies in the bundle's manifest say who else reaches the port | `none` |
 | Kubernetes, a port that a microVM dials | the same, and every source is admitted to the port, since nothing tells a caller through a node port from another | `none` |
-| Knative | cloister writes or checks the Service, which answers outside the cluster only where its port has `expose = "edge"`, and refuses any other way in from there that its manifest holds. Nothing says which in-cluster caller may reach it | `none` |
+| Knative | cloister writes or checks the Service and can keep it off the outside network. Nothing says which in-cluster caller may reach it | `none` |
 | Cloud Run, or anything a plan describes | cloister reads the plan and compares it with the declaration. It writes nothing there | `none` |
 | inside another bundle's workerd (two Workers of one host) | the edge does not leave the process. It is a service binding, written into the host's config from the declared connection. The rail that shows the config gives the target Worker no other way in is not built | `none` |
 | the compose cluster (`cluster up`), a socket in a directory of its own | the directory is a volume mounted only into the bundle that binds there and the bundles wired to it. Holding the mount is the grant | `capability` |

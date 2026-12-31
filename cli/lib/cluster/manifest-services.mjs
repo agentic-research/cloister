@@ -191,7 +191,7 @@ const ON_NODES = Object.freeze({
   NodePort: '"exposed on one port of every node" (ServiceType, core/v1)',
   LoadBalancer: 'which "builds on NodePort" (ServiceSpec.type, core/v1)',
 });
-export const isOnNodes = ({ type }) => Object.hasOwn(ON_NODES, type);
+const isOnNodes = ({ type }) => Object.hasOwn(ON_NODES, type);
 
 /** Ports of a Service as a message names them. */
 const portWords = (ports, word) => ports.map((sp) => JSON.stringify(sp.name ?? sp.port ?? null)).join(` ${word} `);

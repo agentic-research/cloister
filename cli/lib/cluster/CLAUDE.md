@@ -176,9 +176,8 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   holds a manifest's to it, and refuses a pod that asks for what is its node's
   (§12, `k8s-privileges.mjs`): give a pod field that does a rule there, and a row
   of `cli/test/fixtures/pod-levels.mjs`. It refuses a token its bundle has no
-  declared use for (§14), what is the whole cluster's or lets a program undo
-  what holds it (§15, `manifest-scope.mjs`, `manifest-rights.mjs`), and a way in
-  to a Knative bundle that its port does not declare (`knative-routes.mjs`).
+  declared use for (§14), and what is the whole cluster's or lets a program undo
+  what holds it (§15, `manifest-scope.mjs`, `manifest-rights.mjs`).
 - **What follows the declaration on Kubernetes is one object a bundle, always
   written** (ADR-0070 §4). `kubectl apply` removes nothing it is no longer given,
   so with an object for each connection, one taken out would go on being admitted.
@@ -196,4 +195,5 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
 inside a host, or out of one, is a function of the declaration: `insideHostHold`
 and `leavingHostHold` (`cli/lib/cluster/hosts.mjs`, which say what each part
 rests on). `lint:bundle-isolation` holds the rendered config to it, by its Inv
-1, 16, 17 and 19. Change one of the two and change the other (ADR-0089 §4).
+19 and by Inv 1, 16 and 17. Change one of the two and change the other (ADR-0089
+§4).
