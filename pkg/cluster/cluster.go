@@ -652,6 +652,8 @@ type HttpForwardBackend struct {
 	Claims              []string `json:"claims"`
 	// Which MCP revision the gateway speaks to the upstream: 'current' (2025-11-25), 'next' (2026-07-28, sessionless) or 'auto'.
 	ProtocolMode ProtocolMode `json:"protocolMode"`
+	// The name of the vault service that makes the backend's requests, with the credential its server asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding.
+	VaultService string `json:"vaultService"`
 }
 
 type McpTool struct {

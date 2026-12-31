@@ -1271,6 +1271,10 @@ struct DoBackend {
   tools   @2 :List(McpTool);
 }
 
+# An MCP server the gateway is a client of. A backend says how its server is
+# reached in one of two ways: by the name each deployment path has for it
+# (`serviceBinding`, `urlBinding`), or by a vault service, whose credential the
+# server asks for (`vaultService`, ADR-0092).
 struct HttpForwardBackend {
   # Name of the text binding that holds the upstream's URL (e.g.
   # "LLO_MCP_URL"). Cloudflare reaches the upstream by it. A workerd config
@@ -1343,6 +1347,22 @@ struct HttpForwardBackend {
   # default, `current`, capnp's first enumerant, and one that names a mode
   # `ProtocolMode` does not hold is refused where it is read.
   protocolMode @8 :ProtocolMode $Traits.doc("Which MCP revision the gateway speaks to the upstream: 'current' (2025-11-25), 'next' (2026-07-28, sessionless) or 'auto'.");
+
+  # Name of the vault service that asks the upstream for the backend
+  # (ADR-0092): a row of `[[gateway.vaultProxyServices]]`, which says where the
+  # upstream is, which secret goes to it, how it is presented and how often
+  # each caller may call. The vault makes each of the backend's requests, at
+  # the service's `upstreamBaseUrl` as it is declared, so neither the backend
+  # nor its caller ever holds the credential. Naming the service admits the
+  # backend to it, and no peer: `defaultAllowedSubs` says which peers may use it
+  # by the vault's own route.
+  #
+  # It stands in place of `serviceBinding` and `urlBinding`, on both deployment
+  # paths. A backend that gives it and either of them is refused, and so is one
+  # that names a service the gateway does not declare, or one that names no
+  # `credentialBinding`.
+  # Append-only ordinal per ADR-0004.
+  vaultService @9 :Text $Traits.doc("The name of the vault service that makes the backend's requests, with the credential its server asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding.");
 }
 
 enum ProtocolMode $Traits.doc("Which MCP revision the gateway speaks to an mcpProxy upstream.") {
@@ -1667,14 +1687,18 @@ struct VaultProxyService {
   # request may go is the gateway's way out (ADR-0082, amended 2026-12-20).
   upstreamBaseUrl @1 :Text $Traits.doc("The upstream's base URL, to which the request's path is appended: an https:// URL with no username, password, query or fragment, in the form a URL parser writes it.");
 
-  # Glob list of `peerFp` values authorized to use this service, matched by
-  # the vault's own matcher (`checkAccess`, vault/src/vault.ts). Empty list =
-  # deny-all, so an operator opts each caller in.
+  # Glob list of `peerFp` values authorized to use this service by the vault's
+  # own route, matched by the vault's own matcher (`checkAccess`,
+  # vault/src/vault.ts). Empty list = deny-all, so an operator opts each caller
+  # in. A backend that names the service (`vaultService`) is admitted by that,
+  # and opts no peer in (ADR-0092).
   defaultAllowedSubs @2 :List(Text);
 
   # Per-(peerFp, service) bucket capacity in calls/minute, applied by the
   # vault (`declaredRate`, vault/src/rate-bucket.ts). 0 = unlimited (NOT
-  # recommended).
+  # recommended). A request of a backend that names the service counts for the
+  # peer whose own request causes it, and a listing of the server's tools,
+  # which may take several, for the backend (ADR-0092 §4).
   rateLimitPerMinute @3 :UInt32;
 
   # The binding that holds the service's credential, a secret the deployment
@@ -1683,10 +1707,10 @@ struct VaultProxyService {
   # its placement sets from its own store (ADR-0074 §4). On Cloudflare it is
   # the secret `wrangler secret put` gives the Worker under this name.
   #
-  # The vault reads it at each call, for a caller `defaultAllowedSubs` names,
-  # and sends it to `upstreamBaseUrl` as `injection` says. So it is a binding
-  # of its own: the name of a secret the gateway reads for itself is refused
-  # (`SECRET_BINDINGS`, src/core-env.ts).
+  # The vault reads it at each call, for a caller `defaultAllowedSubs` names or
+  # a backend that names the service, and sends it to `upstreamBaseUrl` as
+  # `injection` says. So it is a binding of its own: the name of a secret the
+  # gateway reads for itself is refused (`SECRET_BINDINGS`, src/core-env.ts).
   # The value is never written here: `cloister cluster generate` refuses an
   # env row that writes one as a literal.
   #

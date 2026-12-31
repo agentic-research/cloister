@@ -687,7 +687,7 @@ leyline daemon --mcp-port 8384 --mcp-no-auth
 ```
 
 The daemon listens on loopback. Without `--mcp-no-auth` it asks each caller
-for a token, which the gateway has no way to send
+for a token, which nothing gives the gateway
 ([c](#c-what-no-deployment-does-yet)).
 
 Verify cloister can reach it, through the shim ([§5](#5-smoke-tests)):
@@ -730,7 +730,9 @@ cloister keeps working either way.
 > speaks MCP.
 
 **Nothing gives the gateway the daemon's token** (its own ADR-0022), so the
-daemon is started without that gate. The hop then has no identity, and with no
+daemon is started without that gate. The vault sends a token for a backend
+([ADR-0092](docs/adr/0092-a-backends-credential-is-the-vaults.md)), and over TLS
+alone, which the daemon does not speak. The hop then has no identity, and with no
 identity there is nothing for scope to bind to: `task smoke` verifies
 **dispatch**, not authorization. Do not read a green smoke as evidence the trust
 surface works. Under compose, who may call the daemon is who is on its network,
@@ -1022,6 +1024,10 @@ The vault reads the binding at each call and stores nothing of it, so a key is
 changed where the deployment keeps it. A service that admits callers and whose
 key is not given refuses each call with a 404: the gateway's log names the
 binding, and `cloister cluster generate` names the service.
+
+A `/mcp` backend can use a service too, for an MCP server that asks for a token
+([§12](#12-reference--adding-a-new-mcp-fronted-service), step 3). The service
+needs its key then, whether it admits a caller or not.
 
 ### Vault KEK — never in committed config
 
@@ -1394,7 +1400,8 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
    HTTP that publishes no `server.json`:
    - **`durableObject`** — local DO-backed, like `bead_*`
    - **`mcpProxy`** — an MCP server over HTTP, reached through a URL
-     binding or a service binding. Two flavors via spec flags:
+     binding or a service binding or, where it asks for a token, through the
+     vault (step 3). Two flavors via spec flags:
      - `dynamicTools = true` (ADR-0006) derives the catalog from the
        upstream's `tools/list` and caches it. No hand-written schemas.
        Pair with `stripPrefix` to namespace bare upstream names (e.g.
@@ -1463,6 +1470,43 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
      is an http(s) URL.
    - **On Cloudflare**, the backend reaches its peer through the URL its
      `urlBinding` names, set in `wrangler.toml`'s `[vars]`.
+   - **Through the vault, on either path**, for an MCP server outside the
+     cluster that asks for a token. The backend names a vault service in place
+     of the two bindings, and the vault makes each of its requests with the
+     token in it, so the harness never holds the token
+     ([ADR-0092](docs/adr/0092-a-backends-credential-is-the-vaults.md)):
+
+     ```toml
+     [[gateway.vaultProxyServices]]
+     name               = "tickets"
+     upstreamBaseUrl    = "https://mcp.tickets.example/mcp"
+     credentialBinding  = "TICKETS_TOKEN"
+     injection          = "authorizationBearer"
+     rateLimitPerMinute = 60
+
+     [[routes.mcp.backends]]
+     name          = "tickets"
+     handlesPrefix = "tickets_"
+     kind          = "mcpProxy"
+
+     [routes.mcp.backends.mcpProxy]
+     vaultService = "tickets"
+     dynamicTools = true
+     stripPrefix  = "tickets_"
+     ```
+
+     - `upstreamBaseUrl` is the server's MCP URL. Each request is POSTed to it
+       as you write it, with nothing appended.
+     - The token is the service's key: give it to the gateway, and the
+       gateway's bundle its way out, as [§10](#a-vault-services-key) says.
+     - Leave `defaultAllowedSubs` out. It lists the peers that may call the
+       server themselves, by `/vault/proxy/tickets`, and the tools need none.
+     - `rateLimitPerMinute` holds each peer's calls and, apart from them, the
+       gateway's own listing of the tools, which takes a few requests once a
+       minute. Keep it at 10 or more.
+
+     A `cloister run` gives no service but its harness's own a key, so there
+     such a backend's tools are not listed yet.
 
    A binding the code reads by a fixed name (`env.X`) is typed in `CoreEnv`
    or `Env` (`src/core-env.ts`, `src/types.ts`), and is declared on both

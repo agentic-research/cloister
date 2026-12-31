@@ -844,6 +844,8 @@ const EVERY_PEER = {
             { name: "bound", handlesPrefix: "bound_", kind: { serviceBinding: { binding: "BOUND_MCP" } } },
             { name: "uds", handlesPrefix: "uds_", kind: { udsForward: { companionBinding: "UDS_COMPANION", companionUrlBinding: "UDS_URL", socketPath: "/run/x.sock" } } },
             { name: "net", handlesPrefix: "net_", kind: { leylineNet: { companionBinding: "NET_COMPANION", companionUrlBinding: "NET_URL", upstreamId: "y" } } },
+            // The vault makes this one's requests, so it names no service of its own (ADR-0092).
+            { name: "vaulted", handlesPrefix: "vaulted_", kind: { mcpProxy: { vaultService: "remote", dynamicTools: true } } },
           ],
         },
       },
@@ -877,21 +879,24 @@ test("a declaration that names a service the cluster gives no binding for is ref
   const naming = (left) => JSON.parse(JSON.stringify(EVERY_PEER), (_, value) => (names.some(({ name }) => name === value && name !== left) ? "PEER" : value));
   const what = (gives) => `, so under workerd it would reach nothing. A service is bound by an env row of "gateway" that names a connection (ADR-0075 §14), or by the serviceBinding of an input that runs in no bundle (§17). ${gives} (ADR-0090 §8)`;
   const givesOne = what("This cluster's are PEER");
+  // An mcpProxy backend that no input brings may ask through the vault instead (ADR-0092).
+  const orVault = ". A server outside the cluster is asked through the vault service a backend names as its vaultService (ADR-0092)";
   assert.doesNotThrow(() => renderGatewayConfig(BASE, cluster, naming(undefined)));
   for (const { by, field, name } of names) {
-    assert.throws(() => renderGatewayConfig(BASE, cluster, naming(name)), new Error(`gateway.json: ${by} names "${name}" as its ${field}, and the cluster gives the gateway no service of that name${givesOne}`));
+    const instead = name === "PROXY_MCP" ? orVault : "";
+    assert.throws(() => renderGatewayConfig(BASE, cluster, naming(name)), new Error(`gateway.json: ${by} names "${name}" as its ${field}, and the cluster gives the gateway no service of that name${givesOne}${instead}`));
   }
   // One that gives a URL's name alone is reached where a deployment holds URLs.
   const alone = naming(undefined);
   const backends = alone.routes[2].kind.mcp.backends;
   delete backends[1].kind.mcpProxy.serviceBinding;
-  assert.throws(() => renderGatewayConfig(BASE, cluster, alone), new Error(`gateway.json: backend "proxy" of the route "/mcp" gives no serviceBinding, only the URL var "PROXY_URL", and a workerd config holds no URL (ADR-0090 §5)${givesOne}`));
+  assert.throws(() => renderGatewayConfig(BASE, cluster, alone), new Error(`gateway.json: backend "proxy" of the route "/mcp" gives no serviceBinding, only the URL var "PROXY_URL", and a workerd config holds no URL (ADR-0090 §5)${givesOne}${orVault}`));
   // A name an input brings is the operator's to change in that input's table, so the refusal names the input.
   const crumb = (names) => ({ ...cluster, inputs: [{ name: "crumb", tenancy: { host: "peer" }, ...names }] });
   assert.throws(() => renderGatewayConfig(BASE, crumb({ serviceBinding: "PROXY_MCP" }), naming("PROXY_MCP")), new Error(`gateway.json: backend "proxy" of the route "/mcp", which input "crumb" brings, names "PROXY_MCP" as its serviceBinding, and the cluster gives the gateway no service of that name${givesOne}`));
   assert.throws(() => renderGatewayConfig(BASE, crumb({ urlBinding: "PROXY_URL" }), alone), new Error(`gateway.json: backend "proxy" of the route "/mcp", which input "crumb" brings, gives no serviceBinding, only the URL var "PROXY_URL", and a workerd config holds no URL (ADR-0090 §5)${givesOne}`));
   delete backends[1].kind.mcpProxy.urlBinding;
-  assert.throws(() => renderGatewayConfig(BASE, crumb({ serviceBinding: "", urlBinding: "" }), alone), new Error(`gateway.json: backend "proxy" of the route "/mcp" gives no serviceBinding${givesOne}`));
+  assert.throws(() => renderGatewayConfig(BASE, crumb({ serviceBinding: "", urlBinding: "" }), alone), new Error(`gateway.json: backend "proxy" of the route "/mcp" gives no serviceBinding${givesOne}${orVault}`));
   // A cluster that gives the gateway no service at all says so.
   const none = await parseTomlToCluster(editToml(GATEWAY_CLUSTER, (doc) => {
     bundleIn(doc, "gateway").external.env = [];

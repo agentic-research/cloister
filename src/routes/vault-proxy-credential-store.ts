@@ -1,5 +1,6 @@
 // src/routes/vault-proxy-credential-store.ts — credential-store seam
-// for the cloister/credential-isolation/v1 route.
+// for the cloister/credential-isolation/v1 route, and for a backend that names
+// a vault service (ADR-0092).
 //
 // The route hands a call it admits to the store, which holds the credential
 // and makes the request: core's port, which each driver provides. The workerd
@@ -15,21 +16,18 @@
 // Spec: leyline-schema-spec/credential-isolation/v1/
 // ADR: docs/adr/0024-credential-isolation-capability.md
 
-import type { Injection } from "../../vault/src/inject.ts";
-import type { VaultOutcome } from "./vault-proxy.ts";
-import type { VaultProxyServiceConfig } from "./vault-service.ts";
+import type { CredentialedService, VaultOutcome } from "./vault-proxy.ts";
 
 /**
- * What the declaration says of the service a call is for, and the path the
- * route parsed (ADR-0082 §2). The route hands it to the vault, which applies
- * it to the credential. `credentialBinding` is the declaration's own field,
- * handed on with the rest of its row: no code makes a binding's name
- * (ADR-0090 §8).
+ * What the declaration says of the service a call is for, and the path
+ * beneath its base (ADR-0082 §2). The caller hands it to the vault, which
+ * applies it to the credential. `credentialBinding` is the declaration's own
+ * field, handed on with the rest of its row: no code makes a binding's name
+ * (ADR-0090 §8). By the route, `defaultAllowedSubs` is the declaration's too;
+ * a backend that names the service is its one caller (ADR-0092).
  */
-export interface DeclaredService extends Omit<VaultProxyServiceConfig, "name" | "injection"> {
-  /** The service's declared injection strategy. */
-  injection: Injection;
-  /** The path after `/vault/proxy/<service>`, as the route parsed it: "" or "/…". */
+export interface DeclaredService extends Omit<CredentialedService, "name"> {
+  /** The path beneath the service's base: "" or "/…". The route's is the one after `/vault/proxy/<service>`, as it parsed it. */
   upstreamPath: string;
 }
 
@@ -37,7 +35,8 @@ export interface CredentialStore {
   /**
    * Make the caller's request with the service's credential, as `declared`
    * says: the one its `credentialBinding` names, or, where it names none, the
-   * one stored for `(peerFp, service)`.
+   * one stored for `(peerFp, service)`. `callerSub` is who `declared` is asked
+   * to admit, and `peerFp` whose budget and rate the call spends.
    * Returns what the call came to (`VaultOutcome`): the vault's refusal, the
    * upstream's answer, or that no answer came. The route writes the wire's
    * response and the call's receipt from it.

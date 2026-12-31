@@ -316,7 +316,10 @@ Skip the test fixture. Fix the bug. Write tests after.
   Per Obligation 3 of the SEP (token-passthrough prohibition),
   cloister obtains its own Interlace lease for each upstream and
   never forwards a client-issued lease. This ADR ratifies that
-  property locally.
+  property locally. *Amended 2026-12-31:* an upstream that asks for a
+  credential of its own, a token say, is sent the deployment's by the
+  vault, which makes the backend's requests
+  ([ADR-0092](0092-a-backends-credential-is-the-vaults.md)).
 - `docs/mcp-seps/SEP-XXXX-mcp-proxy-server-formalization.md` —
   the upstream draft this ADR is the local counterpart to.
 - `cloister-91e5d4` — the mache lifecycle-skip bug that motivated
@@ -1137,3 +1140,26 @@ MCP's schema, and each result that asks to its definition.
 `test/storage/seal-key.test.ts` holds the key: one for the store, kept when it
 starts again. `gen/test/emit-workerd-code.test.mjs` asks the built gateway, which
 is stopped and started again between the client's two calls.
+
+## Amendment 2026-12-31 — how the proxy holds a session (`cloister-ca2582`)
+
+The proxy holds one session with an upstream that asks for one
+(`requiresSession`), for every peer's calls, and makes a request the upstream
+refuses in it once more in another, since the upstream may have let go of the
+first. Three things about that change:
+
+- **The one held stays in use until another is open.** It was dropped as soon as
+  a request was refused in it, so every other call waited for the next
+  handshake, and had none where that failed. Now the refused request alone waits
+  for it. One refused in a session that another has replaced meanwhile is made
+  again in that one, where it had a third opened.
+- **An upstream that gives no session id is greeted once.** It was greeted before
+  each request, for want of an id to hold.
+- **What an upstream asks inside an answer is answered in the session it asks
+  in**: the one the request was sent in, whatever has replaced it, and for what
+  it asks inside its answer to `initialize`, the one that answer opens. It was
+  answered in the session held at that moment.
+
+Which peer a session is opened for, and so whose budget it spends where the
+vault asks the upstream, is ADR-0092's to say.
+`test/manifest/mcp-proxy-dynamic.test.ts` holds each of the three.

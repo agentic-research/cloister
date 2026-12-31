@@ -771,6 +771,8 @@ export const HttpForwardBackendSchema: z.ZodType<HttpForwardBackend> = z.lazy(()
     claims: z.array(z.string()).readonly().default([]),
     /** Which MCP revision the gateway speaks to the upstream: 'current' (2025-11-25), 'next' (2026-07-28, sessionless) or 'auto'. */
     protocolMode: ProtocolModeSchema.default("current"),
+    /** The name of the vault service that makes the backend's requests, with the credential its server asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding. */
+    vaultService: z.string().default(""),
   }).strict());
 
 export interface HttpForwardBackend {
@@ -783,6 +785,7 @@ export interface HttpForwardBackend {
   serviceBinding: string;
   claims: readonly string[];
   protocolMode: ProtocolMode;
+  vaultService: string;
 }
 
 export const McpToolSchema: z.ZodType<McpTool> = z.lazy(() =>

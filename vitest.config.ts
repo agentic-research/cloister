@@ -153,6 +153,80 @@ async function streamAnswer(url: URL): Promise<Response> {
   return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
 }
 
+// A remote MCP server that asks each request for its token, as a hosted one
+// does (ADR-0092): one that brings none, or another, is answered 401. The token
+// is made each time the config loads, so no file holds it, and the pool binds it
+// under a name a test's vault service gives.
+//
+// There is a server beneath each first segment of a path here, so a test has
+// one of its own, and `/seen/<server>` lists what reached it: each request as
+// it came, but for its credential, of which it says whether it is the token. A
+// server answers `initialize` with a session, which it then asks each request
+// for, and `server/discover`. Its tool `echo` answers with its arguments, in a
+// compressed answer (Miniflare encodes one that says it is). Its tool `roots`
+// asks the client for its roots in an event stream, and answers with what the
+// client POSTs it, or says that nothing came once `STREAM_HOLD_MS` has passed.
+const MCP_HOST = "mcp.test";
+const VITEST_MCP_TOKEN = randomBytes(32).toString("hex");
+
+interface RemoteMcp {
+  seen:     object[];
+  session?: string;
+  /** Ends the call of `roots` that waits, with what the client answered. */
+  rooted?:  (result: unknown) => void;
+}
+const remoteMcps = new Map<string, RemoteMcp>();
+
+async function mcpAnswer(request: Request, url: URL): Promise<Response> {
+  const [, first = "", second = ""] = url.pathname.split("/");
+  const name = first === "seen" ? second : first;
+  const server: RemoteMcp = remoteMcps.get(name) ?? { seen: [] };
+  remoteMcps.set(name, server);
+  if (first === "seen") return Response.json(server.seen);
+
+  const { authorization, ...headers } = Object.fromEntries(request.headers) as Record<string, string>;
+  const message = await request.json() as { id?: unknown; method?: string; params?: { name?: string; arguments?: unknown; protocolVersion?: string }; result?: unknown };
+  const token = authorization === `Bearer ${VITEST_MCP_TOKEN}`;
+  server.seen.push({ method: request.method, url: request.url, headers, message, token });
+  if (!token) return Response.json({ error: "this server asks for its token" }, { status: 401 });
+
+  const answered = (result: object) => ({ jsonrpc: "2.0", id: message.id, result: { resultType: "complete", ...result } });
+  if (message.method === "initialize") {
+    server.session = `a-session-with-${name}`;
+    return Response.json(
+      answered({ protocolVersion: message.params?.protocolVersion, capabilities: { tools: {} }, serverInfo: { name, version: "1.0.0" } }),
+      { headers: { "mcp-session-id": server.session } },
+    );
+  }
+  if (server.session !== undefined && headers["mcp-session-id"] !== server.session) {
+    return Response.json({ error: "no such session" }, { status: 404 });
+  }
+  if (message.method === undefined) server.rooted?.(message.result);
+  if (message.method === undefined || message.id === undefined) return new Response(null, { status: 202 });
+  if (message.method === "server/discover") return Response.json(answered({ supportedVersions: ["2026-07-28"], capabilities: { tools: {} } }));
+  if (message.method === "tools/list") {
+    return Response.json(answered({ tools: ["echo", "roots"].map((tool) => ({ name: tool, inputSchema: { type: "object" } })), ttlMs: 0, cacheScope: "private" }));
+  }
+  const says = (value: unknown) => answered({ content: [{ type: "text", text: JSON.stringify(value) }] });
+  if (message.params?.name === "echo") return Response.json(says(message.params.arguments), { headers: { "content-encoding": "gzip" } });
+  const event = (data: object) => new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`);
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const end = (result: unknown) => {
+        server.rooted = undefined;
+        clearTimeout(timer);
+        controller.enqueue(event(says(result)));
+        controller.close();
+      };
+      const timer = setTimeout(() => end("no roots came"), STREAM_HOLD_MS);
+      timer.unref();
+      server.rooted = end;
+      controller.enqueue(event({ jsonrpc: "2.0", id: "where", method: "roots/list" }));
+    },
+  });
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}
+
 /**
  * The worker's outbound network in tests (ADR-0082 §5). A request to a host
  * the injection vectors name is echoed back as JSON: its method, URL,
@@ -161,10 +235,10 @@ async function streamAnswer(url: URL): Promise<Response> {
  * what a vector pins, and a test see the bytes the text does not keep. A
  * request to
  * `REDIRECT_HOST` is answered with a redirect to an echoed host, one to
- * `ANSWER_HOST` with the status its path names, and one to `STREAM_HOST`
- * with an event stream it holds open, or an answer it holds back. Every
- * other outbound request is answered 502, so no test reaches the real
- * network.
+ * `ANSWER_HOST` with the status its path names, one to `STREAM_HOST` with an
+ * event stream it holds open, or an answer it holds back, and one to
+ * `MCP_HOST` by an MCP server. Every other outbound request is answered 502,
+ * so no test reaches the real network.
  */
 async function testOutbound(request: Request): Promise<Response> {
   const url = new URL(request.url);
@@ -172,6 +246,7 @@ async function testOutbound(request: Request): Promise<Response> {
     return new Response(null, { status: 307, headers: { location: REDIRECT_TARGET } });
   }
   if (url.host === STREAM_HOST) return await streamAnswer(url);
+  if (url.host === MCP_HOST) return await mcpAnswer(request, url);
   if (url.host === ANSWER_HOST) {
     const named = /^\/status\/([2-5][0-9][0-9])$/.exec(url.pathname);
     const status = named === null ? 200 : Number(named[1]);
@@ -271,6 +346,9 @@ export const workerConfig = {
       // KEK_HELPER above intercepts the resolve call.
       VAULT_KEK_SOURCE: "keychain://vitest-kek",
       KEK_HELPER_TOKEN: VITEST_KEK_HELPER_TOKEN,
+      // The token the stand-in MCP server above asks for, which a test's vault
+      // service names as its credential (ADR-0092).
+      MCP_SERVER_TOKEN: VITEST_MCP_TOKEN,
       // Explicit test defaults over wrangler.toml's [vars]. The lease
       // gate is off unless a test turns it on: an auth test overrides
       // these bindings through its own envWithGate(...) helper, and a

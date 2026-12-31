@@ -13,6 +13,7 @@ import {
   valueResult,
   type CallContext,
   type CallToolResult,
+  type RequestContext,
   type ToolBackend,
 } from "../src/backends.ts";
 import mcpSchema from "../src/generated/mcp/protocol.2026-07-28.json";
@@ -115,7 +116,7 @@ describe("McpEdgeRoute tools/list aggregation", () => {
   it("gives each backend the request's own waitUntil, for a listing and for a call, to see through what other clients wait for", async () => {
     const given: unknown[] = [];
     class Asking extends FakeBackend {
-      async refreshTools(_env: Env, ctx: AfterAnswer): Promise<void> { given.push(ctx); }
+      async refreshTools(_env: Env, { ctx }: RequestContext): Promise<void> { given.push(ctx); }
       override async invoke(name: string, args: Record<string, unknown>, _env?: Env, context?: CallContext): Promise<CallToolResult> {
         given.push(context?.ctx);
         return super.invoke(name, args);

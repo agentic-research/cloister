@@ -9,6 +9,7 @@
 import { describe, expect, it } from "vitest";
 import { ProtocolModeSchema } from "../../src/generated/cloister.zod.ts";
 import { parseGatewayDeclaration, readGatewayDeclaration } from "../../src/manifest/declaration.ts";
+import type { HttpForwardBackend } from "../../src/manifest/types.ts";
 import { ACTOR_FINGERPRINT } from "../helpers/actor.ts";
 
 const IDENTITY = { metadata: { name: "gw", version: "0.0.0" }, actor: {}, policy: {} };
@@ -129,6 +130,40 @@ describe("parseGatewayDeclaration", () => {
       );
       const unset: Record<string, string>[] = [{}, { protocolModeRetired: "" }];
       for (const spec of unset) expect(Object.hasOwn(modeOf(spec), "protocolModeRetired")).toBe(false);
+    });
+  });
+
+  describe("how an mcpProxy backend's upstream is reached (ADR-0092)", () => {
+    /** The backend `tickets`, as the gateway reads one whose payload is `given`. */
+    const read = (given: Record<string, string>): HttpForwardBackend => {
+      const backend = { name: "tickets", handlesPrefix: "tickets_", kind: { mcpProxy: given } };
+      const [{ kind }] = parseGatewayDeclaration({ ...IDENTITY, routes: [{ path: "/mcp", kind: { mcp: { backends: [backend] } } }] }).routes;
+      if (!("mcp" in kind) || !("mcpProxy" in kind.mcp.backends[0].kind)) throw new Error("the backend is not an mcpProxy backend");
+      return kind.mcp.backends[0].kind.mcpProxy;
+    };
+    /** The members of `spec` that say so. */
+    const ways = (spec: HttpForwardBackend) =>
+      Object.fromEntries(Object.entries(spec).filter(([member]) => ["serviceBinding", "urlBinding", "vaultService"].includes(member)));
+
+    it("is by the bindings it names, or by the vault service, and the other way is left out", () => {
+      expect(ways(read({ serviceBinding: "TICKETS_MCP" }))).toEqual({ serviceBinding: "TICKETS_MCP", urlBinding: "" });
+      expect(ways(read({ urlBinding: "TICKETS_URL", vaultService: "" }))).toEqual({ serviceBinding: "", urlBinding: "TICKETS_URL" });
+      expect(ways(read({}))).toEqual({ serviceBinding: "", urlBinding: "" });
+      expect(ways(read({ vaultService: "tickets" }))).toEqual({ vaultService: "tickets" });
+      expect(ways(read({ serviceBinding: "", urlBinding: "", vaultService: "tickets" }))).toEqual({ vaultService: "tickets" });
+    });
+
+    it("is one way: a binding beside a vault service is refused, since nothing would read it", () => {
+      for (const [given, both, unread] of [
+        [{ serviceBinding: "TICKETS_MCP" }, "serviceBinding", "the binding"],
+        [{ urlBinding: "TICKETS_URL" }, "urlBinding", "the binding"],
+        [{ serviceBinding: "TICKETS_MCP", urlBinding: "TICKETS_URL" }, "serviceBinding and urlBinding", "the bindings"],
+      ] as const) {
+        expect(() => read({ ...given, vaultService: "tickets" })).toThrow(new TypeError(
+          `manifest: backend "tickets" gives vaultService and ${both}: the vault makes its requests, at the URL the service "tickets" ` +
+            `declares, so nothing would read ${unread}. Give vaultService alone, or leave it out (ADR-0092)`,
+        ));
+      }
     });
   });
 

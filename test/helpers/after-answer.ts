@@ -1,7 +1,7 @@
 // A request's `waitUntil` (`AfterAnswer`, src/router.ts), for a test that calls
 // a route or a backend itself.
 
-import type { CallContext } from "../../src/backends.ts";
+import type { RequestContext } from "../../src/backends.ts";
 import type { AfterAnswer } from "../../src/router.ts";
 import { ANONYMOUS_PEER } from "../../src/routes/roots-state.ts";
 
@@ -14,5 +14,8 @@ export function heldToTheEnd(): { afterAnswer: AfterAnswer; held: Promise<unknow
 /** That of a request whose client stays for its answer, so nothing it asks for has to go on without one. */
 export const STAYING: AfterAnswer = { waitUntil: () => {} };
 
-/** A call for no peer a lease names, whose client stays for its answer. */
-export const ANONYMOUS_CALL: CallContext = { peerFp: ANONYMOUS_PEER, ctx: STAYING };
+/** A request of the peer `peerFp`'s, whose client stays for its answer. */
+export const requestOf = (peerFp: string): RequestContext => ({ peerFp, ctx: STAYING });
+
+/** One of no peer that a lease names. */
+export const ANONYMOUS_REQUEST = requestOf(ANONYMOUS_PEER);

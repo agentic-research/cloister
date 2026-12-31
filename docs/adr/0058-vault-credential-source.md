@@ -230,7 +230,10 @@ So one name was left to declare.
   `defaultAllowedSubs`, sends the credential to the row's `upstreamBaseUrl`
   alone, through the one function that injects, and refuses a secret it would
   not store. A service that names a binding has that credential and no other:
-  what the vault stores for a caller of it is not read.
+  what the vault stores for a caller of it is not read. *Amended 2026-12-31:*
+  a backend that names the service asks as well, by its own name, and the vault
+  is handed the row with that caller as the one it admits
+  ([ADR-0092](0092-a-backends-credential-is-the-vaults.md)).
 - **The name is a secret's** (`BindingName<"secret">`, `src/core-env.ts`), so
   each path is held to it as to the secrets the code names itself (ADR-0090
   §5): the render refuses an env row that writes it as a literal, and

@@ -37,7 +37,7 @@ import {
   resetRootsStateForTests,
   setRoots,
 } from "../../src/routes/roots-state.ts";
-import { ANONYMOUS_CALL, STAYING } from "../helpers/after-answer.ts";
+import { ANONYMOUS_REQUEST } from "../helpers/after-answer.ts";
 import { declaredProxy, type Part } from "../helpers/declared.ts";
 
 const FIXTURE_BINDING = "FIXTURE_URL";
@@ -88,7 +88,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
     await fixture.start();
     try {
       const backend = new McpProxyToolBackend(specFor(), "fixture_", fixture.fetcher);
-      await backend.refreshTools(envFor(fixture.url), STAYING);
+      await backend.refreshTools(envFor(fixture.url), ANONYMOUS_REQUEST);
       // Wait long enough that the initialized-window timer fires if the
       // notification never arrives.
       await new Promise(r => setTimeout(r, 100));
@@ -114,7 +114,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
     try {
       const backend = new McpProxyToolBackend(specFor(), "fixture_", fixture.fetcher);
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      await backend.refreshTools(envFor(fixture.url), STAYING);
+      await backend.refreshTools(envFor(fixture.url), ANONYMOUS_REQUEST);
       // After version mismatch, the backend should not have populated
       // any derived tools (the upstream is effectively unreachable from
       // the proxy's perspective), and the listing that failed is recorded
@@ -139,7 +139,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
     await fixture.start();
     try {
       const backend = new McpProxyToolBackend(specFor(), "fixture_", fixture.fetcher);
-      await backend.refreshTools(envFor(fixture.url), STAYING);
+      await backend.refreshTools(envFor(fixture.url), ANONYMOUS_REQUEST);
       const empty = fixture.violations.filter(v => v.kind === "emptyCapabilities");
       expect(empty, "initialize must declare non-empty capabilities").toEqual([]);
     } finally {
@@ -157,7 +157,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
     await fixture.start();
     try {
       const backend = new McpProxyToolBackend(specFor(), "fixture_", fixture.fetcher);
-      await backend.refreshTools(envFor(fixture.url), STAYING);
+      await backend.refreshTools(envFor(fixture.url), ANONYMOUS_REQUEST);
       expect(methodsOf(fixture)).toEqual(LISTED);
       expect(fixture.violations).toEqual([]);
     } finally {
@@ -174,7 +174,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
     await fixture.start();
     try {
       const backend = new McpProxyToolBackend(specFor(), "fixture_", fixture.fetcher);
-      await backend.refreshTools(envFor(fixture.url), STAYING);
+      await backend.refreshTools(envFor(fixture.url), ANONYMOUS_REQUEST);
       expect(methodsOf(fixture)).toEqual([...LISTED, ...LISTED]);
       const [, , expired, , , listed] = fixture.requests.map((r) => r.headers["mcp-session-id"]);
       expect(expired).toBeTruthy();
@@ -207,7 +207,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
       // (In production code path the env wouldn't carry the client's bearer
       // token, but the fixture asserts the outbound shape regardless of source.)
       const backend = new McpProxyToolBackend(specFor(), "fixture_", fixture.fetcher);
-      await backend.refreshTools(envFor(fixture.url), STAYING);
+      await backend.refreshTools(envFor(fixture.url), ANONYMOUS_REQUEST);
       const leaks = fixture.violations.filter(v => v.kind === "tokenPassthrough");
       expect(leaks, "client-issued token must not reach upstream").toEqual([]);
     } finally {
@@ -234,7 +234,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
         "fixture_",
         fixture.fetcher,
       );
-      await backend.refreshTools(envFor(fixture.url), STAYING);
+      await backend.refreshTools(envFor(fixture.url), ANONYMOUS_REQUEST);
       const missingHeader = fixture.violations.filter(v => v.kind === "missingProtocolVersionHeader");
       expect(missingHeader, "MCP-Protocol-Version header required per request (SEP-2575)").toEqual([]);
     } finally {
@@ -260,9 +260,9 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
         fixture.fetcher,
       );
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      await backend.refreshTools(envFor(fixture.url), STAYING);
-      await backend.invoke("fixture_ping", {}, envFor(fixture.url), ANONYMOUS_CALL);
-      await backend.notifyRootsChanged(envFor(fixture.url), STAYING);
+      await backend.refreshTools(envFor(fixture.url), ANONYMOUS_REQUEST);
+      await backend.invoke("fixture_ping", {}, envFor(fixture.url), ANONYMOUS_REQUEST);
+      await backend.notifyRootsChanged(envFor(fixture.url), ANONYMOUS_REQUEST);
       expect(fixture.violations.filter(v => v.kind === "notMcpMessage")).toEqual([]);
       expect(fixture.requests.map(r => (r.body as { method?: string } | null)?.method))
         .toEqual(["server/discover", "tools/list", "tools/call"]);
@@ -311,7 +311,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
         "fixture_",
         fixture.fetcher,
       );
-      await backend.refreshTools(envFor(fixture.url), STAYING);
+      await backend.refreshTools(envFor(fixture.url), ANONYMOUS_REQUEST);
       const initCalls = fixture.requests.filter(
         r => (r.body as { method?: string } | null)?.method === "initialize",
       );
@@ -342,7 +342,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
     await fixture.start();
     try {
       const backend = new McpProxyToolBackend(specFor(), "fixture_", fixture.fetcher);
-      await backend.refreshTools(envFor(fixture.url), STAYING);
+      await backend.refreshTools(envFor(fixture.url), ANONYMOUS_REQUEST);
       const names = backend.tools().map(t => t.name).sort();
       expect(names).toEqual(["fixture_alpha", "fixture_beta", "fixture_gamma"]);
     } finally {
@@ -365,7 +365,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
     await fixture.start();
     try {
       const backend = new McpProxyToolBackend(specFor(), "fixture_", fixture.fetcher);
-      await backend.refreshTools(envFor(fixture.url), STAYING);
+      await backend.refreshTools(envFor(fixture.url), ANONYMOUS_REQUEST);
       const initReq = fixture.requests.find(
         r => (r.body as { method?: string } | null)?.method === "initialize",
       );
@@ -397,11 +397,11 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
     await fixture.start();
     try {
       const backend = new McpProxyToolBackend(specFor(), "fixture_", fixture.fetcher);
-      await backend.refreshTools(envFor(fixture.url), STAYING);
+      await backend.refreshTools(envFor(fixture.url), ANONYMOUS_REQUEST);
       // tools/call now triggers the SSE mid-call roots/list emission.
       // The peerFp passed in is the anonymous sentinel because tests
       // don't run the lease pipeline.
-      const out = await backend.invoke("fixture_ping", {}, envFor(fixture.url), ANONYMOUS_CALL);
+      const out = await backend.invoke("fixture_ping", {}, envFor(fixture.url), ANONYMOUS_REQUEST);
       expect(out).toEqual({ content: [{ type: "text", text: JSON.stringify({ ok: true, tool: "ping" }) }] });
 
       expect(
@@ -436,8 +436,8 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
     await fixture.start();
     try {
       const backend = new McpProxyToolBackend(specFor(), "fixture_", fixture.fetcher);
-      await backend.refreshTools(envFor(fixture.url), STAYING);
-      const out = await backend.invoke("fixture_ping", {}, envFor(fixture.url), ANONYMOUS_CALL);
+      await backend.refreshTools(envFor(fixture.url), ANONYMOUS_REQUEST);
+      const out = await backend.invoke("fixture_ping", {}, envFor(fixture.url), ANONYMOUS_REQUEST);
       expect(out).toEqual({ content: [{ type: "text", text: JSON.stringify({ ok: true, tool: "ping" }) }] });
 
       expect(fixture.reverseRpcResponses.length).toBe(1);
@@ -464,8 +464,8 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       // Prime the session so the notification can ride the upstream's
       // initialized session table (legacy mode requires it).
-      await backend.refreshTools(envFor(fixture.url), STAYING);
-      await backend.notifyRootsChanged(envFor(fixture.url), STAYING);
+      await backend.refreshTools(envFor(fixture.url), ANONYMOUS_REQUEST);
+      await backend.notifyRootsChanged(envFor(fixture.url), ANONYMOUS_REQUEST);
       // The fixture accepts the notification, so nothing failed to record.
       expect(recorded(warn)).toEqual([]);
       const notify = fixture.requests.find(
