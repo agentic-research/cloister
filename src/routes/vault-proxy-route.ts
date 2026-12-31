@@ -42,7 +42,7 @@ import {
   type VaultProxyService,
 } from "./vault-proxy.ts";
 import type { CredentialStore, DeclaredService } from "./vault-proxy-credential-store.ts";
-import { VaultDoCredentialStore } from "./vault-do-credential-store.ts";
+import { vaultStore } from "./vault-do-credential-store.ts";
 import { FIXED_MOUNTS } from "../manifest/route-claims.ts";
 
 /**
@@ -87,6 +87,11 @@ const MAX_CALL_BYTES = Number.POSITIVE_INFINITY;
  */
 export const DEFAULT_BUNDLE_ID_NAME = "router";
 
+/** The name of the vault a gateway asks: the one its `vaultProxy` route declares, or the default where it declares none. */
+export function vaultName(declared: string | undefined): string {
+  return declared === undefined || declared === "" ? DEFAULT_BUNDLE_ID_NAME : declared;
+}
+
 export interface VaultProxyRouteDeps {
   /**
    * The store a call goes to. Left out, it is the vault's Durable Object,
@@ -122,13 +127,6 @@ export class VaultProxyRoute implements EdgeRoute {
   private readonly leaseVerifier:          LeaseVerifier;
   /** Manifest-driven bundle name for vault DO addressing (X-3 / ADR-0021). */
   private readonly bundleIdName:           string;
-  /**
-   * Lazily constructed when `env.VAULT_STORE` is present + the caller
-   * didn't pass an explicit `deps.credentials`. Memoized across calls
-   * so the per-bundle DO stub doesn't get rebuilt every request.
-   * Per cloister-e2a12a (D2 of the DO saga).
-   */
-  private vaultDoStore: VaultDoCredentialStore | null = null;
   /** Every request beneath the vault proxy's prefix, by any method. */
   readonly claims = FIXED_MOUNTS.vaultProxy.claims;
   readonly match = claimMatcher(this.claims);
@@ -140,11 +138,7 @@ export class VaultProxyRoute implements EdgeRoute {
     this.receipts             = deps.receipts;
     this.metrics              = deps.metrics;
     this.leaseVerifier        = deps.leaseVerifier;
-    // Empty string → default (back-compat with VaultProxySpec where
-    // operators may omit bundleIdName); explicit non-empty → use it.
-    this.bundleIdName         = (deps.bundleIdName ?? "").length > 0
-      ? deps.bundleIdName!
-      : DEFAULT_BUNDLE_ID_NAME;
+    this.bundleIdName         = vaultName(deps.bundleIdName);
   }
 
   /**
@@ -162,22 +156,18 @@ export class VaultProxyRoute implements EdgeRoute {
    *
    * 1. Explicit `deps.credentials` → use it verbatim, and env is ignored.
    *    A test passes a stub to watch what the route sends the vault.
-   * 2. `env.VAULT_STORE` binding present → lazily construct a
-   *    `VaultDoCredentialStore` with the route's resolved `bundleIdName`
-   *    (from `VaultProxySpec.bundleIdName`, defaulting to `"router"`
-   *    per ADR-0021 X-3) and memoize. Production path. Plaintext stays
-   *    inside the DO trust boundary (ADR-0013 slice-grant); the route
+   * 2. `env.VAULT_STORE` binding present → the vault of the route's resolved
+   *    `bundleIdName` (`vaultStore`; from `VaultProxySpec.bundleIdName`,
+   *    defaulting to `"router"` per ADR-0021 X-3). Production path. Plaintext
+   *    stays inside the DO trust boundary (ADR-0013 slice-grant); the route
    *    delegates the entire Request via `store.forward(...)` further down.
    * 3. Neither → return `null`, and the call is refused: 503 SHAPE_U, with
    *    a one-shot structured error log so the operator sees the
    *    misconfiguration (Obs O-OBS-3 from the 2026-05-18 adversarial cycle).
    */
   private selectCredentialStore(env: Env): CredentialStore | null {
-    if (this.credentials !== undefined)    return this.credentials;
-    if (env.VAULT_STORE) {
-      this.vaultDoStore ??= new VaultDoCredentialStore({ env, bundleIdName: this.bundleIdName });
-      return this.vaultDoStore;
-    }
+    const store = this.credentials ?? vaultStore(env, this.bundleIdName);
+    if (store !== null) return store;
     if (!this.loggedVaultMissing) {
       this.loggedVaultMissing = true;
       // eslint-disable-next-line no-console -- intentional structured emit

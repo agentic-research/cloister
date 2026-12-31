@@ -117,6 +117,11 @@ function backendOf(b: DeclaredBackend): Backend {
 }
 
 /**
+ * An `mcpProxy` backend, as the way it says its upstream is reached: by the
+ * names of its bindings, or by the vault service that makes its requests
+ * (ADR-0092). One that gives both is refused, since the vault asks at the URL
+ * the service declares, and nothing would read the other.
+ *
  * `protocolModeRetired @5` is in the schema only to hold its ordinal: it held
  * the protocol mode as text, which the proxy read as `current` whatever it
  * said but `next` and `auto`. The mode is `protocolMode @8`, a `ProtocolMode`,
@@ -124,14 +129,24 @@ function backendOf(b: DeclaredBackend): Backend {
  * amended 2026-12-23). The gateway's types leave it out.
  */
 function mcpProxyOf(name: string, spec: DeclaredHttpForwardBackend): HttpForwardBackend {
-  const { protocolModeRetired, ...kept } = spec;
+  const { protocolModeRetired, vaultService, ...bound } = spec;
   if (protocolModeRetired !== "") {
     throw new TypeError(
       `manifest: backend "${name}" sets protocolModeRetired, which is retired: the backend's mode is ` +
         `protocolMode, one of "current", "next" and "auto" (ADR-0015, amended 2026-12-23). Remove protocolModeRetired`,
     );
   }
-  return kept;
+  if (vaultService === "") return bound;
+  const { serviceBinding, urlBinding, ...kept } = bound;
+  const bindings = [...(serviceBinding === "" ? [] : ["serviceBinding"]), ...(urlBinding === "" ? [] : ["urlBinding"])];
+  if (bindings.length > 0) {
+    throw new TypeError(
+      `manifest: backend "${name}" gives vaultService and ${bindings.join(" and ")}: the vault makes its requests, at the ` +
+        `URL the service "${vaultService}" declares, so nothing would read ${bindings.length === 1 ? "the binding" : "the bindings"}. ` +
+        `Give vaultService alone, or leave it out (ADR-0092)`,
+    );
+  }
+  return { ...kept, vaultService };
 }
 
 function withToolSchemas(route: Route, toolSchemas: Readonly<Record<string, unknown>>): Route {

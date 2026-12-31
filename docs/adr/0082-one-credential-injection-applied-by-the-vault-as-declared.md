@@ -417,7 +417,9 @@ declared rate was applied on that path alone.**
   `InMemoryCredentialStore`, `consumeRateBudget` and what only they used are
   deleted, and §4's in-memory path with them. A call that needs a credential
   goes to the vault's Durable Object, and with none bound it is refused 503
-  in Shape U, as before.
+  in Shape U, as before. *Amended 2026-12-31:* an `mcpProxy` backend that names
+  a vault service asks by the same method, so its credential takes the same path
+  ([ADR-0092](0092-a-backends-credential-is-the-vaults.md)).
 - **The declared rate, in the vault.** The route hands the vault the
   service's `rateLimitPerMinute` with the rest of the declaration
   (`DeclaredService`, `vault/src/inject.ts`; since 2026-12-29

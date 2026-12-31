@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// What an operator is told of a service of the vault's that admits callers and
-// has no credential for them (cli/lib/cluster/vault-credentials.mjs; ADR-0058,
-// amended 2026-12-29): read from each cluster this repository ships, and from
-// its own changed one way at a time.
+// What an operator is told of a service of the vault's that is used, by the
+// callers it admits or by a backend (ADR-0092), and has no credential
+// (cli/lib/cluster/vault-credentials.mjs; ADR-0058, amended 2026-12-29): read
+// from each cluster this repository ships, and from its own changed one way at
+// a time.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -28,11 +29,16 @@ const service = (doc, name) => named(doc.gateway.vaultProxyServices, name, "vaul
 const admitting = (name) => (doc) => { service(doc, name).defaultAllowedSubs = ["sha256:a-peer"]; };
 /** The change that declares `name` as a secret of the gateway's host. */
 const given = (name) => (doc) => { bundleIn(doc, HOST).external.env.push({ name, secret: "held-by-the-placement" }); };
-/** What is said of the service `name`, which lacks its credential for the reason `why`. */
-const said = (name, why) => `vault service "${name}" admits callers and has no credential, so the vault refuses each of its calls: ${why} (ADR-0058)`;
+/** The change that declares the backend `name`, whose requests the service `vaultService` makes. */
+const asking = (name, vaultService) => (doc) => {
+  const { mcp } = doc.routes.find(({ kind }) => kind === "mcp");
+  (mcp.backends ??= []).push({ name, handlesPrefix: `${name}_`, kind: "mcpProxy", mcpProxy: { vaultService, dynamicTools: true } });
+};
+/** What is said of the service `name`, used as `uses` says, which lacks its credential for the reason `why`. */
+const said = (name, why, uses = "admits callers") => `vault service "${name}" ${uses} and has no credential, so the vault refuses each of its calls: ${why} (ADR-0058)`;
 const undeclared = (binding) => `"${HOST}" declares no env row ${binding}, the secret that holds its key`;
 
-test("nothing is said of a cluster this repository ships: none of its services admits a caller", async () => {
+test("nothing is said of a cluster this repository ships: none of its services is used", async () => {
   const directories = clusterDirectories(REPO);
   assert.ok(directories.length > 1, directories.join(", "));
   for (const directory of directories) assert.deepEqual(servicesWithNoCredential(await parseTomlToCluster(read(directory))), [], directory);
@@ -49,6 +55,15 @@ test("a service that admits callers and names no binding is told so, whatever th
   const none = said("openai", "it names no credentialBinding, the binding that holds its key");
   assert.deepEqual(await told(admitting("openai"), unnamed), [none]);
   assert.deepEqual(await told(admitting("openai"), unnamed, given("OPENAI_API_KEY")), [none]);
+});
+
+test("a service that makes a backend's requests is said to have no credential until then too, with who else it is used by", async () => {
+  const lacking = undeclared("OPENAI_API_KEY");
+  assert.deepEqual(await told(asking("tickets", "openai")), [said("openai", lacking, 'makes the requests of backend "tickets"')]);
+  assert.deepEqual(await told(asking("tickets", "openai"), asking("issues", "openai"), admitting("openai")), [
+    said("openai", lacking, 'admits callers and makes the requests of backends "tickets", "issues",'),
+  ]);
+  assert.deepEqual(await told(asking("tickets", "openai"), given("OPENAI_API_KEY")), []);
 });
 
 test("each such service is said, in the declaration's order", async () => {

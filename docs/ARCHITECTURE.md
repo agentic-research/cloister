@@ -332,7 +332,9 @@ graph TB
 A backend is of one of the kinds
 [`reference/backend-kinds.md`](reference/backend-kinds.md) lists, with when to
 use each. The bead store's is a `durableObject` backend, and each tool family an
-input brings over HTTP is an `mcpProxy` one.
+input brings over HTTP is an `mcpProxy` one. Where an MCP server asks for a
+token, the vault makes its backend's requests
+([ADR-0092](adr/0092-a-backends-credential-is-the-vaults.md)).
 
 ### EdgeRoute — HTTP/SSE multiplexing
 
@@ -772,7 +774,7 @@ what each is for, not every entry.
 | Trust anchors | `INTERLACE_ROOT_PUBKEY`, `INTERLACE_MASTER_PUBKEY`, `INTERLACE_ACTOR_FP` | the authority's master key, whose CA bundle the lease gate takes; the actor's public key, which the identity routes publish; that key's fingerprint, which they publish and each receipt names |
 | Receipts | `RECEIPT_SIGNING_KEY`, `RECEIPT_EPOCH` | signed response receipts |
 | Vault | `VAULT_KEK_SOURCE`, `VAULT_KEK_TENANT_SCOPED`, `KEK_HELPER_TOKEN` | where the key-encryption key comes from (a URL spec, ADR-0014), and, under workerd, the caller token the vault sends the key helper (ADR-0019, amended 2026-12-23) |
-| Vault services | the binding each service names, its `credentialBinding` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`), a secret | the credential the vault sends that service's upstream (ADR-0058, amended 2026-12-29) |
+| Vault services | the binding each service names, its `credentialBinding` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`), a secret | the credential the vault sends that service's upstream (ADR-0058, amended 2026-12-29), for a caller the service admits or a backend that names it (ADR-0092) |
 | Operator knobs | `CLOISTER_MODE`, `ALLOWED_HOSTS`, `ALLOWED_ORIGINS` | dev mode, the hosts the gateway answers to beyond the ones every gateway does (ADR-0002, amended 2026-12-26), the web pages it serves (ADR-0015, amended 2026-12-26) |
 | The placement's (workerd only) | `CLOISTER_AUTHORITIES`, `CLOISTER_NAMES` | the authority of each address the placement gives a binding, which every request through that binding names, and the name the gateway's host has on its network, which the gateway answers to (ADR-0075 §18) |
 | Dev only | `DEV_CA_MASTER`, `DEV_CA_EPOCH`, `DEV_CA_ISSUED_AT_MS`, `DEV_RECEIPT_SIGNER`, `DEV_RECEIPT_SIGNER_TOKEN`, `DEV_ALLOWED_SUBS`, `DEV_PASSTHROUGH_SERVICES` | read only when `CLOISTER_MODE=dev`; `lint:no-dev-mode` rejects committed dev material. A run writes each, one its mode does not use empty: its authority's master, its epoch and when the run made it, which its gateway publishes as its actor, and where its receipt signer listens and the token it answers, among them (ADR-0042, amended 2026-12-22, 2026-12-23 and 2026-12-24) |

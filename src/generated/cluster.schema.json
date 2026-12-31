@@ -493,9 +493,10 @@
         "protocolModeRetired": { "type": "string", "description": "Retired: a value is refused. The mode is protocolMode." },
         "serviceBinding": { "type": "string" },
         "claims": { "type": "array", "items": { "type": "string" } },
-        "protocolMode": { "$ref": "#/$defs/ProtocolMode", "description": "Which MCP revision the gateway speaks to the upstream: 'current' (2025-11-25), 'next' (2026-07-28, sessionless) or 'auto'." }
+        "protocolMode": { "$ref": "#/$defs/ProtocolMode", "description": "Which MCP revision the gateway speaks to the upstream: 'current' (2025-11-25), 'next' (2026-07-28, sessionless) or 'auto'." },
+        "vaultService": { "type": "string", "description": "The name of the vault service that makes the backend's requests, with the credential its server asks for: a row of [[gateway.vaultProxyServices]]. It stands in place of serviceBinding and urlBinding." }
       },
-      "required": ["urlBinding", "tools", "dynamicTools", "stripPrefix", "requiresSession", "protocolModeRetired", "serviceBinding", "claims", "protocolMode"],
+      "required": ["urlBinding", "tools", "dynamicTools", "stripPrefix", "requiresSession", "protocolModeRetired", "serviceBinding", "claims", "protocolMode", "vaultService"],
       "additionalProperties": false
     },
     "McpTool": {

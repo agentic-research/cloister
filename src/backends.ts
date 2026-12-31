@@ -48,11 +48,9 @@ export interface ToolBackend {
    * (ADR-0006). The MCP edge calls this on every backend before
    * aggregating `tools/list`; static backends omit it. Should be cheap on
    * the hot path: implementations cache with a TTL and dedupe concurrent
-   * calls. Errors are swallowed — Asserted catalog stays as fallback. `ctx`
-   * is the request's, which sees through what other clients' requests wait
-   * for too.
+   * calls. Errors are swallowed — Asserted catalog stays as fallback.
    */
-  refreshTools?(env: Env, ctx: AfterAnswer): Promise<void>;
+  refreshTools?(env: Env, context: RequestContext): Promise<void>;
   /**
    * Optional cache metadata from the backend's last refresh (SEP-2549 /
    * cloister-db6ac8). For proxy backends this is whatever the UPSTREAM's
@@ -97,16 +95,21 @@ export class JsonRpcInvocationError extends Error {
   }
 }
 
-/** Who calls a tool, and what the call brings beside the tool's name and arguments. */
-export interface CallContext {
+/** The client's request a backend is asked inside: whose it is, and what keeps its work running. */
+export interface RequestContext {
   /**
-   * The calling peer's fingerprint, from its verified lease, or the anonymous
-   * sentinel with the gate off. The proxy answers an upstream's `roots/list`
-   * from this peer's cache.
+   * The peer's fingerprint, from its verified lease, or the anonymous sentinel
+   * with the gate off. The proxy answers an upstream's `roots/list` from this
+   * peer's cache, and has the vault count what the request causes for it
+   * (ADR-0092).
    */
   readonly peerFp: string;
-  /** What sees through the work of the call that other clients' calls wait for too, though this one's client leaves. */
+  /** What sees through the work that other clients' requests wait for too, though this one's client leaves. */
   readonly ctx: AfterAnswer;
+}
+
+/** The request that calls a tool, and what the call brings beside the tool's name and arguments. */
+export interface CallContext extends RequestContext {
   /** What the client can be asked for, and what it answers. Absent for a client on the legacy revision, which has neither. */
   readonly input?: ClientInput;
 }

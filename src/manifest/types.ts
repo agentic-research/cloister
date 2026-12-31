@@ -17,7 +17,8 @@
 // So a field written here names a binding, or holds a type that does, and every
 // other one is the schema's (lint/test/declared-types.test.mjs). A union is an
 // object with one key, its variant's name, which is how capnp writes one in
-// JSON.
+// JSON. A struct a declaration may write in one of several ways is a union of
+// types too, each of which leaves out what the other ways hold.
 
 import type { BindingName } from "../core-env.ts";
 import type * as Declared from "../generated/cloister.zod.ts";
@@ -91,11 +92,18 @@ export interface DoBackend extends Declared.DoBackend {
   binding: BindingName<"namespace">;
 }
 
+/** An MCP server the gateway is a client of, by one of the two ways a backend says how it is reached. */
+export type HttpForwardBackend = BoundForwardBackend | VaultedForwardBackend;
+
 /** Its upstream has one name for each deployment path: a service binding on workerd, a URL on Cloudflare (ADR-0075 §14). */
-export interface HttpForwardBackend extends Omit<Declared.HttpForwardBackend, "protocolModeRetired"> {
+export interface BoundForwardBackend extends Omit<Declared.HttpForwardBackend, "protocolModeRetired" | "vaultService"> {
   serviceBinding: BindingName<"service", "workerd">;
   urlBinding:     BindingName<"text", "cloudflare">;
 }
+
+/** The vault service it names makes its requests, on either path (ADR-0092), so it names no binding. */
+export interface VaultedForwardBackend
+  extends Omit<Declared.HttpForwardBackend, "protocolModeRetired" | "serviceBinding" | "urlBinding"> {}
 
 export interface ServiceBindingBackend extends Declared.ServiceBindingBackend {
   binding: BindingName<"service">;

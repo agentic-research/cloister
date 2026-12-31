@@ -101,6 +101,9 @@ before it reads it.
   upstream answered (`W.9`). No method of it gives out a credential.
 - A caller the service does not admit is refused before the credential is read,
   with the answer a credential that is not there gets (`W.10`, `W.17`, `W.20`).
+- A backend of the gateway's may name a service, and its server is then asked
+  with that credential. This opens the service to no peer (`W.21`): a peer gets
+  what a tool answers, and only for a call its lease names it in (`W.22`).
 - A credential goes to the upstream its service declares, over TLS, and the
   request follows no redirect (`W.17`, `W.5`, `W.8`).
 - The vault can also store a credential for one caller, encrypted (AES-256-GCM,

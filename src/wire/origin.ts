@@ -146,11 +146,12 @@ export const UNNAMED_ORIGIN: OriginEntry = unvouchedOrigin("interlace:unnamed-or
  * that endpoint may have and does not name.
  *
  * The first asserts exactly this: cloister asks this endpoint, and the
- * endpoint was named by an operator-declared binding rather than by the
- * caller. It comes from `env[urlBinding]` / a service binding, names the
- * operator's declaration gives and no tool argument reaches, so a caller
- * cannot steer it (§21.2). lint:binding-parity holds each on the deployment
- * path that binds it (threat model §21, ADR-0090 §8, amended 2026-12-09).
+ * endpoint was named by the operator's declaration rather than by the
+ * caller. It comes from `env[urlBinding]` / a service binding, or it is the
+ * URL a vault service declares (ADR-0092), names no tool argument reaches, so a
+ * caller cannot steer it (§21.2). lint:binding-parity holds each binding on the
+ * deployment path that binds it (threat model §21, ADR-0090 §8, amended
+ * 2026-12-09).
  *
  * It asserts NOTHING about the bytes that come back, which is why the second
  * is there. "cloister asked E" is a fact about the CHANNEL. If E is itself a

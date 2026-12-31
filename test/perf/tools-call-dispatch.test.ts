@@ -39,7 +39,7 @@ import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../../src/types.ts";
 import { valueResult, type ToolBackend } from "../../src/backends.ts";
 import { okResponse } from "../../src/types.ts";
-import { ANONYMOUS_CALL } from "../helpers/after-answer.ts";
+import { ANONYMOUS_REQUEST } from "../helpers/after-answer.ts";
 import { GOLDEN_GATEWAY } from "../helpers/signed-request.ts";
 
 // ── Iteration counts ─────────────────────────────────────────────────
@@ -148,7 +148,7 @@ describe("tools/call dispatch bench (cloister-e4daae surface 1)", () => {
     const stubB = backends[2]!;
     t0 = performance.now();
     for (let i = 0; i < PER_STEP_N; i++) {
-      const r = await stubB.invoke(worstName, { foo: "bar", baz: 42 }, env, ANONYMOUS_CALL);
+      const r = await stubB.invoke(worstName, { foo: "bar", baz: 42 }, env, ANONYMOUS_REQUEST);
       if (!r) throw new Error("stub invoke empty");
     }
     const invokeElapsed = performance.now() - t0;

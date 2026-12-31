@@ -32,7 +32,7 @@ import {
   ProxyToolNames,
   type ListableNames,
 } from "./spec.ts";
-import { buildServiceRegistry } from "./vault-proxy-services.ts";
+import { buildServiceRegistry, type ServiceRegistry } from "./vault-proxy-services.ts";
 import { pointerProblem } from "../wire/json-pointer.ts";
 import { isActorFingerprint } from "../routes/actor-fingerprint.ts";
 import { compileDispatchTable } from "../routes/tenant-dispatch.ts";
@@ -54,6 +54,11 @@ import {
  * `TypeError` naming the first problem.
  */
 export function checkGateway(g: Gateway): void {
+  // The services are read as the gateway reads them, so a list it refuses is
+  // refused before anything serves it, and a backend that names a service names
+  // one of these.
+  const services = buildServiceRegistry(g.vaultProxyServices);
+
   // What answers a request, in the order the router asks: each route, or each
   // row of a tenantDispatch route (ADR-0002, amended 2026-12-24).
   const answerers: Answerer[] = [];
@@ -78,7 +83,7 @@ export function checkGateway(g: Gateway): void {
     }
 
     if ("mcp" in r.kind) {
-      for (const b of r.kind.mcp.backends) checkBackend(b);
+      for (const b of r.kind.mcp.backends) checkBackend(b, services);
       checkNamesDisjoint(r.kind.mcp.backends);
       checkAttested(r.kind.mcp.attests, r.kind.mcp.backends);
     }
@@ -98,10 +103,6 @@ export function checkGateway(g: Gateway): void {
 
   checkActor(g.actor);
   checkPolicy(g.policy);
-
-  // The vault proxy's service registry is built here as the route builds it,
-  // so a list it refuses is refused before anything serves it.
-  buildServiceRegistry(g.vaultProxyServices);
 }
 
 /**
@@ -196,7 +197,7 @@ function checkStripPrefix(route: Route, stripPrefix: string): void {
   }
 }
 
-function checkBackend(b: Backend): void {
+function checkBackend(b: Backend, services: ServiceRegistry): void {
   if ("mcpProxy" in b.kind) checkProxyNames(b.name, b.handlesPrefix, b.kind.mcpProxy);
 
   const declared = new Set<string>();
@@ -228,7 +229,31 @@ function checkBackend(b: Backend): void {
     const [[onWorkerd], [onCloudflare]] = peer.names;
     throw new TypeError(
       `manifest: backend "${b.name}" does not say how its ${peer.what} is reached: it gives neither ${onWorkerd}, ` +
-      `the service binding workerd reaches it through, nor ${onCloudflare}, the variable that holds its URL on Cloudflare`,
+      `the service binding workerd reaches it through, nor ${onCloudflare}, the variable that holds its URL on Cloudflare${peer.nor}`,
+    );
+  }
+  if ("mcpProxy" in b.kind && "vaultService" in b.kind.mcpProxy) checkVaultService(b.name, b.kind.mcpProxy.vaultService, services);
+}
+
+/**
+ * The vault service a backend names (ADR-0092) is one the gateway declares, and
+ * one whose credential the deployment gives. With no `credentialBinding` the
+ * vault would look for a credential it stored for the caller, and a backend's
+ * calls are every caller's.
+ */
+function checkVaultService(name: string, service: string, services: ServiceRegistry): void {
+  const declared = services.get(service);
+  if (declared === undefined) {
+    const names = [...services.keys()].map((known) => JSON.stringify(known));
+    throw new TypeError(
+      `manifest: backend "${name}" names the vault service "${service}", which the gateway does not declare: its vaultProxyServices ` +
+        `${names.length === 0 ? "are none" : `are ${names.join(", ")}`} (ADR-0092)`,
+    );
+  }
+  if (declared.credentialBinding === "") {
+    throw new TypeError(
+      `manifest: backend "${name}" names the vault service "${service}", which names no credentialBinding, so the vault has no ` +
+        `credential to make its requests with: name the binding of the secret its server asks for (ADR-0092)`,
     );
   }
 }
@@ -236,21 +261,27 @@ function checkBackend(b: Backend): void {
 /**
  * The two names a backend finds its peer by (`boundUpstream`,
  * ./backends/upstream.ts), workerd's and then Cloudflare's, each by the field
- * that gives it, or undefined for a kind that reaches its peer another way. A
- * backend gives at least one, since with neither each call of its tools would
- * be refused as it is made (ADR-0005, amended 2026-12-27). Which of the two a
- * deployment needs is its path's to say: lint:binding-parity holds each where
- * it is bound.
+ * that gives it, or undefined for a backend that reaches its peer another way:
+ * one of another kind, or an `mcpProxy` one whose requests the vault makes
+ * (ADR-0092). A backend gives at least one, since with neither each call of its
+ * tools would be refused as it is made (ADR-0005, amended 2026-12-27). Which of
+ * the two a deployment needs is its path's to say: lint:binding-parity holds
+ * each where it is bound. `nor` is the other way a backend of the kind may give.
  */
-function peerNames(k: BackendKind): { what: string; names: readonly [PeerName, PeerName] } | undefined {
+function peerNames(k: BackendKind): { what: string; names: readonly [PeerName, PeerName]; nor: string } | undefined {
   if ("mcpProxy" in k) {
+    if ("vaultService" in k.mcpProxy) return undefined;
     const { serviceBinding, urlBinding } = k.mcpProxy;
-    return { what: "upstream", names: [["serviceBinding", serviceBinding], ["urlBinding", urlBinding]] };
+    return {
+      what: "upstream",
+      names: [["serviceBinding", serviceBinding], ["urlBinding", urlBinding]],
+      nor: ", nor vaultService, the vault service that makes its requests (ADR-0092)",
+    };
   }
   const through = "udsForward" in k ? k.udsForward : "leylineNet" in k ? k.leylineNet : undefined;
   if (through === undefined) return undefined;
   const { companionBinding, companionUrlBinding } = through;
-  return { what: "companion", names: [["companionBinding", companionBinding], ["companionUrlBinding", companionUrlBinding]] };
+  return { what: "companion", names: [["companionBinding", companionBinding], ["companionUrlBinding", companionUrlBinding]], nor: "" };
 }
 
 type PeerName = readonly [field: string, name: string];

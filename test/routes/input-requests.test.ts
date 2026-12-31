@@ -16,7 +16,7 @@ import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import { ANONYMOUS_PEER } from "../../src/routes/roots-state.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
 import type { Env, JsonRpcResponse, McpTool } from "../../src/types.ts";
-import { STAYING } from "../helpers/after-answer.ts";
+import { ANONYMOUS_REQUEST } from "../helpers/after-answer.ts";
 import { storedBeads } from "../helpers/bead-store.ts";
 import { testAuthority, windowAt, type TestAuthority } from "../helpers/lease-cert.ts";
 import { receiptKey, verifiedReceipt, type ReceiptKey } from "../helpers/receipt-key.ts";
@@ -420,7 +420,7 @@ describe("what an upstream is told of its client", () => {
         return Response.json({ jsonrpc: "2.0", id, result: { resultType: "complete", tools: [], ttlMs: 0, cacheScope: "private" } });
       },
     );
-    await listing.refreshTools(gateway, STAYING);
+    await listing.refreshTools(gateway, ANONYMOUS_REQUEST);
     expect(asked.map(({ method }) => method)).toContain("tools/list");
     for (const { method, params } of asked) expect((params._meta as Record<string, unknown>)[CAPABILITIES], method).toEqual({});
   });

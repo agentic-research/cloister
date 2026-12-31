@@ -35,7 +35,7 @@ import { DisclosureRoute } from "../routes/disclosure.ts";
 import { OciRegistryRoute } from "../routes/oci-registry.ts";
 import { WellKnownMcpRegistryRoute } from "../routes/well-known-mcp-registry.ts";
 import { CaBundleRoute } from "../routes/ca-bundle.ts";
-import { gatedLeaseVerifier, VaultProxyRoute } from "../routes/vault-proxy-route.ts";
+import { gatedLeaseVerifier, vaultName, VaultProxyRoute } from "../routes/vault-proxy-route.ts";
 import { TenantDispatchRoute } from "../routes/tenant-dispatch.ts";
 import { consoleMetricEmitter, consoleReceiptEmitter } from "../routes/vault-proxy.ts";
 import { buildServiceRegistry } from "./vault-proxy-services.ts";
@@ -45,6 +45,7 @@ import { McpProxyToolBackend } from "./backends/mcp-proxy.ts";
 import { ServiceBindingToolBackend } from "./backends/service-binding.ts";
 import { UdsForwardToolBackend } from "./backends/uds-forward.ts";
 import { LeylineNetToolBackend } from "./backends/leyline-net.ts";
+import type { GatewayVault } from "./backends/vaulted-upstream.ts";
 
 // ── Public API ────────────────────────────────────────────────────────────
 
@@ -57,18 +58,38 @@ import { LeylineNetToolBackend } from "./backends/leyline-net.ts";
  */
 export function instantiate(manifest: Gateway): EdgeRoute[] {
   checkGateway(manifest);
-  return manifest.routes.map((route) => toEdgeRoute(route, manifest));
+  const vault = gatewayVault(manifest);
+  return manifest.routes.map((route) => toEdgeRoute(route, manifest, vault));
+}
+
+/**
+ * The vault this gateway asks, by its vault route or for a backend that names
+ * one of its services (ADR-0092). A gateway has one vault route at most, since
+ * a second could answer no request (`checkGateway`), and the vault is the one
+ * that route names, or the default.
+ *
+ * Each call is recorded and counted, in the gateway's log. A route given no
+ * emitter writes neither (threat model row 18.1; cloister-6e888b).
+ */
+function gatewayVault(manifest: Gateway): GatewayVault {
+  const [named] = manifest.routes.flatMap(({ kind }) => ("vaultProxy" in kind ? [kind.vaultProxy.bundleIdName] : []));
+  return {
+    services:     buildServiceRegistry(manifest.vaultProxyServices),
+    bundleIdName: vaultName(named),
+    receipts:     consoleReceiptEmitter(),
+    metrics:      consoleMetricEmitter(),
+  };
 }
 
 // ── Route instantiation ───────────────────────────────────────────────────
 
-function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
+function toEdgeRoute(route: Route, manifest: Gateway, vault: GatewayVault): EdgeRoute {
   const k = route.kind;
   if ("health" in k) {
     return new HealthRoute();
   }
   if ("mcp" in k) {
-    const backends = k.mcp.backends.map(toToolBackend);
+    const backends = k.mcp.backends.map((b) => toToolBackend(b, vault));
     // ADR-0015 Phase 2 / cloister-a35fdb: the gateway-level
     // `supportedProtocolVersions` controls what cloister advertises in
     // `server/discover` and accepts on the `MCP-Protocol-Version`
@@ -158,20 +179,16 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // Every rejection shares the body bytes so a probing client
     // cannot distinguish failure classes — preserves the §9.4.b
     // enumeration-oracle invariant from cloister-aa9376.
-    // Each call is recorded and counted, in the gateway's log. A route given
-    // no emitter writes neither (threat model row 18.1; cloister-6e888b).
-    const registry = buildServiceRegistry(manifest.vaultProxyServices);
-    // X-3 / cloister-6f06cc: read `bundleIdName` from the route's
-    // VaultProxySpec and thread it to the route. Empty / unset defaults
-    // to "router" inside the route constructor (DEFAULT_BUNDLE_ID_NAME).
-    // Per ADR-0021 each distinct bundleIdName yields an independent
-    // env.VAULT_STORE.idFromName(...) instance.
+    // X-3 / cloister-6f06cc: the route's VaultProxySpec names the vault, and
+    // empty / unset is "router" (`vaultName`). Per ADR-0021 each distinct
+    // bundleIdName yields an independent env.VAULT_STORE.idFromName(...)
+    // instance.
     return new VaultProxyRoute({
       leaseVerifier: gatedLeaseVerifier(manifest.policy),
-      services:     (name) => registry.get(name) ?? null,
-      receipts:     consoleReceiptEmitter(),
-      metrics:      consoleMetricEmitter(),
-      bundleIdName: k.vaultProxy.bundleIdName,
+      services:     (name) => vault.services.get(name) ?? null,
+      receipts:     vault.receipts,
+      metrics:      vault.metrics,
+      bundleIdName: vault.bundleIdName,
     });
   }
   if ("tenantDispatch" in k) {
@@ -200,10 +217,10 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
 
 // ── ToolBackend instantiation ─────────────────────────────────────────────
 
-function toToolBackend(b: Backend): ToolBackend {
+function toToolBackend(b: Backend, vault: GatewayVault): ToolBackend {
   const k = b.kind;
   if ("durableObject" in k)  return new DurableObjectToolBackend(k.durableObject);
-  if ("mcpProxy" in k)       return new McpProxyToolBackend(k.mcpProxy, b.handlesPrefix);
+  if ("mcpProxy" in k)       return new McpProxyToolBackend(k.mcpProxy, b.handlesPrefix, undefined, { ...vault, backend: b.name });
   if ("serviceBinding" in k) return new ServiceBindingToolBackend(k.serviceBinding);
   if ("udsForward" in k)     return new UdsForwardToolBackend(k.udsForward, b.handlesPrefix);
   if ("leylineNet" in k)     return new LeylineNetToolBackend(k.leylineNet, b.handlesPrefix);

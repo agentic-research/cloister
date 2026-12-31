@@ -693,7 +693,7 @@ export class McpEdgeRoute implements EdgeRoute {
         });
 
       case "tools/list": {
-        await Promise.all(this.backends.map(b => b.refreshTools?.(env, ctx)));
+        await Promise.all(this.backends.map(b => b.refreshTools?.(env, { peerFp, ctx })));
         const tools = this.allTools();
         if (!sessionless) return okResponse(req.id, { tools: tools.map(legacyTool) });
         // CacheableResult (SEP-2549, required on the 2026-07-28 surface).
@@ -930,21 +930,22 @@ export class McpEdgeRoute implements EdgeRoute {
     ctx:         AfterAnswer,
   ): void {
     if (!sessionless && note.method === "notifications/roots/list_changed") {
-      clearRoots(lease?.peerFp ?? ANONYMOUS_PEER);
-      this.fanOutRootsListChanged(env, ctx);
+      const peerFp = lease?.peerFp ?? ANONYMOUS_PEER;
+      clearRoots(peerFp);
+      this.fanOutRootsListChanged(env, ctx, peerFp);
     }
   }
 
   /**
    * Tell each upstream the gateway proxies (an `mcpProxy` backend) that the
-   * client's roots changed; a backend of another kind holds no roots. The
-   * client's 202 does not wait for them: each runs under `ctx.waitUntil`,
-   * so the runtime keeps it running after the answer, and each records an
-   * upstream it could not tell (`notifyRootsChanged`).
+   * roots of the client, `peerFp`, changed; a backend of another kind holds no
+   * roots. The client's 202 does not wait for them: each runs under
+   * `ctx.waitUntil`, so the runtime keeps it running after the answer, and
+   * each records an upstream it could not tell (`notifyRootsChanged`).
    */
-  private fanOutRootsListChanged(env: Env, ctx: AfterAnswer): void {
+  private fanOutRootsListChanged(env: Env, ctx: AfterAnswer, peerFp: string): void {
     for (const b of this.backends) {
-      if (b instanceof McpProxyToolBackend) ctx.waitUntil(b.notifyRootsChanged(env, ctx));
+      if (b instanceof McpProxyToolBackend) ctx.waitUntil(b.notifyRootsChanged(env, { peerFp, ctx }));
     }
   }
 }
