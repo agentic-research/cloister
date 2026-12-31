@@ -6,72 +6,51 @@ name: measure
 permissions:
   contents: read
 jobs:
-  words:
+  ask:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
     - name: file
       run: |
-        cat > /tmp/words.sh <<'END_OF_FILE'
-        # The API's own words on what a Service is, and how it reads a few spellings of one.
+        cat > /tmp/ask2.sh <<'END_OF_FILE'
+        # How the API reads a protocol that is empty, on a container's port and on a policy's.
         set -u
-        kind create cluster --name several --wait 120s 2>&1 | tail -1
-        AG=registry.k8s.io/e2e-test-images/agnhost:2.53
-        for f in service.spec.selector service.spec.clusterIP service.spec.ports.targetPort service.spec.ports.appProtocol service.spec.ports.nodePort networkpolicy.spec.ingress.ports.port; do echo "== explain $f"; kubectl explain "$f" | sed -n '4,$p' | tr -s ' \n' ' '; echo; done
+        kind create cluster --name ask --wait 120s 2>&1 | tail -1
         kubectl create namespace shop >/dev/null
-        ask() { # name, yaml on stdin: what the API server makes of it
-          out=$(kubectl apply -n shop --dry-run=server -o json -f - 2>&1); if echo "$out" | head -1 | grep -q '^{'; then echo "  $1: taken: $(echo "$out" | python3 -c 'import json,sys; s=json.load(sys.stdin)["spec"]; print("type", s.get("type"), "clusterIP", "None" if s.get("clusterIP")=="None" else "given", "ports", [(p.get("name"), p["port"], p.get("targetPort"), p.get("protocol"), p.get("appProtocol")) for p in s.get("ports", [])])')"; else echo "  $1: refused: $(echo "$out" | tr '\n' ' ' | cut -c1-260)"; fi; }
-        S='apiVersion: v1
-        kind: Service
-        metadata: { name: web }
-        spec:'
-        echo "== spellings"
-        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80, targetPort: 0 } ] }\n' "$S" | ask "targetPort 0"
-        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80, targetPort: "" } ] }\n' "$S" | ask "targetPort empty text"
-        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80, targetPort: "8080" } ] }\n' "$S" | ask "targetPort a number in quotes"
-        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80, targetPort: null, protocol: null } ] }\n' "$S" | ask "targetPort and protocol null"
-        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80, protocol: "" } ] }\n' "$S" | ask "protocol empty text"
-        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80, protocol: tcp } ] }\n' "$S" | ask "protocol in lower case"
-        printf '%s { selector: { app: web }, clusterIPs: ["None"], ports: [ { name: http, port: 80 } ] }\n' "$S" | ask "clusterIPs None alone"
-        printf '%s { selector: { app: web }, clusterIP: None, type: NodePort, ports: [ { name: http, port: 80 } ] }\n' "$S" | ask "headless and NodePort"
-        printf '%s { selector: { app: web }, type: "", ports: [ { name: http, port: 80 } ] }\n' "$S" | ask "type empty text"
-        printf '%s { selector: { app: web }, type: null, clusterIP: "", ports: [ { name: http, port: 80 } ] }\n' "$S" | ask "type null, clusterIP empty text"
-        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80 }, { name: http, port: 81 } ] }\n' "$S" | ask "two ports of one name"
-        printf '%s { selector: { app: web }, ports: [ { name: a, port: 80 }, { name: b, port: 80 } ] }\n' "$S" | ask "two ports of one number"
-        printf '%s { selector: { app: web }, clusterIP: None }\n' "$S" | ask "headless with no port"
-        printf '%s { selector: { app: web } }\n' "$S" | ask "no port"
-        printf '%s { selector: {}, ports: [ { name: http, port: 80 } ] }\n' "$S" | ask "an empty selector"
-        printf '%s { selector: { app: web }, ports: [ { name: http, port: 80, nodePort: 30080 } ] }\n' "$S" | ask "ClusterIP with a nodePort"
-        printf '%s { selector: { app: web }, type: NodePort, ports: [ { name: http, port: 80, nodePort: 30080 }, { name: admin, port: 81, nodePort: 30080 } ] }\n' "$S" | ask "one node port twice"
-        echo "== two of one name in one apply"
-        { printf '%s { selector: { app: one }, ports: [ { name: http, port: 80 } ] }\n---\n' "$S"; printf '%s { selector: { app: two }, ports: [ { name: http, port: 81 } ] }\n' "$S"; } > /tmp/twice.yaml
-        kubectl apply -n shop -f /tmp/twice.yaml; echo "  exit $?"; kubectl get service -n shop web -o jsonpath='{.spec.selector}{" "}{.spec.ports[0].port}{"\n"}'
-        echo "== a policy that names a port, on a pod that gives none that name"
-        cat > /tmp/named.yaml <<P
-        apiVersion: v1
-        kind: Pod
-        metadata: { name: bare, labels: { app: bare } }
-        spec: { terminationGracePeriodSeconds: 1, containers: [ { name: one, image: $AG, args: [netexec, --http-port=8080, --udp-port=-1] } ] }
-        ---
-        apiVersion: v1
-        kind: Pod
-        metadata: { name: client, namespace: default }
-        spec: { terminationGracePeriodSeconds: 1, containers: [ { name: c, image: $AG, args: [pause] } ] }
-        ---
-        apiVersion: networking.k8s.io/v1
-        kind: NetworkPolicy
-        metadata: { name: named }
-        spec: { podSelector: { matchLabels: { app: bare } }, policyTypes: [Ingress], ingress: [ { ports: [ { port: http } ] } ] }
-        P
-        sed -n '1,/^---/p' /tmp/named.yaml | sed '/^---/d' | kubectl apply -n shop -f - ; sed -n '/^metadata: { name: client/,/^---/p' /tmp/named.yaml > /tmp/client.part
-        printf 'apiVersion: v1\nkind: Pod\n' | cat - /tmp/client.part | sed '/^---/d' | kubectl apply -f -
-        kubectl wait -n shop --for=condition=Ready pod/bare --timeout=120s; kubectl wait -n default --for=condition=Ready pod/client --timeout=120s
-        IP=$(kubectl get pod -n shop bare -o jsonpath='{.status.podIP}')
-        say() { out=$(kubectl exec -n default client -- /agnhost connect --timeout=3s "$IP:8080" 2>&1); echo "  $1: ${out:-connected}" | head -1 | cut -c1-120; }
-        sleep 2; say "with no policy"
-        awk '/^apiVersion: networking/{p=1} p' /tmp/named.yaml | kubectl apply -n shop -f -; sleep 5; say "admitted at the name http, which it does not give"
-        awk '/^apiVersion: networking/{p=1} p' /tmp/named.yaml | sed 's/port: http/port: 8080/' | kubectl apply -n shop -f -; sleep 5; say "admitted at 8080"
+        ask() { # name, a jsonpath of what to print, yaml on stdin
+          out=$(kubectl apply -n shop --dry-run=server -o json -f - 2>&1)
+          if echo "$out" | head -1 | grep -q '^{'; then echo "  $1: taken: $(echo "$out" | python3 -c '
+        import json, sys
+        o = json.load(sys.stdin)
+        for key in sys.argv[1].split("."):
+            o = o[int(key)] if key.isdigit() else o.get(key)
+        print(json.dumps(o, sort_keys=True))' "$2")"; else echo "  $1: refused: $(echo "$out" | tail -1 | cut -c1-300)"; fi
+        }
+        pod() { printf 'apiVersion: v1\nkind: Pod\nmetadata: { name: p }\nspec: { containers: [ { name: c, image: example.com/i, ports: [ %s ] } ] }\n' "$1" | ask "$2" spec.containers.0.ports; }
+        policy() { printf 'apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: { name: p }\nspec: { podSelector: {}, policyTypes: [Ingress], ingress: [ { ports: [ %s ] } ] }\n' "$1" | ask "$2" spec.ingress.0.ports; }
+        service() { printf 'apiVersion: v1\nkind: Service\nmetadata: { name: s }\nspec: { selector: { app: a }, ports: [ %s ] }\n' "$1" | ask "$2" spec.ports; }
+        echo "== a container's port"
+        pod '{ name: http, containerPort: 8080, protocol: "" }' "protocol empty"
+        pod '{ name: http, containerPort: 8080, protocol: null }' "protocol null"
+        pod '{ name: http, containerPort: 8080, protocol: tcp }' "protocol tcp"
+        pod '{ name: http, containerPort: 8080, hostPort: 0 }' "hostPort 0"
+        pod '{ name: http, containerPort: 8080, hostPort: 80, protocol: "" }' "hostPort 80, protocol empty"
+        pod '{ name: "", containerPort: 8080 }' "name empty"
+        echo "== a policy's port"
+        policy '{ port: 8080, protocol: "" }' "protocol empty"
+        policy '{ port: 8080, protocol: null }' "protocol null"
+        policy '{ port: 8080, protocol: tcp }' "protocol tcp"
+        policy '{ port: "" }' "port empty text"
+        policy '{ port: 0 }' "port 0"
+        policy '{ port: null }' "port null"
+        policy '{ port: 8080, endPort: 0 }' "endPort 0"
+        policy '{ port: 8080, endPort: null }' "endPort null"
+        policy '{ port: http, endPort: 9090 }' "a name with an endPort"
+        echo "== a Service's port"
+        service '{ name: http, port: 80, appProtocol: "" }' "appProtocol empty"
+        service '{ name: http, port: 80, appProtocol: art.http }' "appProtocol art.http"
+        service '{ name: http, port: 80, appProtocol: null }' "appProtocol null"
         END_OF_FILE
     - name: ask
       run: |
-        bash /tmp/words.sh
+        bash /tmp/ask2.sh
