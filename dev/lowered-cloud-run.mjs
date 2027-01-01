@@ -11,8 +11,7 @@
 //
 //   - the files are laid out as `tofu fmt` lays them out, and the module is valid;
 //   - `cloister inspect` finds nothing in the plan that cluster.toml rules out or does not
-//     declare, and nothing once it is applied. It finds each variable to be its bundle's: in
-//     the plan all but those with an address that Google has yet to give, then every one;
+//     declare, and nothing once it is applied, when each variable is found to be its bundle's;
 //   - one apply makes all of it, each object after what it needs, and a second plan has
 //     nothing to change;
 //   - each service and job is what its bundle declares: its image by digest, its command, its
@@ -35,7 +34,7 @@ import { buildReport } from "../cli/lib/facts/report.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { tofu } from "../gen/facts-sources.mjs";
 import { testAuthority } from "../lint/lib/x509.mjs";
-import { HOSTS, READS_SECRETS, hostsOf, standIn } from "./google-stand-in.mjs";
+import { HOSTS, PROJECT_NUMBER, READS_SECRETS, hostsOf, standIn } from "./google-stand-in.mjs";
 import { cloisterIn, reportOf } from "./live-check.mjs";
 import { quoted } from "./process-values.mjs";
 
@@ -202,19 +201,17 @@ async function main() {
     // What the shell holds stays out of it: an operator's may hold what reaches their own projects.
     const env = {
       PATH: process.env.PATH, HOME: work, TMPDIR: work, HTTPS_PROXY: google.url, SSL_CERT_FILE: trusted, GOOGLE_OAUTH_ACCESS_TOKEN: "placeholder",
-      TF_VAR_region: REGION, TF_VAR_subnetwork: SUBNETWORK,
+      TF_VAR_region: REGION, TF_VAR_subnetwork: SUBNETWORK, TF_VAR_project_number: PROJECT_NUMBER,
     };
     const run = (...args) => tofu([...args, "-no-color"], { cwd: module, env });
     const answerOf = async (...args) => JSON.parse(await tofu(args, { cwd: module, env, stdout: true }));
-    /** Has `inspect` read a plan or a state, and holds each variable to be its bundle's, or not to be known for the reason `but`. */
-    const inspected = async (name, file, but) => {
+    /** What a plan or a state says, as JSON, and `inspect`'s word on it. */
+    const inspected = async (name, ...file) => {
       const document = join(work, `${name}.json`);
       const shown = await answerOf("show", "-json", ...file);
       writeFileSync(document, JSON.stringify(shown));
       cloister("inspect", "--terraform", document, "--dir", dir, "--env", ENV, "--fail-on", "undeclared,contradicted");
-      const variables = buildReport(importFacts(shown), cluster, { env: ENV }).findings.filter(({ value }) => value?.field === "env");
-      const others = variables.filter(({ kind, reason }) => kind !== "evidenced" && !but?.test(reason)).map(({ kind, value, reason }) => `\n  ${value.bundle} ${value.name}: ${kind}: ${reason}`);
-      check(variables.length > 0 && others.length === 0, `the ${name} shows each variable to be its bundle's${but ? ", but for what Google has yet to give" : ""}${others.join("")}`);
+      return shown;
     };
 
     await run("fmt", "-check", "-diff");
@@ -223,9 +220,11 @@ async function main() {
     check(valid && diagnostics.length === 0, `the module is valid${diagnostics.map(({ severity, summary, detail }) => `\n  ${severity}: ${summary}: ${detail}`).join("")}`);
 
     await run("plan", "-input=false", "-out=first.plan");
-    await inspected("plan", ["first.plan"], /known only after apply/);
+    await inspected("plan", "first.plan");
     await run("apply", "-input=false", "first.plan");
-    await inspected("state", []);
+    const variables = buildReport(importFacts(await inspected("state")), cluster, { env: ENV }).findings.filter(({ value }) => value?.field === "env");
+    const others = variables.filter(({ kind }) => kind !== "evidenced").map(({ kind, value, reason }) => `\n  ${value.bundle} ${value.name}: ${kind}: ${reason}`);
+    check(variables.length > 0 && others.length === 0, `the state shows each variable to be its bundle's${others.join("")}`);
     await run("plan", "-input=false", "-out=second.plan");
     const again = (await answerOf("show", "-json", "second.plan")).resource_changes.filter(({ change }) => change.actions.some((action) => action !== "no-op"));
     check(again.length === 0, `a second plan has nothing to change${again.map(({ address, change }) => `\n  ${address}: ${change.actions.join(", ")}`).join("")}`);

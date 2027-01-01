@@ -26,9 +26,6 @@ const unplacedRefs = ({ service = NO_SERVICE, cloudSql = NO_CLOUD_SQL, instance 
   cloudSql: instance ? { ...NO_CLOUD_SQL, instance: connectionNameOf(instance) } : cloudSql,
 });
 
-/** The Cloud Run service a dial's address names, where no resource of the inputs is known to be it (CloudRunRef); every field empty of any other dial. */
-const cloudRunRef = ({ name = "", region = "", project: { id = "", number = "" } = {} } = {}) => ({ name, region, projectNumber: number, project: id });
-
 /** A finding as the declaration has it: its kind, what it is about, and what it rests on. */
 export function declaredFinding(f) {
   const kind = f.kind;
@@ -63,7 +60,7 @@ export function declaredFinding(f) {
   }
   if (f.kind === "undeclared" && f.dial) {
     const { to, section, by, where } = f.dial;
-    return { kind, subject: { dial: { from: f.from, to, section, by, where, ...unplacedRefs(f.dial), cloudRun: cloudRunRef() } }, basis: { reason: f.reason } };
+    return { kind, subject: { dial: { from: f.from, to, section, by, where, ...unplacedRefs(f.dial) } }, basis: { reason: f.reason } };
   }
   if (f.kind === "undeclared" && f.binding) {
     const { name, type, target } = f.binding;
@@ -129,7 +126,7 @@ export function declaredReport(report) {
         })),
         accessLabels: [...(r.accessLabels ?? [])],
         withheld: [...(r.withheld ?? [])],
-        dials: (r.dials ?? []).map(({ to, section, by, where, instance, cloudRun }) => ({ from: r.name, to, section, by, where, ...unplacedRefs({ instance }), cloudRun: cloudRunRef(cloudRun) })),
+        dials: (r.dials ?? []).map(({ to, section, by, where, instance }) => ({ from: r.name, to, section, by, where, ...unplacedRefs({ instance }) })),
         knownAfterApply: [...(r.knownAfterApply ?? [])],
         identityWithheld: r.identityWithheld ?? "",
       })),

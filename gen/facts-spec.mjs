@@ -106,19 +106,15 @@ function projectBlock(block, paths) {
   return out;
 }
 
-/**
- * @returns {object} the deterministic projection for the mapping's types. A
- *   provider describes its data sources apart from its resources, and a mapping
- *   names one as its address begins, `data.<type>`.
- */
+/** @returns {object} the deterministic projection for the mapping's resource types */
 export function projectSpec(providersSchema, version, mapping, providerSuffix = mapping.provider) {
   const providerKey = `${REGISTRY}${providerSuffix}`;
   const provider = providersSchema.provider_schemas?.[providerKey];
   if (!provider) throw new Error(`providers schema has no ${providerKey}`);
   const resources = {};
   const resourceSchema = (type) => {
-    const schema = type.startsWith("data.") ? provider.data_source_schemas?.[type.slice("data.".length)] : provider.resource_schemas?.[type];
-    if (!schema) throw new Error(`the provider's schema has no "${type}"`);
+    const schema = provider.resource_schemas?.[type];
+    if (!schema) throw new Error(`provider schema has no resource type "${type}"`);
     return schema;
   };
   for (const [type, entry] of Object.entries(mapping.types)) {

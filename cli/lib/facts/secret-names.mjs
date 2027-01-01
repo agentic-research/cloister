@@ -8,16 +8,14 @@
 // `projects/{project}/secrets/{secretName}`
 // (https://docs.cloud.google.com/run/docs/reference/rest/v2/Container). The
 // long form is given for a secret of the workload's own project too: it is the
-// `id` that Terraform has for a secret it makes. And the project in it is given
-// by its ID or by its number. So two names may be one secret's, and that they
-// differ does not say that two secrets are meant.
-//
-// `projects` gives what the inputs show of a project (google-projects.mjs).
-
-import { sameProject } from "./google-projects.mjs";
+// `id` that Terraform has for a secret it makes. So two names may be one
+// secret's, and that they differ does not say that two secrets are meant.
 
 /** A secret's name with its project's. */
 const WITH_PROJECT = /^projects\/([^/]+)\/secrets\/([^/]+)$/;
+
+/** A project's number. Its ID "must start with a letter" (https://docs.cloud.google.com/resource-manager/docs/creating-managing-projects). */
+const NUMBER = /^[0-9]+$/;
 
 /** The project and the ID of the secret that `name` is to a workload of project `own`. */
 function parts(name, own) {
@@ -26,23 +24,22 @@ function parts(name, own) {
 }
 
 /** What a secret is called in project `own`: its ID alone, where it is one of that project's. */
-export function secretCalled(name, own, projects) {
+export function secretCalled(name, own) {
   const { project, id } = parts(name, own);
-  return sameProject(projects(project), projects(own)) ? id : name;
+  return project === own ? id : name;
 }
 
 /**
  * Whether two names are one secret's, to a workload of project `own` ("" where
  * that is not shown): true, false, or why the two do not say.
  */
-export function sameSecret(a, b, own, projects) {
+export function sameSecret(a, b, own) {
   const [x, y] = [parts(a, own), parts(b, own)];
   if (x.id !== y.id) return false;
-  const same = x.project === y.project || sameProject(projects(x.project), projects(y.project));
-  if (same !== null) return same;
-  return x.project === "" || y.project === ""
-    ? "one of its two names here gives a project, and these inputs do not show which project the workload is in, so whether both are one secret's is not known"
-    : "one of its two names here gives a project by its number, and these inputs do not show which project that is, so whether both are one secret's is not known";
+  if (x.project === y.project) return true;
+  if (x.project === "" || y.project === "") return "one of its two names here gives a project, and these inputs do not show which project the workload is in, so whether both are one secret's is not known";
+  if (NUMBER.test(x.project) !== NUMBER.test(y.project)) return "one of its two names here gives a project by its number, and these inputs do not show which project that is, so whether both are one secret's is not known";
+  return false;
 }
 
 /**

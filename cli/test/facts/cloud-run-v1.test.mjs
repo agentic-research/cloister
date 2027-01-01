@@ -90,12 +90,12 @@ test("a v2 service is dialled at any of its URLs, not only its main one", () => 
     urls: ["https://reconciler-1111111111-uc.a.run.app", "https://reconciler-111111111111.us-central1.run.app"],
   });
   const caller = v2("workqueue", {}, [{ name: "RECONCILER_URL", value: "https://reconciler-111111111111.us-central1.run.app" }]);
-  const dials = (doc) => workloads(doc).find((w) => w.name === "workqueue").dials.map((d) => d.cloudRun ?? d.to);
+  const dials = (doc) => workloads(doc).find((w) => w.name === "workqueue").dials.map((d) => d.to);
   assert.deepEqual(dials(state([target, caller])), ["reconciler"]);
-  // Without urls, nothing shows whose the project's number in it is: it is the address of a service of that name, and not known to be this one's.
+  // Without urls, the deterministic URL matches nothing: it is unknown, not guessed from the name.
   const withoutUrls = structuredClone(target);
   delete withoutUrls.values.urls;
-  assert.deepEqual(dials(state([withoutUrls, caller])), [{ name: "reconciler", region: "us-central1", project: { id: "", number: "111111111111" } }]);
+  assert.deepEqual(dials(state([withoutUrls, caller])), []);
   // A report reads the same: one service, dialled by the other.
   const report = buildReport(importFacts(state([target, caller])), undefined);
   assert.ok(report.sections.some((s) => s.title === "Cloud Run services"));

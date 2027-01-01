@@ -20,3 +20,7 @@ variable "region" {
 variable "subnetwork" {
   type = string
 }
+
+variable "project_number" {
+  type = string
+}

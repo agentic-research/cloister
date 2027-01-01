@@ -41,7 +41,6 @@ import { LIMIT_FIELDS, limitValue } from "../cluster/limits.mjs";
 import { clusterNameProblem, dnsLabelProblem } from "../cluster/names.mjs";
 import { addressesIn } from "../cluster/manifest-addresses.mjs";
 import { printedLine } from "../printed-text.mjs";
-import { cloudRunCalled, sameCloudRun, unshownOf } from "./cloud-run.mjs";
 import { connectionNameOf, draftedConnection, instanceCalled, instanceOf } from "./cloud-sql.mjs";
 import { draftedTexts } from "./drafted-texts.mjs";
 import { AFTER_APPLY, SENSITIVE } from "./facts.mjs";
@@ -395,14 +394,6 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
         }
         continue;
       }
-      if (dial.cloudRun) {
-        // Where one of these inputs may be it, the operator knows whether it is.
-        const may = workloads.find(({ cloudRun }) => cloudRun && sameCloudRun(dial.cloudRun, cloudRun) === null);
-        const which = may && `it may be "${called(may.name)}"${may.name === w.name ? " itself" : ""}, and these inputs do not give ${unshownOf(may.cloudRun)}`;
-        const then = may && may.name !== w.name && drafted.has(may.name) ? `. If it is, declare a connection to "${called(may.name)}", and name it where the program is given the address` : "";
-        notes.push(`${nameOf(w.name)} → ${cloudRunCalled(dial.cloudRun)} (${how}) is not drafted: ${which ?? "these inputs do not show it to be one of theirs"}${then}`);
-        continue;
-      }
       // A target is called what the draft calls it: its bundle name, when it is drafted.
       const edge = `${nameOf(w.name)} → ${called(dial.to)} (${how})`;
       const target = drafted.get(dial.to);
@@ -480,7 +471,7 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
           notes.push(`"${bundleName}": env ${entry.name} is not drafted: it is the address of "${called(entry.to)}" (${entry.section}), which has no drafted connection to bind it to`);
         }
       } else if (entry.kind === "secret") {
-        rows.push({ name: entry.name, secret: run.secrets?.called(entry.secret) ?? entry.secret, ...(entry.version ? { secretKey: entry.version } : {}) });
+        rows.push({ name: entry.name, secret: entry.secret, ...(entry.version ? { secretKey: entry.version } : {}) });
         if (!entry.written) namedHere.push(entry.name);
         if (entry.assumed) assumed.add(entry.assumed);
         // A row that names no key reads DEFAULT_SECRET_KEY, and a workload

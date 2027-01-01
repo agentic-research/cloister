@@ -53,23 +53,17 @@ function wholeExpressions(expressions) {
   return { ...Object.fromEntries(Object.keys(constants).map((k) => [`${k}_named`, REFERENCE])), ...withUnread(constants, CONSTANT) };
 }
 
-/** Two rows that are not read: one of a type no mapping reads, and a data source of a type that is read of a resource alone. */
-function notRead(rows) {
-  const row = rows.find(({ mode }) => mode === "managed");
-  return [
-    { ...structuredClone(row), address: "google_storage_bucket.assets", type: "google_storage_bucket", name: "assets" },
-    { ...structuredClone(row), address: `data.${row.address}`, mode: "data" },
-  ];
-}
+/** Two rows that are not read: one of a type no mapping reads, and a data source of a type that is read. */
+const notRead = ([row]) => [
+  { ...structuredClone(row), address: "google_storage_bucket.assets", type: "google_storage_bucket", name: "assets" },
+  { ...structuredClone(row), address: `data.${row.address}`, mode: "data" },
+];
 
 test("of a whole document the trimmer leaves the recorded one, which reads the same", () => {
   for (const file of RENDERED) {
     const doc = JSON.parse(textOf(file));
     const { resources } = (doc.planned_values ?? doc.values).root_module;
-    const looked = doc.prior_state?.values.root_module.resources ?? [];
-    for (const r of [...resources, ...looked]) Object.assign(r, { schema_version: 1, values: withUnread(r.values, "x"), sensitive_values: withUnread(r.sensitive_values, true) });
-    // What a plan had before it: what the configuration looked up, and each resource that is there already.
-    if (doc.planned_values) doc.prior_state = { format_version: "1.0", values: { outputs: {}, root_module: { resources: [...looked, ...structuredClone(resources), ...notRead(resources)] } } };
+    for (const r of resources) Object.assign(r, { schema_version: 1, values: withUnread(r.values, "x"), sensitive_values: withUnread(r.sensitive_values, true) });
     resources.push(...notRead(resources));
     doc.terraform_version = "1.10.7";
     if (doc.planned_values) {
@@ -77,8 +71,8 @@ test("of a whole document the trimmer leaves the recorded one, which reads the s
       for (const c of changes) c.change = { actions: ["create"], before: null, after_unknown: withUnread(c.change.after_unknown, true) };
       changes.push(...notRead(changes), { ...structuredClone(changes[0]), deposed: "0bd3a1f4" });
       const configured = doc.configuration.root_module.resources;
-      for (const r of configured) Object.assign(r, { mode: "managed", schema_version: 1, expressions: wholeExpressions(r.expressions) });
-      configured.push(...notRead(configured), ...looked.map(({ address, mode, type, name }) => ({ address, mode, type, name, expressions: { project_id: CONSTANT } })));
+      for (const r of configured) Object.assign(r, { schema_version: 1, expressions: wholeExpressions(r.expressions) });
+      configured.push(...notRead(configured));
       doc.configuration.provider_config = { google: { name: "google", expressions: { project: CONSTANT } } };
       doc.variables = { unread: { value: "x" } };
     }
@@ -110,22 +104,6 @@ test("of an expression its references or its constant are kept where they are re
 test("what a plan says of itself is kept: that it failed, or whether it is complete", () => {
   for (const itself of [{ errored: true, complete: false }, { errored: false, complete: true }]) {
     assert.deepEqual(trimmed({ ...google(), ...itself, applyable: true }), { ...google(), ...itself });
-  }
-});
-
-test("what the configuration of a module looked up is kept as what the root module did", () => {
-  for (const [name, rootOf] of [["plan", (doc) => doc.prior_state.values], ["state", (doc) => doc.values]]) {
-    const doc = JSON.parse(textOf(`test/fixtures/terraform/google-addresses/${name}.show.json`));
-    const inModule = structuredClone(doc);
-    const { resources } = rootOf(doc).root_module;
-    const looked = resources.filter(({ mode }) => mode === "data");
-    assert.equal(looked.length, 2, name);
-    for (const r of looked) r.address = `module.app.${r.address}`;
-    rootOf(inModule).root_module = { resources: resources.filter(({ mode }) => mode !== "data"), child_modules: [{ address: "module.app", resources: looked }] };
-    rootOf(doc).root_module.resources = [...resources.filter(({ mode }) => mode !== "data"), ...looked];
-    const kept = trimmed(inModule);
-    assert.deepEqual(kept, doc, name);
-    assert.deepEqual(importFacts(kept).facts, importFacts(inModule).facts, name);
   }
 });
 

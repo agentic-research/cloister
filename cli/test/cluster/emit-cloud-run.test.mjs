@@ -69,13 +69,7 @@ const declaredIn = (file) => file.blocks.filter((b) => b.type === "variable").ma
 
 const uri = (bundle) => ref(`google_cloud_run_v2_service.${bundle}.uri`);
 const host = (bundle) => ref(`trimprefix(google_cloud_run_v2_service.${bundle}.uri, "https://")`);
-/** The host that Google says it gives a service of that name, in the file of bundle `caller`. */
-const predicted = (name, caller) => `${name}-${ref(`data.google_project.${caller}.number`)}.${ref("var.region")}.run.app`;
-/** What a file looks up, and the bundles in whose address the number of its project is, by its header. */
-const lookedUp = (file) => ({
-  blocks: file.blocks.filter((b) => b.type === "data").map(({ type: _type, ...block }) => block),
-  numbered: /^ {2}- the right to read its project, by the Cloud Resource Manager API: the project's number is in the address of (.*)$/m.exec(headerOf(file))?.[1],
-});
+const predicted = (name) => `${name}-${ref("var.project_number")}.${ref("var.region")}.run.app`;
 
 test("each file of the example is what `cluster lower` writes of its cluster.toml, and a second run keeps every one", async (t) => {
   const committed = readdirSync(join(EXAMPLE, "cloud-run")).filter((file) => file !== "main.tf").sort();
@@ -178,7 +172,7 @@ test("a job is written as one, and has no port, no callers and no cpu_idle", asy
   assert.deepEqual(Object.keys(job(sweep).args), ["name", "location", "depends_on"]);
   const container = containerIn(sweep);
   assert.deepEqual(container.args, {
-    name: "sweep", image: `us-docker.pkg.dev/example-project/shop/sweep@${DIGEST}`, args: [`--store=${uri("store")}`, `--ledger=https://${predicted("shop-ledger", "sweep")}`],
+    name: "sweep", image: `us-docker.pkg.dev/example-project/shop/sweep@${DIGEST}`, args: [`--store=${uri("store")}`, `--ledger=https://${predicted("shop-ledger")}`],
   });
   assert.deepEqual(container.blocks.map((b) => [b.type, b.args]), [["resources", { limits: { memory: "512Mi" } }]]);
   assert.match(headerOf(sweep), /^Applying this makes the job and does not run it: `gcloud run jobs execute sweep` does\.$/m);
@@ -192,16 +186,12 @@ test("a program is given the address of a service that is made first as Terrafor
   assert.deepEqual(containerIn(web).args.args, ["--store", `${host("store")}:443`, "--name", 'the "shop"']);
   assert.deepEqual(variables(containerIn(web)), { STORE_URL: `${uri("store")}/v1`, FIRST_PAGE: `${uri("store")}/v1/items?page=1` });
   // Of two that call each other neither can be first.
-  assert.deepEqual(variables(containerIn(prices)), { STOCK: `${predicted("stock", "prices")}:443` });
-  assert.deepEqual(variables(containerIn(stock)), { PRICES: `${predicted("prices", "stock")}:443` });
-  // The number of their project is looked up, where an address in the file has it.
-  for (const [file, caller, callee] of [[prices, "prices", "stock"], [stock, "stock", "prices"], [sweep, "sweep", "ledger"]]) {
-    assert.deepEqual(lookedUp(file), { blocks: [{ labels: ["google_project", caller], note: [`Its number is in the address of "${callee}".`], args: {}, blocks: [] }], numbered: `"${callee}"` });
+  assert.deepEqual(variables(containerIn(prices)), { STOCK: `${predicted("stock")}:443` });
+  assert.deepEqual(variables(containerIn(stock)), { PRICES: `${predicted("prices")}:443` });
+  for (const [file, others] of [[web, null], [prices, '"stock"'], [sweep, '"ledger"']]) {
+    const line = /^ {2}- var\.project_number: the number of its project, which is in the address of (.*)$/m.exec(headerOf(file));
+    assert.equal(line?.[1] ?? null, others);
   }
-  const nothing = { blocks: [], numbered: undefined };
-  assert.deepEqual(lookedUp(web), nothing);
-  const { prices: untold } = await lowered(t, (doc) => { bundleIn(doc, "prices").external.env = []; });
-  assert.deepEqual(lookedUp(untold), nothing);
 
   // What stands around an address is the bundle's own, a scheme that has TLS or none that is known among it.
   const texts = await lowered(t, (doc) => bundleIn(doc, "web").external.env.push(
@@ -216,7 +206,7 @@ test("a program is given the address of a service that is made first as Terrafor
   const call = (doc, from, to, port) => doc.connections.push({ name: to, from, appProtocol: to === "web" ? "art.http2" : "art.grpc", targets: [{ env: "prod", bundle: to, port }] });
   const back = (doc) => { call(doc, "store", "prices", "rpc"); call(doc, "prices", "web", "web"); };
   const around = await lowered(t, back);
-  assert.deepEqual(variables(containerIn(around.web)).STORE_URL, `https://${predicted("store", "web")}/v1`);
+  assert.deepEqual(variables(containerIn(around.web)).STORE_URL, `https://${predicted("store")}/v1`);
   assert.equal(service(around.web).args.depends_on, undefined);
   // What is not on the way round is still made first.
   assert.deepEqual(job(around.sweep).args.depends_on, [ref("google_cloud_run_v2_service_iam_member.sweep_calls_store"), ref("google_cloud_run_v2_service_iam_member.sweep_calls_ledger")]);
@@ -224,14 +214,14 @@ test("a program is given the address of a service that is made first as Terrafor
 
   // Terraform reads one directory as one module.
   const apart = await lowered(t, (doc) => { placement(doc, "store").manifest = "other/store.tf"; });
-  assert.equal(variables(containerIn(apart.web)).STORE_URL, `https://${predicted("store", "web")}/v1`);
+  assert.equal(variables(containerIn(apart.web)).STORE_URL, `https://${predicted("store")}/v1`);
   assert.match(headerOf(apart.web), /^ {2}- the service "store", which is "store" there, in the same project and region: make it before you apply this$/m);
   // A call back by way of another module holds up nothing in this one.
   const wayRound = await lowered(t, (doc) => { back(doc); placement(doc, "prices").manifest = "other/prices.tf"; });
   assert.equal(variables(containerIn(wayRound.web)).STORE_URL, `${uri("store")}/v1`);
   // A row that names no file is of no module, the one in the cluster's own directory among them.
   const atTheRoot = await lowered(t, (doc) => { placement(doc, "sweep").manifest = "sweep.tf"; });
-  assert.equal(containerIn(atTheRoot.sweep).args.args[1], `--ledger=https://${predicted("shop-ledger", "sweep")}`);
+  assert.equal(containerIn(atTheRoot.sweep).args.args[1], `--ledger=https://${predicted("shop-ledger")}`);
 });
 
 test("a bundle may call each one that cluster.toml has it call, and no other", async (t) => {
@@ -315,8 +305,7 @@ test("its resources have the bundle's own name, and the service, its account and
   assert.deepEqual(resourceIn(files.store, "google_service_account", "store").args, { account_id: "the-one-and-only-stor-77747ad4", display_name: "the-one-and-only-store-of-the-shop" });
   assert.equal(service(files.store).args.name, "the-one-and-only-store-of-the-shop");
   assert.equal(containerIn(files.store).args.name, "app");
-  assert.deepEqual(variables(containerIn(files.stock)), { PRICES: `${predicted("prices", "_3rd-stock")}:443` });
-  assert.deepEqual(files.stock.blocks.map((b) => b.labels), [["google_project", "_3rd-stock"], ["google_service_account", "_3rd-stock"], ["google_cloud_run_v2_service", "_3rd-stock"], ["google_cloud_run_v2_service_iam_member", "_3rd-stock_calls_prices"]]);
+  assert.deepEqual(files.stock.blocks.map((b) => b.labels), [["google_service_account", "_3rd-stock"], ["google_cloud_run_v2_service", "_3rd-stock"], ["google_cloud_run_v2_service_iam_member", "_3rd-stock_calls_prices"]]);
   assert.equal(resourceIn(files.prices, "google_cloud_run_v2_service_iam_member", "prices_calls_3rd-stock").args.name, ref("google_cloud_run_v2_service._3rd-stock.name"));
 });
 
@@ -351,8 +340,8 @@ test("the same cluster.toml is lowered for a kind cluster, and only the addresse
     const cloud = containerIn(there[name]);
     const masked = (text) => kubeletExpand(text, () => assert.fail(`${text} names a variable`))
       .replace(/http:\/\/([a-z]+)\.\1\.svc\.cluster\.local:\d+/, "<$1's URL>").replace(/([a-z]+)\.\1\.svc\.cluster\.local:\d+/, "<$1's address>");
-    const maskedCloud = (text) => text.replace(/⟨google_cloud_run_v2_service\.([a-z]+)\.uri⟩|https:\/\/(?:shop-)?([a-z]+)-⟨data\.google_project\.[a-z]+\.number⟩\.⟨var\.region⟩\.run\.app/, (_all, a, b) => `<${a ?? b}'s URL>`)
-      .replace(/⟨trimprefix\(google_cloud_run_v2_service\.([a-z]+)\.uri, "https:\/\/"\)⟩:443|([a-z]+)-⟨data\.google_project\.[a-z]+\.number⟩\.⟨var\.region⟩\.run\.app:443/, (_all, a, b) => `<${a ?? b}'s address>`);
+    const maskedCloud = (text) => text.replace(/⟨google_cloud_run_v2_service\.([a-z]+)\.uri⟩|https:\/\/(?:shop-)?([a-z]+)-⟨var\.project_number⟩\.⟨var\.region⟩\.run\.app/, (_all, a, b) => `<${a ?? b}'s URL>`)
+      .replace(/⟨trimprefix\(google_cloud_run_v2_service\.([a-z]+)\.uri, "https:\/\/"\)⟩:443|([a-z]+)-⟨var\.project_number⟩\.⟨var\.region⟩\.run\.app:443/, (_all, a, b) => `<${a ?? b}'s address>`);
     assert.deepEqual((cloud.args.args ?? []).map(maskedCloud), (pod.args ?? []).map(masked), name);
     assert.deepEqual(cloud.args.command, pod.command, name);
     const sent = variables(cloud);
@@ -553,8 +542,7 @@ test("a file that is there is kept, and the others refer to the service it makes
   const sweep = readTerraform(readFileSync(join(root, "cloud-run/sweep.tf"), "utf8"));
   assert.equal(containerIn(sweep).args.args[1], `--ledger=${uri("ledger")}`);
   assert.equal(resourceIn(sweep, "google_cloud_run_v2_service_iam_member", "sweep_calls_ledger").args.name, ref("google_cloud_run_v2_service.ledger.name"));
-  assert.deepEqual(lookedUp(sweep), { blocks: [], numbered: undefined });
-  assert.doesNotMatch(headerOf(sweep), /make it before/);
+  assert.doesNotMatch(headerOf(sweep), /project_number|make it before/);
 });
 
 test("nothing is written through a link that leads to no file", async (t) => {

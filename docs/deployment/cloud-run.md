@@ -157,13 +157,8 @@ variable "subnetwork" {
 }
 ```
 
-Where an address has the number of your project in it, the file looks the
-project up (`data "google_project"`): of two services that call each other, or
-of one that you describe elsewhere. That takes the Cloud Resource Manager API,
-[enabled](https://docs.cloud.google.com/apis/docs/getting-started#enabling_apis)
-for your project, and the right `resourcemanager.projects.get`, which Cloud
-Run's Admin and Developer roles
-[have](https://docs.cloud.google.com/run/docs/reference/iam/roles).
+A header names `var.project_number` as well where an address has it: of two
+services that call each other, or of one that you describe elsewhere.
 
 Make each secret and its version before you apply. Cloister writes the secret's
 name and never a value.

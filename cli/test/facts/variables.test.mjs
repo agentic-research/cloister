@@ -19,7 +19,6 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { GOOGLE_MAPPING, GOOGLE_SPEC, makeRegistry } from "../../lib/facts/cloudflare.mjs";
 import { draftCluster } from "../../lib/facts/draft.mjs";
-import { projectsOf } from "../../lib/facts/google-projects.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { declaredReport } from "../../lib/facts/report-json.mjs";
 import { buildReport, renderReport } from "../../lib/facts/report.mjs";
@@ -55,9 +54,13 @@ const ON_CLOUD_RUN = {
     FROM_VAR: [secret("orders-db", "3"), SAME],
     FROM_LOCAL: [secret("rates-key"), LATEST],
     FROM_SECRET_ID: [secret("orders-db"), LATEST],
-    // What Google gives a secret when it is made: its full name, and its name by the number of its project, which the state shows in each service's address.
+    // What Google gives a secret when it is made: its full name, and its name by the number of its project.
     FROM_ID: [secret("orders-db"), unknown("it reads a secret whose name is taken from google_secret_manager_secret.db, and is known only after apply"), LATEST],
-    FROM_NAME: [secret("orders-db"), unknown("it reads a secret whose name is taken from google_secret_manager_secret.db, and is known only after apply"), LATEST],
+    FROM_NAME: [
+      secret("orders-db"),
+      unknown("it reads a secret whose name is taken from google_secret_manager_secret.db, and is known only after apply"),
+      unknown("one of its two names here gives a project by its number, and these inputs do not show which project that is, so whether both are one secret's is not known"),
+    ],
     MADE_VERSION: [secret("orders-db", "1"), unknown("it reads a secret at a key or version that is taken from google_secret_manager_secret_version.db, and is known only after apply"), SAME],
     NO_VERSION: [secret("literal-pin"), unknown("the workload names no key or version of its secret, and these inputs do not show which one it reads")],
     MODE: [text("full"), TEXT],
@@ -161,8 +164,6 @@ for (const [platform, documents, table] of [["Cloud Run", CLOUD_RUN, ON_CLOUD_RU
 
 test("a secret of the workload's own project is one, by its ID and by its full name", () => {
   const full = (project, id) => `projects/${project}/secrets/${id}`;
-  const none = projectsOf([]);
-  const shown = projectsOf([["shop", "123456789012"]]);
   for (const [a, b, own, same] of [
     ["pin", "pin", "shop", true],
     ["pin", "pin", "", true],
@@ -183,37 +184,25 @@ test("a secret of the workload's own project is one, by its ID and by its full n
     ["//secretmanager.googleapis.com/projects/shop/secrets/pin", "pin", "shop", false],
     ["projects//secrets/pin", "pin", "", false],
   ]) {
-    for (const projects of [none, shown]) {
-      assert.equal(sameSecret(a, b, own, projects), same, `${a} and ${b} of ${own}`);
-      assert.equal(sameSecret(b, a, own, projects), same, `${b} and ${a} of ${own}`);
-    }
+    assert.equal(sameSecret(a, b, own), same, `${a} and ${b} of ${own}`);
+    assert.equal(sameSecret(b, a, own), same, `${b} and ${a} of ${own}`);
   }
   // Where the names do not say, neither does cloister.
   const NO_PROJECT = "one of its two names here gives a project, and these inputs do not show which project the workload is in, so whether both are one secret's is not known";
   const A_NUMBER = "one of its two names here gives a project by its number, and these inputs do not show which project that is, so whether both are one secret's is not known";
-  // By the number of a project: what is found where these inputs do not show whose it is, and where they show that it is "shop"'s.
-  for (const [a, b, own, why, known] of [
-    [full("shop", "pin"), "pin", "", NO_PROJECT, NO_PROJECT],
-    [full("123456789012", "pin"), "pin", "", NO_PROJECT, NO_PROJECT],
-    [full("123456789012", "pin"), "pin", "shop", A_NUMBER, true],
-    [full("123456789012", "pin"), full("shop", "pin"), "shop", A_NUMBER, true],
-    [full("123456789012", "pin"), full("shop", "pin"), "", A_NUMBER, true],
-    [full("123456789012", "pin"), full("bank", "pin"), "", A_NUMBER, false],
-    [full("210987654321", "pin"), "pin", "shop", A_NUMBER, false],
-    [full("210987654321", "pin"), full("bank", "pin"), "shop", A_NUMBER, A_NUMBER],
+  for (const [a, b, own, why] of [
+    [full("shop", "pin"), "pin", "", NO_PROJECT],
+    [full("123456789012", "pin"), "pin", "shop", A_NUMBER],
+    [full("123456789012", "pin"), full("shop", "pin"), "shop", A_NUMBER],
+    [full("123456789012", "pin"), full("bank", "pin"), "", A_NUMBER],
   ]) {
-    for (const [projects, said] of [[none, why], [shown, known]]) {
-      assert.equal(sameSecret(a, b, own, projects), said, `${a} and ${b} of ${own}`);
-      assert.equal(sameSecret(b, a, own, projects), said, `${b} and ${a} of ${own}`);
-    }
+    assert.equal(sameSecret(a, b, own), why, `${a} and ${b} of ${own}`);
+    assert.equal(sameSecret(b, a, own), why, `${b} and ${a} of ${own}`);
   }
 
-  for (const projects of [none, shown]) {
-    assert.equal(secretCalled(full("shop", "pin"), "shop", projects), "pin");
-    for (const name of ["pin", full("bank", "pin"), full("210987654321", "pin"), "projects/shop/secrets/pin/versions/3"]) assert.equal(secretCalled(name, "shop", projects), name);
-    assert.equal(secretCalled(full("shop", "pin"), "", projects), full("shop", "pin"));
-  }
-  assert.deepEqual([none, shown].map((projects) => secretCalled(full("123456789012", "pin"), "shop", projects)), [full("123456789012", "pin"), "pin"]);
+  assert.equal(secretCalled(full("shop", "pin"), "shop"), "pin");
+  for (const name of ["pin", full("bank", "pin"), full("123456789012", "pin"), "projects/shop/secrets/pin/versions/3"]) assert.equal(secretCalled(name, "shop"), name);
+  assert.equal(secretCalled(full("shop", "pin"), ""), full("shop", "pin"));
 });
 
 test("the names a workload gives secrets itself are read from its annotation, each to the secret it stands for", async () => {
@@ -423,7 +412,7 @@ test("a draft names the secret each variable is read from, and says of which one
   assert.deepEqual(state.env.orders, {
     FROM_ID: secret("orders-db", "latest"),
     FROM_LOCAL: secret("rates-key", "latest"),
-    FROM_NAME: secret("orders-db", "latest"),
+    FROM_NAME: secret("projects/123456789012/secrets/orders-db", "latest"),
     FROM_SECRET_ID: secret("orders-db", "latest"),
     FROM_VAR: secret("orders-db", "3"),
     LITERAL: secret("literal-pin", "3"),

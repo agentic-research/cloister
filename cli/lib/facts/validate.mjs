@@ -35,16 +35,6 @@ function recordNesting(entry, path, attributes) {
 /** The nesting mode of each level of the list `path` an entry reads, or [] when it was not recorded. */
 export const nestingOf = (entry, path) => NESTING.get(entry)?.get(path) ?? [];
 
-/**
- * The attributes within one: a nested attribute's or a block's, or those of the
- * object that the provider types one attribute as, or as a list of (what a
- * first-version Cloud Run service says of itself, its `status`).
- */
-function attributesWithin({ attributes, type, sensitive }) {
-  const object = type?.[0] === "object" ? type : type?.[0] === "list" && type[1]?.[0] === "object" ? type[1] : undefined;
-  return attributes ?? (object && Object.fromEntries(Object.entries(object[1]).map(([name, of]) => [name, { type: of, sensitive }])));
-}
-
 /** Walk a dotted attribute path through a spec attribute map; returns the leaf entry. */
 function lookup(attributes, path, label) {
   let level = attributes;
@@ -55,8 +45,8 @@ function lookup(attributes, path, label) {
     if (!entry) throw new Error(`mapping: unknown attribute "${label}${path}" (not in the published schema)`);
     if (entry.sensitive) throw new Error(`mapping: sensitive attribute "${label}${path}" cannot be mapped`);
     if (i < segments.length - 1) {
-      level = attributesWithin(entry);
-      if (!level) throw new Error(`mapping: "${label}${path}" is not a nested attribute`);
+      if (!entry.attributes) throw new Error(`mapping: "${label}${path}" is not a nested attribute`);
+      level = entry.attributes;
     }
   }
   return entry;
@@ -255,7 +245,7 @@ function checkScope(rel, attributes, targetAttributes, from) {
 }
 
 /** Every key a mapping entry may have, once `like` is resolved. */
-const ENTRY_KEYS = ["name", "read", "ids", "strings", "present", "referenceAttrs", "maps", "lists", "configLists", "relations", "report", "access", "project"];
+const ENTRY_KEYS = ["name", "read", "ids", "strings", "present", "referenceAttrs", "maps", "lists", "configLists", "relations", "report", "access"];
 
 /** Keys a fact's attrs already hold, which a list read under its own name would overwrite. */
 const RESERVED_ATTRS = new Set(["ids", "maps", "present", "references", "referenceSites", "configured", "takenFrom", "withheld"]);
@@ -288,28 +278,19 @@ function onlyKeys(table, allowed, where) {
 }
 
 /**
- * `report` and `access` say how a type appears in the inspect report, and
- * `project` what the report takes from it of others. They may only name
- * attributes the entry already lists under `read`, which the checks above hold
- * to the provider spec: the report cannot show, or decide on, anything the
- * importer was not allowed to read.
+ * `report` and `access` say how a type appears in the inspect report. They may
+ * only name attributes the entry already lists under `read`, which the checks
+ * above hold to the provider spec: the report cannot show, or decide on,
+ * anything the importer was not allowed to read.
  */
 function checkReport(type, entry, types = {}, attributes = {}) {
   const read = entry.read ?? [];
-  // `project`: this resource is a project of Google's, whose ID is the name the
-  // entry reads. It says where its number is (google-projects.mjs).
-  if (entry.project !== undefined) {
-    if (!isRecord(entry.project)) throw new Error(`mapping: ${type}.project must be a table`);
-    onlyKeys(entry.project, ["number"], `${type}.project`);
-    if (!isText(entry.name)) throw new Error(`mapping: ${type}.project is for an entry that reads a "name", which is the project's ID`);
-    if (!read.includes(entry.project.number)) throw new Error(`mapping: ${type}.project number "${entry.project.number}" is not in its "read" list`);
-  }
   if (entry.report !== undefined) {
     const { report } = entry;
     if (!isRecord(report) || !isText(report.section) || !Array.isArray(report.show)) {
       throw new Error(`mapping: ${type}.report needs a "section" title and a "show" list`);
     }
-    onlyKeys(report, ["section", "show", "address", "hosts", "standsFor", "dialled", "dials", "references", "bundle", "unchecked", "cloudSql", "cloudRun"], `${type}.report`);
+    onlyKeys(report, ["section", "show", "address", "hosts", "standsFor", "dialled", "dials", "references", "bundle", "unchecked", "cloudSql"], `${type}.report`);
     // `dialled`: false of a resource nothing answers at, as a namespace. A
     // reference to any other resource of a report is a dial to it.
     if (report.dialled !== undefined && report.dialled !== false) {
@@ -351,17 +332,6 @@ function checkReport(type, entry, types = {}, attributes = {}) {
         if (problem) throw new Error(`mapping: ${where} engine "${engine}" appProtocol ${problem}`);
         if (!Number.isInteger(speaks.port) || speaks.port < 1 || speaks.port > 65535) throw new Error(`mapping: ${where} engine "${engine}" port must be 1-65535`);
       }
-    }
-    // `cloudRun`: this resource is a service Cloud Run runs, whose name is the
-    // one the entry reads. It says where its project and its region are, which
-    // an address of it that can be predicted is made of (cloud-run.mjs).
-    if (report.cloudRun !== undefined) {
-      const { cloudRun } = report;
-      const where = `${type}.report cloudRun`;
-      if (!isRecord(cloudRun)) throw new Error(`mapping: ${where} must be a table`);
-      onlyKeys(cloudRun, ["project", "region"], where);
-      if (!(entry.ids ?? []).includes(cloudRun.project)) throw new Error(`mapping: ${where} project "${cloudRun.project}" is not in its "ids" list`);
-      if (!read.includes(cloudRun.region)) throw new Error(`mapping: ${where} region "${cloudRun.region}" is not in its "read" list`);
     }
     // `hosts`: names this resource answers to that are built from what it
     // reads. Every `{attribute}` must be one the entry reads, or `{name}`.

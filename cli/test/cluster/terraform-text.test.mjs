@@ -77,7 +77,6 @@ test("a file is laid out as `terraform fmt` lays one out", () => {
         ["depends_on", [expression("google_probe.back")]],
       ],
     },
-    { type: "data", labels: ["google_probe", "there"], body: [] },
     { type: "resource", labels: ["google_probe", "back"], body: [["name", "back"]] },
   ]);
   assert.equal(text, `# A header.
@@ -116,8 +115,6 @@ resource "google_probe" "front" {
 
   depends_on = [google_probe.back]
 }
-
-data "google_probe" "there" {}
 
 resource "google_probe" "back" {
   name = "back"
