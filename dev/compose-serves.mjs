@@ -51,7 +51,6 @@
 // smoke:compose-serves`. KEEP_CLUSTER=1 leaves the containers up.
 
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -69,31 +68,14 @@ import { envRowsOf } from "../cli/lib/cluster/hosts.mjs";
 import { attachedAs, connectionEdgeOf, networkPlan } from "../cli/lib/cluster/http-networks.mjs";
 import { readCluster } from "../cli/lib/cluster/cluster-directory.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
-import { testAuthority, windowAt } from "../test/helpers/lease-cert.ts";
-import { signedMcpRequest } from "../test/helpers/signed-request.ts";
+import { testAuthority } from "../test/helpers/lease-cert.ts";
 import { engineAsked } from "./container-engine.mjs";
 import { answersWithNoLease } from "./gateway-answers.mjs";
-import { pythonImage } from "./python-image.mjs";
+import { BEADS, PYTHON, TITLE, callerOf, cloisterIn, namesIn, page, reportOf, until, withAuthority } from "./real-gateway.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = join(ROOT, "bin/cloister.mjs");
 const GATEWAY = "http://localhost:8787";
-// Runs the authority's page.
-const PYTHON = await pythonImage();
-// Serves the CA bundle its environment holds at the path a gateway asks its
-// notme for it (NOTME_BUNDLE_PATH, src/storage/notme-bundle-fetcher.ts).
-const AUTHORITY = `
-import http.server, os
-class Page(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        page = os.environ["CA_BUNDLE"].encode() if self.path == "/internal/ca-bundle" else b""
-        self.send_response(200 if page else 404)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(page)))
-        self.end_headers()
-        self.wfile.write(page)
-http.server.ThreadingHTTPServer(("0.0.0.0", 8788), Page).serve_forever()
-`;
 // Dials every address it is given at once, and says what came of each: the
 // name of the error, or that something listens there.
 const DIAL = `
@@ -127,12 +109,8 @@ export function declaredTools({ routes }, placed) {
 
 // What a tool of each upstream answers once it has done its work, in the
 // order the tools are called. The workspace is at /work (ADR-0078 §3).
-const TITLE = "compose-serves writes a bead";
 export const WORK = {
-  BEAD_STORE: [
-    ["bead_create", { repo: "greet", title: TITLE }, (said) => said.includes(TITLE)],
-    ["bead_search", { repo: "greet", query: TITLE }, (said) => said.includes(TITLE)],
-  ],
+  BEAD_STORE: BEADS,
   LSP_MCP: [
     ["find_defs", { token: "Greet" }, (said) => said.includes("greet.go")],
     ["propose", { writes: [{ kind: "create", path: "hello.txt", base: "absent", content: "hello\n" }] }, (said) => said.includes("hello.txt")],
@@ -143,22 +121,6 @@ export const WORK = {
     ["rsry_bead_search", { repo_path: "/work", query: TITLE }, (said) => said.includes(TITLE)],
   ],
 };
-
-/**
- * The declaration with an authority of this script's in its notme's place: the
- * bundle the gateway's host reaches under NOTME serves `bundle`, a CA bundle's
- * text, and the host is given the authority's public key, `key`, as an
- * operator gives it one.
- */
-export function withAuthority(document, hostName, { key, bundle }) {
-  const host = document.bundles.find(({ name }) => name === hostName);
-  const { connection } = host.external.env.find(({ name }) => name === "NOTME");
-  const { targets } = document.connections.find(({ from, name }) => from === hostName && name === connection);
-  const notme = document.bundles.find(({ name }) => name === targets.find(({ env }) => env === "compose").bundle);
-  notme.external = { ...notme.external, image: PYTHON, args: ["python3", "-c", AUTHORITY], env: [{ name: "CA_BUNDLE", value: bundle }] };
-  host.external.env.push({ name: "INTERLACE_ROOT_PUBKEY", value: key });
-  return document;
-}
 
 /**
  * The edges of a declared cluster that the graph says are held under compose,
@@ -186,37 +148,15 @@ export function askedOf(argv) {
 /** Start the cluster, hold it to what it declares, and give the exit status. */
 async function main(argv) {
   const { engine: { bin: ENGINE, args: COMPOSE }, recipe } = askedOf(argv);
-  const say = (line) => console.log(`compose-serves: ${line}`);
-  const failures = [];
-  const check = (ok, line) => {
-    if (ok) return say(`ok    ${line}`);
-    console.error(`compose-serves: FAIL: ${line}`);
-    failures.push(line);
-  };
+  const { say, check, failures, ended } = reportOf("compose-serves");
   const engine = (...args) => execFileSync(ENGINE, args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 * 1024 * 1024 }).trim();
-  const after = (ms) => new Promise((done) => setTimeout(done, ms));
-
-  /** What `ask` answers once `enough` holds of it, or its last answer when `ms` have passed. */
-  async function until(ms, ask, enough) {
-    for (const deadline = Date.now() + ms; ; await after(1000)) {
-      const answer = await ask();
-      if (enough(answer) || Date.now() > deadline) return answer;
-    }
-  }
 
   const work = mkdtempSync(join(tmpdir(), "cloister-serves-"));
   const dir = join(work, "cluster");
   const workspace = join(work, "workspace");
   const env = { ...process.env, COMPOSE_CMD: [ENGINE, ...COMPOSE].join(" "), CLOISTER_WORKSPACE: workspace };
 
-  /** Run the CLI on the cluster's directory, show what it says, and stop here if it fails. */
-  function cloister(...args) {
-    const run = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", env, cwd: dir });
-    const said = `${run.stdout}${run.stderr}`.trim();
-    if (said) console.log(said.replace(/^/gm, "    | "));
-    if (run.status !== 0) throw new Error(`cloister ${args.slice(0, 2).join(" ")} ended with ${run.status}`);
-  }
-
+  const cloister = cloisterIn(dir, env);
   const composeFile = join(dir, "cluster.compose.yaml");
   const compose = () => readCompose(readFileSync(composeFile, "utf8"), { env });
 
@@ -252,20 +192,10 @@ async function main(argv) {
     check(ok, `${when}: ${made.join(", ") || "nothing"} made anew${ok ? "" : `, and not ${expected.join(", ") || "nothing"}`}`);
   }
 
-  /** GET a page of the gateway's: its status and its text, or why there is none. */
-  async function page(path) {
-    try {
-      const answer = await fetch(`${GATEWAY}${path}`, { signal: AbortSignal.timeout(10_000) });
-      return { status: answer.status, text: await answer.text() };
-    } catch (error) {
-      return { status: 0, text: String(error.cause ?? error) };
-    }
-  }
-
   /** Start the cluster as its files are, and wait for its gateway. */
   async function up() {
     cloister("cluster", "up", "--dir", dir, "-d");
-    const health = await until(60_000, () => page("/health"), ({ status }) => status === 200);
+    const health = await until(60_000, () => page(GATEWAY, "/health"), ({ status }) => status === 200);
     check(health.status === 200, `the gateway answers /health with ${health.status} ${health.text.slice(0, 200)}`);
   }
 
@@ -282,7 +212,7 @@ async function main(argv) {
   /** The CA bundle the gateway relays of its notme, asked for until it is given; null where the declaration relays none. */
   const caBundle = (declaration) => {
     const relay = declaration.routes.find(({ kind }) => kind.serviceBindingProxy?.binding === "NOTME");
-    return relay ? until(30_000, () => page(`${relay.path}/internal/ca-bundle`), ({ status }) => status === 200) : null;
+    return relay ? until(30_000, () => page(GATEWAY, `${relay.path}/internal/ca-bundle`), ({ status }) => status === 200) : null;
   };
 
   /** Start the cluster as its files declare it, and give the gateway's declaration. */
@@ -323,24 +253,16 @@ async function main(argv) {
     allRun("once the gateway answers");
     const started = containers();
 
-    /** One request of a caller the authority's lease admits, and the message that answers it. */
-    const ask = async (method, params) => {
-      const { request } = await signedMcpRequest({
-        url: `${GATEWAY}/mcp`, method, params, tsMs: Date.now(), nonce: randomBytes(16),
-        certB64: await authority.mint({ scope: "*" }, windowAt(Date.now(), 300)),
-      });
-      const answer = await fetch(request, { signal: AbortSignal.timeout(60_000) });
-      return JSON.parse(await answer.text());
-    };
+    const { ask, does } = callerOf(GATEWAY, authority);
     const { services } = compose();
     const { environment } = services[hostName];
     const AUTHORITIES = "CLOISTER_AUTHORITIES=";
     const placed = Object.keys(JSON.parse(environment.find((row) => row.startsWith(AUTHORITIES)).slice(AUTHORITIES.length)));
     const named = declaredTools(declaration, placed);
     const wanted = [...named.values()].flat().sort();
-    const names = ({ result }) => (result?.tools ?? []).map(({ name }) => name).sort();
-    const listing = await until(60_000, () => ask("tools/list", {}), (answer) => JSON.stringify(names(answer)) === JSON.stringify(wanted));
-    const listed = names(listing);
+    const lists = (answer) => JSON.stringify(namesIn(answer)) === JSON.stringify(wanted);
+    const listing = await until(60_000, () => ask("tools/list", {}), lists);
+    const listed = namesIn(listing);
     if (listing.error) check(false, `the gateway lists its tools (${JSON.stringify(listing.error)})`);
     for (const [binding, tools] of named) {
       const missing = tools.filter((name) => !listed.includes(name));
@@ -349,12 +271,6 @@ async function main(argv) {
     const more = listed.filter((name) => !wanted.includes(name));
     check(more.length === 0, `the gateway lists no tool the declaration does not name${more.length > 0 ? `: ${more.join(", ")}` : ""}`);
 
-    /** Call one tool as its row of WORK says: whether it did its work, and what it said. */
-    const does = async ([name, args, done]) => {
-      const { result, error } = await ask("tools/call", { name, arguments: args });
-      const said = (result?.content ?? []).map(({ text }) => text ?? "").join("\n");
-      return { ok: error === undefined && result.isError !== true && done(said), line: `${name} ${JSON.stringify(args)} answers ${JSON.stringify(error ?? said).slice(0, 400)}` };
-    };
     for (const binding of named.keys()) {
       if (!(binding in WORK)) check(false, `${binding}: this script calls no tool of it`);
       for (const row of WORK[binding] ?? []) {
@@ -433,7 +349,7 @@ async function main(argv) {
       engine("kill", containers().get(service)[0].Id);
       if (service !== hostName) {
         engine("restart", "-t", "1", containers().get(hostName)[0].Id);
-        const health = await until(60_000, () => page("/health"), ({ status }) => status === 200);
+        const health = await until(60_000, () => page(GATEWAY, "/health"), ({ status }) => status === 200);
         check(health.status === 200, `the gateway, started again while ${service} is gone, answers /health with ${health.status}`);
       }
       const before = containers();
@@ -442,24 +358,23 @@ async function main(argv) {
       const bundle = services[service].labels.find((label) => label.startsWith("cloister.bundle=")).slice("cloister.bundle=".length);
       await serves(bundle, `${service} was killed and started again`);
     }
-    const lists = (answer) => JSON.stringify(names(answer)) === JSON.stringify(wanted);
     const again = await until(60_000, () => ask("tools/list", {}), lists);
-    check(lists(again), `each was killed and started again, the gateway last, and it lists ${names(again).length} of the ${wanted.length} tools`);
+    check(lists(again), `each was killed and started again, the gateway last, and it lists ${namesIn(again).length} of the ${wanted.length} tools`);
     allRun("once each was killed and started again");
 
     // The gateway's routes are in no file that compose reads.
     const edited = parseToml(readFileSync(join(dir, "cluster.toml"), "utf8"));
     const registry = edited.routes.find(({ kind }) => kind === "wellKnownMcpRegistry");
     const servers = `${registry.path}/v0.1/servers`;
-    const was = await page(servers);
+    const was = await page(GATEWAY, servers);
     edited.routes = edited.routes.filter((route) => route !== registry);
     writeFileSync(join(dir, "cluster.toml"), stringifyToml(edited));
     cloister("cluster", "generate", "--dir", dir);
     const withIt = containers();
     await up();
     madeAnew(withIt, [hostName], "`cloister cluster up` with a route taken out of cluster.toml");
-    await until(60_000, () => page("/health"), ({ status }) => status === 200);
-    const is = await page(servers);
+    await until(60_000, () => page(GATEWAY, "/health"), ({ status }) => status === 200);
+    const is = await page(GATEWAY, servers);
     check(was.status === 200 && is.status === 404, `the gateway answers ${servers} with ${was.status}, and with ${is.status} once its route is taken out`);
   }
 
@@ -480,12 +395,7 @@ async function main(argv) {
       rmSync(work, { recursive: true, force: true });
     }
   }
-  if (failures.length > 0) {
-    console.error(`compose-serves: ${failures.length} of its checks failed:\n${failures.map((line) => `  - ${line.split("\n")[0]}`).join("\n")}`);
-    return 1;
-  }
-  say(`PASS: ${recipe ? `a scaffold of ${recipe}` : "this checkout's cluster"} runs from the images it pins${called ? ", and its gateway serves every tool it declares of them" : ""}`);
-  return 0;
+  return ended(`${recipe ? `a scaffold of ${recipe}` : "this checkout's cluster"} runs from the images it pins${called ? ", and its gateway serves every tool it declares of them" : ""}`);
 }
 
 if (startedAsScript(import.meta)) process.exitCode = await main(process.argv.slice(2));

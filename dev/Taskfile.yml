@@ -300,6 +300,11 @@ tasks:
     cmds:
       - bash dev/lowered-kind.sh knative
 
+  smoke:lowered-gateway:
+    desc: "Place this checkout's gateway on a kind cluster, beside an authority of the script's in notme's place, and have it serve what cluster.toml declares (ADR-0090 §4): it relays the authority's CA bundle at the address lowering wrote, refuses a caller with no lease, and lists one that its lease admits the declared tools and writes a bead for it. Applied again with nothing changed it keeps its pod; once its authority is made anew at another address it finds it by the same pod (ADR-0075 §24); and once a route is taken out of cluster.toml one apply gives it another pod, which serves that route no more and has the bead (ADR-0078 §4). CI's `lowered-gateway` job runs it. Needs kind (0.32 or newer), kubectl, docker, node, and the gateway's image: `task image:load` first. KEEP_CLUSTER=1 leaves the kind cluster up."
+    cmds:
+      - node dev/lowered-gateway.mjs
+
   # ── OCI packaging (melange + apko) ───────────────────────────────────────
   #
   # `task apk:keygen` once, then `task image` whenever you want to rebuild.

@@ -41,8 +41,9 @@ const PLACED_KUBERNETES = "Or, where the program is to run pods, place its bundl
 /**
  * The rights by which a program could undo what holds it, or reach past its bundle:
  * what it could do, and the verbs that do it, on each resource by its API group. A
- * row with `placed` is about a bundle placed so alone, and one with `instead` has more
- * to say of what to do.
+ * row with `placed` is about a bundle placed so alone, one with `gateway` about the
+ * bundle that runs the gateway alone, and one with `instead` has more to say of what to
+ * do.
  *
  * A Namespace's labels change through its status and its finalizers too, and its
  * policies are deleted with it. Whoever runs the cluster may hold how much it takes by
@@ -77,6 +78,7 @@ const TOO_MUCH = Object.freeze([
     what: "change the ResourceQuotas and LimitRanges there",
     on: { "": { resourcequotas: [...WRITE, ...REMOVE], "resourcequotas/status": EDIT, limitranges: [...EDIT, ...REMOVE], "*/status": EDIT } },
   },
+  { what: "change what the gateway serves", gateway: true, on: { "": { configmaps: [...EDIT, ...REMOVE] } } },
   { what: "change the address that its pods are known by", on: { "": { "pods/status": EDIT, "*/status": EDIT } } },
   { what: "take an address that is not its bundle's", on: { "": { services: WRITE, "services/status": EDIT, "*/status": EDIT } } },
   { what: "send its callers to an address that is not its bundle's", on: { "": { endpoints: WRITE }, "discovery.k8s.io": { endpointslices: WRITE } } },
@@ -93,13 +95,14 @@ const TOO_MUCH = Object.freeze([
 ]);
 
 /**
- * Each such right that a Role's `rules` give a program of a bundle placed `kind`, in
- * words, those together that one part of a rule gives, and what to do. A "*" is every
- * group, resource or verb, and a group that is null the core one.
+ * Each such right that a Role's `rules` give a program of a bundle placed `kind`, which
+ * runs the gateway or not, in words, those together that one part of a rule gives, and
+ * what to do. A "*" is every group, resource or verb, and a group that is null the core
+ * one.
  */
-const tooMuchIn = (rules, kind) => list(rules).flatMap((rule, i) => {
+const tooMuchIn = (rules, { kind, runsGateway }) => list(rules).flatMap((rule, i) => {
   const [groups, resources, verbs] = ["apiGroups", "resources", "verbs"].map((field) => list(ownMember(rule, field)));
-  const found = TOO_MUCH.filter(({ placed = kind }) => placed === kind).flatMap(({ what, on, instead }) => {
+  const found = TOO_MUCH.filter(({ placed = kind, gateway = false }) => placed === kind && (runsGateway || !gateway)).flatMap(({ what, on, instead }) => {
     const there = Object.entries(on).filter(([group]) => groups.some((given) => given === "*" || (given ?? "") === group)).flatMap(([, of]) => Object.entries(of));
     const by = resources.flatMap((resource) => {
       const those = there.filter(([name]) => resource === "*" || resource === name).flatMap(([, doing]) => doing);
@@ -153,19 +156,20 @@ const INSTEAD = Object.freeze({
  * manifest does not hold. What is bound to people alone may say anything.
  *
  * @param {Array<object>} objects
- * @param {{kind: string, namespace: string, beside: string[], files: Array<{objects: Array<object>}>}} bundle
- *   how it is placed, its namespace, or "" where its Knative Service states none, the
- *   names of the other bundles there, and its whole manifest
+ * @param {{kind: string, runsGateway: boolean, namespace: string, beside: string[], files: Array<{objects: Array<object>}>}} bundle
+ *   how it is placed, whether it runs the gateway, its namespace, or "" where its
+ *   Knative Service states none, the names of the other bundles there, and its whole
+ *   manifest
  * @returns {Array<{said: string, instead: string | string[]}>}
  */
-export function rightsIn(objects, { kind, namespace, beside, files }) {
+export function rightsIn(objects, { kind, runsGateway, namespace, beside, files }) {
   const whole = files.flatMap((f) => f.objects);
   const where = (obj) => obj.metadata?.namespace || namespace;
   const programs = (binding) => list(binding.subjects).filter(isRecord).map((subject) => ({ subject, of: programsOf(subject, where(binding)) })).filter(({ of }) => of !== undefined);
   const bindings = whole.filter((o) => isObject(o, ROLE_BINDING) && programs(o).length > 0);
   const binds = (binding, o) => isObject(o, ROLE) && ownMember(binding.roleRef, "kind") === "Role" && binding.roleRef.name === o.metadata?.name && where(binding) === where(o);
   return objects.flatMap((o) => {
-    if (bindings.some((binding) => binds(binding, o))) return tooMuchIn(o.rules, kind).map(({ said, instead }) => ({ said: `${named(o)} lets a program ${said}`, instead }));
+    if (bindings.some((binding) => binds(binding, o))) return tooMuchIn(o.rules, { kind, runsGateway }).map(({ said, instead }) => ({ said: `${named(o)} lets a program ${said}`, instead }));
     if (!bindings.includes(o)) return [];
     return [
       ...programs(o).filter(({ of }) => of !== namespace).map(({ subject }) => ({

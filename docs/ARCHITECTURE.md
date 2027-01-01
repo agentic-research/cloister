@@ -887,9 +887,10 @@ What `task image` produces:
   compose runs beside a bundle whose program serves a port on loopback alone
   ([ADR-0091](adr/0091-a-port-served-on-loopback-alone-is-presented-by-its-placement.md))
 - no config of the gateway's. Every placement gives the bundle that runs the gateway its
-  cluster directory's `gateway/` at `/etc/cloister`, read-only (ADR-0090 §4);
-  compose mounts it, and the `cluster.toml` parser refuses to place the
-  gateway where nothing gives it (`assertGatewayHost`,
+  cluster directory's `gateway/` at `/etc/cloister`, read-only (ADR-0090 §4):
+  compose mounts it, on Kubernetes it is a ConfigMap that `cluster k8s` writes,
+  and the `cluster.toml` parser refuses to place the gateway where nothing gives
+  it (`assertGatewayHost`,
   `cli/lib/cluster/gateway-host.mjs`). `gen/test/emit-workerd-code.test.mjs` runs
   the recipe's stage step and serves `gateway/` with what it installs
 - no shell and no package manager

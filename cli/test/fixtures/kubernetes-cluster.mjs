@@ -15,6 +15,7 @@ import { stringify } from "smol-toml";
 import { placementFor } from "../../lib/cluster/connections.mjs";
 import { lowerK8s } from "../../lib/cluster/emit-k8s.mjs";
 import { knativeWorkload, kubernetesWorkload } from "../../lib/cluster/emit-workload.mjs";
+import { GATEWAY_WORKER } from "../../lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { editYaml, objectIn, objectsIn } from "./parsed.mjs";
 
@@ -35,6 +36,11 @@ export const bundle = (name, kind = "kubernetes", external = {}) => ({
   ports: [{ ...HTTP }],
   placements: [{ env: ENV, kind, manifest: `${name}.yaml`, ...(kind === "knative" ? { ports: [{ name: "http", port: 80 }] } : {}) }],
 });
+/** A bundle that runs the gateway, placed on Kubernetes, and what stands for what that serves (`servedGateway`, generate.mjs). */
+export const gatewayBundle = (name, external = {}) => ({
+  ...bundle(name, "kubernetes", { state: "cloister-do", ...external }), tier: "hypervisor", hypervisorRationale: "Runs the gateway's Worker.", workerdServiceName: GATEWAY_WORKER,
+});
+export const SERVED = Object.freeze({ gateway: "{}\n", gatewayConfig: "# A config.\n", digest: `sha256:${"0".repeat(64)}` });
 export const connection = (from, name, target) => ({ from, name, appProtocol: "art.http", targets: [{ env: ENV, ...target }] });
 /** A connection to a port of another bundle, and one to a Service cloister does not place. */
 export const to = (from, target, name = target, port = "http") => connection(from, name, { bundle: target, port });
@@ -66,7 +72,7 @@ export async function declared(bundles, connections) {
 }
 
 /** What `cluster k8s` makes of a cluster and its manifests, as `declared` gives the two (`lowerK8s`). */
-export const lowered = ({ cluster, manifests }) => lowerK8s({ cluster, env: ENV, readManifest: (path) => manifests[path.replace(/\.yaml$/, "")] });
+export const lowered = ({ cluster, manifests }) => lowerK8s({ cluster, env: ENV, served: SERVED, readManifest: (path) => manifests[path.replace(/\.yaml$/, "")] });
 
 /**
  * What `cluster k8s` writes for a cluster, from the manifests `cluster lower`

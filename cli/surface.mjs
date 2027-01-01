@@ -513,7 +513,7 @@ export const COMMANDS = [
     detail:
       "For each bundle placed \"kubernetes\" in --env, checks its rendered " +
       "manifest's Services against the ports cluster.toml declares, copies the " +
-      "manifest unchanged, and adds an overlay in a namespace named after the " +
+      "manifest unchanged, but for one annotation in the gateway's, and adds an overlay in a namespace named after the " +
       "bundle: the Namespace, which has the cluster refuse a pod that asks for what is its " +
       "node's (Kubernetes' level \"baseline\"), a ResourceQuota, which has it refuse a pod of the two priorities that a cluster has " +
       "for its own, system-cluster-critical and system-node-critical, and three NetworkPolicies. One refuses every caller but the " +
@@ -531,7 +531,7 @@ export const COMMANDS = [
       "Each caller its policies admit there is printed, and every edge into that port has " +
       "strength \"none\" (ADR-0070 §3). A manifest is the file " +
       "the placement row names and each file the row lists in extraManifests: they " +
-      "are read as one manifest, and each is copied unchanged under a name that " +
+      "are read as one manifest, and each is copied under a name that " +
       "keeps the order they are applied in, which is a file that declares a " +
       "Namespace, then the listed files as written, then the manifest. Each is read as " +
       "kubectl reads it: a document with items is a list, << merges, and yes and no are " +
@@ -601,6 +601,9 @@ export const COMMANDS = [
       "operator's. The bundle is the manifest's only workload, or of several the one that has the bundle's name or the one its placement row " +
       "gives (name), and of that one's containers the only one, or the one the row names (container). " +
       "The state that a kubernetes bundle declares is a claim of its name, which that container has at /data and one pod at a time has (ADR-0078 §4). A manifest that gives it another, or none, is refused, with what to write. " +
+      "What the gateway serves is written beside the manifest of the kubernetes bundle that runs it, from cluster.toml as it is now: ConfigMap cloister-gateway, which its " +
+      "container has at /etc/cloister (ADR-0090 §4). The copy of that manifest says which it is in an annotation of its pods, so once an edit has changed it, applying the " +
+      "directory starts a pod that serves the edit. A manifest that gives the gateway something else to serve, or whose pod would stay, is refused, with what to write. " +
       "For both kinds, the in-cluster addresses in each container's " +
       "environment (resolved through envFrom, env, valueFrom and variable " +
       "references, for a ConfigMap or Secret that any manifest read in this run " +
@@ -681,7 +684,7 @@ export const COMMANDS = [
       "a Deployment and a Service, or a Job when the bundle has runs = \"job\", and where it has " +
       "a port with expose = \"edge\" a NetworkPolicy that admits every source to it, for you to " +
       "narrow. The state that a bundle there declares is a claim of its name, which its container has at /data " +
-      "and one pod at a time has (ADR-0078 §4): write in it how much this environment needs. On knative: " +
+      "and one pod at a time has (ADR-0078 §4): write in it how much this environment needs. The bundle that runs the gateway has what that serves at /etc/cloister, a ConfigMap that `cluster k8s` writes (ADR-0090 §4). On knative: " +
       "a Knative Service. A port is dialled on the number its placement row gives " +
       "([[bundles.placements.ports]]) and listened on at the bundle's own number, so a " +
       "Knative Service is dialled on 80 and a Kubernetes Service maps port to targetPort. " +
