@@ -105,7 +105,7 @@ test("at another port the edge is unknown, the dial undeclared, and the variable
   // And as JSON: `to` is empty, and `service` names it.
   const json = (await declaredReport(report)).findings;
   assert.deepEqual(json.find((f) => f.kind === "undeclared").subject, {
-    dial: { from: "caller", to: "", section: "", by: "address", where: "env LEDGER_URL", service: { ...LEDGER, port: 9090 }, ...NO_DATABASE },
+    dial: { from: "caller", to: "", section: "", by: "address", where: "env LEDGER_URL", service: { ...LEDGER, port: 9090 }, ...NO_DATABASE, cloudRun: { name: "", region: "", projectNumber: "", project: "" } },
   });
   assert.deepEqual(json.find((f) => f.subject.connection?.name === "ledger").subject.connection, { from: "caller", to: "", name: "ledger", env: "prod", service: LEDGER, ...NO_DATABASE });
   // A bundle edge's service is empty, so every consumer reads one shape.

@@ -1,0 +1,609 @@
+{
+  "format_version": "1.0",
+  "values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "data.google_project.other",
+          "mode": "data",
+          "name": "other",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {},
+          "type": "google_project",
+          "values": {
+            "number": "210987654321",
+            "project_id": "other-project"
+          }
+        },
+        {
+          "address": "data.google_project.this",
+          "mode": "data",
+          "name": "this",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {},
+          "type": "google_project",
+          "values": {
+            "number": "123456789012",
+            "project_id": "example-project"
+          }
+        },
+        {
+          "address": "google_cloud_run_service.first",
+          "mode": "managed",
+          "name": "first",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "metadata": [
+              {
+                "annotations": {}
+              }
+            ],
+            "status": [
+              {}
+            ],
+            "template": [
+              {
+                "metadata": [],
+                "spec": [
+                  {
+                    "containers": [
+                      {
+                        "env": [],
+                        "ports": [],
+                        "resources": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "type": "google_cloud_run_service",
+          "values": {
+            "id": "locations/us-central1/namespaces/example-project/services/first",
+            "location": "us-central1",
+            "metadata": [
+              {
+                "annotations": {}
+              }
+            ],
+            "name": "first",
+            "project": "example-project",
+            "status": [
+              {
+                "url": "https://first-h4sh3dname-uc.a.run.app"
+              }
+            ],
+            "template": [
+              {
+                "metadata": [],
+                "spec": [
+                  {
+                    "containers": [
+                      {
+                        "args": null,
+                        "command": null,
+                        "env": [],
+                        "image": "us-docker.pkg.dev/example-project/shop/app:1",
+                        "name": "",
+                        "ports": [],
+                        "resources": []
+                      }
+                    ],
+                    "service_account_name": ""
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_job.nightly",
+          "mode": "managed",
+          "name": "nightly",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "template": [
+                  {
+                    "containers": [
+                      {
+                        "env": [
+                          {
+                            "value_source": []
+                          }
+                        ],
+                        "ports": [],
+                        "resources": []
+                      }
+                    ],
+                    "volumes": []
+                  }
+                ]
+              }
+            ]
+          },
+          "type": "google_cloud_run_v2_job",
+          "values": {
+            "id": "projects/example-project/locations/us-central1/jobs/nightly",
+            "location": "us-central1",
+            "name": "nightly",
+            "project": "example-project",
+            "template": [
+              {
+                "template": [
+                  {
+                    "containers": [
+                      {
+                        "args": null,
+                        "command": null,
+                        "env": [
+                          {
+                            "name": "SERVER",
+                            "value": "https://server-123456789012.us-central1.run.app",
+                            "value_source": []
+                          }
+                        ],
+                        "image": "us-docker.pkg.dev/example-project/shop/app:1",
+                        "name": "",
+                        "ports": [],
+                        "resources": []
+                      }
+                    ],
+                    "service_account": "",
+                    "volumes": []
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.caller",
+          "mode": "managed",
+          "name": "caller",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": [
+                      false,
+                      false
+                    ],
+                    "env": [
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      }
+                    ],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": [
+              false,
+              false
+            ]
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "id": "projects/example-project/locations/us-central1/services/caller",
+            "ingress": "",
+            "invoker_iam_disabled": false,
+            "location": "us-central1",
+            "name": "caller",
+            "project": "example-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": [
+                      "--server=server-123456789012.us-central1.run.app:443",
+                      "--last"
+                    ],
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "BY_DATA",
+                        "value": "https://server-123456789012.us-central1.run.app",
+                        "value_source": []
+                      },
+                      {
+                        "name": "BY_URI",
+                        "value": "https://server-h4sh3dname-uc.a.run.app",
+                        "value_source": []
+                      },
+                      {
+                        "name": "BY_VAR",
+                        "value": "https://server-123456789012.us-central1.run.app/v1",
+                        "value_source": []
+                      },
+                      {
+                        "name": "FIRST_VERSION",
+                        "value": "https://first-123456789012.us-central1.run.app",
+                        "value_source": []
+                      },
+                      {
+                        "name": "ITSELF",
+                        "value": "https://caller-123456789012.us-central1.run.app",
+                        "value_source": []
+                      },
+                      {
+                        "name": "LATE",
+                        "value": "https://late-123456789012.us-central1.run.app",
+                        "value_source": []
+                      },
+                      {
+                        "name": "NUMBERED",
+                        "value": "https://shop-2-123456789012.us-central1.run.app",
+                        "value_source": []
+                      },
+                      {
+                        "name": "OTHER_PROJECT",
+                        "value": "https://server-210987654321.us-central1.run.app",
+                        "value_source": []
+                      },
+                      {
+                        "name": "OTHER_REGION",
+                        "value": "https://server-123456789012.europe-west1.run.app",
+                        "value_source": []
+                      },
+                      {
+                        "name": "PIN",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "projects/123456789012/secrets/pin",
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "PIN_BY_NUMBER",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "projects/123456789012/secrets/pin",
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "READ",
+                        "value": "https://ledger-h4sh3dname-uc.a.run.app",
+                        "value_source": []
+                      },
+                      {
+                        "name": "READ_BY_NUMBER",
+                        "value": "https://ledger-123456789012.us-central1.run.app",
+                        "value_source": []
+                      },
+                      {
+                        "name": "TAGGED",
+                        "value": "https://canary---server-123456789012.us-central1.run.app",
+                        "value_source": []
+                      },
+                      {
+                        "name": "UNKNOWN_PROJECT",
+                        "value": "https://server-555555555555.us-central1.run.app",
+                        "value_source": []
+                      }
+                    ],
+                    "image": "us-docker.pkg.dev/example-project/shop/app:1",
+                    "name": "",
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "service_account": "",
+                "volumes": []
+              }
+            ],
+            "uri": "https://caller-h4sh3dname-uc.a.run.app",
+            "urls": [
+              "https://caller-123456789012.us-central1.run.app",
+              "https://caller-h4sh3dname-uc.a.run.app"
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.server",
+          "mode": "managed",
+          "name": "server",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "value_source": []
+                      }
+                    ],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": [
+              false,
+              false
+            ]
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "id": "projects/example-project/locations/us-central1/services/server",
+            "ingress": "",
+            "invoker_iam_disabled": false,
+            "location": "us-central1",
+            "name": "server",
+            "project": "example-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": null,
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "CALLER",
+                        "value": "https://caller-123456789012.us-central1.run.app",
+                        "value_source": []
+                      }
+                    ],
+                    "image": "us-docker.pkg.dev/example-project/shop/app:1",
+                    "name": "",
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "service_account": "",
+                "volumes": []
+              }
+            ],
+            "uri": "https://server-h4sh3dname-uc.a.run.app",
+            "urls": [
+              "https://server-123456789012.us-central1.run.app",
+              "https://server-h4sh3dname-uc.a.run.app"
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.server_eu",
+          "mode": "managed",
+          "name": "server_eu",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": [
+              false,
+              false
+            ]
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "id": "projects/example-project/locations/europe-west1/services/server",
+            "ingress": "",
+            "invoker_iam_disabled": false,
+            "location": "europe-west1",
+            "name": "server",
+            "project": "example-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": null,
+                    "command": null,
+                    "env": [],
+                    "image": "us-docker.pkg.dev/example-project/shop/app:1",
+                    "name": "",
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "service_account": "",
+                "volumes": []
+              }
+            ],
+            "uri": "https://server-h4sh3dname-ew.a.run.app",
+            "urls": [
+              "https://server-123456789012.europe-west1.run.app",
+              "https://server-h4sh3dname-ew.a.run.app"
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.server_other",
+          "mode": "managed",
+          "name": "server_other",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": [
+              false,
+              false
+            ]
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "id": "projects/other-project/locations/us-central1/services/server",
+            "ingress": "",
+            "invoker_iam_disabled": false,
+            "location": "us-central1",
+            "name": "server",
+            "project": "other-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": null,
+                    "command": null,
+                    "env": [],
+                    "image": "us-docker.pkg.dev/example-project/shop/app:1",
+                    "name": "",
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "service_account": "",
+                "volumes": []
+              }
+            ],
+            "uri": "https://server-h4sh3dname-uc.a.run.app",
+            "urls": [
+              "https://server-210987654321.us-central1.run.app",
+              "https://server-h4sh3dname-uc.a.run.app"
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.shop_2",
+          "mode": "managed",
+          "name": "shop_2",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": [
+              false,
+              false
+            ]
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "id": "projects/example-project/locations/us-central1/services/shop-2",
+            "ingress": "",
+            "invoker_iam_disabled": false,
+            "location": "us-central1",
+            "name": "shop-2",
+            "project": "example-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": null,
+                    "command": null,
+                    "env": [],
+                    "image": "us-docker.pkg.dev/example-project/shop/app:1",
+                    "name": "",
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "service_account": "",
+                "volumes": []
+              }
+            ],
+            "uri": "https://shop-2-h4sh3dname-uc.a.run.app",
+            "urls": [
+              "https://shop-2-123456789012.us-central1.run.app",
+              "https://shop-2-h4sh3dname-uc.a.run.app"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

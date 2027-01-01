@@ -176,14 +176,22 @@ struct BindingRef $Traits.doc("A binding the inputs give a Worker.") {
   target @3 :Text $Traits.doc("What it names, where the inputs state it.");
 }
 
+struct CloudRunRef $Traits.doc("A Cloud Run service, as an address that says which one it is names it: <name>-<project number>.<region>.run.app.") {
+  name          @0 :Text;
+  region        @1 :Text;
+  projectNumber @2 :Text $Traits.doc("The number of its project.");
+  project       @3 :Text $Traits.doc("The ID of its project; empty when the inputs do not show whose that number is.");
+}
+
 struct DialRef $Traits.doc("A dial the inputs show.") {
   from    @0 :Text;
-  to      @1 :Text       $Traits.doc("The workload, or the other resource, dialled; empty when it is a Service cloister does not place (service), or a database that is not in the inputs (cloudSql).");
+  to      @1 :Text       $Traits.doc("The workload, or the other resource, dialled; empty when it is a Service cloister does not place (service), a database that is not in the inputs (cloudSql), or a service that they do not show to be one of theirs (cloudRun).");
   section @2 :Text;
   by      @3 :DialBasis;
   where   @4 :Text;
   service @5 :ServiceRef $Traits.doc("The Service dialled by its cluster DNS name, when cluster.toml names it as a target cloister does not place. Its port is 0 when the text gives none.");
   cloudSql @6 :CloudSqlRef $Traits.doc("The database dialled, when it is one that Cloud SQL runs and the inputs give its connection name. Its port is 0, since none is read of such a dial.");
+  cloudRun @7 :CloudRunRef $Traits.doc("The service dialled, when the workload is given an address of it that says which one it is, and the inputs do not show that it is one of theirs.");
 }
 
 struct PlacementRef $Traits.doc("A bundle placed in the environment checked (--env), and the name it is looked for by there.") {

@@ -673,8 +673,9 @@ does, and the Kubernetes provider (2.38.0) to a cluster.
   ([v2](https://docs.cloud.google.com/run/docs/reference/rest/v2/Container#SecretKeySelector)).
   Terraform has the second as the `id` of a secret it makes. The two are one
   secret's, and a name in another project is another's. A project may be given
-  by its number as well. Which project that is, cloister does not read, so such
-  a name is `unknown` beside one that has a project's ID, or no project.
+  by its number as well. Where the inputs do not show whose number that is (the
+  next amendment), such a name is `unknown` beside one that has a project's ID,
+  or no project.
 - **A service of the API's first version may give a secret a name of its own.**
   "If the secret is in another project, you must define an alias", in the
   annotation `run.googleapis.com/secrets`
@@ -712,9 +713,78 @@ Held by `cli/test/facts/variables.test.mjs` over the recorded documents, and in
 CI by the `lowered-cloud-run` job, over a state that the provider has just
 written.
 
-Not built: reading what another resource of the same plan shows. It may be the
-secret itself, whose ID is known before it is made, or the project, which has
-both an ID and a number.
+Not built: reading what the secret's own resource shows, in the same plan. Its
+ID is known before it is made.
+
+**Amendment (2027-01-01): an address says which Cloud Run service it is of.** A
+first plan has no address of a service that it makes, so a connection given by
+one was `unknown` until the first apply. Google gives a service two. One has a
+part that Google chooses. The other "lets you predict the service URL before the
+service is created" ([HTTPS
+requests](https://docs.cloud.google.com/run/docs/triggering/https-request)), and
+`cluster lower` writes it for two services that call each other
+([ADR-0070](0070-placements-and-channel-strength.md) §2):
+
+```
+https://[TAG---]SERVICE_NAME-PROJECT_NUMBER.REGION.run.app
+```
+
+So that address says which service is meant: the one of that name, in that
+region, of that project. A plan shows all three of each service in it. But it
+names the project by its ID, and the address has its number.
+
+What a plan and a state show of the two was recorded
+(`test/fixtures/terraform/google-addresses`, `google-project`), with OpenTofu
+1.10.7 and Terraform 1.17.3, each with versions 6.50.0 and 8.12.0 of the Google
+provider. They applied it to a program that answers as Google's API does.
+
+- **A number is a project's where the inputs show both of its names.** A
+  `google_project` has its ID and its number: one that the configuration looks
+  up (`data "google_project"`) in the first plan, and one that it makes once
+  that is made. So does a service that is made: it gives its project's ID, and
+  its own address has the number. Nothing else is taken for one: a variable that
+  is called `project_number` does not say whose number it is.
+- **A service of these inputs is found by that address before it is made**, as
+  it is by the ones that it has after. The connection is `evidenced`, the
+  variable or the argument is held to it, and a draft connects the two.
+- **What the inputs do not show is said.** Where they do not give the number of
+  a service's project, or its region, an address may be that service's or
+  another's. Then the connection and the variable are `unknown`, and the finding
+  says what is missing. A service of several regions has none of its own: its
+  location is `global` ([multiple
+  regions](https://docs.cloud.google.com/run/docs/multiple-regions)).
+- **An address of another service is another's, though that one has the same
+  name**, in another region or another project. A variable that is bound to the
+  bundle is then `contradicted`.
+- **A service that is not in these inputs is listed, and not judged.** The
+  report says which one is dialled, and by what. Another configuration may make
+  it, and `cluster.toml` has no way to declare it yet. A database has one
+  ([ADR-0069](0069-declared-connections.md) §1), so a call to one that is not
+  declared is `undeclared`.
+- **The two names of a secret are compared by the same knowledge.** One of them
+  may have the number of its project in it. Where the inputs show whose number
+  that is, the two are one secret's or they are not.
+
+Rejected:
+
+- **Take the service of that name and region for the one that is dialled.**
+  Another project may have one too, as in the recorded configuration.
+- **A field of `cluster.toml` for the number of a project.** The plan shows it
+  where the configuration has the project, and a number that is written by hand
+  may be another's.
+
+Not read:
+
+- an address with a traffic tag, which leads to the revision that has the tag.
+  Google's rule for a name does not keep `---` out of one
+  ([services.create](https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.services/create)),
+  so where the tag ends is not always known;
+- that a service has its addresses turned off (`default_uri_disabled`), or which
+  regions one of several has (`multi_region_settings`). Version 6.50.0 of the
+  provider, whose schema cloister keeps, has neither.
+
+Held by `cli/test/facts/cloud-run-addresses.test.mjs` over the recorded
+documents.
 
 **Amendment (2026-11-19): who may call a target is compared too.** A provider
 enforces an edge with an access row: "this principal may invoke that

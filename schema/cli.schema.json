@@ -186,19 +186,32 @@
       "required": ["from", "name", "type", "target"],
       "additionalProperties": false
     },
+    "CloudRunRef": {
+      "type": "object",
+      "description": "A Cloud Run service, as an address that says which one it is names it: <name>-<project number>.<region>.run.app.",
+      "properties": {
+        "name": { "type": "string" },
+        "region": { "type": "string" },
+        "projectNumber": { "type": "string", "description": "The number of its project." },
+        "project": { "type": "string", "description": "The ID of its project; empty when the inputs do not show whose that number is." }
+      },
+      "required": ["name", "region", "projectNumber", "project"],
+      "additionalProperties": false
+    },
     "DialRef": {
       "type": "object",
       "description": "A dial the inputs show.",
       "properties": {
         "from": { "type": "string" },
-        "to": { "type": "string", "description": "The workload, or the other resource, dialled; empty when it is a Service cloister does not place (service), or a database that is not in the inputs (cloudSql)." },
+        "to": { "type": "string", "description": "The workload, or the other resource, dialled; empty when it is a Service cloister does not place (service), a database that is not in the inputs (cloudSql), or a service that they do not show to be one of theirs (cloudRun)." },
         "section": { "type": "string" },
         "by": { "$ref": "#/$defs/DialBasis" },
         "where": { "type": "string" },
         "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service dialled by its cluster DNS name, when cluster.toml names it as a target cloister does not place. Its port is 0 when the text gives none." },
-        "cloudSql": { "$ref": "#/$defs/CloudSqlRef", "description": "The database dialled, when it is one that Cloud SQL runs and the inputs give its connection name. Its port is 0, since none is read of such a dial." }
+        "cloudSql": { "$ref": "#/$defs/CloudSqlRef", "description": "The database dialled, when it is one that Cloud SQL runs and the inputs give its connection name. Its port is 0, since none is read of such a dial." },
+        "cloudRun": { "$ref": "#/$defs/CloudRunRef", "description": "The service dialled, when the workload is given an address of it that says which one it is, and the inputs do not show that it is one of theirs." }
       },
-      "required": ["from", "to", "section", "by", "where", "service", "cloudSql"],
+      "required": ["from", "to", "section", "by", "where", "service", "cloudSql", "cloudRun"],
       "additionalProperties": false
     },
     "PlacementRef": {

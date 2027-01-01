@@ -151,10 +151,17 @@ function calleesOf(bundle, { byName, connections, env }) {
   });
 }
 
+/**
+ * The host of the address that Google says it gives a service by its name, in
+ * pieces: of a project with the number `number`, in `region`
+ * (https://docs.cloud.google.com/run/docs/triggering/https-request).
+ */
+export const predictedHost = (name, number, region) => [`${name}-`, number, ".", region, ".run.app"];
+
 /** The address of `callee` in each form an address token has (`ADDRESS_FORMS`), in pieces. */
 function addressOf({ bundle, name, first }) {
   const uri = `google_cloud_run_v2_service.${localName(bundle)}.uri`;
-  const predicted = [`${name}-`, expression("var.project_number"), ".", expression("var.region"), ".run.app"];
+  const predicted = predictedHost(name, expression("var.project_number"), expression("var.region"));
   const host = first ? [expression(`trimprefix(${uri}, "https://")`)] : predicted;
   return { URL: first ? [expression(uri)] : ["https://", ...predicted], HOST: host, PORT: [String(REACHED)], ADDR: [...host, `:${REACHED}`] };
 }

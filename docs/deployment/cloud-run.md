@@ -177,8 +177,9 @@ terraform apply plan.out
 
 `inspect` holds the plan to `cluster.toml`: each image, argument, variable and
 limit, who calls what, and who may. On a first plan it says `unknown` of an
-address that Google has yet to give. Once the plan is applied, the state has
-those addresses, and `inspect` reads it the same way: `terraform show -json`
+address that Google has yet to give, and of one that has `var.project_number` in
+it, since the plan does not show whose number that is. Once the plan is applied,
+the state shows both, and `inspect` reads it the same way: `terraform show -json`
 with no file prints it. Keep both out of git, since each can hold values of your
 configuration.
 
