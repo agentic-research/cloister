@@ -261,10 +261,12 @@ bundle differs for it: its texts name the connection, as
    table and not the one text of the example above, since a program is given a
    port too, and an instance has no port row that names one.
 2. **Only a bundle placed `cloudRun` in that env may name one.** How its program
-   reaches the instance is in its deployment, which cloister reads and does not
-   write: at an address, or by a socket that Cloud Run puts in its container.
-   Cloister gives a bundle placed anywhere else each address it dials, and a
-   connection name is not one.
+   reaches the instance is in its Terraform: at an address, or by a socket that
+   Cloud Run puts in its container. *(Amended 2027-01-01:* what `cluster lower`
+   writes dials an address, which the instance's operator gives:
+   [ADR-0070](0070-placements-and-channel-strength.md) §2.*)* Cloister gives a
+   bundle placed anywhere else each address it dials, and a connection name is
+   not one.
 3. **The connection speaks a database's wire.** `art.postgres` joins the labels
    beside `art.mysql` ([ADR-0030](0030-multi-workerd-tenant-isolation.md) §A4),
    and a connection to SQL Server has a vendor's. What an instance runs is not
@@ -273,15 +275,16 @@ bundle differs for it: its texts name the connection, as
    cloister does not place. Who else reaches the instance is up to settings in
    Google Cloud that `cluster.toml` does not state.
 5. **What reads it.** `cluster graph` names the instance, and `--json` gives it
-   as `cloudSql`, with `to` empty. Compose, `cluster lower` and `cluster k8s`
-   write nothing for it: no bundle they place may name one. `inspect` finds it
-   in what a program is given: an address that the inputs give the instance, the
-   directory of its socket (`/cloudsql/<connection name>`), its connection name,
-   where the inputs or `cluster.toml` have that name, or the list of the
-   instances whose sockets Cloud Run puts in the program's container. A plan's
-   reference to the instance is one too, since the value may be known only after
-   apply. The instance may be one that the configuration makes, or one that it
-   looks up ([ADR-0073](0073-resource-facts-are-imported-never-granted.md)).
+   as `cloudSql`, with `to` empty. Compose and `cluster k8s` write nothing for
+   it: no bundle they place may name one. `cluster lower` writes its address
+   into its program's Terraform (since 2027-01-01). `inspect` finds it in what a
+   program is given: an address that the inputs give the instance, the directory
+   of its socket (`/cloudsql/<connection name>`), its connection name, where the
+   inputs or `cluster.toml` have that name, or the list of the instances whose
+   sockets Cloud Run puts in the program's container. A plan's reference to the
+   instance is one too, since the value may be known only after apply. The
+   instance may be one that the configuration makes, or one that it looks up
+   ([ADR-0073](0073-resource-facts-are-imported-never-granted.md)).
 6. **An instance is known by its project and its ID.** The ID is "used to
    uniquely identify your instance within the project" ([instance
    settings](https://docs.cloud.google.com/sql/docs/postgres/instance-settings)),

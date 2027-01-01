@@ -58,14 +58,19 @@ const variables = (container) => Object.fromEntries(container.blocks.filter((b) 
   return [row.args.name, from ? `version ${from.version} of ${from.secret}` : row.args.value];
 }));
 const headerOf = (file) => file.header.join("\n");
-/** The module's variables that files ask for: those each header names, which are the ones it uses. */
+/** What files ask the module for, its variables and the addresses of databases: what each header names, which is what the file uses. */
 const askedFor = (files) => [...new Set(Object.entries(files).flatMap(([name, file]) => {
-  const said = [...headerOf(file).matchAll(/^ {2}- (var\.[a-z_]+): /gm)].map(([, variable]) => variable).sort();
-  const used = [...new Set(JSON.stringify(file.blocks).match(/(?<=⟨[^⟩]*)\bvar\.[a-z_]+/g))].sort();
-  assert.deepEqual(said, used, `${name}: the variables its header names are the ones it uses`);
+  const said = [...headerOf(file).matchAll(/^ {2}- (var\.[a-z_]+|local\.[^ ]+): /gm)].map(([, given]) => given).sort();
+  const used = [...new Set(JSON.stringify(file.blocks).replaceAll('\\"', () => '"').match(/(?<=⟨[^⟩]*)\b(?:var\.[a-z_]+|local\.[a-z_]+\["[^"]+"\])/g))].sort();
+  assert.deepEqual(said, used, `${name}: what its header asks for is what it uses`);
   return used;
 }))].sort();
-const declaredIn = (file) => file.blocks.filter((b) => b.type === "variable").map((b) => `var.${b.labels[0]}`).sort();
+/** What a file of the operator's own gives the module, called as `askedFor` calls it. */
+const givenIn = ({ blocks }) => [
+  ...blocks.filter((b) => b.type === "variable").map((b) => `var.${b.labels[0]}`),
+  ...blocks.filter((b) => b.type === "locals").flatMap((b) => Object.keys(b.args.cloud_sql_hosts).map(addressOfDatabase)),
+].sort();
+const addressOfDatabase = (instance) => `local.cloud_sql_hosts["${instance}"]`;
 
 const uri = (bundle) => ref(`google_cloud_run_v2_service.${bundle}.uri`);
 const host = (bundle) => ref(`trimprefix(google_cloud_run_v2_service.${bundle}.uri, "https://")`);
@@ -90,22 +95,29 @@ test("each file of the example is what `cluster lower` writes of its cluster.tom
   assert.deepEqual(await lowerDir({ root, env: "prod" }), { written: [], kept: written, undescribed: ["ledger"], kinds: ["cloudRun"] });
 });
 
-test("each header names the variables that its file uses, and the example's main.tf declares those and no other, for the release of the provider that plans are read by", async (t) => {
+test("each header asks for what its file uses, and the example's main.tf gives that and nothing else, for the release of the provider that plans are read by", async (t) => {
   const main = readTerraform(readFileSync(join(EXAMPLE, "cloud-run/main.tf"), "utf8"));
   const google = blockIn(main.blocks.find((b) => b.type === "terraform"), "required_providers").args.google;
   assert.deepEqual(google, { source: PROVIDER.provider, version: PROVIDER.version });
-  assert.deepEqual(declaredIn(main), askedFor(await lowered(t)));
+  assert.deepEqual(givenIn(main), askedFor(await lowered(t)));
 });
 
-test("the guide's cluster is lowered as the page has it, for Cloud Run and for kind, and its module declares what those files ask for", async (t) => {
+/** The blocks of the guide, in the order it has them. */
+function guide() {
   const page = readFileSync(new URL("../../../docs/deployment/cloud-run.md", import.meta.url), "utf8");
-  const [cluster, onKind] = codeBlocks(page, "toml");
-  const [module] = codeBlocks(page, "hcl");
+  const [cluster, onKind, connection, variable, databaseOnKind, ...others] = codeBlocks(page, "toml");
+  const [module, databases, ...more] = codeBlocks(page, "hcl");
+  assert.deepEqual([others, more], [[], []], "a block that no test here reads");
+  return { cluster, onKind, connection, variable, databaseOnKind, module, databases };
+}
+
+test("the guide's cluster is lowered as the page has it, for Cloud Run and for kind, and its module declares what those files ask for", async (t) => {
+  const { cluster, onKind, module } = guide();
   const root = testDirectory(t, "emit-cloud-run-guide-");
   writeFileSync(join(root, "cluster.toml"), cluster);
   const files = await loweredIn(root);
   assert.deepEqual(Object.keys(files), ["orders", "web"]);
-  assert.deepEqual(declaredIn(readTerraform(module)), askedFor(files));
+  assert.deepEqual(givenIn(readTerraform(module)), askedFor(files));
 
   const added = parseToml(onKind);
   writeFileSync(join(root, "cluster.toml"), editToml(cluster, (doc) => {
@@ -113,6 +125,29 @@ test("the guide's cluster is lowered as the page has it, for Cloud Run and for k
     for (const { targets } of doc.connections) targets.push({ ...added.connections.targets[0] });
   }));
   assert.deepEqual((await lowerDir({ root, env: "local" })).written, [added.bundles.placements[0].manifest, "kind/web.yaml"]);
+});
+
+test("the guide's database is given to its bundle as the page has it, on Cloud Run where the module says and on kind as a bundle", async (t) => {
+  const { cluster, onKind, connection, variable, databaseOnKind, module, databases } = guide();
+  const root = testDirectory(t, "emit-cloud-run-guide-");
+  const withDatabase = editToml(cluster, (doc) => {
+    bundleIn(doc, "orders").external.env.push(...parseToml(variable).bundles.external.env);
+    doc.connections.push(...parseToml(connection).connections);
+  });
+  writeFileSync(join(root, "cluster.toml"), withDatabase);
+  const files = await loweredIn(root);
+  assert.deepEqual(givenIn(readTerraform(`${module}\n\n${databases}`)), askedFor(files));
+  assert.equal(variables(containerIn(files.orders)).DB_HOST, ref(addressOfDatabase("your-project:us-central1:orders")));
+
+  writeFileSync(join(root, "cluster.toml"), editToml(withDatabase, (doc) => {
+    bundleIn(doc, "orders").placements.push(...parseToml(onKind).bundles.placements);
+    doc.bundles.push(bundleIn(parseToml(TOML), "postgres"));
+    doc.connections.at(-1).targets.push(...parseToml(databaseOnKind).connections.targets);
+  }));
+  const { written } = await lowerDir({ root, env: "local" });
+  assert.deepEqual(written, ["kind/orders.yaml", "kind/postgres.yaml"]);
+  const { spec } = objectsIn(readFileSync(join(root, written[0]), "utf8")).find((o) => o.kind === "Deployment").spec.template;
+  assert.equal(spec.containers[0].env.find((row) => row.name === "DB_HOST").value, "postgres.postgres.svc.cluster.local");
 });
 
 test("the example holds every awkward string a program can be given, and each text in it is written as cluster.toml declares it", async (t) => {
@@ -200,8 +235,11 @@ test("a program is given the address of a service that is made first as Terrafor
   }
   const nothing = { blocks: [], numbered: undefined };
   assert.deepEqual(lookedUp(web), nothing);
-  const { prices: untold } = await lowered(t, (doc) => { bundleIn(doc, "prices").external.env = []; });
-  assert.deepEqual(lookedUp(untold), nothing);
+  const { prices: untold, stock: portAlone } = await lowered(t, (doc) => {
+    bundleIn(doc, "prices").external.env = [];
+    bundleIn(doc, "stock").external.env[0].value = "${CLOISTER_CONNECTION_PORT_prices}";
+  });
+  assert.deepEqual([lookedUp(untold), lookedUp(portAlone), variables(containerIn(portAlone))], [nothing, nothing, { PRICES: "443" }]);
 
   // What stands around an address is the bundle's own, a scheme that has TLS or none that is known among it.
   const texts = await lowered(t, (doc) => bundleIn(doc, "web").external.env.push(
@@ -283,6 +321,59 @@ test("a bundle that calls a service inside the project's network sends all by it
   assert.doesNotMatch(headerOf(store), /subnetwork/);
 });
 
+test("a program dials a database at the address that the module has for it, by the network that has it", async (t) => {
+  const there = ref(addressOfDatabase("example-project:us-central1:orders"));
+  const way = (file) => {
+    const access = blockIn(file.blocks.some((b) => b.labels[0] === "google_cloud_run_v2_job") ? blockIn(job(file), "template", "template") : blockIn(service(file), "template"), "vpc_access");
+    return [access.note, access.args.egress, blockIn(access, "network_interfaces").args];
+  };
+  const INSIDE = { subnetwork: ref("var.subnetwork") };
+  const provide = (file) => [...headerOf(file).matchAll(/^ {2}- ((?:var\.subnetwork|local\.).*)$/gm)].map(([, item]) => item);
+  const { orders } = await lowered(t);
+  assert.deepEqual(containerIn(orders).args.args, ["--database", `postgres://orders@${there}:5432/orders`]);
+  assert.deepEqual(variables(containerIn(orders)), { DB_HOST: there, DB_PORT: "5432", DB_PASSWORD: "version 2 of orders-db-password" });
+  assert.deepEqual(way(orders), [['It dials Cloud SQL instance "example-project:us-central1:orders" at a private address.'], "PRIVATE_RANGES_ONLY", INSIDE]);
+  assert.deepEqual(provide(orders), [
+    'var.subnetwork: a subnetwork of that region, in the network that has a private address for Cloud SQL instance "example-project:us-central1:orders"',
+    'local.cloud_sql_hosts["example-project:us-central1:orders"]: that instance\'s address there, or a name for it',
+  ]);
+  // Nothing is granted on a database, which knows its users by itself.
+  assert.deepEqual(orders.blocks.map((b) => b.labels[0]), ["google_service_account", "google_secret_manager_secret_iam_member", "google_cloud_run_v2_service"]);
+
+  const dials = (doc, from, name, instance, appProtocol = "art.postgres", port = 5432) => doc.connections.push({ name, from, appProtocol, targets: [{ env: "prod", cloudSql: { instance, port } }] });
+  const { orders: two, sweep, store, web } = await lowered(t, (doc) => {
+    // Two databases, one of a project whose ID has a colon.
+    dials(doc, "orders", "ledger", "example.com:shop:us-central1:ledger", "art.mysql", 3306);
+    bundleIn(doc, "orders").external.env[0].value = "${CLOISTER_CONNECTION_ADDR_ledger}, http://${CLOISTER_CONNECTION_HOST_orders-db}";
+    // One beside services that are reached from inside, for a job.
+    dials(doc, "sweep", "orders-db", "example-project:us-central1:orders");
+    bundleIn(doc, "sweep").external.args.push("${CLOISTER_CONNECTION_HOST_orders-db}");
+    // One that no text here has the address of: a secret holds it, or nothing says how the program is given it.
+    dials(doc, "store", "orders-db", "example-project:us-central1:orders");
+    bundleIn(doc, "store").external.env.push({ name: "DSN", value: "postgres://store:${CLOISTER_CONNECTION_PORT_orders-db}@${CLOISTER_CONNECTION_HOST_orders-db}/orders" });
+    placement(doc, "store").secrets.push({ variable: "DSN", secret: "store-dsn", secretKey: "1" });
+    dials(doc, "web", "orders-db", "example-project:us-central1:orders");
+    bundleIn(doc, "web").external.env.push({ name: "DB_PORT", value: "${CLOISTER_CONNECTION_PORT_orders-db}" });
+  });
+  assert.equal(variables(containerIn(two)).DB_HOST, `${ref(addressOfDatabase("example.com:shop:us-central1:ledger"))}:3306, http://${there}`);
+  const both = 'Cloud SQL instance "example-project:us-central1:orders" and Cloud SQL instance "example.com:shop:us-central1:ledger"';
+  assert.deepEqual(way(two), [[`It dials ${both} at a private address.`], "PRIVATE_RANGES_ONLY", INSIDE]);
+  assert.deepEqual(provide(two), [
+    `var.subnetwork: a subnetwork of that region, in the network that has a private address for ${both}`,
+    'local.cloud_sql_hosts["example-project:us-central1:orders"]: that instance\'s address there, or a name for it',
+    'local.cloud_sql_hosts["example.com:shop:us-central1:ledger"]: that instance\'s address there, or a name for it',
+  ]);
+  assert.equal(containerIn(sweep).args.args.at(-1), there);
+  assert.deepEqual(way(sweep), [
+    ['"store" and "ledger" answer only what comes by the project\'s network.', 'It dials Cloud SQL instance "example-project:us-central1:orders" at a private address.'], "ALL_TRAFFIC", INSIDE,
+  ]);
+  assert.equal(provide(sweep)[0],
+    'var.subnetwork: a subnetwork of that region with Private Google Access, in the network that has a private address for Cloud SQL instance "example-project:us-central1:orders"');
+  for (const file of [store, web]) assert.deepEqual([way(file).slice(1), provide(file).length], [[file === store ? "PRIVATE_RANGES_ONLY" : "ALL_TRAFFIC", INSIDE], 1]);
+  assert.match(headerOf(store), /^ {2}- env DSN: version 1 of secret "store-dsn" in Secret Manager\. .* its text names the address of connection "orders-db": write the address for this placement into it$/m);
+  assert.equal(variables(containerIn(web)).DB_PORT, "5432");
+});
+
 test("its account may read each secret it is given, once, before it starts, and the file holds no value of one", async (t) => {
   const { store, web } = await lowered(t, (doc) => {
     const own = bundleIn(doc, "store").external;
@@ -344,15 +435,16 @@ test("the variables that Cloud Run sets are the ones `inspect` knows as the plat
 test("the same cluster.toml is lowered for a kind cluster, and only the addresses differ: each text, each limit and the image are the same", async (t) => {
   const root = exampleIn(t);
   const { written } = await lowerDir({ root, env: "local" });
-  assert.deepEqual(written, ["store", "web", "prices", "stock", "ledger", "sweep"].map((name) => `kind/${name}.yaml`));
+  assert.deepEqual(written, ["store", "web", "prices", "stock", "ledger", "orders", "postgres", "sweep"].map((name) => `kind/${name}.yaml`));
   const there = await lowered(t);
-  for (const name of ["store", "web", "prices", "stock", "sweep"]) {
+  for (const name of ["store", "web", "prices", "stock", "orders", "sweep"]) {
     const pod = objectsIn(readFileSync(join(root, `kind/${name}.yaml`), "utf8")).find((o) => o.spec?.template).spec.template.spec.containers[0];
     const cloud = containerIn(there[name]);
     const masked = (text) => kubeletExpand(text, () => assert.fail(`${text} names a variable`))
-      .replace(/http:\/\/([a-z]+)\.\1\.svc\.cluster\.local:\d+/, "<$1's URL>").replace(/([a-z]+)\.\1\.svc\.cluster\.local:\d+/, "<$1's address>");
+      .replace(/http:\/\/([a-z]+)\.\1\.svc\.cluster\.local:\d+/, "<$1's URL>").replace(/([a-z]+)\.\1\.svc\.cluster\.local(:\d+)?/, (_all, a, port) => `<${a}'s ${port ? "address" : "host"}>`);
     const maskedCloud = (text) => text.replace(/⟨google_cloud_run_v2_service\.([a-z]+)\.uri⟩|https:\/\/(?:shop-)?([a-z]+)-⟨data\.google_project\.[a-z]+\.number⟩\.⟨var\.region⟩\.run\.app/, (_all, a, b) => `<${a ?? b}'s URL>`)
-      .replace(/⟨trimprefix\(google_cloud_run_v2_service\.([a-z]+)\.uri, "https:\/\/"\)⟩:443|([a-z]+)-⟨data\.google_project\.[a-z]+\.number⟩\.⟨var\.region⟩\.run\.app:443/, (_all, a, b) => `<${a ?? b}'s address>`);
+      .replace(/⟨trimprefix\(google_cloud_run_v2_service\.([a-z]+)\.uri, "https:\/\/"\)⟩:443|([a-z]+)-⟨data\.google_project\.[a-z]+\.number⟩\.⟨var\.region⟩\.run\.app:443/, (_all, a, b) => `<${a ?? b}'s address>`)
+      .replace(/⟨local\.cloud_sql_hosts\["example-project:us-central1:orders"\]⟩(:5432)?/, (_all, port) => `<postgres's ${port ? "address" : "host"}>`);
     assert.deepEqual((cloud.args.args ?? []).map(maskedCloud), (pod.args ?? []).map(masked), name);
     assert.deepEqual(cloud.args.command, pod.command, name);
     const sent = variables(cloud);
@@ -457,9 +549,6 @@ const refusals = [
   ["a callee's port with no such row, when nothing is written of the callee",
     (doc) => { without(placement(doc, "ledger"), "ports"); },
     'bundle "ledger" port "http" is dialled on 8080 in cluster.toml, but a Cloud Run service is reached on port 443. Add a [[bundles.placements.ports]] row to its placement for env "prod" with name = "http" and port = 443: the bundle\'s port stays what the workload listens on'],
-  ["a database that Cloud SQL runs",
-    (doc) => doc.connections.push({ name: "orders", from: "store", appProtocol: "art.postgres", targets: [{ env: "prod", cloudSql: { instance: "example-project:us-central1:orders", port: 5432 } }] }),
-    /^bundle "store": connection "orders" reaches .*orders.* in env "prod", and nothing lowers such a connection for Cloud Run yet$/],
   ["a callee that is placed otherwise",
     (doc) => { Object.assign(placement(doc, "ledger"), { kind: "kubernetes", manifest: "ledger.yaml" }); without(placement(doc, "ledger"), "ports"); },
     'bundle "sweep": connection "ledger" reaches "ledger", which is placed "kubernetes" for env "prod". An address across placements needs LLO\'s broker, which nothing lowers yet'],
@@ -532,7 +621,7 @@ test("a placement row on Cloud Run names a Terraform file, or none", async (t) =
   await assert.rejects(lowerDir({ root, env: "prod" }), {
     message: `${join(root, "cluster.toml")}: bundle "store" placement env "prod": manifest "cloud-run/store.yaml" does not end in ".tf". What \`cluster lower\` writes for a bundle placed on Cloud Run is Terraform (ADR-0070 §2)`,
   });
-  const none = exampleIn(t, (doc) => { for (const bundle of doc.bundles) without(placement(doc, bundle.name), "manifest"); });
+  const none = exampleIn(t, (doc) => { for (const row of doc.bundles.flatMap((b) => b.placements)) if (row.env === "prod") without(row, "manifest"); });
   assert.deepEqual(await lower(none, "prod"), {
     status: 2,
     said: [
@@ -570,10 +659,10 @@ test("the command says what it wrote and kept, whose own configuration describes
   const root = exampleIn(t);
   const none = 'cloister cluster lower: wrote none for "ledger", whose placement row names no manifest: your own configuration describes it';
   const next = [
-    "  next: give the module the variables that each .tf file's header names, plan it, and hold the plan to cluster.toml:",
+    "  next: give the module what each .tf file's header asks for, plan it, and hold the plan to cluster.toml:",
     `    cloister inspect --terraform <plan.json> --dir ${root} --env prod`,
   ];
-  const files = ["store", "web", "prices", "stock", "sweep", "values"].map((name) => join(root, `cloud-run/${name}.tf`));
+  const files = ["store", "web", "prices", "stock", "orders", "sweep", "values"].map((name) => join(root, `cloud-run/${name}.tf`));
   const says = (did) => ({ status: 0, said: [...files.map(did), none, ...next] });
   assert.deepEqual(await lower(root, "prod"), says((file) => `cloister cluster lower: wrote ${file}`));
   assert.deepEqual(await lower(root, "prod"), says((file) => `cloister cluster lower: kept ${file} (it exists; a manifest is never overwritten)`));

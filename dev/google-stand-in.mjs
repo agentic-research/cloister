@@ -2,9 +2,9 @@
 //
 // dev/google-stand-in.mjs — stands in for the parts of Google's API that Terraform's
 // provider asks when it makes a Cloud Run service or job, the account it runs as, and who
-// may call it or read a secret, and when it looks a project up (dev/lowered-cloud-run.mjs).
-// It makes nothing and needs no account: it keeps what it is sent, and answers as if it had
-// made it.
+// may call it or read a secret, and when it looks up a project or a database that Cloud SQL
+// runs (dev/lowered-cloud-run.mjs). It makes nothing and needs no account: it keeps what it
+// is sent, and answers as if it had made it.
 //
 // The provider reaches it by the API's own names, as an operator's reaches Google: this is
 // the proxy that HTTPS_PROXY names, and a request for one of HOSTS gets to a server here,
@@ -19,13 +19,16 @@
 import { createServer as createProxy } from "node:http";
 import { createServer } from "node:https";
 
+import { instanceNamed } from "../cli/lib/facts/cloud-sql.mjs";
+
 /**
  * The names of Google's API this answers to. The fourth says whose a token is,
- * which some releases of the provider ask as they start, and the last two what
- * a project is, and who pays for it.
+ * which some releases of the provider ask as they start, the next two what a
+ * project is, and who pays for it, and the last what a database is.
  */
 export const HOSTS = Object.freeze([
   "iam.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com", "openidconnect.googleapis.com", "cloudresourcemanager.googleapis.com", "cloudbilling.googleapis.com",
+  "sqladmin.googleapis.com",
 ]);
 
 /** The number of each project, which is in the address that Google says it gives a service. */
@@ -47,10 +50,18 @@ const DONE = Object.freeze({
 
 const refusal = (code, status, message) => [code, { error: { code, status, message } }];
 
+/** A database by its name, `projects/…`, and what Cloud SQL's API says of it. */
+function database({ instance, address }) {
+  const { project, region, id: name } = instanceNamed(instance);
+  return [`projects/${project}/instances/${name}`, {
+    name, project, region, connectionName: instance, databaseVersion: "POSTGRES_17", ipAddresses: [{ type: "PRIVATE", ipAddress: address }], settings: { settingsVersion: "1" },
+  }];
+}
+
 /** What the stand-in holds, and its answer to a request: a status and a body. */
-function googleHolding(services) {
+function googleHolding({ services = [], databases = [] }) {
   /** Each object by its name: `projects/…`. */
-  const made = new Map(services.map((name) => [name, { name, ...DONE }]));
+  const made = new Map([...services.map((name) => [name, { name, ...DONE }]), ...databases.map(database)]);
   /** Who may do what with an object, by its name. */
   const policies = new Map();
 
@@ -66,7 +77,7 @@ function googleHolding(services) {
   }
 
   function answerTo({ method, path, query, body }) {
-    const name = path.replace(/^\/v[12]\//, "");
+    const name = path.replace(/^\/(?:v[12]|sql\/v1beta4)\//, "");
     if (name === "userinfo") return [200, { sub: "1", email: "operator@example.com" }];
     const [, projectId, bill] = /^projects\/([^/:]+)(\/billingInfo)?$/.exec(name) ?? [];
     if (method === "GET" && projectId) {
@@ -111,18 +122,20 @@ function googleHolding(services) {
  * Starts it, on this machine's loopback.
  *
  * @param {{key: string, certificate: string}} issued a certificate for HOSTS
- * @param {string[]} [services] each service that is there before it is asked
- *   for anything, by its whole name, `projects/…/locations/…/services/…`
+ * @param {{services?: string[], databases?: {instance: string, address: string}[]}} [there]
+ *   what is there before it is asked for anything: each service by its whole
+ *   name, `projects/…/locations/…/services/…`, and each database by its
+ *   connection name, with its private address
  * @returns {Promise<{url: string, asked: object[], refused: string[], made: Map, policies: Map, close: () => Promise<void>}>}
  *   where HTTPS_PROXY is to point; each request it answered, in order, with
  *   the status it was given; each host it was asked for and is not; each
  *   object it has, and who may do what with one, by the object's name; and
  *   what ends it
  */
-export async function standIn({ key, certificate }, services = []) {
+export async function standIn({ key, certificate }, there = {}) {
   const asked = [];
   const refused = [];
-  const { made, policies, answerTo } = googleHolding(services);
+  const { made, policies, answerTo } = googleHolding(there);
   const server = createServer({ key, cert: certificate }, (req, res) => {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));

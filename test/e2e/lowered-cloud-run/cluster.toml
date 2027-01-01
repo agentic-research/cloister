@@ -215,6 +215,89 @@ name = "shop-ledger"
 name = "http"
 port = 443
 
+# Its database is "postgres" on the kind cluster, and in "prod" an instance that
+# Cloud SQL runs. Where that one is in the network, main.tf says.
+[[bundles]]
+name = "orders"
+kind = "external"
+tier = "cluster"
+
+[[bundles.ports]]
+name = "http"
+port = 8080
+appProtocol = "art.http"
+expose = "cluster"
+
+[bundles.external]
+image = "us-docker.pkg.dev/example-project/shop/orders@sha256:99c6b4bb4a1e1df3f0b3752168c89358794d02258ebebc26bf21c29399011a85"
+args = ["--database", "postgres://orders@${CLOISTER_CONNECTION_ADDR_orders-db}/orders"]
+
+[[bundles.external.env]]
+name = "DB_HOST"
+value = "${CLOISTER_CONNECTION_HOST_orders-db}"
+
+[[bundles.external.env]]
+name = "DB_PORT"
+value = "${CLOISTER_CONNECTION_PORT_orders-db}"
+
+[[bundles.external.env]]
+name = "DB_PASSWORD"
+secret = "orders-db"
+secretKey = "password"
+
+[[bundles.placements]]
+env = "local"
+kind = "kubernetes"
+manifest = "kind/orders.yaml"
+
+[[bundles.placements]]
+env = "prod"
+kind = "cloudRun"
+manifest = "cloud-run/orders.tf"
+
+[[bundles.placements.ports]]
+name = "http"
+port = 443
+
+[[bundles.placements.secrets]]
+variable = "DB_PASSWORD"
+secret = "orders-db-password"
+secretKey = "2"
+
+[[bundles]]
+name = "postgres"
+kind = "external"
+tier = "cluster"
+
+[[bundles.ports]]
+name = "sql"
+port = 5432
+appProtocol = "art.postgres"
+expose = "cluster"
+
+[bundles.external]
+image = "us-docker.pkg.dev/example-project/shop/postgres@sha256:99c6b4bb4a1e1df3f0b3752168c89358794d02258ebebc26bf21c29399011a85"
+needsRoot = true
+state = "orders"
+
+[[bundles.external.env]]
+name = "PGDATA"
+value = "/data/pgdata"
+
+[[bundles.external.env]]
+name = "POSTGRES_USER"
+value = "orders"
+
+[[bundles.external.env]]
+name = "POSTGRES_PASSWORD"
+secret = "orders-db"
+secretKey = "password"
+
+[[bundles.placements]]
+env = "local"
+kind = "kubernetes"
+manifest = "kind/postgres.yaml"
+
 [[bundles]]
 name = "sweep"
 kind = "external"
@@ -376,3 +459,20 @@ appProtocol = "art.http"
 env = "prod"
 bundle = "store"
 port = "http"
+
+[[connections]]
+name = "orders-db"
+from = "orders"
+appProtocol = "art.postgres"
+
+[[connections.targets]]
+env = "local"
+bundle = "postgres"
+port = "sql"
+
+[[connections.targets]]
+env = "prod"
+
+[connections.targets.cloudSql]
+instance = "example-project:us-central1:orders"
+port = 5432

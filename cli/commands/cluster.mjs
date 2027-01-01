@@ -442,7 +442,7 @@ export async function main(argv, deps = {}) {
       for (const name of undescribed) log(`cloister cluster lower: wrote none for "${name}", whose placement row names no manifest: your own configuration describes it`);
       if (kinds.some((kind) => kind !== "cloudRun")) log(`  next: cloister cluster k8s --dir ${args.dir} --env ${env} --out <dir>`);
       if (kinds.includes("cloudRun")) {
-        log("  next: give the module the variables that each .tf file's header names, plan it, and hold the plan to cluster.toml:");
+        log("  next: give the module what each .tf file's header asks for, plan it, and hold the plan to cluster.toml:");
         log(`    cloister inspect --terraform <plan.json> --dir ${args.dir} --env ${env}`);
       }
       return 0;
