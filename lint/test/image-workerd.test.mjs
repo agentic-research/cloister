@@ -67,7 +67,7 @@ test("pnpm-lock.yaml resolves one version of workerd", () => {
     versions.length,
     1,
     `pnpm-lock.yaml resolves workerd ${versions.join(" and ")}. The vitest pool and wrangler depend on an exact workerd through miniflare, ` +
-      `so package.json's workerd, wrangler and @cloudflare/vitest-pool-workers move together: pick the releases of the two tools that ` +
+      `so package.json's workerd, wrangler and @cloudflare/vitest-plugin move together: pick the releases of the two tools that ` +
       `depend on the workerd package.json names (\`npm view wrangler@<version> dependencies.workerd\`).`,
   );
   assert.equal(lock.importers["."].devDependencies.workerd.version, versions[0], "the workerd package.json names is not the one the lockfile resolves");

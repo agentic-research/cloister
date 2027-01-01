@@ -341,7 +341,7 @@ test("the plan names each secret row of the gateway's host with the variable com
   ), r.stdout);
   assert.ok(plan.includes(
     `    env: LEVEL=debug ORIGIN=http://localhost:8787 CLOISTER_DO_STORAGE_DIR=${join(dir, "do")} ` +
-    "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=true CLOUDFLARE_INCLUDE_PROCESS_ENV=false DOTENV_KEY= X_LOCAL_EXPLORER=false",
+    "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=true CLOUDFLARE_INCLUDE_PROCESS_ENV=false X_LOCAL_EXPLORER=false X_LOCAL_OBSERVABILITY=false",
   ), r.stdout);
   assert.deepEqual(plan.filter((line) => line.startsWith("    secret: ")), [
     "    secret: KEY is not given here. wrangler dev reads it from .env.local; compose and `task serve:local` read it from the variable GATEWAY_KEY",
@@ -419,22 +419,6 @@ test("in a checkout with no .env.local the gateway's wrangler is named an empty 
   assert.deepEqual(printedBy(r.stdout, "front"), [
     `dev --config ${join(dir, "wrangler.toml")} --local --ip 127.0.0.1 --port 8787 --inspector-port 9229 --env-file ${devNull}`,
   ]);
-});
-
-test("the run stops where the checkout's .env.local has a vault beside it, and says which file to remove (ADR-0042)", async (t) => {
-  const { dir, standIn } = await checkout(t, clusterToml());
-  const file = join(dir, ".env.local");
-  writeFileSync(`${file}.vault`, "");
-  const r = launch(dir, { [binVariable("front")]: standIn, [binVariable("tool")]: standIn });
-  assert.equal(r.status, 1, r.stdout);
-  assert.equal(
-    r.stderr,
-    `cluster-dev: ${file}.vault is read in place of ${file} where DOTENV_KEY is set, and a file wrangler is named can set it: ` +
-    `remove ${file}.vault, so ${file} is bound as written\n`,
-  );
-  // Nothing was planned or started.
-  assert.equal(r.stdout, "");
-  assert.equal(existsSync(join(dir, "run")), false);
 });
 
 test("the run stops where the declaration its gateway would serve is not what cluster.toml renders now, and so does a dry run (ADR-0090 §4)", async (t) => {

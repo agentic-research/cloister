@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // EdgeRoute is what makes asserted identity unrepresentable at cloister's
 // boundary (cloister-99a85a, filed from notme after notme-6ad276 / notme PR #54).

@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // Cross-DO recovery — end-to-end fault injection test for the
 // BlobStore → BeadStore → TrustStore handoff (cloister-fff647).

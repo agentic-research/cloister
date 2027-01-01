@@ -10,7 +10,7 @@
 // ── Why the config is named, not found ─────────────────────────────────────
 //
 // Named none, wrangler finds its config from the directory it runs in
-// (`findWranglerConfig`, wrangler 4.91): it looks for `wrangler.json` there
+// (`findWranglerConfig`, wrangler 4.177): it looks for `wrangler.json` there
 // and in each directory above it, up to the root, then for `wrangler.jsonc`
 // the same way, then for `wrangler.toml`, and reads the first file it finds.
 // It looks upward, too, for a file a build writes to send it elsewhere,

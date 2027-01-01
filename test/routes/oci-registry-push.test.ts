@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 // Phase 2 OCI registry tests (cloister-3a3b0d). Covers the /v2/ PUSH
 // path: blob uploads (monolithic + chunked), manifest PUT + tag update,
 // digest verification, and the auth gate. The pull-side coverage in

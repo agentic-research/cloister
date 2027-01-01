@@ -6,9 +6,9 @@
 // First which names are the gateway's (`unnamedHost`): the ones every gateway
 // has, its placement's and its operator's. Then a gateway with a route of
 // every kind, at each path its routes claim, asked by a host that is none of
-// them, and by a tenant's. What the built gateway does with each form of
-// `Host` workerd hands on is tried on the wire, in
-// gen/test/emit-workerd-code.test.mjs.
+// them, by a `Host` that says more than one (`requestedHost`), and by a
+// tenant's. What the built gateway does with each form of `Host` workerd hands
+// on is tried on the wire, in gen/test/emit-workerd-code.test.mjs.
 
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { ownOrigin, unnamedHost } from "../../src/routes/gateway-names.ts";
@@ -135,6 +135,33 @@ describe("a request for a host that is none of the gateway's names", () => {
       const ask = gatewayReaching(async () => new Response("a peer's"), undefined, { ALLOWED_HOSTS });
       expect(await wholeAnswer(await ask(request)), ALLOWED_HOSTS).toEqual(NOT_FOUND);
       expect(warned(), ALLOWED_HOSTS).toEqual([{ target: "router", op: "name", outcome: "refused", host: null }]);
+    }
+  });
+
+  it.each([
+    "localhost/health", "localhost/", "localhost?health", "localhost#health", "localhost\\health", "user@localhost", "@localhost", "local\thost",
+    // Two of the field, as the runtime joins them.
+    "localhost/, gateway.example", "gateway.example, user@localhost", "localhost, gateway.example",
+    "alice.example/health", "user@alice.example",
+  ])("is one whose Host says more than a host and a port, as %j does, by whichever name it holds", async (host) => {
+    const relayed: string[] = [];
+    const peer = async (request: Request) => {
+      relayed.push(request.url);
+      return new Response("a peer's");
+    };
+    const ask = gatewayReaching(peer, undefined, { ALLOWED_HOSTS: "*", T_ALICE: { fetch: peer } } as unknown as Partial<Env>);
+    const request = new Request("https://localhost/health", { headers: { host } });
+    // workerd writes the URL from the field's text, and reads none of it.
+    Object.defineProperty(request, "url", { value: `http://${host}/health` });
+    expect(await wholeAnswer(await ask(request))).toEqual(NOT_FOUND);
+    expect(warned()).toEqual([{ target: "router", op: "name", outcome: "refused", host: null }]);
+    expect(relayed).toEqual([]);
+  });
+
+  it("is not one whose Host is a name of the gateway's and a port", async () => {
+    const ask = gatewayReaching(async () => new Response("a peer's"));
+    for (const host of ["localhost", "LocalHost:8787", "127.0.0.1:80", "[::1]:8787"]) {
+      expect((await ask(new Request(`http://${host}/health`, { headers: { host } }))).status, host).toBe(200);
     }
   });
 

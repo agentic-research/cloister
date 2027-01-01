@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // Conformance for credential-isolation/v1's reserved-response-header vector
 // (cloister-d97415), driven by the vendored cases.

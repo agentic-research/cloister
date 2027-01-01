@@ -11,7 +11,7 @@
 //
 // ── Design rationale ─────────────────────────────────────────────────
 //
-// Workerd's vitest-pool-workers environment does not expose `node:http`,
+// The workerd these tests run inside does not expose `node:http`,
 // so the fixture cannot bind to a real TCP port. Instead it exposes a
 // `fetcher: typeof fetch` that the system-under-test (McpProxyToolBackend
 // in Phase 0, the renamed McpProxyToolBackend in Phase 1+) consumes via

@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env } from "cloudflare:test";
 import { assert, beforeEach, describe, expect, it, vi } from "vitest";
 import {

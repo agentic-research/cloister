@@ -8,12 +8,11 @@
 // tests hold what that rests on:
 //
 //   - the list is the binary's: the flags read are the flags it turns on at
-//     the date its package names, none missing and none extra, so a workerd
-//     that turns on another fails here until the flag is read;
+//     the newest date they have been read for (READ_DATE), none missing and
+//     none extra, so a workerd that turns on another at it fails here;
 //   - what workerd tells a Worker of its flags is what the rail takes it to
-//     be: every flag not marked experimental, the same with and without
-//     `--experimental`, and the rest only to a Worker that sets
-//     `experimental`;
+//     be: every flag it has, whatever the Worker sets and however workerd is
+//     started;
 //   - a date workerd refuses is answered with what workerd wrote;
 //   - what the rail says of a date, for each of the ways one fails.
 //
@@ -27,7 +26,9 @@
 //   - what a date gives the stub of a `service` binding: with `rpc`, a call
 //     to any method the bound Worker's entrypoint has, and to nothing that is
 //     not one;
-//   - what `ctx.exports` names: the Worker's own exports.
+//   - what `ctx.exports` names: the Worker's own exports;
+//   - what `ctx.mapVirtualHost()`, which no date gives and every Worker has,
+//     names: a stub the Worker holds, for its own `connect()`.
 //
 // What they cannot hold is the reading of the other flags, which is of
 // workerd's schema and not of its behaviour, and the modules a Worker can
@@ -41,23 +42,27 @@ import { strict as assert } from "node:assert";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { EXPERIMENTAL, READ_FLAGS, READ_NAMES, dateProblems, flagsAt, flagsOn } from "../lib/workerd-flags.mjs";
-import { EARLY_DATE, WORKERD_VERSION, compatibilityDate, getJson, sandbox, startWorkerd, stopWorkerd } from "../lib/workerd-run.mjs";
+import { NO_NETWORK_SERVICE, NO_NETWORK_STATUS, noNetworkServiceLines } from "../../cli/lib/cluster/workerd-no-network.mjs";
+import { READ_FLAGS, READ_NAMES, dateProblems, flagsAt, flagsOn } from "../lib/workerd-flags.mjs";
+import { EARLY_DATE, READ_DATE, WORKERD_VERSION, getJson, sandbox, startWorkerd, stopWorkerd } from "../lib/workerd-run.mjs";
 
-// The two dates the readings are held at: one before any flag's, and the one
-// the pinned workerd's package names.
-const DATES = { early: EARLY_DATE, late: compatibilityDate };
+// The two dates the readings are held at: one before any flag's, and the newest
+// one whose flags have all been read.
+const DATES = { early: EARLY_DATE, late: READ_DATE };
 
 /**
- * Run workerd on Workers of one module, and ask each for "/".
+ * Run workerd on Workers of one module while `body` asks them.
  *
  * @param {{module: string, workers: Record<string, string>, services?: string[], options?: string[]}} run
  *   the module; by Worker name, the fields each sets beside it, as Cap'n
  *   Proto text; other services, each an entry of `services`; and workerd's
  *   options, before the config
- * @returns {Promise<Record<string, unknown>>} by Worker name, what it answered, read as JSON
+ * @param {(ask: (name: string, path?: string) => Promise<unknown>) => Promise<T>} body
+ *   `ask` gives what the Worker of a name answers, read as JSON
+ * @returns {Promise<T>} what `body` does
+ * @template T
  */
-async function askWorkers({ module, workers, services = [], options = [] }) {
+async function withWorkers({ module, workers, services = [], options = [] }, body) {
   const dir = sandbox("workerd-flags-test-");
   const socket = (name) => join(dir, `${name}.sock`);
   let workerd;
@@ -83,14 +88,24 @@ ${Object.keys(workers)
 `,
     );
     workerd = await startWorkerd(["serve", ...options, join(dir, "config.capnp")], Object.keys(workers).map(socket));
-    const out = {};
-    for (const name of Object.keys(workers)) out[name] = await getJson(socket(name), "/");
-    return out;
+    return await body((name, path = "/") => getJson(socket(name), path));
   } finally {
     if (workerd) await stopWorkerd(workerd);
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+/** What each Worker of a run answers when asked for "/", by its name. */
+const askWorkers = (run) =>
+  withWorkers(run, async (ask) => {
+    const out = {};
+    for (const name of Object.keys(run.workers)) out[name] = await ask(name);
+    return out;
+  });
+
+/** A service of its own Worker, of the early date: what a stub can do is its holder's date's to say. */
+const callee = (name, module) =>
+  `( name = "${name}", worker = ( compatibilityDate = "${EARLY_DATE}", modules = [ ( name = "callee.js", esModule = ${JSON.stringify(module)} ) ] ) )`;
 
 /** One Worker for each of the two dates, each setting `fields` beside its date. */
 const atBothDates = (fields = "") => Object.fromEntries(Object.entries(DATES).map(([when, date]) => [when, `compatibilityDate = "${date}"${fields}`]));
@@ -98,9 +113,9 @@ const atBothDates = (fields = "") => Object.fromEntries(Object.entries(DATES).ma
 // ── The list, held to the binary ────────────────────────────────────────────
 
 test("every flag that has been read is one the pinned workerd reports, written once, with what it changes and why that leaves a Worker held", async () => {
-  const report = await flagsAt(compatibilityDate);
+  const report = await flagsAt(READ_DATE);
   assert.deepEqual(
-    READ_NAMES.filter((name) => !(name in report.named)),
+    READ_NAMES.filter((name) => !(name in report.flags)),
     [],
     `workerd ${WORKERD_VERSION} reports no flag of these names`,
   );
@@ -116,26 +131,25 @@ test("every flag that has been read is one the pinned workerd reports, written o
   }
 });
 
-test("the flags read are the flags the pinned workerd turns on at the date its package names: none missing, none extra", async () => {
-  const report = await flagsAt(compatibilityDate);
-  const { on, differs } = flagsOn(report);
-  assert.deepEqual(differs, []);
+test("the flags read are the flags the pinned workerd turns on at the newest date they have been read for: none missing, none extra", async () => {
+  const report = await flagsAt(READ_DATE);
+  const on = flagsOn(report);
   assert.deepEqual(
     on.filter((name) => !READ_NAMES.includes(name)),
     [],
-    `workerd ${WORKERD_VERSION} turns these on at ${compatibilityDate} and nobody has read them. lint/lib/workerd-flags.mjs says how a flag is read`,
+    `workerd ${WORKERD_VERSION} turns these on at ${READ_DATE} and nobody has read them. lint/lib/workerd-flags.mjs says how a flag is read`,
   );
   assert.deepEqual(
     READ_NAMES.filter((name) => !on.includes(name)),
     [],
-    `these are written as read and workerd ${WORKERD_VERSION} does not turn them on at ${compatibilityDate}, so nothing holds what is written of them`,
+    `these are written as read and workerd ${WORKERD_VERSION} does not turn them on at ${READ_DATE}, so nothing holds what is written of them`,
   );
   assert.deepEqual(dateProblems(report), []);
 });
 
 test("a date before any flag's turns on the one flag workerd turns on at every date", async () => {
   const report = await flagsAt(EARLY_DATE);
-  assert.deepEqual(flagsOn(report), { on: ["r2_public_beta_bindings"], differs: [] });
+  assert.deepEqual(flagsOn(report), ["r2_public_beta_bindings"]);
   assert.deepEqual(dateProblems(report), []);
 });
 
@@ -143,32 +157,38 @@ test("a date before any flag's turns on the one flag workerd turns on at every d
 
 const FLAGS_MODULE = "export default { fetch() { return Response.json(globalThis.Cloudflare.compatibilityFlags); } };";
 
-test("workerd tells a Worker that sets no flag the same with and without --experimental, and tells one that sets `experimental` of more flags, none of them on", async () => {
-  // The rail asks a workerd started with --experimental, and a host may be
-  // started with or without it.
-  const without = await askWorkers({ module: FLAGS_MODULE, workers: atBothDates() });
+// A Worker that sets this one may use what workerd marks experimental. It
+// takes `--experimental` on workerd's command line.
+const EXPERIMENTAL = "experimental";
+
+test("workerd tells a Worker of every flag it has: the same with and without --experimental, and no other to a Worker that sets `experimental`", async () => {
+  // The rail asks a workerd started without --experimental, and a host may be
+  // started with it. A Worker that sets `experimental` is told of no flag the
+  // rail's Worker is not, so none is on without the rail being told of it.
+  const named = atBothDates(`, compatibilityFlags = ["${EXPERIMENTAL}"]`);
+  const told = await askWorkers({
+    module: FLAGS_MODULE,
+    workers: { ...atBothDates(), ...Object.fromEntries(Object.entries(named).map(([when, fields]) => [`${when}-named`, fields])) },
+    options: ["--experimental"],
+  });
   for (const [when, date] of Object.entries(DATES)) {
-    const { plain, named } = await flagsAt(date);
-    assert.deepEqual(without[when], plain, `a Worker dated ${date}`);
-    // Every flag the first Worker is told of, the second is told the same.
-    assert.deepEqual(flagsOn({ plain, named }).differs, [], `a Worker dated ${date}`);
-    // The second is told of more, and of those only the flag it set is on.
-    const more = Object.keys(named).filter((name) => !(name in plain));
-    assert.ok(more.length > 1, `a Worker dated ${date} that sets \`${EXPERIMENTAL}\` is told of no flag beyond the ones any Worker is, so asking it adds nothing`);
-    assert.deepEqual(
-      more.filter((name) => named[name]),
-      [EXPERIMENTAL],
-      `a Worker dated ${date}`,
-    );
+    const { flags } = await flagsAt(date);
+    assert.deepEqual(told[when], flags, `a Worker dated ${date}`);
+    assert.equal(flags[EXPERIMENTAL], false, `a Worker dated ${date}`);
+    assert.deepEqual(told[`${when}-named`], { ...flags, [EXPERIMENTAL]: true }, `a Worker dated ${date} that sets \`${EXPERIMENTAL}\``);
     // The flag workerd refuses a Python module without: reported, and off.
-    assert.equal(plain.python_workers, false, `a Worker dated ${date}`);
+    assert.equal(flags.python_workers, false, `a Worker dated ${date}`);
   }
 });
 
 test("a date workerd does not take is answered with what workerd wrote", async () => {
   const later = await flagsAt("2999-12-31");
   assert.deepEqual(Object.keys(later), ["date", "refused"]);
-  assert.match(later.refused, /^service probe: This Worker requires compatibility date "2999-12-31", but the newest date supported by this server binary is "\d{4}-\d{2}-\d{2}"\.$/);
+  // It is later than the binary takes and ahead of the clock, and workerd says both.
+  assert.match(
+    later.refused,
+    /^service probe: This Worker requires compatibility date "2999-12-31", but the newest date supported by this server binary is "\d{4}-\d{2}-\d{2}"\.\nservice probe: Can't set compatibility date in the future: "2999-12-31"\. Today's date \(UTC\) is "\d{4}-\d{2}-\d{2}"\.$/,
+  );
   assert.deepEqual(dateProblems(later), [
     `is dated "2999-12-31", and workerd ${WORKERD_VERSION} does not start a Worker of that date (Inv 1, ADR-0013). Asked with one, it wrote:\n${later.refused}`,
   ]);
@@ -192,8 +212,8 @@ test("a date that cannot be written into a config is not asked, and is refused f
 // ── What the rail says of a date ────────────────────────────────────────────
 
 test("a date is refused for a flag it turns on that has not been read, and for that flag alone", async () => {
-  const report = await flagsAt(compatibilityDate);
-  const [unread] = flagsOn(report).on;
+  const report = await flagsAt(READ_DATE);
+  const [unread] = flagsOn(report);
   const [problem, ...others] = dateProblems(
     report,
     READ_NAMES.filter((name) => name !== unread),
@@ -201,24 +221,12 @@ test("a date is refused for a flag it turns on that has not been read, and for t
   assert.deepEqual(others, []);
   assert.equal(
     problem,
-    `is dated "${compatibilityDate}". At that date workerd ${WORKERD_VERSION} turns on 1 flag(s) that nobody has read for what they reach: ${unread}. ` +
+    `is dated "${READ_DATE}". At that date workerd ${WORKERD_VERSION} turns on 1 flag(s) that nobody has read for what they reach: ${unread}. ` +
       `A date turns a flag on as setting it would, and a cluster-tier Worker runs under no flag that has not been read (Inv 1, ADR-0013). ` +
       `Give the Worker an earlier date, or read each flag: lint/lib/workerd-flags.mjs says how, and holds the ones that have been.`,
   );
   // With nothing read, every flag the date turns on is named.
-  assert.match(dateProblems(report, [])[0], new RegExp(`turns on ${flagsOn(report).on.length} flag\\(s\\) that nobody has read`));
-});
-
-test("a flag only a Worker that sets `experimental` is told of counts as on, and a date the two Workers are told differently of is refused", () => {
-  // Reports as workerd gives them, written here: no workerd reports these.
-  const hidden = { date: "2000-01-01", plain: { read: true }, named: { read: true, [EXPERIMENTAL]: true, hidden: true } };
-  assert.deepEqual(flagsOn(hidden), { on: ["hidden", "read"], differs: [] });
-  assert.match(dateProblems(hidden, ["read"])[0], /turns on 1 flag\(s\) that nobody has read for what they reach: hidden\./);
-  assert.deepEqual(dateProblems({ ...hidden, named: { ...hidden.named, hidden: false } }, ["read"]), []);
-
-  const told = { date: "2000-01-01", plain: { read: true, other: false }, named: { read: false, other: false, [EXPERIMENTAL]: true } };
-  assert.deepEqual(flagsOn(told).differs, ["read"]);
-  assert.match(dateProblems(told, ["read"])[0], /^is dated "2000-01-01"\. At that date workerd \S+ tells a Worker that sets `experimental` something else about read than it tells one that sets no flag\./);
+  assert.match(dateProblems(report, [])[0], new RegExp(`turns on ${flagsOn(report).length} flag\\(s\\) that nobody has read`));
 });
 
 // ── What a date gives a Worker ──────────────────────────────────────────────
@@ -253,7 +261,7 @@ const EARLY_GLOBALS = words(`
   Crypto CryptoKey CustomEvent DOMException DataView Date DecompressionStream DisposableStack Error ErrorEvent EvalError Event
   EventSource EventTarget ExtendableEvent FetchEvent File FixedLengthStream Float16Array Float32Array Float64Array FormData
   Function HTMLRewriter Headers IdentityTransformStream Infinity Int16Array Int32Array Int8Array Intl Iterator JSON Map Math
-  MessageEvent NaN Number Object Promise PromiseRejectionEvent Proxy RangeError ReadableStream ReadableStreamBYOBReader
+  MessageEvent NaN Number Object Promise PromiseRejectionEvent Proxy QuotaExceededError RangeError ReadableStream ReadableStreamBYOBReader
   ReadableStreamDefaultReader ReferenceError Reflect RegExp Request Response ScheduledEvent ServiceWorkerGlobalScope Set
   SharedArrayBuffer String SubtleCrypto SuppressedError Symbol SyntaxError TailEvent TextDecoder TextDecoderStream TextEncoder
   TextEncoderStream TraceEvent TransformStream TypeError URIError URL URLPattern URLSearchParams Uint16Array Uint32Array
@@ -263,7 +271,7 @@ const EARLY_GLOBALS = words(`
   globalThis importScripts isFinite isNaN origin parseFloat parseInt performance queueMicrotask removeEventListener reportError
   scheduler self setInterval setTimeout structuredClone undefined unescape
 `);
-// What the package's date adds to it, and takes from it.
+// What the newest date read for adds to it, and takes from it.
 const ADDED_GLOBALS = words(`
   FinalizationRegistry MessageChannel MessagePort Navigator ReadableByteStreamController ReadableStreamBYOBRequest
   ReadableStreamDefaultController TransformStreamDefaultController WeakRef WritableStreamDefaultController navigator
@@ -272,9 +280,22 @@ const REMOVED_GLOBALS = ["importScripts"];
 
 const NAVIGATOR = ["constructor", "hardwareConcurrency", "language", "languages", "platform", "sendBeacon", "userAgent"];
 
-// The `ctx` a handler is given. `cache` and `tracing` are there at both
-// dates and are nothing: no flag a date turns on gives them a value.
-const EARLY_CTX = { cache: "undefined", constructor: "function", passThroughOnException: "function", props: "object", tracing: "undefined", waitUntil: "function" };
+// The `ctx` a handler is given. `cache` and `access` are there at both dates
+// and are nothing: no flag a date turns on gives them a value. `tracing` makes
+// spans, and a config that names nowhere for them sends none anywhere (Inv 1
+// and Inv 21 refuse the fields that would). `abort()` ends the call it is made
+// in. `mapVirtualHost()` names a stub, which the test after this one reads.
+const EARLY_CTX = {
+  abort: "function",
+  access: "undefined",
+  cache: "undefined",
+  constructor: "function",
+  mapVirtualHost: "function",
+  passThroughOnException: "function",
+  props: "object",
+  tracing: "object",
+  waitUntil: "function",
+};
 const LATE_CTX = { ...EARLY_CTX, exports: "object" };
 
 test("the names a date adds to a Worker's global scope and to its handlers' ctx, and the members of navigator", async () => {
@@ -289,6 +310,63 @@ test("the names a date adds to a Worker's global scope and to its handlers' ctx,
   assert.deepEqual(late.navigator, NAVIGATOR);
   assert.deepEqual(early.ctx, EARLY_CTX);
   assert.deepEqual(late.ctx, LATE_CTX);
+});
+
+// GET / answers with what becomes of a name for each of the things it asks one
+// for, and with where its name for the service it is bound to leads: by fetch(),
+// and by connect(), whose other end says who it is.
+const NAMING_MODULE = `import { connect } from "cloudflare:sockets";
+const named = (ctx, what) => {
+  try {
+    return ctx.mapVirtualHost(what, 80);
+  } catch (e) {
+    return e.name;
+  }
+};
+const heard = async (name) => {
+  try {
+    const { value } = await connect(name).readable.getReader().read();
+    return new TextDecoder().decode(value);
+  } catch (e) {
+    return "threw";
+  }
+};
+export default {
+  async fetch(request, env, ctx) {
+    const given = new URL(request.url).searchParams.get("name");
+    if (given !== null) return Response.json(await heard(given));
+    const name = ctx.mapVirtualHost(env.CALLEE, 80);
+    return Response.json({
+      name,
+      others: [named(ctx, "callee"), named(ctx, { fetch() {} }), named(ctx, fetch), named(ctx, null)],
+      fetch: (await fetch("http://" + name + "/")).status,
+      connect: await heard(name),
+    });
+  },
+};
+`;
+const ANSWERING_MODULE = `export default {
+  fetch() { return new Response("by fetch"); },
+  async connect(socket) {
+    const writer = socket.writable.getWriter();
+    await writer.write(new TextEncoder().encode("the bound service"));
+  },
+};`;
+
+test("ctx.mapVirtualHost() gives a Worker a name for a stub it holds and for nothing else, by which its own connect() reaches what the stub does, and no other Worker's", async () => {
+  const held = `compatibilityDate = "${READ_DATE}", globalOutbound = "${NO_NETWORK_SERVICE}", bindings = [ ( name = "CALLEE", service = "callee" ) ]`;
+  const services = [callee("callee", ANSWERING_MODULE), noNetworkServiceLines("").join("\n").replace(/,$/, "")];
+  await withWorkers({ module: NAMING_MODULE, workers: { one: held, other: held }, services }, async (ask) => {
+    const { name, ...said } = await ask("one");
+    assert.match(name, /^[0-9a-f]{32}\.workers\.alt:\d+$/);
+    // No name for what is no stub. fetch() by the name goes where any URL of a
+    // held Worker's does, to the no-network Worker.
+    assert.deepEqual(said, { others: ["TypeError", "TypeError", "TypeError", "TypeError"], fetch: NO_NETWORK_STATUS, connect: "the bound service" });
+    // The name is its own Worker's: to another it is a name like any other.
+    const given = `/?name=${encodeURIComponent(name)}`;
+    assert.equal(await ask("one", given), "the bound service");
+    assert.equal(await ask("other", given), "threw");
+  });
 });
 
 // GET / answers with what each of two stubs does: its fetch(), a method the
@@ -333,7 +411,6 @@ const CALLEE_OBJECT = `export default {
 test("what a date gives the stub of a service binding: any method of the bound Worker's entrypoint, and nothing that is not one", async () => {
   // The bound Workers are of the early date: it is the calling Worker's date
   // that gives its stub RPC, whatever the bound Worker's.
-  const callee = (name, module) => `( name = "${name}", worker = ( compatibilityDate = "${EARLY_DATE}", modules = [ ( name = "callee.js", esModule = ${JSON.stringify(module)} ) ] ) )`;
   const { early, late } = await askWorkers({
     module: CALLER_MODULE,
     workers: atBothDates(`, bindings = [ ( name = "CLASS", service = "callee-class" ), ( name = "OBJECT", service = "callee-object" ) ]`),

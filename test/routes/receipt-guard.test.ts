@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // Behavioural conformance for credential-isolation/v1's forbidden-receipt-field
 // requirement (cloister-d7216a), driven by LLO's published vectors.

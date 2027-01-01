@@ -16,14 +16,10 @@
   cannot use is named, never shown, and nothing is written: an empty key source
   or key, a key the runtime cannot read, or a fingerprint that is not the
   key's. `INTERLACE_PUBKEY_REFRESH` is retired.
-- **Each launch of `wrangler dev` also empties `DOTENV_KEY`, and refuses a file
-  with `<file>.vault` beside it**: where `DOTENV_KEY` is set, dotenv reads that
-  encrypted vault in the file's place, and a file wrangler is named can set it.
 - `cloister dev bootstrap` exits 1 when a value stands in its way, and a stop
   signal ends it and what it started.
 - `cli/test/dev/bootstrap.test.mjs` reads each file it writes with this
   checkout's wrangler, and `cli/test/dev/wrangler-env-files.test.mjs` holds
-  `wranglerReads` to what `getPlatformProxy` binds, the vault refusal to a
-  vault dotenv decrypts, and this checkout's `wrangler.toml` to declaring no
-  `secrets`: given them, `wrangler dev` binds the names they list alone, from
-  its own environment as well as the files.
+  `wranglerReads` to what `getPlatformProxy` binds, and this checkout's
+  `wrangler.toml` to declaring no `secrets`: given them, `wrangler dev` binds
+  the names they list alone, from its own environment as well as the files.

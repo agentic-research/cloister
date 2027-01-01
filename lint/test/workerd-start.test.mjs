@@ -2,10 +2,10 @@
 //
 // What the workerd this repository pins does with a config as it starts.
 //
-// lint:bundle-isolation and the emitter rest on six things workerd does
-// before a Worker handles a request, and ADR-0013's amendments of 2026-12-06
-// and 2026-12-09 quote what it says of each. These tests run workerd on them,
-// so a workerd that changes one fails here:
+// lint:bundle-isolation and the emitter rest on seven things workerd does of
+// its own, whatever the code of a Worker, and ADR-0013's amendments of
+// 2026-12-06, 2026-12-09 and 2027-01-01 quote what it says of them. These
+// tests run workerd on each, so a workerd that changes one fails here:
 //
 //   - two services of one name are refused. The emitter writes the
 //     no-network Worker into every config, so a service declared by hand
@@ -37,7 +37,15 @@
 //     without the gates' prefix with an error, and serves either way. So
 //     Inv 21 holds the config to naming no gate, and a placement gives the
 //     gateway's host as variables only the values its config takes
-//     (ADR-0090 §5).
+//     (ADR-0090 §5);
+//   - workerd sends what each Worker in the process does, and what it logs,
+//     to the collector a config's `tracing` names, or, where the config leaves
+//     that out, its environment's OTEL_EXPORTER_OTLP_ENDPOINT, whatever the
+//     Worker's global outbound. A Worker names its own spans and writes its
+//     own log lines, so this is a way out, and a collector is told each URL
+//     the gateway asks for. A config that sets `tracing` to name none sends
+//     nothing, whatever the environment says, and Inv 21 holds the gateway's
+//     to that.
 //
 // They need no network: each config is refused, or serves on a unix socket.
 //
@@ -46,11 +54,13 @@
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
+import { once } from "node:events";
 import { rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 
-import { NO_NETWORK_SERVICE, noNetworkServiceLines } from "../../cli/lib/cluster/workerd-no-network.mjs";
-import { EARLY_DATE, compatibilityDate, get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../lib/workerd-run.mjs";
+import { NO_NETWORK_SERVICE, NO_NETWORK_STATUS, noNetworkServiceLines } from "../../cli/lib/cluster/workerd-no-network.mjs";
+import { EARLY_DATE, READ_DATE, get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../lib/workerd-run.mjs";
 
 // Answers every request with whether the Worker has a `navigator` global,
 // which workerd gives a Worker under the flag `global_navigator`.
@@ -76,7 +86,7 @@ const TEST_AUTOGATE = "workerd-autogate-test-workerd";
  *   its name, its compatibility date (null for none), its modules, each as
  *   Cap'n Proto text, and fields after those
  */
-function worker({ name = "w", date = compatibilityDate, modules = [MODULE], fields = "" } = {}) {
+function worker({ name = "w", date = READ_DATE, modules = [MODULE], fields = "" } = {}) {
   const dated = date === null ? "" : ` compatibilityDate = "${date}",`;
   return `( name = "${name}", worker = ( modules = [ ${modules.join(", ")} ],${dated}${fields} ) )`;
 }
@@ -127,7 +137,7 @@ async function refusalOf(services, options = []) {
  * @param {string[]} services each an entry of `services`, as Cap'n Proto text
  * @param {{served?: string[], options?: string[], configFields?: string[], env?: Record<string, string>}} [run]
  *   the services asked; workerd's options, before the config; further fields
- *   of the config; and workerd's environment, when it is not this process's
+ *   of the config; and workerd's environment
  * @returns {Promise<{answers: Record<string, {status: number, body: string}>, said: string}>}
  *   the answers by service name, and what workerd wrote from its start to its exit
  */
@@ -183,7 +193,8 @@ test("workerd refuses a Worker with no compatibility date and one later than it 
   assert.equal(later.code, 1);
   assert.match(
     later.said,
-    /^service w: This Worker requires compatibility date "2099-01-01", but the newest date supported by this server binary is "\d{4}-\d{2}-\d{2}"\.$/,
+    // Later than the binary takes, and ahead of the clock: workerd says both.
+    /^service w: This Worker requires compatibility date "2099-01-01", but the newest date supported by this server binary is "\d{4}-\d{2}-\d{2}"\.\nservice w: Can't set compatibility date in the future: "2099-01-01"\. Today's date \(UTC\) is "\d{4}-\d{2}-\d{2}"\.$/,
   );
   assert.equal((await answersOf([worker({ date: EARLY_DATE })])).w.status, 200);
 });
@@ -207,7 +218,7 @@ test("a compatibility date gives a Worker what a flag does, without naming it", 
 test("workerd refuses a Python module on a Worker that does not set python_workers, wherever it is among the modules", async () => {
   // What it writes ends in a stack trace, so the sentence is looked for.
   const said = "The python_workers compatibility flag is required to use Python.";
-  for (const date of [EARLY_DATE, compatibilityDate]) {
+  for (const date of [EARLY_DATE, READ_DATE]) {
     for (const modules of [[PYTHON_MODULE], [MODULE, PYTHON_MODULE]]) {
       const refusal = await refusalOf([worker({ date, modules })]);
       assert.equal(refusal.code, 1, `a Worker dated ${date}: ${refusal.said}`);
@@ -235,6 +246,56 @@ test("an autogate the config names is on for every Worker in the process, and wo
   const unprefixed = await served([probe("a"), probe("b")], { ...run, configFields: [`autogates = ["no-prefix-gate"]`] });
   assert.deepEqual(unprefixed.answers, { a: off, b: off });
   assert.ok(unprefixed.said.includes("Autogate configuration includes gate with invalid prefix."), unprefixed.said);
+});
+
+// Names a span of its own, logs a line, and asks for a URL with no binding.
+const TRACED_MODULE =
+  `( name = "w.js", esModule = "export default { async fetch(request, env, ctx) { console.log('a line of its own'); ` +
+  `return new Response(await ctx.tracing.enterSpan('a span of its own', async () => String((await fetch('http://elsewhere.example/')).status))); } };" )`;
+
+test("workerd sends what a Worker does, and what it logs, to the collector its environment names, whatever way out the Worker has, unless the config says it names none", async (t) => {
+  const sent = [];
+  const collector = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request.setEncoding("utf8")) body += chunk;
+    sent.push({ path: request.url, body });
+    response.end("{}");
+  });
+  t.after(() => collector.close());
+  await once(collector.listen(0, "127.0.0.1"), "listening");
+  const noNetwork = noNetworkServiceLines("    ").join("\n").trimStart().replace(/,$/, "");
+  const services = [worker({ modules: [TRACED_MODULE], fields: ` globalOutbound = "${NO_NETWORK_SERVICE}"` }), noNetwork];
+  const env = { OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${collector.address().port}`, OTEL_EXPORTER_OTLP_PROTOCOL: "http/json" };
+  // The Worker's own request goes to the no-network Worker.
+  const answers = { w: { status: 200, body: String(NO_NETWORK_STATUS) } };
+  const named = await served(services, { configFields: ["tracing = ()"], env });
+  assert.deepEqual(named.answers, answers);
+  assert.match(named.said, /OTEL_EXPORTER_OTLP_ENDPOINT is ignored: the config sets `tracing`/);
+  assert.deepEqual(sent, []);
+
+  // The config says nothing of it, and workerd tells the collector of that
+  // request, in the Worker's words. It has told it all once it has exited.
+  const left = await served(services, { env });
+  assert.deepEqual(left.answers, answers);
+  const told = (path) => sent.filter((post) => post.path === path).map((post) => post.body).join("\n");
+  for (const text of ["a span of its own", "http://elsewhere.example/"]) assert.ok(told("/v1/traces").includes(text), `no trace holds ${text}: ${JSON.stringify(sent)}`);
+  assert.ok(told("/v1/logs").includes("a line of its own"), JSON.stringify(sent));
+});
+
+test("a workerd that a test starts, or runs to its exit, is given nothing of this process's environment", async () => {
+  // workerd starts with no value of this that is not a URL, whatever its config says.
+  const name = "OTEL_EXPORTER_OTLP_ENDPOINT";
+  const run = async () => [await answersOf([worker()]), await refusalOf([worker(), worker()])];
+  const given = await run();
+  const { [name]: held } = process.env;
+  process.env[name] = "not a URL";
+  try {
+    assert.deepEqual(await run(), given);
+  } finally {
+    if (held === undefined) delete process.env[name];
+    else process.env[name] = held;
+  }
+  await assert.rejects(served([worker()], { env: { [name]: "not a URL" } }), (error) => error.output.includes(name));
 });
 
 test("workerd turns every autogate on when its environment holds WORKERD_ALL_AUTOGATES, whatever the value", async () => {

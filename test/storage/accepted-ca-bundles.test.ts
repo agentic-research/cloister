@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The ledger of accepted CA bundles (ADR-0007, amended 2026-12-23): the
 // TrustStore keeps the newest bundle offered from each root, so the gateway

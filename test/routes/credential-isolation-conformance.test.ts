@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // credential-isolation/v1 conformance, run through production (ADR-0082 §5,
 // cloister-7c9312).
@@ -20,6 +19,7 @@ import fixtures from "../fixtures/llo-credential-isolation-v1/test-vectors/injec
 import collisions from "../fixtures/llo-credential-isolation-v1/test-vectors/injection-collision.json";
 import { parseVaultProxyPath } from "../../src/routes/vault-proxy.ts";
 import type { Injection } from "../../vault/src/inject.ts";
+import { type Echoed, upstreamHeaders } from "../helpers/upstream-echo.ts";
 import { answer, heldLifeline } from "../helpers/vault-outcome.ts";
 
 /**
@@ -52,23 +52,8 @@ interface InjectionVector {
   };
 }
 
-interface Echoed {
-  method: string;
-  url: string;
-  headers: Array<[string, string]>;
-  body: string;
-}
-
 const SUBJECT_FP = "c".repeat(64);
 const CALLER = "conformance:caller";
-
-/**
- * Headers the runtime adds to every outbound request, which no proxy chooses:
- * the host, the body's length, and `CF-Worker`, which Cloudflare adds to a
- * worker's subrequests in production too. Everything else the upstream
- * receives must be what the vector pins.
- */
-const TRANSPORT_HEADERS = new Set(["host", "content-length", "cf-worker"]);
 
 /** A parameter the vector's strategy needs, refused by name when the vector states none. */
 function strategyParam(v: InjectionVector, name: string): string {
@@ -100,14 +85,6 @@ function headerEntries(v: InjectionVector, headers: Record<string, string | unde
     if (value === undefined) throw new Error(`vector ${v.name}: header ${name} has no value`);
     return [name, value];
   });
-}
-
-/** A vector's headers as the upstream sees them: lowercase names, sorted. */
-function headerSet(headers: Iterable<[string, string]>): Array<[string, string]> {
-  return [...headers]
-    .map(([name, value]): [string, string] => [name.toLowerCase(), value])
-    .filter(([name]) => !TRANSPORT_HEADERS.has(name))
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 async function runThroughVault(v: InjectionVector, index: number): Promise<Echoed> {
@@ -161,7 +138,8 @@ describe("credential-isolation/v1 injection vectors, through the vault's Durable
     const expected = v.expected_upstream_request;
     expect(sent.method).toBe(expected.method);
     expect(sent.url).toBe(expected.url);
-    expect(headerSet(sent.headers)).toEqual(headerSet(headerEntries(v, expected.headers)));
+    // Everything the upstream receives but the runtime's own is what the vector pins.
+    expect(upstreamHeaders(sent.headers)).toEqual(upstreamHeaders(headerEntries(v, expected.headers)));
     expect(sent.body).toBe(expected.body);
   });
 });

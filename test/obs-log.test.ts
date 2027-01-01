@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CAUSE_DEPTH, describeError, logEvent, redactSecrets, REDACTED, UNREADABLE, type ErrorDescription } from "../src/obs/log.ts";
 

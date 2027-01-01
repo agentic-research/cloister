@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // Unit test for the harness shim's lease signer (cloister-caab2d). Proves the
 // signer in isolation — no DO, no verifier pipeline — by verifying its output

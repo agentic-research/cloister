@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The authority a request through a connection names (ADR-0075 §18).
 //

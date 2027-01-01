@@ -317,6 +317,10 @@ pinned workerd answered 401 over loopback to a body with its length declared,
 | 4 MiB | 0 of 20 | 17 of 20 | 20 of 20 |
 | 64 MiB | 8 of 20 | 10 of 20 | 20 of 20 |
 
+*(That was workerd 1.20260511.1. 1.20261217.1, pinned since 2027-01-01, closes
+the connection so too: of 20 clients that sent 4 MiB, and 20 that sent 64 MiB,
+none in Node read the answer, and 5 and 3 in Go.)*
+
 So the gate reads past what a request it refuses still sends, 64 KiB at a
 time, and holds none of it (`readPast`, `src/wire/bounded-body.ts`). The
 refusal is recorded first, and the client can use its connection again. Two

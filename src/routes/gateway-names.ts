@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The names a gateway answers to (ADR-0002, amended 2026-12-26; threat model
-// §6.7).
+// The names a gateway answers to (ADR-0002, amended 2026-12-26 and 2027-01-01;
+// threat model §6.7).
 //
 // A request says which host it is for. Whoever holds a name chooses what it
 // resolves to, so a request that reached the gateway under a name does not say
@@ -17,10 +17,28 @@
 import { boundText } from "../core-env.ts";
 import { hostProblem } from "../manifest/route-claims.ts";
 import type { Env } from "../types.ts";
+import { parsedUrl } from "../wire/url.ts";
+
+/** What a URL parser reads as the end of a host or as what stands before one, or leaves out of one. */
+const MORE_THAN_A_HOST = /[/\\?#@\t]/;
+
+/**
+ * The host `request` is for, as a URL parser writes it, or undefined when it
+ * names none: its URL cannot be read, or its `Host` says more than a host and a
+ * port (RFC 9110 §7.2).
+ *
+ * workerd writes a request's URL from that field's text, the text of both when
+ * there are two, and reads none of it. So a path, a query or a user in the field
+ * would be read as the URL's.
+ */
+export function requestedHost(request: Request): string | undefined {
+  if (MORE_THAN_A_HOST.test(request.headers.get("host") ?? "")) return undefined;
+  return parsedUrl(request.url)?.hostname;
+}
 
 /** What a request says it is for, when that is none of the gateway's names. */
 export interface UnnamedHost {
-  /** The host, as ALLOWED_HOSTS would name it, or null when the request's URL cannot be read. */
+  /** The host, as ALLOWED_HOSTS would name it, or null when the request names none. */
   readonly host: string | null;
   /** The entries of the settings that are no host, when they hold any: they name nothing. */
   readonly not_hosts?: readonly string[];
@@ -28,8 +46,8 @@ export interface UnnamedHost {
 
 /**
  * What a request for `host` says it is for when that is none of the gateway's
- * names, or undefined when it is one. `host` is the hostname of the request's
- * URL, as a URL parser writes it, or undefined when the URL cannot be read.
+ * names, or undefined when it is one. `host` is the one the request is for
+ * (`requestedHost`), or undefined when it names none.
  *
  * An address and `localhost` are every gateway's: neither is anyone's to point
  * somewhere. The rest are CLOISTER_NAMES, the name the gateway's host has on

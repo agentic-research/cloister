@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { assert, beforeEach, describe, expect, it } from "vitest";
 import { scopeOf } from "../../src/routes/lease-scope.ts";

@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The route's half of `cloister/credential-isolation/v1` (cloister-8f57f0):
 // the path the route reads, the error responses it writes, the wire's

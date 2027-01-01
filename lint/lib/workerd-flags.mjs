@@ -11,10 +11,9 @@
 //
 // Which flags a date turns on is asked of workerd itself. It tells a Worker
 // the flags it runs under, as `Cloudflare.compatibilityFlags`: one key for
-// each flag, by the name that sets it, with whether it is on for that Worker.
-// That is its source at the pinned version's tag
-// (src/workerd/api/global-scope.c++, Cloudflare::getCompatibilityFlags), and
-// lint/test/workerd-flags.test.mjs holds the binary to it where a test can.
+// each flag it has, by the name that sets it, with whether it is on for that
+// Worker. lint/test/workerd-flags.test.mjs holds the binary to that where a
+// test can.
 //
 // What each flag changes was read in workerd's schema, with the annotations
 // on each field, at the tag of the workerd that was pinned when the flag was
@@ -22,24 +21,25 @@
 //
 //   https://github.com/cloudflare/workerd/blob/v1.20260511.1/src/workerd/io/compatibility-date.capnp
 //
-// READ_FLAGS below is that reading. It holds the flags the pinned workerd
-// turns on at the compatibility date its package names, each under the reason
-// it leaves a cluster-tier Worker held, and the test holds the list to the
-// binary both ways: no flag on at that date is missing, and none listed is
-// off. So a workerd whose package names a later date, with more flags on,
-// fails the gate until each has been read and written here.
+// READ_FLAGS below is that reading, and READ_DATE (workerd-run.mjs) the newest
+// date it is for. It holds the flags the pinned workerd turns on at that date,
+// each under the reason it leaves a cluster-tier Worker held, and the test
+// holds the list to the binary both ways: no flag on at that date is missing,
+// and none listed is off. So a workerd that turned on another for a Worker of
+// that date would fail the gate.
 //
-// The binary takes later dates than its package's, up to one it names, once
-// the clock has reached them. Such a date is asked like any other, and what
-// more it turns on is unread until it is here.
+// A later date is asked like any other, and refused for each flag it turns on
+// that is not here. A newer workerd is pinned without one being read: what it
+// turns on at later dates, it turns on for no Worker here (ADR-0013, amended
+// 2027-01-01).
 //
-// To admit a flag: read its field in the schema at the pinned tag, with its
-// annotations. Find where it belongs below and say what it changes, in a
-// line. If it belongs under none of the reasons, it gives a Worker something
-// those do not cover: write the reason, and run workerd where the flag opens
-// something (lint/test/workerd-global-outbound.test.mjs asks by every way a
-// Worker has, and lint/test/workerd-network-calls.test.mjs watches workerd's
-// own system calls).
+// To admit a later date: read the field of each flag it turns on in the schema
+// at the pinned tag, with its annotations. Find where it belongs below and say
+// what it changes, in a line. If it belongs under none of the reasons, it gives
+// a Worker something those do not cover: write the reason, and run workerd
+// where the flag opens something (lint/test/workerd-global-outbound.test.mjs
+// asks by every way a Worker has, and lint/test/workerd-network-calls.test.mjs
+// watches workerd's own system calls). Then move READ_DATE.
 
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -214,20 +214,7 @@ export const READ_FLAGS = {
 /** Every flag that has been read, in the order written. A name written under two reasons is here twice. */
 export const READ_NAMES = Object.values(READ_FLAGS).flatMap((reason) => Object.keys(reason.flags));
 
-/**
- * The flag a Worker sets to be told of the flags workerd marks experimental:
- * its source leaves those out of what it tells any other Worker. Setting it
- * takes `--experimental` on workerd's command line.
- */
-export const EXPERIMENTAL = "experimental";
-
 const PROBE_MODULE = "export default { fetch() { return Response.json(globalThis.Cloudflare.compatibilityFlags); } };";
-
-/** A report must be what `Cloudflare.compatibilityFlags` is on the pinned workerd: an object of booleans. */
-function assertReport(report, what) {
-  const ok = isRecord(report) && Object.values(report).every((value) => typeof value === "boolean");
-  if (!ok) throw new Error(`workerd-flags: workerd ${WORKERD_VERSION} did not report ${what} as an object of booleans: ${JSON.stringify(report)}`);
-}
 
 async function ask(date) {
   let dated;
@@ -239,8 +226,7 @@ async function ask(date) {
     return { date, unasked: e.message };
   }
   const dir = sandbox("workerd-flags-");
-  const socket = (name) => join(dir, `${name}.sock`);
-  const worker = (flags) => `( compatibilityDate = ${dated},${flags} modules = [ ( name = "flags.js", esModule = ${capnpString(PROBE_MODULE)} ) ] )`;
+  const socket = join(dir, "probe.sock");
   let workerd;
   try {
     const config = join(dir, "config.capnp");
@@ -249,19 +235,13 @@ async function ask(date) {
       `using Workerd = import "/workerd/workerd.capnp";
 
 const config :Workerd.Config = (
-  services = [
-    ( name = "probe", worker = ${worker("")} ),
-    ( name = "probe-experimental", worker = ${worker(` compatibilityFlags = ["${EXPERIMENTAL}"],`)} ),
-  ],
-  sockets = [
-    ( name = "plain", address = "unix:${socket("plain")}", http = (), service = "probe" ),
-    ( name = "named", address = "unix:${socket("named")}", http = (), service = "probe-experimental" ),
-  ],
+  services = [ ( name = "probe", worker = ( compatibilityDate = ${dated}, modules = [ ( name = "flags.js", esModule = ${capnpString(PROBE_MODULE)} ) ] ) ) ],
+  sockets = [ ( name = "probe", address = "unix:${socket}", http = (), service = "probe" ) ],
 );
 `,
     );
     try {
-      workerd = await startWorkerd(["serve", "--experimental", config], [socket("plain"), socket("named")]);
+      workerd = await startWorkerd(["serve", config], [socket]);
     } catch (e) {
       // workerd exited on the config, of its own accord: it does not start a
       // Worker of this date. Its words say why. Anything else (it was killed,
@@ -269,11 +249,12 @@ const config :Workerd.Config = (
       if (typeof e.exited?.code === "number" && e.exited.code !== 0) return { date, refused: e.output.trim() };
       throw e;
     }
-    const plain = await getJson(socket("plain"), "/");
-    const named = await getJson(socket("named"), "/");
-    assertReport(plain, `the flags of a Worker dated ${date}`);
-    assertReport(named, `the flags of a Worker dated ${date} that sets \`${EXPERIMENTAL}\``);
-    return { date, plain, named };
+    const flags = await getJson(socket, "/");
+    // What `Cloudflare.compatibilityFlags` is on the pinned workerd.
+    if (!isRecord(flags) || !Object.values(flags).every((value) => typeof value === "boolean")) {
+      throw new Error(`workerd-flags: workerd ${WORKERD_VERSION} did not report the flags of a Worker dated ${date} as an object of booleans: ${JSON.stringify(flags)}`);
+    }
+    return { date, flags };
   } finally {
     if (workerd) await stopWorkerd(workerd);
     rmSync(dir, { recursive: true, force: true });
@@ -283,20 +264,18 @@ const config :Workerd.Config = (
 const asked = new Map();
 
 /**
- * What the pinned workerd turns on for a Worker dated `date`, asked of it:
- * two Workers of that date each say what `Cloudflare.compatibilityFlags`
- * holds for them. One sets no flag, as a cluster-tier Worker does. The other
- * sets `experimental`, and so is told of every flag. Asked once for a date.
+ * What the pinned workerd turns on for a Worker dated `date` that sets no flag,
+ * as a cluster-tier Worker does, asked of it: each flag it has, with whether it
+ * is on for that Worker. Asked once for a date.
  *
  * workerd refuses a date it cannot read, one later than it was built to take,
  * and one ahead of the clock. What it wrote is then the answer. A date this
  * file cannot write into a config is not asked.
  *
  * @param {string} date
- * @returns {Promise<{date: string, plain: Record<string, boolean>, named: Record<string, boolean>} | {date: string, refused: string} | {date: string, unasked: string}>}
- *   `plain` is the first Worker's report and `named` the second's; `refused`
- *   is what workerd wrote when it would not start a Worker of that date;
- *   `unasked` is why workerd was not asked
+ * @returns {Promise<{date: string, flags: Record<string, boolean>} | {date: string, refused: string} | {date: string, unasked: string}>}
+ *   `refused` is what workerd wrote when it would not start a Worker of that
+ *   date; `unasked` is why workerd was not asked
  */
 export function flagsAt(date) {
   if (!asked.has(date)) asked.set(date, ask(date));
@@ -304,26 +283,15 @@ export function flagsAt(date) {
 }
 
 /**
- * The flags on for a Worker of a report's date that sets none.
+ * The flags on for the Worker of a report, sorted.
  *
- * They are read from the second Worker's report, which names every flag, less
- * the one flag that Worker set. That is the first Worker's only where the two
- * agree on every flag the first is told of, so the flags they were told
- * differently are returned too.
- *
- * @param {{plain: Record<string, boolean>, named: Record<string, boolean>}} report
- * @returns {{on: string[], differs: string[]}} both sorted
+ * @param {{flags: Record<string, boolean>}} report
+ * @returns {string[]}
  */
-export function flagsOn({ plain, named }) {
-  return {
-    on: Object.keys(named)
-      .filter((name) => named[name] && name !== EXPERIMENTAL)
-      .sort(),
-    differs: Object.keys(plain)
-      .filter((name) => named[name] !== plain[name])
-      .sort(),
-  };
-}
+export const flagsOn = ({ flags }) =>
+  Object.keys(flags)
+    .filter((name) => flags[name])
+    .sort();
 
 /**
  * Why a cluster-tier Worker may not be dated as `report` was asked: each the
@@ -342,15 +310,7 @@ export function dateProblems(report, read = READ_NAMES) {
   if ("refused" in report) {
     return [`${said}, and workerd ${WORKERD_VERSION} does not start a Worker of that date (Inv 1, ADR-0013). Asked with one, it wrote:\n${report.refused}`];
   }
-  const { on, differs } = flagsOn(report);
-  if (differs.length > 0) {
-    return [
-      `${said}. At that date workerd ${WORKERD_VERSION} tells a Worker that sets \`${EXPERIMENTAL}\` something else about ` +
-        `${differs.join(", ")} than it tells one that sets no flag. Only the former is told of every flag, so this rail cannot say ` +
-        `what the date turns on for the latter (Inv 1, ADR-0013).`,
-    ];
-  }
-  const unread = on.filter((name) => !read.includes(name));
+  const unread = flagsOn(report).filter((name) => !read.includes(name));
   if (unread.length === 0) return [];
   return [
     `${said}. At that date workerd ${WORKERD_VERSION} turns on ${unread.length} flag(s) that nobody has read for what they reach: ` +

@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 // Unit tests for `VaultDoCredentialStore` — the production
 // CredentialStore impl that delegates to `env.VAULT_STORE.proxyRequest`.
 //

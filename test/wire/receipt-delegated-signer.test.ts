@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // A signer the gateway asks to sign its receipts: notme's `ReceiptSigner` RPC
 // entrypoint (notme ADR-014 / cloister-35ccf7), and a run's, asked over HTTP

@@ -12,19 +12,19 @@
 // strace writes down each system call by which workerd, or a thread of it,
 // dials an address or sends to one: connect(), sendto(), sendmsg() and
 // sendmmsg(). The tests reach workerd over unix sockets it accepts, which
-// takes none of those calls. So a workerd that dialled nothing leaves nothing
-// written.
+// takes none of those calls. What it sends on a pair of sockets it made itself
+// reaches workerd alone and is left out (`dialsIn`): it sends itself a byte
+// when it is told to stop. So a workerd that dialled nothing leaves nothing
+// else written.
 //
 //   - With a Worker allowed loopback, what strace writes names the port of
 //     the listener that Worker was asked for. This is the control: the watch
 //     sees a dial when there is one.
-//   - With only held Workers, strace writes nothing. They are of both dates
-//     the tests are written on, since lint:bundle-isolation Inv 1 admits a
-//     date by the flags it turns on (lint/lib/workerd-flags.mjs), and one
-//     has a Python requirement among its modules, which workerd's schema says
-//     is installed before the Worker runs. Each is asked, by every way a
-//     Worker has of asking with no binding, for the listener's address and
-//     for a hostname no resolver has.
+//   - With only held Workers, strace writes no such call. They are of both
+//     dates the tests are written on, since lint:bundle-isolation Inv 1 admits
+//     a date by the flags it turns on (lint/lib/workerd-flags.mjs). Each is
+//     asked, by every way a Worker has of asking with no binding, for the
+//     listener's address and for a hostname no resolver has.
 //
 // One thing a Worker asks for cannot be awaited: a beacon. The probe sends
 // it before its other requests, and workerd is stopped after every Worker has
@@ -60,7 +60,8 @@ import {
   REACHED,
   arrivalsOf,
   beforeNavigator,
-  compatibilityDate,
+  READ_DATE,
+  dialsIn,
   getJson,
   sandbox,
   startWorkerd,
@@ -85,15 +86,10 @@ export default {
 };
 `;
 
-const PROBE_MODULE = `( name = "probe.js", esModule = embed "probe.js" )`;
-const HELD_OUTBOUND = `globalOutbound = "${NO_NETWORK_SERVICE}"`;
-
-// The held Workers: one of each date, and one whose modules name a Python
-// package beside its code. `navigator` is whether its date gives it one.
+// The held Workers: one of each date. `navigator` is whether its date gives it one.
 const HELD_WORKERS = {
-  "held-early": { date: EARLY_DATE, modules: [PROBE_MODULE], navigator: false },
-  "held-late": { date: compatibilityDate, modules: [PROBE_MODULE], navigator: true },
-  "held-requirement": { date: compatibilityDate, modules: [PROBE_MODULE, `( name = "numpy", pythonRequirement = "" )`], navigator: true },
+  "held-early": { date: EARLY_DATE, navigator: false },
+  "held-late": { date: READ_DATE, navigator: true },
 };
 // The control: a Worker of the late date sent to a network service that allows loopback.
 const REACHING = "reaching";
@@ -120,7 +116,7 @@ async function watched({ reaching }) {
   try {
     const names = [...Object.keys(HELD_WORKERS), ...(reaching ? [REACHING] : [])];
     const socket = (name) => join(dir, `${name}.sock`);
-    const worker = (date, modules, outbound) => `( compatibilityDate = "${date}", modules = [ ${modules.join(", ")} ], ${outbound} )`;
+    const worker = (date, outbound) => `( compatibilityDate = "${date}", modules = [ ( name = "probe.js", esModule = embed "probe.js" ) ], globalOutbound = "${outbound}" )`;
     writeFileSync(join(dir, "probe.js"), PROBE);
     writeFileSync(
       join(dir, "config.capnp"),
@@ -129,9 +125,9 @@ async function watched({ reaching }) {
 const config :Workerd.Config = (
   services = [
 ${Object.entries(HELD_WORKERS)
-  .map(([name, { date, modules }]) => `    ( name = "${name}", worker = ${worker(date, modules, HELD_OUTBOUND)} ),`)
+  .map(([name, { date }]) => `    ( name = "${name}", worker = ${worker(date, NO_NETWORK_SERVICE)} ),`)
   .join("\n")}
-${reaching ? `    ( name = "${REACHING}", worker = ${worker(compatibilityDate, [PROBE_MODULE], `globalOutbound = "loopback-only"`)} ),\n    ( name = "loopback-only", network = ( allow = ["local"] ) ),` : ""}
+${reaching ? `    ( name = "${REACHING}", worker = ${worker(READ_DATE, "loopback-only")} ),\n    ( name = "loopback-only", network = ( allow = ["local"] ) ),` : ""}
 ${noNetworkServiceLines("    ").join("\n")}
   ],
   sockets = [
@@ -180,17 +176,39 @@ test("the watch sees workerd dial: with a Worker allowed loopback, what strace w
   const run = await watched({ reaching: true });
   assert.deepEqual(run.answers[`${REACHING}@127.0.0.1`], REACHED);
   assert.deepEqual(run.arrived, arrivalsOf(REACHING));
-  const dials = run.trace.split("\n").filter((line) => line.includes("connect(") && line.includes(`htons(${run.port})`));
+  const dials = dialsIn(run.trace).filter((line) => line.includes("connect(") && line.includes(`htons(${run.port})`));
   assert.ok(dials.length > 0, `the listener saw ${run.arrived.length} request(s) from workerd, and strace wrote no connect() to its port ${run.port}:\n${run.trace}`);
   // The held Workers were asked in this run too, and are held in it.
   assertHeld(run);
+});
+
+test("what workerd sends on a pair of sockets it made is left out of the watch, in one line or in two, and nothing else is", () => {
+  const made = "12 socketpair(AF_UNIX, SOCK_STREAM, 0, [6<UNIX-STREAM:[21->22]>, 7<UNIX-STREAM:[22->21]>]) = 0";
+  const own = [
+    made,
+    '12 sendto(7<UNIX-STREAM:[22->21]>, "\\1", 1, MSG_NOSIGNAL, NULL, 0) = 1',
+    "13 socketpair(AF_UNIX, SOCK_DGRAM, 0,  <unfinished ...>",
+    "13 <... socketpair resumed>[8<UNIX-DGRAM:[31->32]>, 9<UNIX-DGRAM:[32->31]>]) = 0",
+    '13 sendto(8<UNIX-DGRAM:[31->32]>, "x", 1, 0, NULL, 0 <unfinished ...>',
+  ];
+  const others = [
+    // An address, at once and in two lines.
+    '12 connect(10<TCP:[41]>, {sa_family=AF_INET, sin_port=htons(80), sin_addr=inet_addr("192.0.2.1")}, 16) = 0',
+    '12 connect(11<TCP:[42]>, {sa_family=AF_INET, sin_port=htons(80), sin_addr=inet_addr("192.0.2.2")}, 16 <unfinished ...>',
+    "12 <... connect resumed>) = -1 EINPROGRESS (Operation now in progress)",
+    // A pair workerd did not make, and another program's socket.
+    '12 sendto(3<UNIX-STREAM:[51->52]>, "x", 1, 0, NULL, 0) = 1',
+    '12 sendto(4<UNIX-STREAM:[61->62,"/run/other.sock"]>, "x", 1, 0, NULL, 0) = 1',
+  ];
+  assert.deepEqual(dialsIn([...own, ...others, "13 <... sendto resumed>) = 1", ""].join("\n")), others);
+  assert.deepEqual(dialsIn(""), []);
 });
 
 test("workerd running only Workers held to the no-network Worker dials nothing and sends to nothing, from its start to its exit", { skip, timeout: 60_000 }, async () => {
   assertWatched();
   const run = await watched({ reaching: false });
   assertHeld(run);
-  assert.equal(run.trace, "", `workerd made a system call that dials an address or sends to one:\n${run.trace}`);
+  assert.deepEqual(dialsIn(run.trace), [], `workerd made a system call that dials an address or sends to one:\n${run.trace}`);
   // What the listener says agrees: no request, and no connection without one.
   assert.deepEqual(run.arrived, []);
   assert.equal(run.silent, 0);

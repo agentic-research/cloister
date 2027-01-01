@@ -23,10 +23,9 @@
 import type { Env } from "./types.ts";
 import type { Claim, PathClaim } from "./manifest/route-claims.ts";
 import { logEvent } from "./obs/log.ts";
-import { unnamedHost } from "./routes/gateway-names.ts";
+import { requestedHost, unnamedHost } from "./routes/gateway-names.ts";
 import { methodNotAllowed } from "./routes/method-not-allowed.ts";
 import { notFound } from "./routes/not-found.ts";
-import { parsedUrl } from "./wire/url.ts";
 
 /**
  * What a route is handed of the request's execution context: a way to keep
@@ -103,7 +102,7 @@ export class Router {
 
   async handle(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const afterAnswer: AfterAnswer = { waitUntil: (promise) => ctx.waitUntil(promise) };
-    const host = parsedUrl(request.url)?.hostname;
+    const host = requestedHost(request);
     const tenant = host === undefined ? undefined : this.tenants.get(host);
     if (tenant !== undefined) return tenant.handle(request, env, afterAnswer);
     const unnamed = unnamedHost(host, env);

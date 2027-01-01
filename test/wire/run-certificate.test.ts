@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // A run's certificate, as the gateway reads it. `cloister run` makes an
 // authority for each run (cli/lib/harness/dev-authority.mjs), and the lease

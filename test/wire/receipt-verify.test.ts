@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The checks a verifier runs on a receipt (RECEIPTS.md §2.2): a peer as the
 // answer arrives (§2.2.1), and an auditor later (§2.2.2). Each reads the

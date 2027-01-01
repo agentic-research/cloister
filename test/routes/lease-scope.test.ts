@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { createExecutionContext, env, runInDurableObject } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import vectors from "../../interlace-spec/0.2.0-draft/test-vectors/scopes.json";

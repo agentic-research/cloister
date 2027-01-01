@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 // Phase 1 OCI registry tests (cloister-cabd57). Covers the /v2/ pull
 // path: handshake, catalog, tags/list, manifest + blob pull (both tag
 // and digest reference shapes; by GET, by HEAD, and by a client that holds

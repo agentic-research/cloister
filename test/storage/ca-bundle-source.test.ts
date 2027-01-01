@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { afterEach, describe, expect, it } from "vitest";
 import { certificateAuthorityKey, resolveCABundle } from "../../src/storage/ca-bundle-source.ts";
 import { CaUnavailableError, _resetCache, type BundleLedger } from "../../src/storage/ca-bundle-cache.ts";

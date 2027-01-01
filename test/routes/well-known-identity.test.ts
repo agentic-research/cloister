@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // Tests for the multi-format identity discovery bridge (cloister-c9922f).
 //

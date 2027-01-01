@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // ADR-0042 dev-mode proof. Drives the REAL `defaultLeaseVerifier` (no injected
 // verifier) through `VaultProxyRoute` with `CLOISTER_MODE=dev`: the static dev

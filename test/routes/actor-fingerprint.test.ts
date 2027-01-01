@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The one resolver for the Interlace actor fingerprint (cloister-5f7e5c), and
 // the one reading of a fingerprint's form.

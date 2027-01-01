@@ -60,7 +60,8 @@ rosary image is a separate package with its own security profile (needs git, dol
 - Durable Objects provide per-repo SQLite with zero infrastructure — no Postgres, no Redis
 - notme integration is a service binding (no network latency for identity in prod)
 - apko/melange packaging is straightforward: wrangler build → embed in capnp → workerd binary
-- Tests run in real workerd via `@cloudflare/vitest-pool-workers` — no mocks for DO or SSE
+- Tests run in real workerd via `@cloudflare/vitest-plugin` (until 2027-01-01
+  `@cloudflare/vitest-pool-workers`, its older name) — no mocks for DO or SSE
 
 **Negative / risks:**
 - workerd has no support for spawning subprocesses — rosary's subprocess model (git, dolt, claude -p)
@@ -157,7 +158,65 @@ before. On the workerd path neither binding is declared
 - **`@cloudflare/vitest-pool-workers` has been renamed** to
   `@cloudflare/vitest-plugin`, and npm marks the releases of the old name
   deprecated, this one and the one before it. Moving to the new name is its
-  own change.
+  own change. *(Made 2027-01-01, in the amendment below.)*
+
+## Amendment 2027-01-01 — one newer workerd, and the releases that run it
+
+### What was there
+
+The pinned workerd was of May 2026. It looks a peer's name up once, as it
+starts, and dials the address it found from then on
+([ADR-0075](0075-one-graph.md) §23), which a later one does not. The worker
+tests ran in a pool under a name npm marks deprecated, and that release of it
+brought a zod with an advisory and no fix in its series (GHSA-mrhx-c7xc-m3w5).
+
+### Decision
+
+**The pieces move together, to the newest releases that agree on a workerd.**
+
+| Package | Was | Is |
+|---|---|---|
+| `workerd` | 1.20260511.1 | 1.20261217.1 |
+| `wrangler` | 4.91.0 | 4.177.0 |
+| the worker tests' pool | `@cloudflare/vitest-pool-workers` 0.16.5 | `@cloudflare/vitest-plugin` 1.13.2 |
+| `@cloudflare/workers-types` | 4.20260702.1 | 5.20261217.1 |
+| `esbuild` | 0.28.1 | 0.28.2 |
+
+workerd had a release twelve days newer. No wrangler and no pool depended on it,
+and one version is what this ADR asks (the amendment of 2026-12-06).
+
+**The Workers' compatibility date stays `2025-01-01`, on both deployment
+paths.** What a date turns on is the same in both releases. What a release does
+whatever the date was asked of both, and each difference that reaches this
+repository is written down where it is decided:
+
+- what the gateway now reads of a message itself
+  ([ADR-0002](0002-edge-router-protocol-agnostic-backends.md), amended the same
+  day);
+- what workerd takes from its environment, where it finds the certificates it
+  trusts, what it gives a Worker under any date, and how an update is read
+  ([ADR-0013](0013-slice-grant-enforcement.md), amended the same day);
+- what wrangler keeps of the requests of a Worker it serves
+  ([ADR-0042](0042-turnkey-harness-dev-run.md), amended the same day).
+
+**An override of a package is kept while it replaces something.**
+`pnpm-workspace.yaml` named five packages whose vulnerable versions an older
+tool asked for. With these releases only one is asked for so, miniflare's `ws`,
+and the other four overrides are gone.
+
+### What holds it
+
+`lint/test/image-workerd.test.mjs` holds the one version, as before.
+`lint/test/dependency-security.test.mjs` holds the lockfile to the versions that
+have each fix, and refuses an override once no installed package asks for what
+it replaces.
+
+### What is still open
+
+- **A later compatibility date.** Each flag it turns on is read first
+  ([ADR-0013](0013-slice-grant-enforcement.md), amended 2026-12-06).
+- **What the newer workerd offers and nothing here uses**, such as Durable
+  Objects that several processes share.
 
 ## Work items
 

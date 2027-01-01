@@ -116,13 +116,13 @@ echo "→ starting cloister wrangler dev on :$CLST_PORT"
 # where they are written. It binds the files it is named, each as written, and
 # none of the variables of its own process (ENV_FILE_SETTINGS,
 # wrangler-env-files.mjs), and its port answers as the Worker alone, unless
-# this shell says otherwise (explorerSetting, wrangler-explorer.mjs).
+# this shell says otherwise (explorerSettings, wrangler-explorer.mjs).
 WRANGLER_SETTINGS=()
 while IFS= read -r setting; do WRANGLER_SETTINGS+=("$setting"); done < <(
   node --input-type=module -e '
     const { ENV_FILE_SETTINGS } = await import(process.argv[1] + "/wrangler-env-files.mjs");
-    const { explorerSetting } = await import(process.argv[1] + "/wrangler-explorer.mjs");
-    const settings = { ...explorerSetting(process.env), ...ENV_FILE_SETTINGS };
+    const { explorerSettings } = await import(process.argv[1] + "/wrangler-explorer.mjs");
+    const settings = { ...explorerSettings(process.env), ...ENV_FILE_SETTINGS };
     for (const [name, value] of Object.entries(settings)) console.log(name + "=" + value);
   ' "$CLOISTER_DIR/cli/lib/dev"
 )

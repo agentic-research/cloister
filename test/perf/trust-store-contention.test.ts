@@ -23,7 +23,6 @@
 // samples + loop-divide means per the standard methodology in
 // `lease-pipeline.test.ts`.
 
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, it } from "vitest";
 

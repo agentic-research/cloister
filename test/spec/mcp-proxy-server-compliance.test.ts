@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // mcp-proxy-server-compliance.test.ts — what cloister-as-MCP-Proxy-Server owes
 // its upstreams (ADR-0015; bead cloister-a2b76f).

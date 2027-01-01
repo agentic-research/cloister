@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
 import { UdsForwardToolBackend } from "../../src/manifest/backends/uds-forward.ts";
 import type { Env } from "../../src/types.ts";

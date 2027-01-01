@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // Integration tests for `VaultProxyRoute` (cloister-8f57f0 route mount).
 //

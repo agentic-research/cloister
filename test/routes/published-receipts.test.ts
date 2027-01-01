@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 // A peer checks a receipt with what the gateway publishes (RECEIPTS.md
 // §2.2.1): the actor and its current epoch from the discovery index (steps 6
 // and 7), and that epoch's key from the CA bundle (step 8). So a receipt names

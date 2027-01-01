@@ -32,7 +32,6 @@
 //     1ms-grain clock — the distribution surfaces tail behavior even
 //     if individual samples are quantized.
 
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, it } from "vitest";
 

@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // Regression properties for `PartitionSpec::address` framing + entry order
 // (cloister-944766), asserted through cloister's FFI bridge.
