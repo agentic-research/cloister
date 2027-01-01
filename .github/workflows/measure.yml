@@ -13,73 +13,142 @@ jobs:
     - name: files
       run: |
         cat > /tmp/number.sh <<'END_OF_FILE'
-        # What a value of another kind than the API takes, in a manifest Terraform holds whole, is in the plan and in the cluster.
+        # Render a plan of Kubernetes objects that Terraform holds whole, and the state after it, and print both whole.
         set -uo pipefail
         work=$(mktemp -d)
+        cp /tmp/kubernetes-manifest.tf "$work/main.tf"
         cd "$work" || exit 1
         kubectl apply -f https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-crds.yaml > crds.log 2>&1 || tail -3 crds.log
         kubectl wait --for=condition=Established --timeout=60s crd/services.serving.knative.dev
-        cat > main.tf <<'END_OF_TF'
+        kubectl create namespace shop
+        print() {
+          echo "== $1, $(wc -c < "$2") bytes"
+          echo "== begin $1"
+          gzip -9 -n < "$2" | base64 -w 200
+          echo "== end $1"
+        }
+        tofu init -input=false -no-color > init.log 2>&1 || tail -5 init.log
+        tofu version -json | jq -c .
+        tofu plan -input=false -no-color -out=p > plan.log 2>&1; echo "plan: exit $?"; grep -A12 "Error:" plan.log | head -40
+        tofu show -json p > p.json
+        print plan p.json
+        tofu apply -input=false -no-color p > apply.log 2>&1; echo "apply: exit $?"; grep -A12 "Error:" apply.log | head -40
+        tofu show -json > s.json
+        print state s.json
+        echo "== what the cluster has"
+        kubectl -n shop get deployment server -o json | jq -c '.spec.template.spec.containers[0] | {args, env, ports, limits: .resources.limits}'
+        kubectl -n shop get services.serving.knative.dev site -o json | jq -c '.spec.template.spec.containers[0] | {args, env, ports, limits: .resources.limits}'
+        kubectl -n shop get service server -o json | jq -c '.spec | {selector, ports}'
+        echo "== a plan over what is there"
+        tofu plan -input=false -no-color -out=q > plan2.log 2>&1; echo "plan: exit $?"; tail -5 plan2.log
+        tofu show -json q > q.json
+        print replan q.json
+        echo "== done"
+        END_OF_FILE
+        cat > /tmp/kubernetes-manifest.tf <<'END_OF_FILE'
         terraform {
           required_providers {
             kubernetes = { source = "hashicorp/kubernetes", version = "2.38.0" }
           }
         }
-        provider "kubernetes" { config_path = "~/.kube/config" }
-        variable "token" {
-          type      = string
-          sensitive = true
-          default   = "sensitive-not-a-secret"
+
+        provider "kubernetes" {
+          config_path = "~/.kube/config"
         }
-        resource "kubernetes_manifest" "deployment" {
+
+        # Kubernetes objects that Terraform holds whole, with values in another type
+        # than Kubernetes takes: numbers and booleans where it takes text, and text
+        # where it takes a number. Read by `cloister inspect` from the rendered plan
+        # and from the state after it. To render a `kubernetes_manifest` the provider
+        # asks a cluster, which has the namespace "shop" and Knative Serving's CRDs.
+
+        variable "pin" {
+          type      = number
+          sensitive = true
+          default   = 190045
+        }
+
+        resource "terraform_data" "later" {
+          input = 8081
+        }
+
+        resource "kubernetes_manifest" "server" {
           manifest = {
             apiVersion = "apps/v1"
             kind       = "Deployment"
-            metadata   = { name = "literal", namespace = "default", labels = { app = "literal" } }
+            metadata   = { name = "server", namespace = "shop" }
             spec = {
               replicas = "1"
-              selector = { matchLabels = { app = "literal", version = 2 } }
+              selector = { matchLabels = { app = "server", version = 2 } }
               template = {
-                metadata = { labels = { app = "literal", version = 2 } }
+                metadata = { labels = { app = "server", version = 2 } }
                 spec = {
                   containers = [{
-                    name      = "app"
-                    image     = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-                    command   = ["/agnhost"]
-                    args      = ["pause", 8080, 1234567890123, 1.50, true]
-                    env       = [{ name = "PORT", value = 8080 }, { name = "TOKEN", value = var.token }]
+                    name    = "server"
+                    image   = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+                    command = ["/agnhost"]
+                    args    = ["pause", 8080, 1234567890123, 1.5, true]
+                    env = [
+                      { name = "PORT", value = 8080 },
+                      { name = "VERBOSE", value = false },
+                      { name = "PIN", value = var.pin },
+                      { name = "LATER", value = terraform_data.later.output },
+                    ]
                     ports     = [{ name = "http", containerPort = "8080" }]
-                    resources = { limits = { cpu = 1, memory = "64Mi" } }
+                    resources = { limits = { cpu = 1, memory = "512Mi" } }
                   }]
                 }
               }
             }
           }
         }
-        resource "kubernetes_manifest" "service" {
+
+        resource "kubernetes_manifest" "server_service" {
           manifest = {
             apiVersion = "v1"
             kind       = "Service"
-            metadata   = { name = "literal", namespace = "default" }
+            metadata   = { name = "server", namespace = "shop" }
             spec = {
-              selector = { app = "literal", version = 2 }
-              ports    = [{ port = "80", targetPort = "8080" }]
+              selector = { app = "server", version = 2 }
+              ports    = [{ name = "http", port = "80", targetPort = "http" }]
             }
           }
         }
-        resource "kubernetes_manifest" "knative" {
+
+        resource "kubernetes_manifest" "probe" {
+          manifest = {
+            apiVersion = "batch/v1"
+            kind       = "Job"
+            metadata   = { name = "probe", namespace = "shop" }
+            spec = {
+              template = {
+                spec = {
+                  restartPolicy = "Never"
+                  containers = [{
+                    name    = "probe"
+                    image   = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+                    command = ["/agnhost"]
+                    args    = ["pause", 2, "--next=http://server.shop.svc.cluster.local:80"]
+                  }]
+                }
+              }
+            }
+          }
+        }
+
+        resource "kubernetes_manifest" "site" {
           manifest = {
             apiVersion = "serving.knative.dev/v1"
             kind       = "Service"
-            metadata   = { name = "kn", namespace = "default", labels = { "networking.knative.dev/visibility" = "cluster-local", version = 2 } }
+            metadata   = { name = "site", namespace = "shop" }
             spec = {
               template = {
                 spec = {
                   containers = [{
                     image     = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-                    args      = ["pause", 8080]
-                    env       = [{ name = "PORT_OF", value = 8080 }]
-                    ports     = [{ name = "http1", containerPort = "8080" }]
+                    args      = ["pause", 3000]
+                    env       = [{ name = "WORKERS", value = 4 }]
+                    ports     = [{ containerPort = "3000" }]
                     resources = { limits = { cpu = 1 } }
                   }]
                 }
@@ -87,41 +156,6 @@ jobs:
             }
           }
         }
-        END_OF_TF
-        shown='{labels: (.metadata.labels // null), selector: (.spec.selector // null), replicas: (.spec.replicas // null), template: (.spec.template.metadata.labels // null), args: (.spec.template | if . then .spec.containers[0].args else null end), env: (.spec.template | if . then [.spec.containers[0].env[]? | {name, value}] else null end), ports: (if .spec.ports then [.spec.ports[] | {port, targetPort}] else [(.spec.template.spec.containers[0].ports // [])[] | {name, containerPort}] end), limits: (.spec.template | if . then .spec.containers[0].resources.limits else null end)}'
-        ask() {
-          jq -c "(.planned_values.root_module.resources // .values.root_module.resources)[] | {address, is: \"manifest\"} + (.values.manifest | $shown), {address, is: \"object\"} + (.values.object | $shown)" "$1"
-        }
-        tofu init -input=false -no-color > init.log 2>&1 || tail -5 init.log
-        echo "== plan"
-        tofu plan -input=false -no-color -out=p > plan.log 2>&1; echo "exit $?"; grep -A12 "Error:" plan.log | head -40
-        tofu show -json p > p.json
-        ask p.json
-        echo "== the markers of the plan"
-        jq -c '.planned_values.root_module.resources[] | {address, sensitive: .sensitive_values}' p.json
-        jq -c '.resource_changes[] | {address, unknown: .change.after_unknown, sensitive: .change.after_sensitive}' p.json | cut -c1-900
-        echo "== apply"
-        tofu apply -input=false -no-color p > apply.log 2>&1; echo "exit $?"; grep -A12 "Error:" apply.log | head -40
-        echo "== in the cluster"
-        for what in deployment/literal service/literal services.serving.knative.dev/kn; do
-          kubectl get "$what" -o json | jq -c "{what: \"$what\"} + ($shown)"
-        done
-        echo "== the state"
-        tofu show -json > s.json
-        ask s.json
-        echo "== someone changes the cluster's own objects"
-        kubectl set env deployment/literal PORT- OTHER=another > /dev/null
-        kubectl patch deployment literal --type=json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/args/1","value":"9090"}]' > /dev/null
-        kubectl get deployment/literal -o json | jq -c "{what: \"deployment/literal\"} + ($shown)"
-        echo "== the state, refreshed"
-        tofu apply -refresh-only -auto-approve -input=false -no-color > refresh.log 2>&1; echo "exit $?"
-        tofu show -json > r.json
-        ask r.json | grep deployment
-        echo "== a plan over it"
-        tofu plan -input=false -no-color -out=q > plan2.log 2>&1; echo "exit $?"
-        tofu show -json q > q.json
-        ask q.json | grep deployment
-        echo "== done"
         END_OF_FILE
     - name: tofu
       env:
