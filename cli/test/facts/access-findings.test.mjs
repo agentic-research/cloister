@@ -254,6 +254,13 @@ test("a grant made under a condition is not evidence that it holds, and says so"
   member(hidden).values.condition = [{}];
   member(hidden).sensitive_values = { condition: [{ expression: true, title: true }] };
   assert.equal(accessFindings(hidden, await drafted()).find((f) => f.access.from === "workqueue").kind, "unknown");
+  // So is one that is withheld whole, or known only after apply: that there is none is not shown.
+  const changeOf = (doc) => doc.resource_changes.find((r) => r.address === member(doc).address).change;
+  for (const withhold of [(doc) => { member(doc).sensitive_values = { condition: true }; }, (doc) => { changeOf(doc).after_unknown = { condition: true }; }]) {
+    const whole = plan();
+    withhold(whole);
+    assert.equal(accessFindings(whole, await drafted()).find((f) => f.access.from === "workqueue").kind, "unknown", withhold.toString());
+  }
   // No condition block, or an empty one, is no condition.
   const plain = plan();
   member(plain).values.condition = [];

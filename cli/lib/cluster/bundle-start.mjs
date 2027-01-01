@@ -160,10 +160,12 @@ export function compareVariable(row, variable, { bundle, env, judge, sameSecret 
     // placement reads for it (secretKeyOf). A workload that names none
     // reads its platform's, which Cloud Run's reference does not state.
     const want = secretIn(row, bundle, env);
-    const same = variable.secret !== undefined && sameSecret(variable.secret, want.secret);
     if (variable.secret === undefined) {
       say("contradicted", { reason: `${want.placed.secret ? "its placement here" : "the bundle"} reads it from a secret, and the workload sets it as text` });
-    } else if (typeof same === "string") {
+      return true;
+    }
+    const same = sameSecret(variable.secret, want.secret);
+    if (typeof same === "string") {
       say("unknown", { reason: same });
     } else if (!same) {
       say("contradicted", { reason: want.placed.secret ? "it reads another secret than its placement here names" : `it reads another secret${unsaid("its secret goes by another name")}` });

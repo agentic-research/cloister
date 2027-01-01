@@ -234,7 +234,7 @@ function unwrapMarker(marker, value) {
   if (Array.isArray(marker)) {
     if (marker.length === 0 && Array.isArray(value) && value.length === 0) return undefined;
     if (marker.length !== 1) return true;
-    return unwrapMarker(marker[0], single(value));
+    return unwrapMarker(marker[0]);
   }
   return isRecord(marker) ? marker : leafOf(marker);
 }
@@ -507,13 +507,13 @@ export function importResource(resource, entry, references, expressions) {
       // kept as it is: a quantity may be a number, and what reads it says
       // whether it can be read exactly.
       for (const path of list.maps ?? []) {
-        const map = getPath(row, path);
-        const mapMarker = unwrapMarker(markerAt(marker, path, row), map);
+        const mapMarker = unwrapMarker(markerAt(marker, path, row));
         if (mapMarker !== undefined && !isRecord(mapMarker)) {
           const why = mapMarker === UNKNOWN ? AFTER_APPLY : SENSITIVE;
           if (!(why === AFTER_APPLY && unset(rowWritten, path))) hidden[path] = why;
           continue;
         }
+        const map = getPath(row, path);
         const values = isRecord(map) ? map : {};
         const keyMarkers = mapMarker ?? {};
         const kept = {};

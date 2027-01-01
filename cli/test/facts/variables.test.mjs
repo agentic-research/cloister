@@ -17,7 +17,7 @@ import { test } from "node:test";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
-import { GOOGLE_MAPPING, GOOGLE_SPEC } from "../../lib/facts/cloudflare.mjs";
+import { GOOGLE_MAPPING, GOOGLE_SPEC, makeRegistry } from "../../lib/facts/cloudflare.mjs";
 import { draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { declaredReport } from "../../lib/facts/report-json.mjs";
@@ -35,6 +35,7 @@ const text = (value) => ({ value });
 const SAME = ["evidenced", "the same secret, at the same key or version"];
 const LATEST = ["evidenced", "the same secret, at the key or version a row that names none reads"];
 const TEXT = ["evidenced", "the same text"];
+const ANOTHER = ["contradicted", 'it reads another secret, and no [[bundles.placements.secrets]] row says its secret goes by another name in "prod"'];
 const unknown = (why) => ["unknown", why];
 const ELSEWHERE = unknown("its value is taken from something cloister does not read, such as a ConfigMap or a field of the pod");
 const HIDDEN = unknown("its env list is marked sensitive, in whole or in part, and was not read");
@@ -176,8 +177,11 @@ test("a secret of the workload's own project is one, by its ID and by its full n
     [full("123456789012", "pin"), full("123456789012", "pin"), "", true],
     [full("123456789012", "pin"), full("210987654321", "pin"), "shop", false],
     [full("123456789012", "pin"), "other", "shop", false],
+    // An ID may end in a number, and a project's number is nothing else.
+    [full("bank-3", "pin"), "pin", "shop", false],
     // No form of a secret's name: it is compared as it is written.
     ["projects/shop/secrets/pin/versions/3", "pin", "shop", false],
+    ["//secretmanager.googleapis.com/projects/shop/secrets/pin", "pin", "shop", false],
     ["projects//secrets/pin", "pin", "", false],
   ]) {
     assert.equal(sameSecret(a, b, own), same, `${a} and ${b} of ${own}`);
@@ -202,17 +206,16 @@ test("a secret of the workload's own project is one, by its ID and by its full n
 });
 
 test("the names a workload gives secrets itself are read from its annotation, each to the secret it stands for", async () => {
-  assert.deepEqual([...aliasesIn("pin:projects/bank/secrets/shared-pin, rates:projects/example.com:bank/secrets/rates,nothing")], [
+  assert.deepEqual([...aliasesIn("pin: projects/bank/secrets/shared-pin , rates:projects/example.com:bank/secrets/rates,nothing")], [
     ["pin", "projects/bank/secrets/shared-pin"],
     ["rates", "projects/example.com:bank/secrets/rates"],
   ]);
   assert.deepEqual([...aliasesIn("")], []);
 
   // The name that the service gives it is no name of the secret's.
-  const another = ["contradicted", 'it reads another secret, and no [[bundles.placements.secrets]] row says its secret goes by another name in "prod"'];
   for (const document of Object.values(CLOUD_RUN)) {
-    assert.deepEqual(await one(document(), "first", "ALIASED", secret("shared-pin")), another);
-    assert.deepEqual(await one(document(), "first", "ALIASED", secret("literal-pin")), another);
+    assert.deepEqual(await one(document(), "first", "ALIASED", secret("shared-pin")), ANOTHER);
+    assert.deepEqual(await one(document(), "first", "ALIASED", secret("literal-pin")), ANOTHER);
   }
   // Where the annotation is not read, any name may be one the service gives.
   const doc = CLOUD_RUN.state();
@@ -234,6 +237,16 @@ test("a secret's full name is not held to its ID where a document does not show 
   assert.deepEqual(await one(doc, "orders", "OWN_PROJECT", secret("literal-pin")), unknown("one of its two names here gives a project, and these inputs do not show which project the workload is in, so whether both are one secret's is not known"));
   assert.deepEqual(await one(doc, "orders", "OWN_PROJECT", secret("projects/example-project/secrets/literal-pin")), LATEST);
   assert.deepEqual(await one(doc, "orders", "LITERAL", secret("literal-pin", "3")), SAME);
+  // Each kind of workload says which project it is in.
+  for (const [bundle, pod, field] of [["orders", ({ template }) => template[0], "secret"], ["nightly", ({ template }) => template[0].template[0], "secret"], ["first", ({ template }) => template[0].spec[0], "name"]]) {
+    const state = CLOUD_RUN.state();
+    const row = pod(serviceIn(state, bundle).values).containers[0].env.find(({ name }) => name === "FROM_VAR");
+    (row.value_source ?? row.value_from)[0].secret_key_ref[0][field] = "projects/example-project/secrets/orders-db";
+    assert.deepEqual(await one(state, bundle, "FROM_VAR", secret("orders-db", "3")), SAME, bundle);
+  }
+  // A Secret of Kubernetes has no project, and one name.
+  const declares = { orders: { LITERAL: secret("projects/123456789012/secrets/orders-db", "password") } };
+  assert.deepEqual(foundIn(check(KUBERNETES.plan(), await declaring(KUBERNETES.plan(), declares))).orders.LITERAL, ANOTHER);
 });
 
 // ── what a document marks is not read ──────────────────────────────────────
@@ -243,6 +256,10 @@ const serviceIn = (doc, name) => {
   const { root_module: root } = doc.planned_values ?? doc.values;
   return [root, ...(root.child_modules ?? [])].flatMap((module) => module.resources).find((r) => [r.values.name, r.values.metadata?.[0]?.name].includes(name));
 };
+
+/** What one variable of `orders` names of its secret, in the document's values, and in its configuration. */
+const refIn = ({ template }, variable) => template[0].containers[0].env.find(({ name }) => (name.constant_value ?? name) === variable).value_source[0].secret_key_ref[0];
+const writtenRef = (doc, variable) => refIn(doc.configuration.root_module.resources.find((r) => r.address === serviceIn(doc, "orders").address).expressions, variable);
 
 /** A document in which `marks` are the markers of one variable of `orders`: sensitive, or known only after apply. */
 function marked(doc, name, marks, as = "sensitive") {
@@ -268,10 +285,8 @@ test("which secret a variable is read from is not known where a document withhol
   assert.deepEqual(await asked(marked(plan(), "LITERAL", true), "LITERAL", secret("literal-pin", "3")), SAME);
   // A name that is written and empty is none.
   const unnamed = plan();
-  const { expressions } = unnamed.configuration.root_module.resources.find((r) => r.address === serviceIn(unnamed, "orders").address);
-  const literal = (template) => template[0].containers[0].env.find((row) => (row.name.constant_value ?? row.name) === "LITERAL").value_source[0].secret_key_ref[0];
-  literal(expressions.template).secret.constant_value = "";
-  literal(serviceIn(unnamed, "orders").values.template).secret = "";
+  writtenRef(unnamed, "LITERAL").secret.constant_value = "";
+  refIn(serviceIn(unnamed, "orders").values, "LITERAL").secret = "";
   assert.deepEqual(await asked(unnamed, "LITERAL"), unknown("it reads a secret, and the configuration writes no name for it"));
 
   // A row with no such block has an empty list for its marker, as it has for its value.
@@ -280,6 +295,24 @@ test("which secret a variable is read from is not known where a document withhol
   assert.deepEqual(await empty(state(), { value_source: true }), unknown("the secret it may read is marked sensitive and was not read"));
   assert.deepEqual(await empty(plan(), { value_source: true }, "after apply"), unknown("the secret it may read is known only after apply and was not read"));
   assert.deepEqual(await empty(state(), { value: true }), unknown("its value is marked sensitive and was not read"));
+});
+
+test("a row with no text is empty only where the mapping says what else gives a value, and nothing else does", async () => {
+  // A mapping that does not say it: nothing is known of such a row.
+  const mapping = structuredClone(GOOGLE_MAPPING);
+  delete mapping.types.google_cloud_run_v2_service.report.bundle.env.from;
+  const cluster = await declaring(CLOUD_RUN.plan(), { orders: { ALONE: text("") } });
+  const found = (doc) => foundIn(buildReport(importFacts(doc, makeRegistry([mapping])), cluster, { env: "prod" })).orders.ALONE;
+  assert.deepEqual(found(CLOUD_RUN.plan()), unknown("the configuration writes no value or secret for it, and the plan shows none"));
+  assert.deepEqual(found(CLOUD_RUN.state()), unknown("these inputs do not show its value, or where it comes from"));
+
+  // An object of Knative's is read as one of Kubernetes' is, and a block that is null is not there.
+  for (const [row, expected] of [[{}, TEXT], [{ valueFrom: null }, TEXT], [{ valueFrom: { configMapKeyRef: { name: "site", key: "workers" } } }, ELSEWHERE]]) {
+    const doc = recorded("kubernetes-manifest-plan")();
+    const site = doc.planned_values.root_module.resources.find((r) => r.address === "kubernetes_manifest.site");
+    site.values.manifest.spec.template.spec.containers[0].env = [{ name: "WORKERS", ...row }];
+    assert.deepEqual(foundIn(check(doc, await declaring(doc, { site: { WORKERS: text("") } }))).site.WORKERS, expected, JSON.stringify(row));
+  }
 });
 
 // ── the port the platform serves a workload on ─────────────────────────────
@@ -306,6 +339,14 @@ test("a declared PORT is held to the port the platform sets it to, where a docum
   // A port that is not shown.
   const NOT_SHOWN = unknown("the platform sets it itself, so these inputs do not show it");
   assert.deepEqual(await found("server-prod", text("8080"), (_container, sensitive) => { sensitive.ports = true; }), NOT_SHOWN);
+  // Of two, which one it is served on is not shown, nor where one of them is not read.
+  const two = (container, ...markers) => { container.ports.push({ name: "h2c", container_port: 9090 }); for (const marks of markers) marks.ports.push({}); };
+  assert.deepEqual(await found("server-prod", text("8080"), two), NOT_SHOWN);
+  assert.deepEqual(await found("server-prod", text("8080"), (container, sensitive, later) => { two(container, sensitive, later); sensitive.ports[1] = { container_port: true }; }), NOT_SHOWN);
+  // Where a row is not read, it may be the workload's own.
+  assert.deepEqual(await found("server-prod", text("8080"), (_container, sensitive) => { sensitive.env = true; }), HIDDEN);
+  // A service of the API's first version is given one too.
+  for (const document of Object.values(CLOUD_RUN)) assert.deepEqual(await one(document(), "first", "PORT", text("8080")), ["evidenced", `the same text: ${ASSUMED}`]);
   // The others that the platform sets are in no document.
   assert.deepEqual(await found("server-prod", text("server"), undefined, "K_SERVICE"), NOT_SHOWN);
   // One the workload sets itself is its own.
@@ -348,8 +389,13 @@ test("a draft names the secret each variable is read from, and says of which one
     ["NULL", "the configuration writes no value for it, and it is empty here, so whether it is the same in every environment is not known"],
     ["ALONE", "the configuration writes no value for it, and it is empty here, so whether it is the same in every environment is not known"],
   ]) assert.ok(notes.includes(`env ${name} is not drafted: ${why}`), `${name}: ${notes.join("\n")}`);
-  // A name that a service gives another project's secret stands for it, and is not the secret's.
+  // A name that a service gives another project's secret stands for it, and is not the secret's, so which one it is may differ too.
   assert.deepEqual(plan.env.first.ALIASED, secret("projects/other-project/secrets/literal-pin", "latest"));
+  assert.ok(plan.notes("first").includes(`env ALIASED and FROM_VAR are each drafted with the name and key its secret has in "prod". ${HERE}`), plan.notes("first").join("\n"));
+  // So may a key or version, where the name is written out.
+  const versioned = CLOUD_RUN.plan();
+  writtenRef(versioned, "LITERAL").version = { references: ["var.db_version"] };
+  assert.ok(draftOf(versioned).notes("orders").some((note) => note.startsWith("env LITERAL, FROM_VAR, FROM_LOCAL, and FROM_SECRET_ID are each drafted with")));
   assert.deepEqual(plan.notes("either"), [`env PERHAPS is drafted with the name and key its secret has in "prod". ${HERE}`]);
   assert.deepEqual([plan.env.app, plan.notes("app")], [{ DB_PASSWORD: secret("orders-db", "latest") }, [
     `env EMPTY is not drafted: ${COPIED}`,
@@ -418,13 +464,16 @@ test("the mapping validator holds what says where a variable comes from to the r
   for (const [change, message] of [
     [(m) => { m.types[SERVICE].report.bundle.env.from = "value_from"; }, /env from "value_from" is not in "present" of a list "env" the entry reads/],
     [(m) => { delete list(m.types[SERVICE]).present; }, /env from "value_source" is not in "present" of a list "env" the entry reads/],
+    [(m) => { list(m.types[SERVICE]).present = "value_source"; }, /list "google_cloud_run_v2_service\.template\.containers\.env" present must be a list of attribute paths/],
     [(m) => { list(m.types[SERVICE]).present = ["value_sources"]; }, /unknown attribute "google_cloud_run_v2_service\.template\.containers\.env\.value_sources"/],
     [(m) => { const env = list(m.types[SERVICE]); env.read = env.read.filter((field) => !field.endsWith(".version")); }, /env has a "from", and list "env" does not read "value_source\.secret_key_ref\.version"/],
     [(m) => { m.types[SERVICE].report.bundle.env.port = "LISTEN"; }, /env "port" must be one of its "platform" variables, in a bundle that reads "ports"/],
     [(m) => { delete m.types[SERVICE].report.bundle.ports; }, /env "port" must be one of its "platform" variables, in a bundle that reads "ports"/],
     [(m) => { m.types[SERVICE].report.bundle.env.secretManager = "project"; }, /env secretManager must be a table, beside a "secret"/],
+    [(m) => { delete m.types[SERVICE].report.bundle.env.secret; }, /env secretManager must be a table, beside a "secret"/],
     [(m) => { m.types[SERVICE].report.bundle.env.secretManager = { project: "projects" }; }, /env secretManager project "projects" is not in its "ids" list/],
     [(m) => { m.types[SERVICE].report.bundle.env.secretManager.number = "project"; }, /env secretManager has unknown key "number"/],
+    [(m) => { m.types[FIRST].report.bundle.env.secretManager.aliases = null; }, /env secretManager aliases needs a "map" the entry reads and a "key" of it/],
     [(m) => { m.types[FIRST].report.bundle.env.secretManager.aliases.map = "metadata.labels"; }, /env secretManager aliases needs a "map" the entry reads and a "key" of it/],
     [(m) => { delete m.types[FIRST].report.bundle.env.secretManager.aliases.key; }, /env secretManager aliases needs a "map" the entry reads and a "key" of it/],
     [(m) => { m.types[FIRST].report.bundle.env.secretManager.aliases.of = "x"; }, /env secretManager aliases has unknown key "of"/],

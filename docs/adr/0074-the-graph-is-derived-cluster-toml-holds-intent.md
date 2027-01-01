@@ -712,8 +712,9 @@ Held by `cli/test/facts/variables.test.mjs` over the recorded documents, and in
 CI by the `lowered-cloud-run` job, over a state that the provider has just
 written.
 
-Not built: reading the number of a project, which another resource of the same
-plan may give.
+Not built: reading what another resource of the same plan shows. It may be the
+secret itself, whose ID is known before it is made, or the project, which has
+both an ID and a number.
 
 **Amendment (2026-11-19): who may call a target is compared too.** A provider
 enforces an edge with an access row: "this principal may invoke that

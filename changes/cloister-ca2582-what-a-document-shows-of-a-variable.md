@@ -9,11 +9,13 @@ shows it.
 - Each variable is held to that secret, at its key or version. A name that is
   known only after apply is still `unknown`, and the finding says what it is
   taken from.
-- An empty variable is found to be empty, where it was `unknown`.
+- A variable that is empty is found to be empty, however the configuration gives
+  it, and in a state.
 - A secret of the workload's own Google Cloud project is the same by its ID and
-  by its full name, `projects/<project>/secrets/<id>`. A service of Cloud Run's
-  first API version may give another project's secret a name of its own. Its
-  variable is held to the secret that name stands for.
+  by its full name, `projects/<project>/secrets/<id>`. A plan with one and a
+  `cluster.toml` with the other were `contradicted`.
+- A service of Cloud Run's first API version may give another project's secret a
+  name of its own. Its variable is held to the secret that name stands for.
 - A declared `PORT` is held to the port that Cloud Run serves the workload on.
 - `inspect --draft` writes the name that each secret has in the plan, or in the
   state. A note says which of them another environment may name otherwise.
