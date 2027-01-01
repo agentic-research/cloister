@@ -6,78 +6,354 @@ name: measure
 permissions:
   contents: read
 jobs:
-  knative:
+  newest:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-knative
+    - name: files
       run: |
-        SECONDS=0
-        task smoke:lowered-knative
-        echo "took $SECONDS s"
-  kind:
+        cat > /tmp/state1.sh <<'END_OF_FILE'
+        # What a cluster does with a bundle's state: which claims its default class takes,
+        # which workloads hold one pod at a time to it, and who may write in it.
+        set +e
+        K="kubectl --context kind-known"
+        IMAGE=docker.io/library/busybox:1.37
+        say() { echo; echo "== $*"; }
+        indent() { sed 's/^/  /' | cut -c1-420; }
+        $K version 2>/dev/null | indent
+        for n in 1 2 3; do docker pull -q $IMAGE > /dev/null && break; sleep 3; done
+        kind load docker-image --name known $IMAGE > /dev/null 2>&1 || true
+        say "the API's own words"
+        for f in statefulset.spec.serviceName deployment.spec.strategy.type persistentvolumeclaim.spec.accessModes persistentvolumeclaim.spec.resources pod.spec.securityContext.fsGroup pod.spec.securityContext.fsGroupChangePolicy statefulset.spec.persistentVolumeClaimRetentionPolicy; do
+          echo "-- $f"; $K explain "$f" 2>&1 | sed -n '/DESCRIPTION/,$p' | tail -n +2 | tr -s ' \n' ' ' | fold -w 400 | indent; echo
+        done
+        say "the classes"
+        $K get storageclass -o custom-columns=NAME:.metadata.name,BY:.provisioner,RECLAIM:.reclaimPolicy,BINDS:.volumeBindingMode,GROWS:.allowVolumeExpansion,DEFAULT:.metadata.annotations 2>&1 | indent
+        docker exec known-control-plane crictl images 2>/dev/null | grep -i "local-path" | indent
+
+        # The program: says that it runs, every fifth of a second, in the state, and hears no stop.
+        cat > /tmp/program.sh <<'END'
+        trap '' TERM
+        while true; do read up rest < /proc/uptime; echo "$up $HOSTNAME" >> /data/log; sleep 0.2; done
+        END
+        claim() { # <namespace> <access mode> [more of its spec]
+          printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: kept, namespace: "%s"}\nspec: {accessModes: ["%s"], resources: {requests: {storage: 1Gi}}%s}\n' "$1" "$2" "$3"
+        }
+        workload() { # <namespace> <kind> <the spec's other fields, flow text>
+          printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: program, namespace: "%s"}\ndata:\n  run.sh: |\n' "$1"; sed 's/^/    /' /tmp/program.sh
+          printf -- '---\napiVersion: apps/v1\nkind: %s\nmetadata: {name: app, namespace: "%s"}\nspec: {replicas: 1, %sselector: {matchLabels: {app: app}}, template: {metadata: {labels: {app: app}}, spec: {terminationGracePeriodSeconds: 6, containers: [{name: app, image: "%s", command: [sh, /program/run.sh], env: [{name: ROUND, value: "1"}], volumeMounts: [{name: state, mountPath: /data}, {name: program, mountPath: /program}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: kept}}, {name: program, configMap: {name: program}}]}}}\n' "$2" "$1" "$3" "$IMAGE"
+        }
+        form() { # <namespace> <kind> <access mode> <the spec's other fields>
+          $K create namespace "$1" > /dev/null
+          { claim "$1" "$3"; echo ---; workload "$1" "$2" "$4"; } | $K apply -f - 2>&1 | grep -v "created$" | indent
+        }
+        say "six forms, started"
+        form rolling-rwo Deployment ReadWriteOnce ""
+        form recreate-rwo Deployment ReadWriteOnce "strategy: {type: Recreate}, "
+        form set-rwo StatefulSet ReadWriteOnce ""
+        form rolling-rwop Deployment ReadWriteOncePod ""
+        form recreate-rwop Deployment ReadWriteOncePod "strategy: {type: Recreate}, "
+        form set-rwop StatefulSet ReadWriteOncePod ""
+        FORMS="rolling-rwo recreate-rwo set-rwo rolling-rwop recreate-rwop set-rwop"
+        for n in $FORMS; do $K -n $n wait --for=condition=Ready pod -l app=app --timeout=90s 2>&1 | tail -1 | sed "s/^/$n: /" | indent; done
+        for n in $FORMS; do
+          $K -n $n get pvc kept -o jsonpath='{.status.phase} class={.spec.storageClassName} modes={.status.accessModes} volume={.spec.volumeName}' | sed "s/^/$n: /" | indent; echo
+          $K -n $n get events --field-selector involvedObject.kind=PersistentVolumeClaim,type=Warning -o jsonpath='{range .items[*]}{.reason}{": "}{.message}{"\n"}{end}' | sort -u | head -3 | indent
+        done
+        V=$($K -n rolling-rwo get pvc kept -o jsonpath='{.spec.volumeName}'); echo "-- a volume of the default class:"; $K get pv "$V" -o jsonpath='{.spec}' | indent; echo
+        # who <namespace> <what was done>: for each pod that wrote, its first and last moments, and whether two wrote at once.
+        who() {
+          local pod; pod=$($K -n "$1" get pods -l app=app --field-selector=status.phase=Running --sort-by=.metadata.creationTimestamp -o name | tail -1)
+          $K -n "$1" exec "$pod" -- cat /data/log 2>/dev/null | awk -v of="$1" -v done="$2" '
+            !($2 in first) { first[$2] = $1; order[++n] = $2 } { last[$2] = $1 }
+            END { printf "%s, %s: %d pod(s) wrote", of, done, n
+                  for (i = 2; i <= n; i++) { a = order[i-1]; b = order[i]; gap = first[b] - last[a]; printf "; %s", (gap < 0 ? sprintf("TWO AT ONCE for %.1f s", -gap) : sprintf("the next began %.1f s after the last", gap)) }
+                  print "" }' | indent
+        }
+        say "each pod deleted while it runs"
+        for n in $FORMS; do $K -n $n delete pod -l app=app --wait=false 2>&1 | tail -1 > /dev/null; done
+        sleep 22
+        for n in $FORMS; do who $n "deleted"; done
+        for n in $FORMS; do $K -n $n get pods --no-headers 2>&1 | sed "s/^/$n: /" | indent; done
+        say "each one's template changed while it runs"
+        for n in $FORMS; do $K -n $n exec "$($K -n $n get pods -l app=app --field-selector=status.phase=Running -o name | head -1)" -- sh -c ': > /data/log' 2>&1 | indent; done
+        for n in $FORMS; do { claim "$n" "$(echo $n | grep -q rwop && echo ReadWriteOncePod || echo ReadWriteOnce)"; echo ---; } > /dev/null; done
+        for n in rolling-rwo recreate-rwo rolling-rwop recreate-rwop; do $K -n $n set env deployment/app ROUND=2 > /dev/null; done
+        for n in set-rwo set-rwop; do $K -n $n set env statefulset/app ROUND=2 > /dev/null; done
+        sleep 24
+        for n in $FORMS; do who $n "changed"; done
+        for n in $FORMS; do $K -n $n get pods --no-headers 2>&1 | sed "s/^/$n: /" | indent; done
+        $K -n rolling-rwop get events --field-selector type=Warning -o jsonpath='{range .items[*]}{.reason}{": "}{.message}{"\n"}{end}' | sort -u | tail -3 | indent
+        say "two replicas asked for"
+        for n in set-rwo set-rwop; do $K -n $n scale statefulset/app --replicas=2 > /dev/null; done; sleep 9
+        for n in set-rwo set-rwop; do $K -n $n get pods --no-headers 2>&1 | sed "s/^/$n: /" | indent; done
+        $K -n set-rwop get events --field-selector type=Warning -o jsonpath='{range .items[*]}{.reason}{": "}{.message}{"\n"}{end}' | sort -u | tail -3 | indent
+        say "a set with no serviceName, with an empty one, and with one that no Service has (--dry-run=server)"
+        for with in "" 'serviceName: "", ' 'serviceName: nobody, '; do workload set-rwo StatefulSet "$with" | sed 's/name: app, namespace/name: other, namespace/' | $K create --dry-run=server -f - 2>&1 | grep -v configmap | sed "s/^/[$with] /" | indent; done
+        echo "-- kept as: $($K -n set-rwo get statefulset app -o jsonpath='{.spec.serviceName}') policy $($K -n set-rwo get statefulset app -o jsonpath='{.spec.persistentVolumeClaimRetentionPolicy}')"
+        say "a claim that says no size, and one that says none of what it asks (--dry-run=server)"
+        printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: other, namespace: set-rwo}\nspec: {accessModes: [ReadWriteOnce]}\n' | $K create --dry-run=server -f - 2>&1 | indent
+        say "a Deployment that becomes a StatefulSet of its name, applied over it"
+        $K create namespace became > /dev/null
+        workload became Deployment "" | sed 's/, {name: state, mountPath: \/data}//; s/{name: state, mountPath: \/data}, //; s/{name: state, persistentVolumeClaim: {claimName: kept}}, //' | sed 's#sh, /program/run.sh#sleep, "3600"#' | $K apply -f - 2>&1 | indent
+        $K -n became rollout status deployment/app --timeout=60s 2>&1 | tail -1 | indent
+        { claim became ReadWriteOncePod; echo ---; workload became StatefulSet ""; } | $K apply -f - 2>&1 | indent; sleep 12
+        $K -n became get deployments,statefulsets,pods --no-headers 2>&1 | indent
+        say "a volume whose directory is another user's, as a new disk's is root's"
+        docker exec known-control-plane sh -c 'for d in none given given-root; do mkdir -p /var/own/$d; chown 0:0 /var/own/$d; chmod 755 /var/own/$d; done; mkdir -p /var/own/theirs; chown 1000:1000 /var/own/theirs; chmod 755 /var/own/theirs'
+        $K create namespace own > /dev/null
+        own() { # <name> <the pod's security context> <the container's>
+          printf 'apiVersion: v1\nkind: PersistentVolume\nmetadata: {name: "own-%s"}\nspec: {capacity: {storage: 1Gi}, accessModes: [ReadWriteOncePod], persistentVolumeReclaimPolicy: Retain, claimRef: {apiVersion: v1, kind: PersistentVolumeClaim, namespace: own, name: "%s"}, local: {path: "/var/own/%s"}, nodeAffinity: {required: {nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [known-control-plane]}]}]}}}\n---\n' "$1" "$1" "$1"
+          claim own ReadWriteOncePod | sed "s/name: kept/name: $1/"
+          printf -- '---\napiVersion: v1\nkind: Pod\nmetadata: {name: "%s", namespace: own}\nspec: {restartPolicy: Never, securityContext: {%s}, containers: [{name: app, image: "%s", securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}%s}, command: [sh, -c, "id; ls -ldn /data; mkdir -p -m 700 /data/mine && echo made; touch /data/mine/file && echo wrote; ls -ln /data"], volumeMounts: [{name: state, mountPath: /data}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: "%s"}}]}\n' "$1" "$2" "$IMAGE" "$3" "$1"
+        }
+        USER_=", runAsUser: 65532, runAsGroup: 65532, runAsNonRoot: true"
+        { own none "" "$USER_"; echo ---; own given "fsGroup: 2000, fsGroupChangePolicy: OnRootMismatch" "$USER_"; echo ---; own given-root "fsGroup: 2000, fsGroupChangePolicy: OnRootMismatch" ""; echo ---; own theirs "" ""; } | $K apply -f - 2>&1 | grep -v "created$" | indent
+        sleep 14
+        for n in none given given-root theirs; do echo "-- $n: $($K -n own get pod $n -o jsonpath='{.status.phase}')"; $K -n own logs $n 2>&1 | indent; done
+        echo "-- the one whose group is given, started again: what it made itself (0700) stays so"
+        again() { # <policy>
+          $K -n own delete pod given --wait=true > /dev/null 2>&1
+          own given "fsGroup: 2000, fsGroupChangePolicy: $1" "$USER_" | $K apply -f - 2>&1 | grep -v "unchanged$\|created$" | indent; sleep 7; echo "$1:"; $K -n own logs given 2>&1 | tail -1 | indent
+        }
+        again OnRootMismatch; again Always
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+        bash /tmp/state1.sh
+  older:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-kind
+    - name: files
       run: |
-        SECONDS=0
-        task smoke:lowered-kind
-        echo "took $SECONDS s"
-  drafted:
+        cat > /tmp/state1.sh <<'END_OF_FILE'
+        # What a cluster does with a bundle's state: which claims its default class takes,
+        # which workloads hold one pod at a time to it, and who may write in it.
+        set +e
+        K="kubectl --context kind-known"
+        IMAGE=docker.io/library/busybox:1.37
+        say() { echo; echo "== $*"; }
+        indent() { sed 's/^/  /' | cut -c1-420; }
+        $K version 2>/dev/null | indent
+        for n in 1 2 3; do docker pull -q $IMAGE > /dev/null && break; sleep 3; done
+        kind load docker-image --name known $IMAGE > /dev/null 2>&1 || true
+        say "the API's own words"
+        for f in statefulset.spec.serviceName deployment.spec.strategy.type persistentvolumeclaim.spec.accessModes persistentvolumeclaim.spec.resources pod.spec.securityContext.fsGroup pod.spec.securityContext.fsGroupChangePolicy statefulset.spec.persistentVolumeClaimRetentionPolicy; do
+          echo "-- $f"; $K explain "$f" 2>&1 | sed -n '/DESCRIPTION/,$p' | tail -n +2 | tr -s ' \n' ' ' | fold -w 400 | indent; echo
+        done
+        say "the classes"
+        $K get storageclass -o custom-columns=NAME:.metadata.name,BY:.provisioner,RECLAIM:.reclaimPolicy,BINDS:.volumeBindingMode,GROWS:.allowVolumeExpansion,DEFAULT:.metadata.annotations 2>&1 | indent
+        docker exec known-control-plane crictl images 2>/dev/null | grep -i "local-path" | indent
+
+        # The program: says that it runs, every fifth of a second, in the state, and hears no stop.
+        cat > /tmp/program.sh <<'END'
+        trap '' TERM
+        while true; do read up rest < /proc/uptime; echo "$up $HOSTNAME" >> /data/log; sleep 0.2; done
+        END
+        claim() { # <namespace> <access mode> [more of its spec]
+          printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: kept, namespace: "%s"}\nspec: {accessModes: ["%s"], resources: {requests: {storage: 1Gi}}%s}\n' "$1" "$2" "$3"
+        }
+        workload() { # <namespace> <kind> <the spec's other fields, flow text>
+          printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: program, namespace: "%s"}\ndata:\n  run.sh: |\n' "$1"; sed 's/^/    /' /tmp/program.sh
+          printf -- '---\napiVersion: apps/v1\nkind: %s\nmetadata: {name: app, namespace: "%s"}\nspec: {replicas: 1, %sselector: {matchLabels: {app: app}}, template: {metadata: {labels: {app: app}}, spec: {terminationGracePeriodSeconds: 6, containers: [{name: app, image: "%s", command: [sh, /program/run.sh], env: [{name: ROUND, value: "1"}], volumeMounts: [{name: state, mountPath: /data}, {name: program, mountPath: /program}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: kept}}, {name: program, configMap: {name: program}}]}}}\n' "$2" "$1" "$3" "$IMAGE"
+        }
+        form() { # <namespace> <kind> <access mode> <the spec's other fields>
+          $K create namespace "$1" > /dev/null
+          { claim "$1" "$3"; echo ---; workload "$1" "$2" "$4"; } | $K apply -f - 2>&1 | grep -v "created$" | indent
+        }
+        say "six forms, started"
+        form rolling-rwo Deployment ReadWriteOnce ""
+        form recreate-rwo Deployment ReadWriteOnce "strategy: {type: Recreate}, "
+        form set-rwo StatefulSet ReadWriteOnce ""
+        form rolling-rwop Deployment ReadWriteOncePod ""
+        form recreate-rwop Deployment ReadWriteOncePod "strategy: {type: Recreate}, "
+        form set-rwop StatefulSet ReadWriteOncePod ""
+        FORMS="rolling-rwo recreate-rwo set-rwo rolling-rwop recreate-rwop set-rwop"
+        for n in $FORMS; do $K -n $n wait --for=condition=Ready pod -l app=app --timeout=90s 2>&1 | tail -1 | sed "s/^/$n: /" | indent; done
+        for n in $FORMS; do
+          $K -n $n get pvc kept -o jsonpath='{.status.phase} class={.spec.storageClassName} modes={.status.accessModes} volume={.spec.volumeName}' | sed "s/^/$n: /" | indent; echo
+          $K -n $n get events --field-selector involvedObject.kind=PersistentVolumeClaim,type=Warning -o jsonpath='{range .items[*]}{.reason}{": "}{.message}{"\n"}{end}' | sort -u | head -3 | indent
+        done
+        V=$($K -n rolling-rwo get pvc kept -o jsonpath='{.spec.volumeName}'); echo "-- a volume of the default class:"; $K get pv "$V" -o jsonpath='{.spec}' | indent; echo
+        # who <namespace> <what was done>: for each pod that wrote, its first and last moments, and whether two wrote at once.
+        who() {
+          local pod; pod=$($K -n "$1" get pods -l app=app --field-selector=status.phase=Running --sort-by=.metadata.creationTimestamp -o name | tail -1)
+          $K -n "$1" exec "$pod" -- cat /data/log 2>/dev/null | awk -v of="$1" -v done="$2" '
+            !($2 in first) { first[$2] = $1; order[++n] = $2 } { last[$2] = $1 }
+            END { printf "%s, %s: %d pod(s) wrote", of, done, n
+                  for (i = 2; i <= n; i++) { a = order[i-1]; b = order[i]; gap = first[b] - last[a]; printf "; %s", (gap < 0 ? sprintf("TWO AT ONCE for %.1f s", -gap) : sprintf("the next began %.1f s after the last", gap)) }
+                  print "" }' | indent
+        }
+        say "each pod deleted while it runs"
+        for n in $FORMS; do $K -n $n delete pod -l app=app --wait=false 2>&1 | tail -1 > /dev/null; done
+        sleep 22
+        for n in $FORMS; do who $n "deleted"; done
+        for n in $FORMS; do $K -n $n get pods --no-headers 2>&1 | sed "s/^/$n: /" | indent; done
+        say "each one's template changed while it runs"
+        for n in $FORMS; do $K -n $n exec "$($K -n $n get pods -l app=app --field-selector=status.phase=Running -o name | head -1)" -- sh -c ': > /data/log' 2>&1 | indent; done
+        for n in $FORMS; do { claim "$n" "$(echo $n | grep -q rwop && echo ReadWriteOncePod || echo ReadWriteOnce)"; echo ---; } > /dev/null; done
+        for n in rolling-rwo recreate-rwo rolling-rwop recreate-rwop; do $K -n $n set env deployment/app ROUND=2 > /dev/null; done
+        for n in set-rwo set-rwop; do $K -n $n set env statefulset/app ROUND=2 > /dev/null; done
+        sleep 24
+        for n in $FORMS; do who $n "changed"; done
+        for n in $FORMS; do $K -n $n get pods --no-headers 2>&1 | sed "s/^/$n: /" | indent; done
+        $K -n rolling-rwop get events --field-selector type=Warning -o jsonpath='{range .items[*]}{.reason}{": "}{.message}{"\n"}{end}' | sort -u | tail -3 | indent
+        say "two replicas asked for"
+        for n in set-rwo set-rwop; do $K -n $n scale statefulset/app --replicas=2 > /dev/null; done; sleep 9
+        for n in set-rwo set-rwop; do $K -n $n get pods --no-headers 2>&1 | sed "s/^/$n: /" | indent; done
+        $K -n set-rwop get events --field-selector type=Warning -o jsonpath='{range .items[*]}{.reason}{": "}{.message}{"\n"}{end}' | sort -u | tail -3 | indent
+        say "a set with no serviceName, with an empty one, and with one that no Service has (--dry-run=server)"
+        for with in "" 'serviceName: "", ' 'serviceName: nobody, '; do workload set-rwo StatefulSet "$with" | sed 's/name: app, namespace/name: other, namespace/' | $K create --dry-run=server -f - 2>&1 | grep -v configmap | sed "s/^/[$with] /" | indent; done
+        echo "-- kept as: $($K -n set-rwo get statefulset app -o jsonpath='{.spec.serviceName}') policy $($K -n set-rwo get statefulset app -o jsonpath='{.spec.persistentVolumeClaimRetentionPolicy}')"
+        say "a claim that says no size, and one that says none of what it asks (--dry-run=server)"
+        printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: other, namespace: set-rwo}\nspec: {accessModes: [ReadWriteOnce]}\n' | $K create --dry-run=server -f - 2>&1 | indent
+        say "a Deployment that becomes a StatefulSet of its name, applied over it"
+        $K create namespace became > /dev/null
+        workload became Deployment "" | sed 's/, {name: state, mountPath: \/data}//; s/{name: state, mountPath: \/data}, //; s/{name: state, persistentVolumeClaim: {claimName: kept}}, //' | sed 's#sh, /program/run.sh#sleep, "3600"#' | $K apply -f - 2>&1 | indent
+        $K -n became rollout status deployment/app --timeout=60s 2>&1 | tail -1 | indent
+        { claim became ReadWriteOncePod; echo ---; workload became StatefulSet ""; } | $K apply -f - 2>&1 | indent; sleep 12
+        $K -n became get deployments,statefulsets,pods --no-headers 2>&1 | indent
+        say "a volume whose directory is another user's, as a new disk's is root's"
+        docker exec known-control-plane sh -c 'for d in none given given-root; do mkdir -p /var/own/$d; chown 0:0 /var/own/$d; chmod 755 /var/own/$d; done; mkdir -p /var/own/theirs; chown 1000:1000 /var/own/theirs; chmod 755 /var/own/theirs'
+        $K create namespace own > /dev/null
+        own() { # <name> <the pod's security context> <the container's>
+          printf 'apiVersion: v1\nkind: PersistentVolume\nmetadata: {name: "own-%s"}\nspec: {capacity: {storage: 1Gi}, accessModes: [ReadWriteOncePod], persistentVolumeReclaimPolicy: Retain, claimRef: {apiVersion: v1, kind: PersistentVolumeClaim, namespace: own, name: "%s"}, local: {path: "/var/own/%s"}, nodeAffinity: {required: {nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [known-control-plane]}]}]}}}\n---\n' "$1" "$1" "$1"
+          claim own ReadWriteOncePod | sed "s/name: kept/name: $1/"
+          printf -- '---\napiVersion: v1\nkind: Pod\nmetadata: {name: "%s", namespace: own}\nspec: {restartPolicy: Never, securityContext: {%s}, containers: [{name: app, image: "%s", securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}%s}, command: [sh, -c, "id; ls -ldn /data; mkdir -p -m 700 /data/mine && echo made; touch /data/mine/file && echo wrote; ls -ln /data"], volumeMounts: [{name: state, mountPath: /data}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: "%s"}}]}\n' "$1" "$2" "$IMAGE" "$3" "$1"
+        }
+        USER_=", runAsUser: 65532, runAsGroup: 65532, runAsNonRoot: true"
+        { own none "" "$USER_"; echo ---; own given "fsGroup: 2000, fsGroupChangePolicy: OnRootMismatch" "$USER_"; echo ---; own given-root "fsGroup: 2000, fsGroupChangePolicy: OnRootMismatch" ""; echo ---; own theirs "" ""; } | $K apply -f - 2>&1 | grep -v "created$" | indent
+        sleep 14
+        for n in none given given-root theirs; do echo "-- $n: $($K -n own get pod $n -o jsonpath='{.status.phase}')"; $K -n own logs $n 2>&1 | indent; done
+        echo "-- the one whose group is given, started again: what it made itself (0700) stays so"
+        again() { # <policy>
+          $K -n own delete pod given --wait=true > /dev/null 2>&1
+          own given "fsGroup: 2000, fsGroupChangePolicy: $1" "$USER_" | $K apply -f - 2>&1 | grep -v "unchanged$\|created$" | indent; sleep 7; echo "$1:"; $K -n own logs given 2>&1 | tail -1 | indent
+        }
+        again OnRootMismatch; again Always
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        kind create cluster --name known --wait 150s --image kindest/node:v1.34.0 > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+        bash /tmp/state1.sh
+  oldest:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-drafted
+    - name: files
       run: |
-        SECONDS=0
-        task smoke:lowered-drafted
-        echo "took $SECONDS s"
+        cat > /tmp/state1.sh <<'END_OF_FILE'
+        # What a cluster does with a bundle's state: which claims its default class takes,
+        # which workloads hold one pod at a time to it, and who may write in it.
+        set +e
+        K="kubectl --context kind-known"
+        IMAGE=docker.io/library/busybox:1.37
+        say() { echo; echo "== $*"; }
+        indent() { sed 's/^/  /' | cut -c1-420; }
+        $K version 2>/dev/null | indent
+        for n in 1 2 3; do docker pull -q $IMAGE > /dev/null && break; sleep 3; done
+        kind load docker-image --name known $IMAGE > /dev/null 2>&1 || true
+        say "the API's own words"
+        for f in statefulset.spec.serviceName deployment.spec.strategy.type persistentvolumeclaim.spec.accessModes persistentvolumeclaim.spec.resources pod.spec.securityContext.fsGroup pod.spec.securityContext.fsGroupChangePolicy statefulset.spec.persistentVolumeClaimRetentionPolicy; do
+          echo "-- $f"; $K explain "$f" 2>&1 | sed -n '/DESCRIPTION/,$p' | tail -n +2 | tr -s ' \n' ' ' | fold -w 400 | indent; echo
+        done
+        say "the classes"
+        $K get storageclass -o custom-columns=NAME:.metadata.name,BY:.provisioner,RECLAIM:.reclaimPolicy,BINDS:.volumeBindingMode,GROWS:.allowVolumeExpansion,DEFAULT:.metadata.annotations 2>&1 | indent
+        docker exec known-control-plane crictl images 2>/dev/null | grep -i "local-path" | indent
+
+        # The program: says that it runs, every fifth of a second, in the state, and hears no stop.
+        cat > /tmp/program.sh <<'END'
+        trap '' TERM
+        while true; do read up rest < /proc/uptime; echo "$up $HOSTNAME" >> /data/log; sleep 0.2; done
+        END
+        claim() { # <namespace> <access mode> [more of its spec]
+          printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: kept, namespace: "%s"}\nspec: {accessModes: ["%s"], resources: {requests: {storage: 1Gi}}%s}\n' "$1" "$2" "$3"
+        }
+        workload() { # <namespace> <kind> <the spec's other fields, flow text>
+          printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: program, namespace: "%s"}\ndata:\n  run.sh: |\n' "$1"; sed 's/^/    /' /tmp/program.sh
+          printf -- '---\napiVersion: apps/v1\nkind: %s\nmetadata: {name: app, namespace: "%s"}\nspec: {replicas: 1, %sselector: {matchLabels: {app: app}}, template: {metadata: {labels: {app: app}}, spec: {terminationGracePeriodSeconds: 6, containers: [{name: app, image: "%s", command: [sh, /program/run.sh], env: [{name: ROUND, value: "1"}], volumeMounts: [{name: state, mountPath: /data}, {name: program, mountPath: /program}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: kept}}, {name: program, configMap: {name: program}}]}}}\n' "$2" "$1" "$3" "$IMAGE"
+        }
+        form() { # <namespace> <kind> <access mode> <the spec's other fields>
+          $K create namespace "$1" > /dev/null
+          { claim "$1" "$3"; echo ---; workload "$1" "$2" "$4"; } | $K apply -f - 2>&1 | grep -v "created$" | indent
+        }
+        say "six forms, started"
+        form rolling-rwo Deployment ReadWriteOnce ""
+        form recreate-rwo Deployment ReadWriteOnce "strategy: {type: Recreate}, "
+        form set-rwo StatefulSet ReadWriteOnce ""
+        form rolling-rwop Deployment ReadWriteOncePod ""
+        form recreate-rwop Deployment ReadWriteOncePod "strategy: {type: Recreate}, "
+        form set-rwop StatefulSet ReadWriteOncePod ""
+        FORMS="rolling-rwo recreate-rwo set-rwo rolling-rwop recreate-rwop set-rwop"
+        for n in $FORMS; do $K -n $n wait --for=condition=Ready pod -l app=app --timeout=90s 2>&1 | tail -1 | sed "s/^/$n: /" | indent; done
+        for n in $FORMS; do
+          $K -n $n get pvc kept -o jsonpath='{.status.phase} class={.spec.storageClassName} modes={.status.accessModes} volume={.spec.volumeName}' | sed "s/^/$n: /" | indent; echo
+          $K -n $n get events --field-selector involvedObject.kind=PersistentVolumeClaim,type=Warning -o jsonpath='{range .items[*]}{.reason}{": "}{.message}{"\n"}{end}' | sort -u | head -3 | indent
+        done
+        V=$($K -n rolling-rwo get pvc kept -o jsonpath='{.spec.volumeName}'); echo "-- a volume of the default class:"; $K get pv "$V" -o jsonpath='{.spec}' | indent; echo
+        # who <namespace> <what was done>: for each pod that wrote, its first and last moments, and whether two wrote at once.
+        who() {
+          local pod; pod=$($K -n "$1" get pods -l app=app --field-selector=status.phase=Running --sort-by=.metadata.creationTimestamp -o name | tail -1)
+          $K -n "$1" exec "$pod" -- cat /data/log 2>/dev/null | awk -v of="$1" -v done="$2" '
+            !($2 in first) { first[$2] = $1; order[++n] = $2 } { last[$2] = $1 }
+            END { printf "%s, %s: %d pod(s) wrote", of, done, n
+                  for (i = 2; i <= n; i++) { a = order[i-1]; b = order[i]; gap = first[b] - last[a]; printf "; %s", (gap < 0 ? sprintf("TWO AT ONCE for %.1f s", -gap) : sprintf("the next began %.1f s after the last", gap)) }
+                  print "" }' | indent
+        }
+        say "each pod deleted while it runs"
+        for n in $FORMS; do $K -n $n delete pod -l app=app --wait=false 2>&1 | tail -1 > /dev/null; done
+        sleep 22
+        for n in $FORMS; do who $n "deleted"; done
+        for n in $FORMS; do $K -n $n get pods --no-headers 2>&1 | sed "s/^/$n: /" | indent; done
+        say "each one's template changed while it runs"
+        for n in $FORMS; do $K -n $n exec "$($K -n $n get pods -l app=app --field-selector=status.phase=Running -o name | head -1)" -- sh -c ': > /data/log' 2>&1 | indent; done
+        for n in $FORMS; do { claim "$n" "$(echo $n | grep -q rwop && echo ReadWriteOncePod || echo ReadWriteOnce)"; echo ---; } > /dev/null; done
+        for n in rolling-rwo recreate-rwo rolling-rwop recreate-rwop; do $K -n $n set env deployment/app ROUND=2 > /dev/null; done
+        for n in set-rwo set-rwop; do $K -n $n set env statefulset/app ROUND=2 > /dev/null; done
+        sleep 24
+        for n in $FORMS; do who $n "changed"; done
+        for n in $FORMS; do $K -n $n get pods --no-headers 2>&1 | sed "s/^/$n: /" | indent; done
+        $K -n rolling-rwop get events --field-selector type=Warning -o jsonpath='{range .items[*]}{.reason}{": "}{.message}{"\n"}{end}' | sort -u | tail -3 | indent
+        say "two replicas asked for"
+        for n in set-rwo set-rwop; do $K -n $n scale statefulset/app --replicas=2 > /dev/null; done; sleep 9
+        for n in set-rwo set-rwop; do $K -n $n get pods --no-headers 2>&1 | sed "s/^/$n: /" | indent; done
+        $K -n set-rwop get events --field-selector type=Warning -o jsonpath='{range .items[*]}{.reason}{": "}{.message}{"\n"}{end}' | sort -u | tail -3 | indent
+        say "a set with no serviceName, with an empty one, and with one that no Service has (--dry-run=server)"
+        for with in "" 'serviceName: "", ' 'serviceName: nobody, '; do workload set-rwo StatefulSet "$with" | sed 's/name: app, namespace/name: other, namespace/' | $K create --dry-run=server -f - 2>&1 | grep -v configmap | sed "s/^/[$with] /" | indent; done
+        echo "-- kept as: $($K -n set-rwo get statefulset app -o jsonpath='{.spec.serviceName}') policy $($K -n set-rwo get statefulset app -o jsonpath='{.spec.persistentVolumeClaimRetentionPolicy}')"
+        say "a claim that says no size, and one that says none of what it asks (--dry-run=server)"
+        printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: other, namespace: set-rwo}\nspec: {accessModes: [ReadWriteOnce]}\n' | $K create --dry-run=server -f - 2>&1 | indent
+        say "a Deployment that becomes a StatefulSet of its name, applied over it"
+        $K create namespace became > /dev/null
+        workload became Deployment "" | sed 's/, {name: state, mountPath: \/data}//; s/{name: state, mountPath: \/data}, //; s/{name: state, persistentVolumeClaim: {claimName: kept}}, //' | sed 's#sh, /program/run.sh#sleep, "3600"#' | $K apply -f - 2>&1 | indent
+        $K -n became rollout status deployment/app --timeout=60s 2>&1 | tail -1 | indent
+        { claim became ReadWriteOncePod; echo ---; workload became StatefulSet ""; } | $K apply -f - 2>&1 | indent; sleep 12
+        $K -n became get deployments,statefulsets,pods --no-headers 2>&1 | indent
+        say "a volume whose directory is another user's, as a new disk's is root's"
+        docker exec known-control-plane sh -c 'for d in none given given-root; do mkdir -p /var/own/$d; chown 0:0 /var/own/$d; chmod 755 /var/own/$d; done; mkdir -p /var/own/theirs; chown 1000:1000 /var/own/theirs; chmod 755 /var/own/theirs'
+        $K create namespace own > /dev/null
+        own() { # <name> <the pod's security context> <the container's>
+          printf 'apiVersion: v1\nkind: PersistentVolume\nmetadata: {name: "own-%s"}\nspec: {capacity: {storage: 1Gi}, accessModes: [ReadWriteOncePod], persistentVolumeReclaimPolicy: Retain, claimRef: {apiVersion: v1, kind: PersistentVolumeClaim, namespace: own, name: "%s"}, local: {path: "/var/own/%s"}, nodeAffinity: {required: {nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [known-control-plane]}]}]}}}\n---\n' "$1" "$1" "$1"
+          claim own ReadWriteOncePod | sed "s/name: kept/name: $1/"
+          printf -- '---\napiVersion: v1\nkind: Pod\nmetadata: {name: "%s", namespace: own}\nspec: {restartPolicy: Never, securityContext: {%s}, containers: [{name: app, image: "%s", securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}%s}, command: [sh, -c, "id; ls -ldn /data; mkdir -p -m 700 /data/mine && echo made; touch /data/mine/file && echo wrote; ls -ln /data"], volumeMounts: [{name: state, mountPath: /data}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: "%s"}}]}\n' "$1" "$2" "$IMAGE" "$3" "$1"
+        }
+        USER_=", runAsUser: 65532, runAsGroup: 65532, runAsNonRoot: true"
+        { own none "" "$USER_"; echo ---; own given "fsGroup: 2000, fsGroupChangePolicy: OnRootMismatch" "$USER_"; echo ---; own given-root "fsGroup: 2000, fsGroupChangePolicy: OnRootMismatch" ""; echo ---; own theirs "" ""; } | $K apply -f - 2>&1 | grep -v "created$" | indent
+        sleep 14
+        for n in none given given-root theirs; do echo "-- $n: $($K -n own get pod $n -o jsonpath='{.status.phase}')"; $K -n own logs $n 2>&1 | indent; done
+        echo "-- the one whose group is given, started again: what it made itself (0700) stays so"
+        again() { # <policy>
+          $K -n own delete pod given --wait=true > /dev/null 2>&1
+          own given "fsGroup: 2000, fsGroupChangePolicy: $1" "$USER_" | $K apply -f - 2>&1 | grep -v "unchanged$\|created$" | indent; sleep 7; echo "$1:"; $K -n own logs given 2>&1 | tail -1 | indent
+        }
+        again OnRootMismatch; again Always
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        kind create cluster --name known --wait 150s --image kindest/node:v1.32.2 > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+        bash /tmp/state1.sh

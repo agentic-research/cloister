@@ -228,7 +228,8 @@
       "name": "metadata.name",
       "report": {
         "section": "Kubernetes namespaces",
-        "show": []
+        "show": [],
+        "dialled": false
       }
     },
     "kubernetes_namespace": {

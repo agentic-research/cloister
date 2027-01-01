@@ -245,7 +245,10 @@ function dialsOf(fact, entry, facts, kind, addressed, known) {
         const target = facts.find((f) => f.address === address);
         // Where in the block the reference is written, when the configuration says.
         const site = (fact.attrs.referenceSites?.[attr] ?? []).find((s) => s.address === address);
-        if (!target || !entryOf(target)?.report) continue;
+        const report = target && entryOf(target)?.report;
+        // A namespace's name is a part of its Services' addresses, and nothing
+        // answers at the namespace itself.
+        if (!report || report.dialled === false) continue;
         const where = site?.where ?? attr;
         const names = clusterNames(target);
         for (const named of names) addService(byConfiguration, named, null, "configuration", where);
