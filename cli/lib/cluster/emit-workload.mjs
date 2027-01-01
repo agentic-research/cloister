@@ -53,7 +53,7 @@ import { yamlStreamText } from "../yaml-text.mjs";
 import { kubeletLiteral } from "./kubelet-values.mjs";
 import { URL_SCHEMES, bridgedConnections, connectionsNamedIn, envSource, isExposed, isServiceTarget, joinable, listenAddresses, placementFor, portsFor, rowValue, secretIn, serviceHost, startOf, urlOf } from "./connections.mjs";
 import { serviceNameProblem } from "./names.mjs";
-import { KNATIVE_WIRES } from "./emit-k8s.mjs";
+import { knativeWires } from "./emit-k8s.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL } from "./knative-routes.mjs";
 import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
@@ -558,7 +558,7 @@ export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, 
     throw new Error(`${where} exposes ${ports.length} ports; a Knative Service serves exactly one`);
   }
   const [port] = ports;
-  const wires = Object.hasOwn(KNATIVE_WIRES, port.appProtocol) ? KNATIVE_WIRES[port.appProtocol] : [];
+  const wires = knativeWires(port.appProtocol) ?? [];
   if (wires.length === 0) {
     throw new Error(`${where} port "${port.name}" speaks "${port.appProtocol}", which Knative has no wire for; a Knative Service serves HTTP only`);
   }

@@ -63,6 +63,7 @@
 import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import { httpVersionsOf } from "../app-protocol.mjs";
 import { yamlStreamText } from "../yaml-text.mjs";
 
 import { MANAGED_BY, POLICY_FILE, admits, assertLabelled, callsAny, defaultDeny, knativePods, mayCall } from "./k8s-policies.mjs";
@@ -112,26 +113,15 @@ const KNATIVE_TLS_PORT = 443;
 /** Schemes that mean the caller speaks TLS. */
 const TLS_SCHEMES = Object.freeze(["https", "wss"]);
 
+/** What Knative names the one port a Service serves, by the version of HTTP it serves there. An unnamed one is `http1`. */
+const KNATIVE_WIRES = Object.freeze({ "art.http": "http1", "art.http2": "h2c" });
+
 /**
- * Which Knative wire each blessed appProtocol label can run on. A Knative
- * Service serves HTTP on one port, and names that port `http1` (the default)
- * or `h2c`. A label mapped to `[]` is not HTTP and cannot be a Knative port at
- * all. A test holds this table to the blessed set, so a new label must be
- * placed here before it can be declared on a knative bundle. Vendor (`x-`)
- * labels are not in it: what they need is unknown, so they are not checked.
+ * The Knative wires a port that speaks `label` may be served on. None is for a
+ * label that is not HTTP, which cannot be a Knative port at all, and null for a
+ * vendor's (`x-`): what it needs is unknown, so it is not checked.
  */
-export const KNATIVE_WIRES = Object.freeze({
-  "art.http": ["http1"],
-  "art.http2": ["h2c"],
-  "art.grpc": ["h2c"],
-  "art.mcp-jsonrpc": ["http1", "h2c"],
-  "art.interlace-capnp": [],
-  "art.capnp-uds": [],
-  "art.tcp": [],
-  "art.tls": [],
-  "art.mysql": [],
-  "art.postgres": [],
-});
+export const knativeWires = (label) => httpVersionsOf(label)?.map((version) => KNATIVE_WIRES[version]) ?? null;
 
 /**
  * Read and parse each file of a bundle's manifest, and return them in the
@@ -338,8 +328,8 @@ export function inspectKnative(bundle, files, called) {
         `${port} listens on ${listens} in cluster.toml, but the Service's container port is ${ports[0].containerPort}`,
       );
     }
-    if (Object.hasOwn(KNATIVE_WIRES, p.appProtocol)) {
-      const wires = KNATIVE_WIRES[p.appProtocol];
+    const wires = knativeWires(p.appProtocol);
+    if (wires) {
       if (wires.length === 0) {
         throw new Error(`${port} has appProtocol "${p.appProtocol}", which is not HTTP; a Knative Service serves HTTP only`);
       }

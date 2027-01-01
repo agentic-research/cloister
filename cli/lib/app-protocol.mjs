@@ -15,25 +15,39 @@
 //
 // Closed set. Adding a label requires a PR + ADR amendment. The
 // substrate guarantees canonical handling for these.
+//
+// Beside each are the versions of HTTP that carry it, by their own labels, and
+// none where it is not HTTP. A platform that serves HTTP alone (Knative, Cloud
+// Run) says which version a port is served as, never what is spoken over it.
 
-export const BLESSED_LABELS = Object.freeze([
-  "art.mcp-jsonrpc",
-  "art.interlace-capnp",
-  "art.capnp-uds",
-  "art.http",
-  "art.http2",
-  "art.grpc",
-  "art.tcp",
-  "art.tls",
+const BLESSED = Object.freeze({
+  "art.mcp-jsonrpc": ["art.http", "art.http2"],
+  "art.interlace-capnp": [],
+  "art.capnp-uds": [],
+  "art.http": ["art.http"],
+  "art.http2": ["art.http2"],
+  "art.grpc": ["art.http2"],
+  "art.tcp": [],
+  "art.tls": [],
   // ADR-0069 §2 / §3 amendment (cloister-991e65): the MySQL wire, spoken by
   // MySQL, Cloud SQL for MySQL, MariaDB, Vitess and Dolt's sql-server.
-  "art.mysql",
+  "art.mysql": [],
   // ADR-0069 §1, amendment of 2027-01-01: the PostgreSQL wire, spoken by
   // PostgreSQL and Cloud SQL for PostgreSQL.
-  "art.postgres",
-]);
+  "art.postgres": [],
+});
 
-const BLESSED_SET = new Set(BLESSED_LABELS);
+export const BLESSED_LABELS = Object.freeze(Object.keys(BLESSED));
+
+/**
+ * The versions of HTTP that carry what `label` names, each by its own label:
+ * none for a protocol that is not HTTP, and null for a vendor's (`x-`), of
+ * which cloister doesn't know.
+ *
+ * @param {string} label
+ * @returns {readonly string[] | null}
+ */
+export const httpVersionsOf = (label) => (Object.hasOwn(BLESSED, label) ? BLESSED[label] : null);
 
 const VENDOR_PREFIX = "x-";
 
@@ -56,7 +70,7 @@ export function validateAppProtocol(value) {
 
   // Substrate-blessed path: exact match against the closed set.
   if (value.startsWith("art.")) {
-    if (BLESSED_SET.has(value)) return null;
+    if (Object.hasOwn(BLESSED, value)) return null;
     return (
       `"${value}" is not a substrate-blessed label — the \`art.*\` ` +
       "namespace is a closed set; add via PR + ADR amendment. " +
