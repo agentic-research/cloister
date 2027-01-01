@@ -136,7 +136,9 @@ is stopped, which costs it a restart.
 
 *Amended 2026-12-31:* so is the gateway. A relay that is made anew may have
 another address, and the gateway's workerd looks up each peer's once, as it
-starts ([ADR-0075](0075-one-graph.md) §23).
+starts ([ADR-0075](0075-one-graph.md) §23). *Withdrawn 2027-01-01:* its workerd
+looks a peer's name up when it dials it, so the gateway is left running
+(ADR-0075 §24).
 
 ### 4. No bundle joins another's network namespace
 
@@ -208,9 +210,9 @@ that runs it. The gateway's edges to mache, to rosary and to notme-identity are
   `loopbackOnly` on the port instead.
 - An operator who starts the compose file with compose alone, after its relay has
   ended, restarts the relay (`docker compose restart mache.mcp`), which compose
-  follows with what joined it, and then the gateway (ADR-0075 §23). On podman
-  one who does so after a build of the gateway's image removes the bundle's
-  container first (§3). `cloister cluster up` does all of it unasked.
+  follows with what joined it. On podman one who does so after a build of the
+  gateway's image removes the bundle's container first (§3). `cloister cluster
+  up` does all of it unasked.
 
 ## What holds it
 

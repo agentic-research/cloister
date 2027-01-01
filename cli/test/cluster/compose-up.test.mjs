@@ -8,7 +8,6 @@
 // Run with: node --test cli/test/cluster/compose-up.test.mjs
 
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { release, tmpdir } from "node:os";
@@ -68,9 +67,9 @@ test("a local build runs under a tag made from its image ID", () => {
 });
 
 test("the compose file's services and project are read from it", () => {
-  const { project, services } = composeServices("name: shop\nservices:\n  web:\n    image: web:1\n    depends_on:\n      - db\n  db:\n    image: \"db@sha256:" + hex("d") + "\"\n    user: \"0\"\n  built:\n    build: .\n");
+  const { project, services } = composeServices("name: shop\nservices:\n  web:\n    image: web:1\n  db:\n    image: \"db@sha256:" + hex("d") + "\"\n    user: \"0\"\n  built:\n    build: .\n");
   assert.equal(project, "shop");
-  assert.deepEqual(services, [{ service: "db", image: `db@sha256:${hex("d")}`, user: "0", after: [] }, { service: "web", image: "web:1", user: null, after: ["db"] }]);
+  assert.deepEqual(services, [{ service: "db", image: `db@sha256:${hex("d")}`, user: "0" }, { service: "web", image: "web:1", user: null }]);
 });
 
 test("the services and project are read without a secret the file requires, and a variable in an image is refused", () => {
@@ -78,7 +77,7 @@ test("the services and project are read without a secret the file requires, and 
   // compose takes from the environment it runs in or the .env file beside the
   // file: cloister reads the images it resolves without it.
   const text = 'name: shop\nservices:\n  gw:\n    image: "cloister:0.1"\n    environment:\n      - "KEY=${KEY_V:?set it}"\n';
-  assert.deepEqual(composeServices(text), { project: "shop", services: [{ service: "gw", image: "cloister:0.1", user: null, after: [] }] });
+  assert.deepEqual(composeServices(text), { project: "shop", services: [{ service: "gw", image: "cloister:0.1", user: null }] });
   assert.throws(() => composeServices('services:\n  a:\n    image: "app:${TAG:-1}"\n'), /takes \$\{TAG\} from compose's environment/);
 });
 
@@ -458,11 +457,11 @@ test("up has compose read the files it starts it with, as it starts it, and drop
   assert.deepEqual([seen.args.at(-2), seen.env], ["up", { ...env, CLOISTER_WORKSPACE_USER: "0:0" }]);
 });
 
-test("up asks compose what it is about to replace of the files it starts it with, as it starts it, and only where a container that runs keeps something of another (ADR-0091 §3)", async (t) => {
+test("up asks compose what it is about to replace of the files it starts it with, as it starts it, and only where a container that runs has joined another (ADR-0091 §3)", async (t) => {
   // Its router serves a port on loopback alone, so a relay of the gateway's
   // image holds the network namespace router joins.
   const relayed = 'args = ["serve", "${CLOISTER_ADDR_http}"]\n\n[[bundles.ports]]\nname = "http"\nport = 8080\nappProtocol = "art.http"\nexpose = "cluster"\nloopbackOnly = true\n';
-  const root = await clusterDir("cloister:0.1.0", { extra: `${relayed}${READS_A_SECRET}` });
+  const root = await clusterDir("cloister:0.1.0", { extra: `workspace = "write"\n${relayed}${READS_A_SECRET}` });
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = join(root, "cluster.compose.yaml");
   const run = async (containers) => {
@@ -474,12 +473,14 @@ test("up asks compose what it is about to replace of the files it starts it with
         assert.deepEqual([bin, ...args], ["docker", "compose", "-p", "shop", "-f", file, "-f", override, "config", "--hash", "*"]);
         asked.push({ override, runs: parseYaml(readFileSync(override, "utf8")).services["router.http"].image, cwd: options.cwd, env: options.env });
       }
+      if (args[0] === "info") return { status: 0, stdout: rootless, stderr: "" };
+      if (args.at(-1) === "config") return { status: 0, stdout: JSON.stringify(readCompose(readFileSync(file, "utf8"), { env: options.env })), stderr: "" };
       return e.exec(bin, args);
     };
     const { spawn, seen } = fakeCompose(0);
     const env = { SHOP_RECEIPT_KEY: "not-a-secret" };
     const code = await composeUp({ root, file, compose: ["docker", "compose"], detach: true }, { exec, spawn, log: () => {}, errLog: () => {}, env });
-    assert.deepEqual([code, seen.env], [0, env]);
+    assert.deepEqual([code, seen.env], [0, { ...env, CLOISTER_WORKSPACE_USER: "0:0" }]);
     return { asked, seen, left: e.left() };
   };
   const relay = container("router.http");
@@ -652,37 +653,20 @@ bundle = "router"
 port = "http"
 `;
 
-test("an up that changes nothing leaves the gateway and what it dials as they are, and one that makes a peer anew makes the gateway anew after it (ADR-0075 §23)", async (t) => {
+test("an up leaves the gateway running, whatever becomes of what it dials (ADR-0075 §24)", async (t) => {
   const root = await clusterDir("cloister:0.1.0", { extra: DIALLED });
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = join(root, "cluster.compose.yaml");
-  // Compose's hash is of a service as its files and its environment give it.
-  const hashes = (env) => Object.entries(readCompose(readFileSync(file, "utf8"), { env }).services)
-    .map(([service, spec]) => [service, createHash("sha256").update(JSON.stringify(spec)).digest("hex")]);
-  /** `up` with `env`, where the last one ran with `before`. */
-  const again = async (env, before = env) => {
-    const made = new Map(hashes(before));
-    const ran = (service, second) => container(service, { labels: { "com.docker.compose.config-hash": made.get(service) }, state: { StartedAt: `2026-12-27T12:00:0${second}Z` } });
-    const e = engine({ images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] } }, containers: [ran("gw", 1), ran("router", 0)] });
+  for (const [peer, left] of [[{}, ["c-gw", "c-router"]], [{ state: { StartedAt: "2026-12-27T12:00:01Z" } }, ["c-gw", "c-router"]], [{ state: ended(1) }, ["c-gw"]]]) {
+    const e = engine({ images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] } }, containers: [container("gw"), container("router", peer)], hashes: { gw: "made-gw", router: "another" } });
     const exec = (bin, args, options) => {
-      if (args.at(-2) === "--hash") return { status: 0, stdout: hashes(options.env).map((row) => `${row.join(" ")}\n`).join(""), stderr: "" };
       if (args.at(-2) === file) return { status: 0, stdout: JSON.stringify(readCompose(readFileSync(file, "utf8"), { env: options.env })), stderr: "" };
       return args[0] === "info" ? { status: 0, stdout: rootless, stderr: "" } : e.exec(bin, args);
     };
     const lines = [];
-    const code = await composeUp({ root, file, compose: ["docker", "compose"], detach: true }, { exec, spawn: fakeCompose(0).spawn, log: (line) => lines.push(line), errLog: () => {}, env });
-    return { code, left: e.left(), said: lines.filter((line) => line.includes("stopping")) };
-  };
-  const secret = { SHOP_RECEIPT_KEY: "not-a-secret" };
-  // The user is the one `up` chose, which the environment it was given lacks.
-  assert.deepEqual(await again(secret, { ...secret, CLOISTER_WORKSPACE_USER: "0:0" }), { code: 0, left: ["c-gw", "c-router"], said: [] });
-  assert.deepEqual(await again({ ...secret, CLOISTER_WORKSPACE_USER: "5:6" }, { ...secret, CLOISTER_WORKSPACE_USER: "0:0" }), {
-    code: 0,
-    left: ["c-router"],
-    said: ["cloister cluster up: stopping gw: router, whose address it looks up once, as it starts, is not what this run starts, and is replaced (ADR-0075 §23)"],
-  });
-  // What the gateway itself is made of is compose's to see.
-  assert.deepEqual(await again({ SHOP_RECEIPT_KEY: "another-not-a-secret", CLOISTER_WORKSPACE_USER: "5:6" }, { ...secret, CLOISTER_WORKSPACE_USER: "5:6" }), { code: 0, left: ["c-gw", "c-router"], said: [] });
+    const code = await composeUp({ root, file, compose: ["docker", "compose"], detach: true }, { exec, spawn: fakeCompose(0).spawn, log: (line) => lines.push(line), errLog: () => {}, env: { SHOP_RECEIPT_KEY: "not-a-secret" } });
+    assert.deepEqual({ code, left: e.left(), stopping: lines.filter((line) => line.includes("stopping")) }, { code: 0, left, stopping: [] });
+  }
 });
 
 test("`cloister cluster up` without --env goes through the resolution", async () => {

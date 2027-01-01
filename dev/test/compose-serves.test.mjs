@@ -63,16 +63,15 @@ test("each edge of this checkout's cluster is held, and is dialled where its tar
   ]);
 });
 
-test("what keeps the network namespace or the address of a container that is made anew is made anew with it, and nothing else of this checkout's cluster (ADR-0091 §3, ADR-0075 §23)", () => {
+test("what joins the network namespace of a container that is made anew is made anew with it, and nothing else of this checkout's cluster (ADR-0091 §3, ADR-0075 §24)", () => {
   const { services } = readCompose(readFileSync(join(ROOT, "cluster.compose.yaml"), "utf8"));
   const with_ = (...names) => madeAnewWith(names, services);
   assert.deepEqual(with_(), []);
   assert.deepEqual(with_(HOST), [HOST]);
-  assert.deepEqual(with_("rosary"), [HOST, "rosary"]);
-  assert.deepEqual(with_("mache"), ["mache"], "the gateway dials its relay");
-  assert.deepEqual(with_("mache.mcp"), [HOST, "mache", "mache.mcp"]);
-  // However many are between.
-  assert.deepEqual(madeAnewWith(["db"], { gw: { depends_on: ["api.http"] }, api: { network_mode: "service:api.http" }, "api.http": { depends_on: ["db"] }, db: {}, web: {} }), ["api", "api.http", "db", "gw"]);
+  assert.deepEqual(with_("rosary"), ["rosary"], "the gateway dials it, and is left running");
+  assert.deepEqual(with_("mache"), ["mache"]);
+  assert.deepEqual(with_("mache.mcp"), ["mache", "mache.mcp"]);
+  assert.deepEqual(with_("rosary", "mache.mcp"), ["mache", "mache.mcp", "rosary"]);
 });
 
 test("the script runs a recipe, or none, on the engine named before it, or on docker", () => {

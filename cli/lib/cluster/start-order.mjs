@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // cli/lib/cluster/start-order.mjs — the order in which things start that wait
-// for one another, or the cycle that leaves them none. Two placements start a
-// bundle after what it dials: `cluster up --env` starts each microVM so
-// (up.mjs), and the compose file each host of a Worker (emit-compose.mjs,
-// ADR-0075 §23).
+// for one another, or the cycle that leaves them none. `cluster up --env` starts
+// each microVM after what it dials (up.mjs).
 
 /**
  * `names`, each after every one it waits for, and otherwise in the order they
