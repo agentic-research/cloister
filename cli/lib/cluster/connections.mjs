@@ -336,7 +336,7 @@ export function placementManifest(bundle, env) {
   return (bundle?.placements ?? []).find((p) => p.env === env)?.manifest ?? "";
 }
 
-/** Forwarded kinds whose manifest cloister reads, when the row names one. */
+/** The kinds whose manifest `cluster k8s` reads, when the row names one: what it describes is pods. */
 export const MANIFEST_KINDS = Object.freeze(["kubernetes", "knative"]);
 
 /**

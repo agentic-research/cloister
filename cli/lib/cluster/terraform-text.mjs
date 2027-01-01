@@ -9,7 +9,7 @@
 //
 // Each text reaches the program as cluster.toml declares it. In this language
 // `${` and `%{` begin an expression within a text, so each is written doubled,
-// and a character that an editor does not show is written as its escape.
+// and a control character or a line separator is written as its escape.
 
 import { commentText } from "../yaml-text.mjs";
 

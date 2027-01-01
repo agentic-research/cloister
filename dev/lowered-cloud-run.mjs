@@ -46,6 +46,8 @@ const CALLS = "roles/run.invoker";
 /** What Cloud Run names a port, by the protocol it carries. */
 const WIRES = { "art.http": "http1", "art.http2": "h2c", "art.grpc": "h2c" };
 
+/** Rows by their names. The provider keeps a container's variables as a set, which has no order. */
+const byName = (rows) => [...rows].sort((a, b) => (a.name < b.name ? -1 : 1));
 const account = (email) => `serviceAccount:${email}`;
 const objectName = (kind, name) => `projects/${PROJECT}/locations/${REGION}/${kind}/${name}`;
 const secretName = (secret) => (secret.startsWith("projects/") ? secret : `projects/${PROJECT}/secrets/${secret}`);
@@ -74,7 +76,7 @@ function declaredParts({ bundle }, { bundles, connections }, env) {
     ...(external.entryPoint ? [["command[0]", external.entryPoint]] : []),
     ...(external.args ?? []).map((arg, i) => [`args[${i}]`, text(arg, `args[${i}]`)]),
     // Cloud Run sets PORT itself.
-    ...(external.env ?? []).filter(({ name }) => name !== "PORT").map((row) => {
+    ...byName((external.env ?? []).filter(({ name }) => name !== "PORT")).map((row) => {
       const by = envSource(row, bundle, env);
       const { secret, key } = by === "secret" ? secretIn(row, bundle, env) : {};
       return [`env ${row.name}`, by === "secret" ? `version ${key} of ${secret}` : by === "connection" ? `${forms(calls.get(row.connection)).URL}${row.path ?? ""}` : text(row.value ?? "", `env ${row.name}`)];
@@ -95,7 +97,7 @@ function madeParts(made, hosts) {
     ...(container.command ?? []).map((part, i) => [`command[${i}]`, part]),
     ...(container.args ?? []).map((arg, i) => [`args[${i}]`, arg === null ? "nothing at all" : text(arg)]),
     // An empty value is not sent, and a variable with none is empty.
-    ...(container.env ?? []).map(({ name, value = "", valueSource }) => [`env ${name}`, valueSource ? `version ${valueSource.secretKeyRef.version} of ${valueSource.secretKeyRef.secret}` : text(value)]),
+    ...byName(container.env ?? []).map(({ name, value = "", valueSource }) => [`env ${name}`, valueSource ? `version ${valueSource.secretKeyRef.version} of ${valueSource.secretKeyRef.secret}` : text(value)]),
     ...Object.entries(container.resources?.limits ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)).map(([field, limit]) => [`${field} limit`, limit]),
     ...(port ? [["port", `${port.name} ${port.containerPort}`], ["reached by", `${made.ingress}, by ${made.invokerIamDisabled ? "anyone" : "its callers"}`]] : []),
     ["leaves by", vpcAccess ? `${vpcAccess.egress} through ${vpcAccess.networkInterfaces.map(({ subnetwork }) => subnetwork).join(" and ")}` : "Cloud Run's own network"],

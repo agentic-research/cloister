@@ -17,7 +17,7 @@
 #   - env RATES_KEY: the latest version of secret "projects/other-project/secrets/rates-key" in Secret Manager, read when an instance starts. Its value is not in cluster.toml
 #
 # It is reached from inside the project's network alone (expose = "cluster"), by the accounts that
-# are granted roles/run.invoker on it. Its declared callers: "web" and "sweep" and "values".
+# are granted roles/run.invoker on it. Its declared callers: "web", "sweep", and "values".
 #
 # Nothing here keeps its program from hosts outside, and cluster.toml does not say that it calls any
 # (ADR-0078 §10).

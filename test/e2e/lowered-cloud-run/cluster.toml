@@ -238,10 +238,11 @@ env = "prod"
 kind = "cloudRun"
 manifest = "cloud-run/sweep.tf"
 
-# Each text here reaches the program as it is written. Terraform reads `${` and
-# `%{` in a text as the start of an expression, and the other strings are of
-# cli/test/fixtures/awkward-strings.mjs. An empty argument is refused there,
-# and an empty value is not.
+# Each text here reaches the program as it is written. The arguments are what
+# Terraform reads in a text as the start of an expression, `${` and `%{`, and
+# what escapes one, and then every string of
+# cli/test/fixtures/awkward-strings.mjs that a command line can hold. An empty
+# argument is refused there, and an empty value is not.
 [[bundles]]
 name = "values"
 kind = "external"
@@ -251,13 +252,27 @@ tier = "cluster"
 image = "us-docker.pkg.dev/example-project/shop/values@sha256:99c6b4bb4a1e1df3f0b3752168c89358794d02258ebebc26bf21c29399011a85"
 runs = "job"
 args = [
-  "${var.region}", "$${var.region}", "$$${var.region}", "%{ if true }", "%%{ if true }", "%%%{", "a$%{b", "$$", "%%", "${}", "$${", "%{",
+  "${var.region}", "$${var.region}", "$$${var.region}", "%{ if true }",
+  "%%{ if true }", "%%%{", "a$%{b", "%%", "${}", "$${", "%{", "%", "\\\"",
+  "\\u0041", "// a", "/* a */", "<<EOF", "<<-EOF", "é",
   # A `$` right before an address, which would otherwise begin an escape.
-  "$${CLOISTER_CONNECTION_HOST_store}", "$$${CLOISTER_CONNECTION_HOST_store}", "%${CLOISTER_CONNECTION_HOST_store}{",
-  "$HOME", "${HOME}", "${HOME:-x}", "$", "a$", "$(id)", "$(", "$}",
-  "0755", "1e3", "true", "null", "~", "x: y", "#a", "// a", "/* a */", "<<EOF", "<<-EOF", "[a]", "{a: b}", "'a'", "\"a\"", "\\\"", " lead", "trail ",
-  "two\nlines", "tab\there", "bell\u0007", "back\\slash", "\\u0041", "uni — code ☃", "é", "\u2028sep", "cr\rhere", "crlf\r\nhere", "a\u0085b", "x\u007F", "x\u0080",
-  "\uFEFF", "x\uFFFE", "x😀",
+  "$${CLOISTER_CONNECTION_HOST_store}", "$$${CLOISTER_CONNECTION_HOST_store}",
+  "%${CLOISTER_CONNECTION_HOST_store}{",
+  # Compose interpolates `$`, and kubelet expands `$(NAME)`.
+  "$HOME", "${HOME}", "${HOME:-x}", "${HOME:?gone}", "$$", "$$HOME", "$",
+  "a$", "$(id)", "$$(id)", "$$$(id)", "$(", "${", "$}",
+  # YAML 1.1 and YAML 1.2 read these as numbers, times, booleans or null.
+  "0755", "0o17", "0x1F", "0b101", "1_000", "1e3", "123", "-1", ".inf",
+  ".NaN", "2001-12-14", "1:20", "on", "off", "yes", "no", "y", "true",
+  "False", "null", "Null", "~",
+  # Indicators and structure.
+  "x: y", "a #b", "#a", "- a", "-lead", "@x", "`x", "%x", "!x", "&x", "*x",
+  "|", ">", "?x", "? x", "[a]", "{a: b}", "'a'", "\"a\"", " lead", "trail ",
+  "two\nlines", "tab\there", "bell\u0007", "back\\slash", "uni — code ☃",
+  "\u2028sep", "cr\rhere", "crlf\r\nhere",
+  # Go's readers read these differently from both YAML versions.
+  "0X1F", "0x_1F", "1e_3", "-_1", "+_1", "0o1_7", "<<", "a\u0085b",
+  "a \u2028 b", "\u2029", "x\u007F", "x\u0080", "\uFEFF", "x\uFFFE", "x😀",
 ]
 
 [[bundles.external.env]]

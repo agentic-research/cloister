@@ -50,10 +50,20 @@ export const addressInSecret = (row, named) => (row.connection || named.length >
 
 /**
  * The header every lowered file starts with, a comment line each: where each
- * part came from. `declared` is what the file holds as cluster.toml declares
- * it, beside the image and what starts it, and `starts` when a tag is read.
+ * part came from. Each list is of parts of the file, in words.
+ *
+ * @param {object} said the bundle's `name`, its `external` table and the image
+ *   it runs (`source`, `pinnedBy`), `what` it is written as for `env`, when a
+ *   tag is read (`starts`), and
+ * @param {string[]} said.declared what it holds as cluster.toml declares it,
+ *   beside the image and what starts it
+ * @param {string[]} said.written what it holds as this placement has it, such
+ *   as an address
+ * @param {string[]} said.unwritten what it does not hold, and why
+ * @param {string[]} said.provide what its operator is to provide
+ * @param {string[]} said.tail the lines after those lists
  */
-export function headerOf({ name, env, what, external, source, pinnedBy, starts, declared, bound, secrets, inside, tail }) {
+export function headerOf({ name, env, what, external, source, pinnedBy, starts, declared, written, unwritten, provide, tail }) {
   const section = (title, items) => (items.length ? [title, ...items.map((i) => `  - ${i}`)] : []);
   // An image an input names is not declared in cluster.toml, so a bundle may
   // have nothing in these.
@@ -61,9 +71,9 @@ export function headerOf({ name, env, what, external, source, pinnedBy, starts, 
     ...section("As cluster.toml declares it:", [
       ...(source.by === "operator" ? ["image"] : []), ...(external.entryPoint ? ["command"] : []), ...(external.args?.length ? ["args"] : []), ...declared,
     ]),
-    ...section("Written for this placement:", bound),
-    ...section("Nothing written here:", inside),
-    ...section("For you to provide:", secrets),
+    ...section("Written for this placement:", written),
+    ...section("Nothing written here:", unwritten),
+    ...section("For you to provide:", provide),
   ];
   return [
     `LOWERED. Written by \`cloister cluster lower\` from cluster.toml, for env "${env}".`,

@@ -60,8 +60,9 @@ const TOKENS = "https://docs.cloud.google.com/run/docs/authenticating/service-to
 /** What a bundle's resources are called in the module: its own name, which no other bundle has. */
 const localName = (name) => (/^[0-9]/.test(name) ? `_${name}` : name);
 
+const LIST = new Intl.ListFormat("en");
 /** Names in words, each quoted. */
-const listed = (names) => names.map((name) => `"${name}"`).join(" and ");
+const listed = (names) => LIST.format(names.map((name) => `"${name}"`));
 
 const comesTo = (items) => (items.length ? [...items, ""] : []);
 
@@ -113,8 +114,9 @@ function servedPort(bundle, env) {
 }
 
 /**
- * The bundles that `bundle` calls in `env`, each once, with the names of the
- * connections that reach it:
+ * The bundles that `bundle` calls in `env`, each with the connection that
+ * reaches it. There is one, since a service has one port and no two connections
+ * of a bundle reach the same one:
  *
  *   beside   its file is in the directory of this one, which Terraform reads
  *            as one module, so its service is a resource here
@@ -134,8 +136,7 @@ function calleesOf(bundle, { byName, connections, env }) {
     seen.add(target.bundle);
     return target.bundle === to || reaches(target.bundle, to, seen);
   });
-  const callees = new Map();
-  for (const { connection, target } of called(bundle.name)) {
+  return called(bundle.name).map(({ connection, target }) => {
     const said = `bundle "${bundle.name}": connection "${connection}" reaches ${targetLabel(target)}`;
     if (!isBundleTarget(target)) throw new Error(`${said} in env "${env}", and nothing lowers such a connection for Cloud Run yet`);
     const callee = byName.get(target.bundle);
@@ -144,13 +145,10 @@ function calleesOf(bundle, { byName, connections, env }) {
       throw new Error(`${said}, which is placed "${kind}" for env "${env}". An address across placements needs LLO's broker, which nothing lowers yet`);
     }
     const beside = moduleOf(callee) === home;
-    const known = callees.get(callee.name) ?? {
-      bundle: callee.name, name: placementName(callee, env), beside, first: beside && !reaches(callee.name, bundle.name), inside: servedPort(callee, env).expose !== "edge", connections: [],
+    return {
+      connection, bundle: callee.name, name: placementName(callee, env), beside, first: beside && !reaches(callee.name, bundle.name), inside: servedPort(callee, env).expose !== "edge",
     };
-    known.connections.push(connection);
-    callees.set(callee.name, known);
-  }
-  return [...callees.values()];
+  });
 }
 
 /** The address of `callee` in each form an address token has (`ADDRESS_FORMS`), in pieces. */
@@ -173,7 +171,7 @@ function startOn(bundle, { callees, env, kind, listen }) {
   const addresses = listenAddresses(bundle, env);
   const pieces = (declared, what) => addressPieces(declared, `${where} ${what}`, addresses);
   const reached = (connection, what) => {
-    const callee = callees.find((c) => c.connections.includes(connection));
+    const callee = callees.find((c) => c.connection === connection);
     if (!callee) throw new Error(`${where} ${what}: connection "${connection}" has no target for env "${env}"`);
     return addressOf(callee);
   };
@@ -304,8 +302,8 @@ export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {},
       ],
     },
   ];
-  // What lets its account read its secrets and call each service that is made
-  // before it is there before it starts.
+  // The grants that are made before it starts: to read its secrets, and to call
+  // each service that is there before it.
   const granted = [
     ...(reads.length ? [`google_secret_manager_secret_iam_member.${id}`] : []),
     ...callees.filter((c) => c.first || !c.beside).map((c) => `google_cloud_run_v2_service_iam_member.${id}_calls_${c.bundle}`),
@@ -330,7 +328,7 @@ export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {},
       ["location", c.beside ? expression(`google_cloud_run_v2_service.${localName(c.bundle)}.location`) : expression("var.region")],
       ["role", "roles/run.invoker"],
       member,
-    ], [`${c.connections.length === 1 ? "Connection" : "Connections"} ${listed(c.connections)}: it may call "${c.bundle}"${c.inside ? "" : ", as anyone may while the invoker check there is off"}.`])),
+    ], [`Connection "${c.connection}": it may call "${c.bundle}"${c.inside ? "" : ", as anyone may while the invoker check there is off"}.`])),
   ];
 
   const predicted = callees.filter((c) => !c.first).map((c) => c.bundle);
@@ -338,9 +336,9 @@ export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {},
   const header = headerOf({
     name: bundle.name, env, what: `a Cloud Run ${kind}`, external, source, pinnedBy, starts: "when it is deployed",
     declared: [...said.literal, ...Object.keys(limits).map((field) => `its ${field} limit`)],
-    bound: said.bound,
-    inside: said.unset,
-    secrets: [
+    written: said.bound,
+    unwritten: said.unset,
+    provide: [
       "var.region: the region it runs in",
       ...(inward.length ? ["var.subnetwork: a subnetwork of that region with Private Google Access"] : []),
       ...(predicted.length ? [`var.project_number: the number of its project, which is in the address of ${listed(predicted)}`] : []),

@@ -441,7 +441,10 @@ export async function main(argv, deps = {}) {
       for (const f of kept) log(`cloister cluster lower: kept ${join(args.dir, f)} (it exists; a manifest is never overwritten)`);
       for (const name of undescribed) log(`cloister cluster lower: wrote none for "${name}", whose placement row names no manifest: your own configuration describes it`);
       if (kinds.some((kind) => kind !== "cloudRun")) log(`  next: cloister cluster k8s --dir ${args.dir} --env ${env} --out <dir>`);
-      if (kinds.includes("cloudRun")) log(`  next: declare the variables that each .tf file names, plan the module, and hold the plan to cluster.toml: cloister inspect --terraform <plan.json> --dir ${args.dir} --env ${env}`);
+      if (kinds.includes("cloudRun")) {
+        log("  next: give the module the variables that each .tf file's header names, plan it, and hold the plan to cluster.toml:");
+        log(`    cloister inspect --terraform <plan.json> --dir ${args.dir} --env ${env}`);
+      }
       return 0;
     } catch (error) {
       errLog(`cloister cluster lower: ${error.message}`);

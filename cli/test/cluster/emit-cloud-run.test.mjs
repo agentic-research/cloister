@@ -1,0 +1,471 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// A bundle placed on Cloud Run, lowered to Terraform (ADR-0070 §2, amendment of
+// 2027-01-01). test/e2e/lowered-cloud-run is the cluster these tests change:
+// what is written of it is committed beside it, and CI applies the same files
+// to a stand-in for Google's API (dev/lowered-cloud-run.mjs).
+
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, readdirSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs";
+import { basename, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { lowerDir, main } from "../../commands/cluster.mjs";
+import { SET_BY_CLOUD_RUN } from "../../lib/cluster/emit-cloud-run.mjs";
+import { kubeletExpand } from "../../lib/cluster/kubelet-values.mjs";
+import CLUSTER_SCHEMA from "../../../src/generated/cluster.schema.json" with { type: "json" };
+import { AWKWARD } from "../fixtures/awkward-strings.mjs";
+import { bundleIn, editToml, named, objectsIn } from "../fixtures/parsed.mjs";
+import { testDirectory } from "../fixtures/run-session.mjs";
+import { blockIn, readTerraform, ref, resourceIn } from "../fixtures/terraform.mjs";
+
+const EXAMPLE = fileURLToPath(new URL("../../../test/e2e/lowered-cloud-run/", import.meta.url));
+const TOML = readFileSync(join(EXAMPLE, "cluster.toml"), "utf8");
+const DIGEST = "sha256:99c6b4bb4a1e1df3f0b3752168c89358794d02258ebebc26bf21c29399011a85";
+const GOOGLE = JSON.parse(readFileSync(new URL("../../lib/facts/mappings/google.json", import.meta.url), "utf8"));
+const PROVIDER = JSON.parse(readFileSync(new URL("../../lib/facts/spec/google.schema.json", import.meta.url), "utf8"));
+
+/** A directory with the example's cluster.toml, as `edit` changes it. */
+function exampleIn(t, edit = () => {}) {
+  const root = testDirectory(t, "emit-cloud-run-");
+  writeFileSync(join(root, "cluster.toml"), editToml(TOML, edit));
+  return root;
+}
+
+/** What `cluster lower` writes of it for "prod", by the bundle it is of, each read back. */
+async function lowered(t, edit) {
+  const root = exampleIn(t, edit);
+  const { written } = await lowerDir({ root, env: "prod" });
+  return Object.fromEntries(written.map((path) => [basename(path, ".tf"), readTerraform(readFileSync(join(root, path), "utf8"))]));
+}
+
+const placement = (doc, name, env = "prod") => bundleIn(doc, name).placements.find((p) => p.env === env);
+const target = (doc, from, name) => doc.connections.find((c) => c.from === from && c.name === name).targets.find((t) => t.env === "prod");
+const without = (object, field) => { delete object[field]; };
+
+const service = (file) => resourceIn(file, "google_cloud_run_v2_service");
+const job = (file) => resourceIn(file, "google_cloud_run_v2_job");
+const containerIn = (file) => (file.blocks.some((b) => b.labels[0] === "google_cloud_run_v2_job")
+  ? blockIn(job(file), "template", "template", "containers") : blockIn(service(file), "template", "containers"));
+/** A container's variables: each one's text, or the version and the secret it is read from. */
+const variables = (container) => Object.fromEntries(container.blocks.filter((b) => b.type === "env").map((row) => {
+  const from = row.blocks.length ? blockIn(row, "value_source", "secret_key_ref").args : null;
+  return [row.args.name, from ? `version ${from.version} of ${from.secret}` : row.args.value];
+}));
+const headerOf = (file) => file.header.join("\n");
+
+const uri = (bundle) => ref(`google_cloud_run_v2_service.${bundle}.uri`);
+const host = (bundle) => ref(`trimprefix(google_cloud_run_v2_service.${bundle}.uri, "https://")`);
+const predicted = (name) => `${name}-${ref("var.project_number")}.${ref("var.region")}.run.app`;
+
+test("each file of the example is what `cluster lower` writes of its cluster.toml, and a second run keeps every one", async (t) => {
+  const committed = readdirSync(join(EXAMPLE, "cloud-run")).filter((file) => file !== "main.tf").sort();
+  const root = exampleIn(t);
+  const { written, kept, undescribed, kinds } = await lowerDir({ root, env: "prod" });
+  assert.deepEqual([...written].sort(), committed.map((file) => `cloud-run/${file}`));
+  assert.deepEqual({ kept, undescribed, kinds }, { kept: [], undescribed: ["ledger"], kinds: ["cloudRun"] });
+  for (const file of committed) {
+    assert.equal(readFileSync(join(EXAMPLE, "cloud-run", file), "utf8"), readFileSync(join(root, "cloud-run", file), "utf8"),
+      `cloud-run/${file} is not what is written now: copy cluster.toml to an empty directory, lower it there for "prod", and commit what it writes`);
+  }
+  assert.deepEqual(await lowerDir({ root, env: "prod" }), { written: [], kept: written, undescribed: ["ledger"], kinds: ["cloudRun"] });
+});
+
+test("the example's main.tf declares each variable the files name and no other, and asks for the release of the provider that plans are read by", () => {
+  const read = (file) => readFileSync(join(EXAMPLE, "cloud-run", file), "utf8");
+  const files = readdirSync(join(EXAMPLE, "cloud-run")).filter((file) => file !== "main.tf");
+  const main = readTerraform(`${read("main.tf")}`);
+  const google = blockIn(main.blocks.find((b) => b.type === "terraform"), "required_providers").args.google;
+  assert.deepEqual(google, { source: PROVIDER.provider, version: PROVIDER.version });
+  const used = new Set(files.flatMap((file) => read(file).match(/(?<![$%]\{|")\bvar\.[a-z_]+/g) ?? []));
+  assert.deepEqual(main.blocks.filter((b) => b.type === "variable").map((b) => `var.${b.labels[0]}`).sort(), [...used].sort());
+});
+
+test("the example holds every awkward string a program can be given, and each text in it is written as cluster.toml declares it", async (t) => {
+  const { values } = await lowered(t);
+  let declared;
+  editToml(TOML, (doc) => { declared = bundleIn(doc, "values").external; });
+  for (const text of AWKWARD) if (text !== "" && !text.includes("\u0000")) assert.ok(declared.args.includes(text), JSON.stringify(text));
+  const container = containerIn(values);
+  assert.deepEqual(container.args.args, declared.args.map((arg) => arg.replace("${CLOISTER_CONNECTION_HOST_store}", () => host("store"))));
+  assert.deepEqual(variables(container), Object.fromEntries(declared.env.map(({ name, value }) => [name, value.replace("${CLOISTER_CONNECTION_URL_store}", () => uri("store"))])));
+});
+
+test("a service runs under an account of its own, with its image by digest, its command, arguments, limits and one port", async (t) => {
+  const { store, web } = await lowered(t);
+  assert.deepEqual(resourceIn(store, "google_service_account").args, { account_id: "store-cloud-run", display_name: "store" });
+  assert.deepEqual(service(store).args, {
+    name: "store", location: ref("var.region"), ingress: "INGRESS_TRAFFIC_INTERNAL_ONLY", depends_on: [ref("google_secret_manager_secret_iam_member.store")],
+  });
+  assert.equal(blockIn(service(store), "template").args.service_account, ref("google_service_account.store.email"));
+  const container = containerIn(store);
+  // By its digest, with no tag: Cloud Run takes one or the other.
+  assert.deepEqual(container.args, { name: "store", image: `us-docker.pkg.dev/example-project/shop/store@${DIGEST}`, args: ["--listen", "0.0.0.0:8080"] });
+  assert.deepEqual(blockIn(container, "ports").args, { name: "http1", container_port: 8080 });
+  // Cloud Run keeps a CPU for a service with limits all the time unless it is told not to.
+  assert.deepEqual(blockIn(container, "resources").args, { cpu_idle: true, limits: { cpu: "1", memory: "512Mi" } });
+  assert.deepEqual(variables(container), { MODE: "full", PIN: "version 3 of store-pin", RATES_KEY: "version latest of projects/other-project/secrets/rates-key" });
+  assert.match(headerOf(store), /^Nothing written here:\n {2}- env PORT: Cloud Run sets it itself, to 8080$/m);
+
+  // One that anyone may call, by HTTP/2, called otherwise there.
+  assert.deepEqual(service(web).args, {
+    name: "shop-web", location: ref("var.region"), ingress: "INGRESS_TRAFFIC_ALL", invoker_iam_disabled: true, depends_on: [ref("google_cloud_run_v2_service_iam_member.web_calls_store")],
+  });
+  assert.deepEqual(containerIn(web).args.command, ["/web"]);
+  assert.deepEqual(blockIn(containerIn(web), "ports").args, { name: "h2c", container_port: 9000 });
+  assert.match(headerOf(web), /^Anyone may call it \(expose = "edge"\)\. To let only the accounts that are granted\nroles\/run\.invoker on it call it, remove invoker_iam_disabled\.$/m);
+});
+
+test("a job is written as one, and has no port, no callers and no cpu_idle", async (t) => {
+  const { sweep } = await lowered(t);
+  assert.deepEqual(Object.keys(job(sweep).args), ["name", "location", "depends_on"]);
+  const container = containerIn(sweep);
+  assert.deepEqual(container.args, {
+    name: "sweep", image: `us-docker.pkg.dev/example-project/shop/sweep@${DIGEST}`, args: [`--store=${uri("store")}`, `--ledger=https://${predicted("shop-ledger")}`],
+  });
+  assert.deepEqual(container.blocks.map((b) => [b.type, b.args]), [["resources", { limits: { memory: "512Mi" } }]]);
+  assert.match(headerOf(sweep), /^Applying this makes the job and does not run it: `gcloud run jobs execute sweep` does\.$/m);
+  // PORT is a service's: a job's program may be given one.
+  const given = await lowered(t, (doc) => { bundleIn(doc, "sweep").external.env = [{ name: "PORT", value: "9" }]; });
+  assert.deepEqual(variables(containerIn(given.sweep)), { PORT: "9" });
+});
+
+test("a program is given the address of a service that is made first as Terraform knows it, and any other's as Google says it gives it", async (t) => {
+  const { web, prices, stock, sweep } = await lowered(t);
+  assert.deepEqual(containerIn(web).args.args, ["--store", `${host("store")}:443`, "--name", 'the "shop"']);
+  assert.deepEqual(variables(containerIn(web)), { STORE_URL: `${uri("store")}/v1`, FIRST_PAGE: `${uri("store")}/v1/items?page=1` });
+  // Of two that call each other neither can be first.
+  assert.deepEqual(variables(containerIn(prices)), { STOCK: `${predicted("stock")}:443` });
+  assert.deepEqual(variables(containerIn(stock)), { PRICES: `${predicted("prices")}:443` });
+  for (const [file, others] of [[web, null], [prices, '"stock"'], [sweep, '"ledger"']]) {
+    const line = /^ {2}- var\.project_number: the number of its project, which is in the address of (.*)$/m.exec(headerOf(file));
+    assert.equal(line?.[1] ?? null, others);
+  }
+
+  // A service calls back through another here: store calls prices, and prices calls web.
+  const call = (doc, from, to, port) => doc.connections.push({ name: to, from, appProtocol: to === "web" ? "art.http2" : "art.grpc", targets: [{ env: "prod", bundle: to, port }] });
+  const around = await lowered(t, (doc) => { call(doc, "store", "prices", "rpc"); call(doc, "prices", "web", "web"); });
+  assert.deepEqual(variables(containerIn(around.web)).STORE_URL, `https://${predicted("store")}/v1`);
+  assert.equal(service(around.web).args.depends_on, undefined);
+  // What is not on the way round is still made first.
+  assert.deepEqual(job(around.sweep).args.depends_on, [ref("google_cloud_run_v2_service_iam_member.sweep_calls_store"), ref("google_cloud_run_v2_service_iam_member.sweep_calls_ledger")]);
+  assert.equal(containerIn(around.sweep).args.args[0], `--store=${uri("store")}`);
+
+  // Terraform reads one directory as one module.
+  const apart = await lowered(t, (doc) => { placement(doc, "store").manifest = "other/store.tf"; });
+  assert.equal(variables(containerIn(apart.web)).STORE_URL, `https://${predicted("store")}/v1`);
+  assert.match(headerOf(apart.web), /^ {2}- the service "store", which is "store" there, in the same project and region: make it before you apply this$/m);
+});
+
+test("a bundle may call each one that cluster.toml has it call, and no other", async (t) => {
+  const grants = (file) => file.blocks.filter((b) => b.labels[0] === "google_cloud_run_v2_service_iam_member").map((b) => ({ label: b.labels[1], note: b.note, ...b.args }));
+  const files = await lowered(t);
+  const member = (bundle) => ref(`google_service_account.${bundle}.member`);
+  const of = (bundle, field) => ref(`google_cloud_run_v2_service.${bundle}.${field}`);
+  assert.deepEqual(grants(files.web), [
+    { label: "web_calls_store", note: ['Connection "store": it may call "store".'], name: of("store", "name"), location: of("store", "location"), role: "roles/run.invoker", member: member("web") },
+  ]);
+  assert.deepEqual(grants(files.store), []);
+  assert.deepEqual(grants(files.sweep).map(({ label, name, location }) => [label, name, location]), [
+    ["sweep_calls_store", of("store", "name"), of("store", "location")],
+    ["sweep_calls_ledger", "shop-ledger", ref("var.region")],
+  ]);
+  // Neither of two that call each other waits for the other's grant.
+  assert.equal(service(files.prices).args.depends_on, undefined);
+  assert.deepEqual(grants(files.prices).map(({ label }) => label), ["prices_calls_stock"]);
+  assert.match(headerOf(files.store), /Its declared callers: "web", "sweep", and "values"\.$/m);
+
+  // A call of a service that anyone may call needs no network of the caller's and no token.
+  const open = await lowered(t, (doc) => {
+    doc.connections = doc.connections.filter((c) => c.from !== "sweep");
+    doc.connections.push({ name: "web", from: "sweep", appProtocol: "art.http2", targets: [{ env: "prod", bundle: "web", port: "web" }] });
+    bundleIn(doc, "sweep").external.args = ["${CLOISTER_CONNECTION_URL_web}"];
+  });
+  assert.deepEqual(grants(open.sweep).map(({ label, note }) => [label, note]), [["sweep_calls_web", ['Connection "web": it may call "web", as anyone may while the invoker check there is off.']]]);
+  assert.deepEqual(blockIn(job(open.sweep), "template", "template").blocks.map((b) => b.type), ["containers"]);
+  assert.doesNotMatch(headerOf(open.sweep), /ID token|subnetwork/);
+});
+
+test("a bundle that calls a service inside the project's network sends all by it, and is told what its program and that network need", async (t) => {
+  const { web, store, sweep } = await lowered(t);
+  const access = blockIn(service(web), "template", "vpc_access");
+  assert.deepEqual([access.note, access.args, blockIn(access, "network_interfaces").args], [['"store" answers only what comes by the project\'s network.'], { egress: "ALL_TRAFFIC" }, { subnetwork: ref("var.subnetwork") }]);
+  assert.deepEqual(blockIn(service(store), "template").blocks.map((b) => b.type), ["containers"]);
+  assert.match(headerOf(web), /^Cloud Run answers 403 to a call that carries no ID token, so its program sends one of this\naccount's with each call of "store":\nhttps:\/\/docs\.cloud\.google\.com\/run\/docs\/authenticating\/service-to-service$/m);
+  assert.match(headerOf(sweep), /^account's with each call of "store" and "ledger":$/m);
+  assert.match(headerOf(web), /^It calls hosts outside \(outside = "any"\), and all that it sends leaves by that subnetwork, so its\nnetwork needs a way out, such as a Cloud NAT gateway\.$/m);
+  for (const file of [store, sweep]) assert.match(headerOf(file), /^Nothing here keeps its program from hosts outside, and cluster\.toml does not say that it calls any\n\(ADR-0078 §10\)\.$/m);
+  for (const file of [web, sweep]) assert.match(headerOf(file), /^ {2}- var\.subnetwork: a subnetwork of that region with Private Google Access$/m);
+  assert.doesNotMatch(headerOf(store), /subnetwork/);
+});
+
+test("its account may read each secret it is given, once, before it starts, and the file holds no value of one", async (t) => {
+  const { store, web } = await lowered(t, (doc) => {
+    const own = bundleIn(doc, "store").external;
+    own.env.push({ name: "PIN_AGAIN", secret: "store", secretKey: "pin" }, { name: "PEER", value: "https://${CLOISTER_CONNECTION_HOST_prices}/x" });
+    doc.connections.push({ name: "prices", from: "store", appProtocol: "art.grpc", targets: [{ env: "prod", bundle: "prices", port: "rpc" }] });
+    // What cluster.toml says for every environment is a secret in this one.
+    placement(doc, "store").secrets.push({ variable: "PIN_AGAIN", secret: "store-pin", secretKey: "4" }, { variable: "PEER", secret: "peer" });
+  });
+  assert.deepEqual(resourceIn(store, "google_secret_manager_secret_iam_member").args, {
+    for_each: ref('toset(["store-pin", "projects/other-project/secrets/rates-key", "peer"])'), secret_id: ref("each.value"), role: "roles/secretmanager.secretAccessor",
+    member: ref("google_service_account.store.member"),
+  });
+  assert.ok(service(store).args.depends_on.includes(ref("google_secret_manager_secret_iam_member.store")));
+  assert.equal(variables(containerIn(store)).PEER, "version latest of peer");
+  assert.match(headerOf(store), /^ {2}- env PIN: version 3 of secret "store-pin" in Secret Manager\. Its value is not in cluster\.toml$/m);
+  assert.match(headerOf(store), /^ {2}- env PEER: the latest version of secret "peer" in Secret Manager, read when an instance starts\. Its value is not in cluster\.toml\. cluster\.toml says its text names the address of connection "prices": write the address for this placement into it$/m);
+  assert.equal(web.blocks.some((b) => b.labels[0].startsWith("google_secret")), false);
+});
+
+test("its resources have the bundle's own name, and the service, its account and its container what the placement row calls them", async (t) => {
+  const files = await lowered(t, (doc) => {
+    Object.assign(placement(doc, "store"), { name: "the-one-and-only-store-of-the-shop", container: "app" });
+    // A digit begins no name in this language, nor a service's there.
+    bundleIn(doc, "stock").name = "3rd-stock";
+    Object.assign(placement(doc, "3rd-stock"), { name: "stock" });
+    doc.connections.find((c) => c.from === "stock").from = "3rd-stock";
+    target(doc, "prices", "stock").bundle = "3rd-stock";
+    doc.connections.find((c) => c.from === "prices").targets = [target(doc, "prices", "stock")];
+  });
+  assert.deepEqual(resourceIn(files.store, "google_service_account", "store").args, { account_id: "the-one-and-only-stor-77747ad4", display_name: "the-one-and-only-store-of-the-shop" });
+  assert.equal(service(files.store).args.name, "the-one-and-only-store-of-the-shop");
+  assert.equal(containerIn(files.store).args.name, "app");
+  assert.deepEqual(files.stock.blocks.map((b) => b.labels), [["google_service_account", "_3rd-stock"], ["google_cloud_run_v2_service", "_3rd-stock"], ["google_cloud_run_v2_service_iam_member", "_3rd-stock_calls_prices"]]);
+  assert.equal(resourceIn(files.prices, "google_cloud_run_v2_service_iam_member", "prices_calls_3rd-stock").args.name, ref("google_cloud_run_v2_service._3rd-stock.name"));
+});
+
+test("the variables that Cloud Run sets are the ones `inspect` knows as the platform's", () => {
+  const platform = (type) => GOOGLE.types[type].report.bundle.env.platform;
+  assert.deepEqual(SET_BY_CLOUD_RUN, { service: platform("google_cloud_run_v2_service"), job: platform("google_cloud_run_v2_job") });
+});
+
+test("the same cluster.toml is lowered for a kind cluster, and only the addresses differ: each text, each limit and the image are the same", async (t) => {
+  const root = exampleIn(t);
+  const { written } = await lowerDir({ root, env: "local" });
+  assert.deepEqual(written, ["store", "web", "prices", "stock", "ledger", "sweep"].map((name) => `kind/${name}.yaml`));
+  const there = await lowered(t);
+  for (const name of ["store", "web", "prices", "stock", "sweep"]) {
+    const pod = objectsIn(readFileSync(join(root, `kind/${name}.yaml`), "utf8")).find((o) => o.spec?.template).spec.template.spec.containers[0];
+    const cloud = containerIn(there[name]);
+    const masked = (text) => kubeletExpand(text, () => assert.fail(`${text} names a variable`))
+      .replace(/http:\/\/([a-z]+)\.\1\.svc\.cluster\.local:\d+/, "<$1's URL>").replace(/([a-z]+)\.\1\.svc\.cluster\.local:\d+/, "<$1's address>");
+    const maskedCloud = (text) => text.replace(/⟨google_cloud_run_v2_service\.([a-z]+)\.uri⟩|https:\/\/(?:shop-)?([a-z]+)-⟨var\.project_number⟩\.⟨var\.region⟩\.run\.app/, (all, a, b) => `<${a ?? b}'s URL>`)
+      .replace(/⟨trimprefix\(google_cloud_run_v2_service\.([a-z]+)\.uri, "https:\/\/"\)⟩:443|([a-z]+)-⟨var\.project_number⟩\.⟨var\.region⟩\.run\.app:443/, (all, a, b) => `<${a ?? b}'s address>`);
+    assert.deepEqual((cloud.args.args ?? []).map(maskedCloud), (pod.args ?? []).map(masked), name);
+    assert.deepEqual(cloud.args.command, pod.command, name);
+    const sent = variables(cloud);
+    for (const row of pod.env ?? []) {
+      // A secret goes by the name each placement gives it, and PORT is Cloud Run's to set.
+      if (row.valueFrom) assert.match(sent[row.name], /^version \S+ of /, row.name);
+      else if (row.name !== "PORT") assert.equal(maskedCloud(sent[row.name]), masked(row.value), `${name} ${row.name}`);
+    }
+    assert.equal(pod.image.replace(/:[^:/@]+@/, "@"), cloud.args.image, name);
+    assert.deepEqual(cloud.blocks.find((b) => b.type === "resources")?.args.limits, pod.resources?.limits, name);
+  }
+});
+
+// A need that a placement cannot provide is refused by name, never dropped
+// (ADR-0078). So each field a bundle may declare has a row here: where the file
+// has it, where its header speaks of it, or how it is refused.
+test("every field that a bundle may declare is written, said in the header, or refused", async (t) => {
+  const shown = (edit, at) => async () => assert.match((await text(edit)), at);
+  const refused = (edit, message) => () => assert.rejects(lowered(t, edit), { message });
+  const text = async (edit) => {
+    const root = exampleIn(t, edit);
+    await lowerDir({ root, env: "prod" });
+    return readFileSync(join(root, "cloud-run/store.tf"), "utf8");
+  };
+  const of = (name) => (change) => (doc) => change(bundleIn(doc, name).external);
+  const store = of("store");
+  // Placed on Cloud Run alone.
+  const values = of("values");
+  const same = (change) => async () => assert.equal(await text(store(change)), await text());
+  const fields = {
+    image: shown(store((own) => { own.image = `ghcr.io/example/other@${DIGEST}`; }), /^ {6}image = "ghcr\.io\/example\/other@sha256:/m),
+    entryPoint: shown(store((own) => { own.entryPoint = "/bin/other"; }), /^ {6}command = \["\/bin\/other"\]$/m),
+    args: shown(store((own) => { own.args = ["--other"]; }), /^ {6}args {2}= \["--other"\]$/m),
+    env: shown(store((own) => { own.env[0].value = "other"; }), /^ {8}value = "other"$/m),
+    limits: shown(store((own) => { own.limits.cpu = "250m"; }), /^ {10}cpu {4}= "250m"$/m),
+    runs: shown((doc) => {
+      const own = bundleIn(doc, "store");
+      own.external.runs = "job";
+      without(own, "ports");
+      without(placement(doc, "store"), "ports");
+      without(placement(doc, "store", "local"), "ports");
+      own.external.args = [];
+      own.external.env = own.external.env.filter(({ name }) => name !== "PORT");
+      doc.connections = doc.connections.filter((c) => c.name !== "store");
+      for (const name of ["web", "sweep", "values"]) Object.assign(bundleIn(doc, name).external, { args: ["--alone"], env: [] });
+      doc.connections = doc.connections.filter((c) => c.from !== "sweep");
+    }, /^resource "google_cloud_run_v2_job" "store" \{$/m),
+    outside: shown(store((own) => { own.outside = "any"; }), /^resource "google_cloud_run_v2_service" "store"/m),
+    needsRoot: shown(store((own) => { own.needsRoot = true; }), /^# It needs root \(needsRoot\), and it starts as the user that its image names: one that names another\n# user than root does not have it there \(ADR-0078 §11\)\.$/m),
+    state: refused(values((own) => { own.state = "values"; }), /: bundle "values" declares state = "values", and its "cloudRun" placement for env "prod" does not give it one: /),
+    workspace: refused(values((own) => { own.workspace = "read"; }), /: bundle "values" declares workspace = "read", and its "cloudRun" placement for env "prod" does not give it one: /),
+    // How a process that cloister starts is isolated, which is of no placement that is handed on.
+    executionMode: same((own) => { own.executionMode = "microvm"; }),
+    executionModeRationale: same((own) => { own.executionMode = "process"; own.executionModeRationale = "It waits for a guest (cloister-ca2582)."; }),
+    // Retired: nothing declares one.
+    ipcSocket: refused(values((own) => { own.ipcSocket = "/run/a.sock"; }), /: cluster\.toml sets ipcSocket, which is retired: /),
+    httpPort: refused(values((own) => { own.httpPort = 8080; }), /: cluster\.toml sets httpPort, which is retired: /),
+  };
+  assert.deepEqual(Object.keys(fields).sort(), Object.keys(CLUSTER_SCHEMA.$defs.ExternalBundle.properties).sort());
+  for (const [field, holds] of Object.entries(fields)) await t.test(field, holds);
+});
+
+const refusals = [
+  ["a program that is a Worker, whose workerd dials by plain HTTP",
+    (doc) => {
+      bundleIn(doc, "store").workerdServiceName = "store";
+      bundleIn(doc, "store").external.env = [];
+      without(placement(doc, "store"), "secrets");
+    },
+    'bundle "store" names the Worker "store", and a workerd dials its peers by plain HTTP, which no Cloud Run service answers. Nothing lowers one there yet'],
+  ["an image that is in no registry",
+    (doc) => { bundleIn(doc, "store").external.image = "store:1"; },
+    'bundle "store" runs the local build "store:1", which names no registry, and Cloud Run pulls each image from one. Push it, and name it there as the bundle\'s image'],
+  ["a service's name of more than 49 characters",
+    (doc) => { placement(doc, "web").name = "w".repeat(50); },
+    `bundle "web" is called "${"w".repeat(50)}" in env "prod", and Cloud Run takes no service of that name: it is 50 characters (at most 49). Its placement row's \`name\` says what it is called there`],
+  ["a name that begins with a digit",
+    (doc) => { placement(doc, "sweep").name = "1-sweep"; },
+    'bundle "sweep" is called "1-sweep" in env "prod", and Cloud Run takes no job of that name: it starts with "1", not a letter. Its placement row\'s `name` says what it is called there'],
+  ["two bundles that would run as one account",
+    (doc) => { placement(doc, "web").name = "stock-cloud-run"; },
+    'bundle "web" is called "stock-cloud-run" in env "prod" and bundle "stock" "stock", and both would run as the service account "stock-cloud-run". Each has an account of its own: give one of the two placement rows another `name`'],
+  ["a container that is called what no container can be",
+    (doc) => { placement(doc, "store").container = "the store"; },
+    /^bundle "store": its placement row for env "prod" calls its container "the store", and Cloud Run takes a DNS label: it /],
+  ["two ports",
+    (doc) => { bundleIn(doc, "store").ports.push({ name: "admin", port: 8081, appProtocol: "art.http", expose: "cluster" }); },
+    'bundle "store" exposes 2 ports, and a Cloud Run service serves exactly one'],
+  ["a port that is no service's to serve",
+    (doc) => { bundleIn(doc, "web").ports[0].appProtocol = "art.redis"; },
+    /./],
+  ["a port whose protocol is not HTTP",
+    (doc) => { bundleIn(doc, "web").ports[0].appProtocol = "art.postgres"; },
+    'bundle "web" port "web" speaks "art.postgres", which Cloud Run has no wire for: a service serves HTTP only'],
+  ["a port with no row that says it is reached on 443",
+    (doc) => { without(placement(doc, "web"), "ports"); },
+    'bundle "web" port "web" is dialled on 9000 in cluster.toml, but a Cloud Run service is reached on port 443. Add a [[bundles.placements.ports]] row to its placement for env "prod" with name = "web" and port = 443: the bundle\'s port stays what the workload listens on'],
+  ["a callee's port with no such row, when nothing is written of the callee",
+    (doc) => { without(placement(doc, "ledger"), "ports"); },
+    'bundle "ledger" port "http" is dialled on 8080 in cluster.toml, but a Cloud Run service is reached on port 443. Add a [[bundles.placements.ports]] row to its placement for env "prod" with name = "http" and port = 443: the bundle\'s port stays what the workload listens on'],
+  ["a database that Cloud SQL runs",
+    (doc) => doc.connections.push({ name: "orders", from: "store", appProtocol: "art.postgres", targets: [{ env: "prod", cloudSql: { instance: "example-project:us-central1:orders", port: 5432 } }] }),
+    /^bundle "store": connection "orders" reaches .*orders.* in env "prod", and nothing lowers such a connection for Cloud Run yet$/],
+  ["a callee that is placed otherwise",
+    (doc) => { Object.assign(placement(doc, "ledger"), { kind: "kubernetes", manifest: "ledger.yaml" }); without(placement(doc, "ledger"), "ports"); },
+    'bundle "sweep": connection "ledger" reaches "ledger", which is placed "kubernetes" for env "prod". An address across placements needs LLO\'s broker, which nothing lowers yet'],
+  ["the address of a connection that has no target there",
+    (doc) => { const c = doc.connections.find(({ from }) => from === "web"); c.targets = c.targets.filter(({ env }) => env !== "prod"); },
+    'bundle "web" args[1]: connection "store" has no target for env "prod"'],
+  ["an empty argument",
+    (doc) => bundleIn(doc, "store").external.args.push(""),
+    'bundle "store" args[2] is empty, and Terraform\'s provider for Google leaves out an argument that is'],
+  ["an argument that Terraform would change",
+    (doc) => bundleIn(doc, "store").external.args.push("e\u0301"),
+    'bundle "store" args[2] is not in Unicode\'s composed form (NFC), and Terraform would change it to that'],
+  ["a value that Terraform would change, beside an address",
+    (doc) => { bundleIn(doc, "web").external.env[1].value = "${CLOISTER_CONNECTION_URL_store}/e\u0301"; },
+    'bundle "web" env "FIRST_PAGE" is not in Unicode\'s composed form (NFC), and Terraform would change it to that'],
+  ["a path that Terraform would change",
+    (doc) => { bundleIn(doc, "web").external.env[0].path = "/e\u0301"; },
+    /./],
+  ["an entry point that Terraform would change",
+    (doc) => { bundleIn(doc, "web").external.entryPoint = "/e\u0301"; },
+    'bundle "web" entryPoint is not in Unicode\'s composed form (NFC), and Terraform would change it to that'],
+  ["a URL with a scheme of its own that has no TLS",
+    (doc) => bundleIn(doc, "web").external.args.push("http://${CLOISTER_CONNECTION_ADDR_store}/v1"),
+    'bundle "web" args[4] dials connection "store" by http, which has no TLS, and a Cloud Run service is reached by https alone. Write ${CLOISTER_CONNECTION_URL_store} in place of the scheme and the address: it is the whole URL, with each placement\'s own scheme'],
+  ["a WebSocket's, with a user in it",
+    (doc) => bundleIn(doc, "web").external.env.push({ name: "FEED", value: "from ws://me@${CLOISTER_CONNECTION_HOST_store}/feed" }),
+    'bundle "web" env "FEED" dials connection "store" by ws, which has no TLS, and a Cloud Run service is reached by https alone'],
+  ["a service's variable that Cloud Run sets",
+    (doc) => bundleIn(doc, "store").external.env.push({ name: "K_SERVICE", value: "store" }),
+    'bundle "store" env "K_SERVICE": Cloud Run sets that variable itself, and takes it from no workload'],
+  ["a job's variable that Cloud Run sets",
+    (doc) => { bundleIn(doc, "sweep").external.env = [{ name: "CLOUD_RUN_TASK_INDEX", value: "0" }]; },
+    'bundle "sweep" env "CLOUD_RUN_TASK_INDEX": Cloud Run sets that variable itself, and takes it from no workload'],
+  ["a PORT that is not the port",
+    (doc) => { bundleIn(doc, "store").external.env[1].value = "9090"; },
+    'bundle "store" env "PORT": Cloud Run sets that variable itself, and takes it from no workload. It is 8080 there, where the bundle listens, and cluster.toml gives it another value'],
+  ["a PORT that is a secret",
+    (doc) => { bundleIn(doc, "store").external.env[1] = { name: "PORT", secret: "port" }; },
+    'bundle "store" env "PORT": Cloud Run sets that variable itself, and takes it from no workload. It is 8080 there, where the bundle listens, and cluster.toml gives it another value'],
+  ["a secret that Secret Manager could not have, which no row names for this env",
+    (doc) => { placement(doc, "store").secrets.shift(); },
+    'bundle "store" env "PIN": secret "store" version "pin" cannot name a secret of Secret Manager and a version of it, which is a number or latest. If it goes by another name or version in env "prod", a [[bundles.placements.secrets]] row says so'],
+  ["a secret's name that is none there, in a row for this env",
+    (doc) => { placement(doc, "store").secrets[0].secret = "store.pin"; },
+    'bundle "store" env "PIN": secret "store.pin" version "3" cannot name a secret of Secret Manager and a version of it, which is a number or latest'],
+];
+for (const [what, edit, message] of refusals) {
+  test(`refused by name on Cloud Run: ${what}`, async (t) => {
+    const root = exampleIn(t, edit);
+    await assert.rejects(lowerDir({ root, env: "prod" }), { message });
+    assert.deepEqual(readdirSync(root), ["cluster.toml"], "a refusal writes nothing");
+  });
+}
+
+/** What `cloister cluster lower` prints for `env` in `root`, and its exit status. */
+async function lower(root, env) {
+  const said = [];
+  const say = (line) => said.push(line);
+  return { status: await main(["lower", "--dir", root, "--env", env], { log: say, errLog: say, env: {} }), said };
+}
+
+test("a placement row on Cloud Run names a Terraform file, or none", async (t) => {
+  const root = exampleIn(t, (doc) => { placement(doc, "store").manifest = "cloud-run/store.yaml"; });
+  await assert.rejects(lowerDir({ root, env: "prod" }), {
+    message: `${join(root, "cluster.toml")}: bundle "store" placement env "prod": manifest "cloud-run/store.yaml" does not end in ".tf". What \`cluster lower\` writes for a bundle placed on Cloud Run is Terraform (ADR-0070 §2)`,
+  });
+  const none = exampleIn(t, (doc) => { for (const bundle of doc.bundles) without(placement(doc, bundle.name), "manifest"); });
+  assert.deepEqual(await lower(none, "prod"), {
+    status: 2,
+    said: [
+      'cloister cluster lower: no placement row for env "prod" names a manifest, so there is none to write. On Cloud Run a bundle that your own configuration describes needs none, and `cloister inspect` holds its plan to cluster.toml. ' +
+        'To have one written from cluster.toml, add `manifest = "store.tf"` to that row of "store"',
+    ],
+  });
+});
+
+test("a file that is there is kept, and the others refer to the service it makes", async (t) => {
+  const own = 'resource "google_cloud_run_v2_service" "ledger" {\n}\n';
+  const root = exampleIn(t, (doc) => { placement(doc, "ledger").manifest = "cloud-run/ours.tf"; });
+  mkdirSync(join(root, "cloud-run"));
+  writeFileSync(join(root, "cloud-run/ours.tf"), own);
+  const { kept, undescribed } = await lowerDir({ root, env: "prod" });
+  assert.deepEqual({ kept, undescribed }, { kept: ["cloud-run/ours.tf"], undescribed: [] });
+  assert.equal(readFileSync(join(root, "cloud-run/ours.tf"), "utf8"), own);
+  const sweep = readTerraform(readFileSync(join(root, "cloud-run/sweep.tf"), "utf8"));
+  assert.equal(containerIn(sweep).args.args[1], `--ledger=${uri("ledger")}`);
+  assert.equal(resourceIn(sweep, "google_cloud_run_v2_service_iam_member", "sweep_calls_ledger").args.name, ref("google_cloud_run_v2_service.ledger.name"));
+  assert.doesNotMatch(headerOf(sweep), /project_number|make it before/);
+});
+
+test("nothing is written through a link that leads to no file", async (t) => {
+  const root = exampleIn(t);
+  const elsewhere = join(testDirectory(t, "emit-cloud-run-elsewhere-"), "store.tf");
+  mkdirSync(join(root, "cloud-run"));
+  symlinkSync(elsewhere, join(root, "cloud-run/store.tf"));
+  await assert.rejects(lowerDir({ root, env: "prod" }), { code: "EEXIST" });
+  assert.equal(existsSync(elsewhere), false);
+});
+
+test("the command says what it wrote and kept, whose own configuration describes the rest, and what to do next", async (t) => {
+  const root = exampleIn(t);
+  const none = 'cloister cluster lower: wrote none for "ledger", whose placement row names no manifest: your own configuration describes it';
+  const next = [
+    "  next: give the module the variables that each .tf file's header names, plan it, and hold the plan to cluster.toml:",
+    `    cloister inspect --terraform <plan.json> --dir ${root} --env prod`,
+  ];
+  const files = ["store", "web", "prices", "stock", "sweep", "values"].map((name) => join(root, `cloud-run/${name}.tf`));
+  const says = (did) => ({ status: 0, said: [...files.map(did), none, ...next] });
+  assert.deepEqual(await lower(root, "prod"), says((file) => `cloister cluster lower: wrote ${file}`));
+  assert.deepEqual(await lower(root, "prod"), says((file) => `cloister cluster lower: kept ${file} (it exists; a manifest is never overwritten)`));
+  const { status, said } = await lower(root, "local");
+  assert.deepEqual({ status, next: said.filter((line) => line.startsWith("  ")) }, { status: 0, next: [`  next: cloister cluster k8s --dir ${root} --env local --out <dir>`] });
+});

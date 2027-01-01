@@ -51,7 +51,7 @@
 
 import { yamlStreamText } from "../yaml-text.mjs";
 import { kubeletLiteral } from "./kubelet-values.mjs";
-import { URL_SCHEMES, bridgedConnections, connectionsNamedIn, envSource, isExposed, isServiceTarget, joinable, listenAddresses, placementFor, portsFor, rowValue, secretIn, serviceHost, startOf, urlOf } from "./connections.mjs";
+import { MANIFEST_KINDS, URL_SCHEMES, bridgedConnections, connectionsNamedIn, envSource, isExposed, isServiceTarget, joinable, listenAddresses, placementFor, portsFor, rowValue, secretIn, serviceHost, startOf, urlOf } from "./connections.mjs";
 import { serviceNameProblem } from "./names.mjs";
 import { knativeWires } from "./emit-k8s.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL } from "./knative-routes.mjs";
@@ -64,15 +64,11 @@ import { isApiServer } from "./outside.mjs";
 import { needsRoot, rightsOf } from "./privileges.mjs";
 import { hostStart, workerConnections } from "./worker-connections.mjs";
 
-
 /** A Kubernetes Secret name is a DNS subdomain; a key is a short identifier. */
 const isSecretName = (name) => name.length <= 253 && /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/.test(name);
 const isSecretKey = (key) => /^[-._a-zA-Z0-9]+$/.test(key);
 
 const LABEL = "app.kubernetes.io/name";
-
-/** The placement kinds this module writes a workload for. */
-export const LOWERED_KINDS = Object.freeze(["kubernetes", "knative"]);
 
 /** The port a URL scheme implies, so it is left out of the address. */
 const IMPLIED = Object.freeze({ http: 80 });
@@ -113,7 +109,7 @@ function clusterEndpoint(c, env, byName, fromKind, where) {
   const bundle = byName.get(target.bundle);
   const kind = placementFor(bundle, env);
   // kubernetes and knative share a cluster network and one address form.
-  if (!LOWERED_KINDS.includes(kind) || !joinable(fromKind, kind)) {
+  if (!MANIFEST_KINDS.includes(kind) || !joinable(fromKind, kind)) {
     throw new Error(
       `${where}: connection "${c.name}" reaches "${target.bundle}", which is placed "${kind}" for env "${env}". ` +
         `An address across placements needs LLO's broker, which nothing lowers yet`,
@@ -435,7 +431,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
     }),
   )];
   const header = headerOf({
-    name, env, external, source, pinnedBy, starts: "when the pod starts", declared: [...literal, ...limitLines(limits)], bound, secrets, inside,
+    name, env, external, source, pinnedBy, starts: "when the pod starts", declared: [...literal, ...limitLines(limits)], written: bound, unwritten: inside, provide: secrets,
     what: [...new Set(objects.map(({ kind }) => `a ${kind}`))].join(", ").replace(/, (?=[^,]*$)/, () => " and "),
     tail: [
       ...state.lines, ...gateway.lines, ...rightsLines(bundle), "", ...tokenLines(calls, "kubernetes"), "",
@@ -493,7 +489,7 @@ export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, 
     spec: { template: { metadata: { labels: { [LABEL]: name } }, spec: { ...(calls.length > 0 ? {} : { automountServiceAccountToken: false }), containers: [container] } } },
   };
   const header = headerOf({
-    name, env, external, source, pinnedBy, starts: "when the pod starts", declared: [...literal, ...limitLines(limits)], bound, secrets, inside,
+    name, env, external, source, pinnedBy, starts: "when the pod starts", declared: [...literal, ...limitLines(limits)], written: bound, unwritten: inside, provide: secrets,
     what: "a Knative Service",
     tail: [
       ...rightsLines(bundle),
