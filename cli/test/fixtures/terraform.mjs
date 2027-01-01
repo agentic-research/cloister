@@ -100,7 +100,8 @@ export function readTerraform(text) {
     take("{");
     for (match(/\s*/y); !next("}"); match(/\s*/y)) {
       if (next("#")) { note.push(comment()); continue; }
-      const name = match(/[a-z][a-z0-9_]*/y);
+      // A key that is no name is written as a text.
+      const name = next('"') ? quoted() : match(/[a-z][a-z0-9_]*/y);
       match(/ */y);
       if (next("=")) {
         take("=");

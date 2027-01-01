@@ -16,8 +16,8 @@
 //   - one apply makes all of it, each object after what it needs, and a second plan has
 //     nothing to change;
 //   - each service and job is what its bundle declares: its image by digest, its command, its
-//     arguments and variables character for character, its secrets, limits and port, and who
-//     may reach it;
+//     arguments and variables character for character, its secrets, limits and port, who may
+//     reach it, and the network that it reaches the others and its database by;
 //   - each account may read the secrets and call the services that cluster.toml gives its
 //     bundle, and there is no other grant.
 //
@@ -29,7 +29,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { readCluster } from "../cli/lib/cluster/cluster-directory.mjs";
-import { addressPieces, envSource, isExposed, listenAddresses, placementFor, placementManifest, placementName, portsFor, secretIn } from "../cli/lib/cluster/connections.mjs";
+import {
+  addressPieces, envSource, isBundleTarget, isExposed, listenAddresses, placementFor, placementManifest, placementName, portsFor, secretIn,
+} from "../cli/lib/cluster/connections.mjs";
 import { importFacts } from "../cli/lib/facts/import.mjs";
 import { buildReport } from "../cli/lib/facts/report.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
@@ -62,17 +64,38 @@ function placedIn({ bundles }, env) {
   }));
 }
 
-/** The services that `cluster lower` writes no file for, which are there before the module is applied. */
-export const madeElsewhere = (cluster, env) => placedIn(cluster, env).filter(({ lowered }) => !lowered).map(({ object }) => object);
+/** Each connection that has a target in `env`, with that target. */
+const targetsIn = ({ connections }, env) => connections.flatMap(({ from, name, targets }) => targets.filter((t) => t.env === env).map((target) => ({ from, name, target })));
 
-/** What a bundle's service or job is by cluster.toml, a label and a text for each part. A service's host is written as its bundle's name in angle brackets. */
-function declaredParts({ bundle }, { bundles, connections }, env) {
+/**
+ * What is there before the module is applied: the services that `cluster lower`
+ * writes no file for, and the databases that Cloud SQL runs, each at an address
+ * of its own.
+ */
+export function madeElsewhere(cluster, env) {
+  const instances = new Set(targetsIn(cluster, env).filter(({ target }) => !isBundleTarget(target)).map(({ target }) => target.cloudSql.instance));
+  return {
+    services: placedIn(cluster, env).filter(({ lowered }) => !lowered).map(({ object }) => object),
+    databases: [...instances].map((instance, i) => ({ instance, address: `10.20.0.${i + 3}` })),
+  };
+}
+
+/**
+ * What a bundle's service or job is by cluster.toml, a label and a text for each
+ * part. The host of a service is written as its bundle's name, and that of a
+ * database as its instance's, in angle brackets.
+ */
+function declaredParts({ bundle }, cluster, env) {
   const { external } = bundle.kind;
-  const calls = new Map(connections.filter((c) => c.from === bundle.name).flatMap((c) => c.targets.filter((t) => t.env === env).map((t) => [c.name, t.bundle])));
-  const forms = (to) => ({ URL: `https://<${to}>`, HOST: `<${to}>`, PORT: "443", ADDR: `<${to}>:443` });
+  const calls = new Map(targetsIn(cluster, env).filter(({ from }) => from === bundle.name).map(({ name, target }) => [name, target]));
+  const forms = (target) => {
+    const [to, port] = isBundleTarget(target) ? [target.bundle, 443] : [target.cloudSql.instance, target.cloudSql.port];
+    return { URL: `https://<${to}>`, HOST: `<${to}>`, PORT: String(port), ADDR: `<${to}>:${port}` };
+  };
   const addresses = listenAddresses(bundle, env);
   const text = (declared, what) => addressPieces(declared, what, addresses).map((piece) => (typeof piece === "string" ? piece : forms(calls.get(piece.connection))[piece.form])).join("");
-  const opens = (name) => portsFor(bundles.find((b) => b.name === name), env).some(({ expose }) => expose === "edge");
+  const inside = (target) => isBundleTarget(target) && !portsFor(cluster.bundles.find((b) => b.name === target.bundle), env).some(({ expose }) => expose === "edge");
+  const called = [...calls.values()];
   const [port] = portsFor(bundle, env).filter(isExposed);
   return [
     ["image", external.image.replace(/:[^:/@]+@/, "@")],
@@ -86,11 +109,11 @@ function declaredParts({ bundle }, { bundles, connections }, env) {
     }),
     ...["cpu", "memory"].filter((field) => external.limits?.[field]).map((field) => [`${field} limit`, external.limits[field]]),
     ...(port ? [["port", `${WIRES[port.appProtocol]} ${port.listen}`], ["reached by", port.expose === "edge" ? "INGRESS_TRAFFIC_ALL, by anyone" : "INGRESS_TRAFFIC_INTERNAL_ONLY, by its callers"]] : []),
-    ["leaves by", [...calls.values()].every(opens) ? "Cloud Run's own network" : `ALL_TRAFFIC through ${SUBNETWORK}`],
+    ["leaves by", called.some(inside) ? `ALL_TRAFFIC through ${SUBNETWORK}` : called.every(isBundleTarget) ? "Cloud Run's own network" : `PRIVATE_RANGES_ONLY through ${SUBNETWORK}`],
   ];
 }
 
-/** What was made, as `declaredParts` gives it, with each of a service's hosts as its bundle's name. */
+/** What was made, as `declaredParts` gives it, with each of `hosts` as what it is the host of. */
 function madeParts(made, hosts) {
   const { containers: [container, ...others], vpcAccess } = made.template.template ?? made.template;
   const text = (sent) => hosts.reduce((all, [host, name]) => all.replaceAll(host, () => `<${name}>`), sent);
@@ -134,7 +157,10 @@ export function differences(cluster, env, { asked, made, policies }) {
   const placed = placedIn(cluster, env);
   const lowered = placed.filter((p) => p.lowered);
   // A longer host first: another may end with the whole of a shorter one.
-  const hosts = placed.flatMap(({ bundle, object }) => hostsOf(object.split("/").at(-1), REGION).map((host) => [host, bundle.name])).sort(([a], [b]) => b.length - a.length);
+  const hosts = [
+    ...placed.flatMap(({ bundle, object }) => hostsOf(object.split("/").at(-1), REGION).map((host) => [host, bundle.name])),
+    ...madeElsewhere(cluster, env).databases.map(({ instance, address }) => [address, instance]),
+  ].sort(([a], [b]) => b.length - a.length);
   const lines = [];
 
   const accounts = new Map();
@@ -153,7 +179,7 @@ export function differences(cluster, env, { asked, made, policies }) {
   // Each grant that cluster.toml calls for: who has which role on what.
   const grants = new Map();
   const grant = (from, role, object, says) => accounts.has(from) && grants.set(`${account(accounts.get(from))} ${role} ${object}`, says);
-  const calls = cluster.connections.flatMap(({ from, targets }) => targets.filter((t) => t.env === env).map(({ bundle }) => ({ from, to: bundle })));
+  const calls = targetsIn(cluster, env).filter(({ target }) => isBundleTarget(target)).map(({ from, target }) => ({ from, to: target.bundle }));
   for (const { from, to } of calls) grant(from, CALLS, placed.find(({ bundle }) => bundle.name === to).object, `"${from}" may call "${to}"`);
   for (const { bundle } of lowered) {
     for (const row of bundle.kind.external.env ?? []) {
@@ -197,8 +223,8 @@ async function main() {
     const authority = testAuthority("lowered-cloud-run");
     const trusted = join(work, "authority.pem");
     writeFileSync(trusted, authority.certificate);
-    const elsewhere = madeElsewhere(cluster, ENV);
-    google = await standIn(authority.issue([...HOSTS]), elsewhere);
+    google = await standIn(authority.issue([...HOSTS]), madeElsewhere(cluster, ENV));
+    const there = google.made.size;
     // What the shell holds stays out of it: an operator's may hold what reaches their own projects.
     const env = {
       PATH: process.env.PATH, HOME: work, TMPDIR: work, HTTPS_PROXY: google.url, SSL_CERT_FILE: trusted, GOOGLE_OAUTH_ACCESS_TOKEN: "placeholder",
@@ -233,7 +259,7 @@ async function main() {
     const differs = differences(cluster, ENV, google);
     check(differs.length === 0, `Google is asked for what cluster.toml declares${differs.map((line) => `\n  ${line}`).join("")}`);
     check(google.refused.length === 0, `no other host is asked for anything${google.refused.map((host) => `\n  ${host}`).join("")}`);
-    return ended(`${google.made.size - elsewhere.length} objects, as cluster.toml declares them`);
+    return ended(`${google.made.size - there} objects, as cluster.toml declares them`);
   } finally {
     for (const { method, path, status } of google?.asked ?? []) if (status !== 200) say(`      the stand-in answered ${status} to ${method} ${path}`);
     await google?.close();

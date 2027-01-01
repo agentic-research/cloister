@@ -491,10 +491,10 @@ struct ConnectionTarget $Traits.doc("What answers a connection in one environmen
   kubernetesService @3 :KubernetesServiceTarget = () $Traits.doc("A Kubernetes Service cloister does not place, in place of bundle and port. Only a bundle placed kubernetes or knative in this env may name one.");
   # A database beside a program on Cloud Run, which on a local cluster is a
   # bundle of its own. Only a bundle placed cloudRun in this env may name one:
-  # how its program reaches the instance is in the deployment, which cloister
-  # reads and does not write, and every other placement is given an address by
-  # cloister, which an instance's connection name is not. Nothing cloister
-  # writes holds the edge, so its strength is "none" (ADR-0070 §3).
+  # its Terraform has the address, which the instance's operator gives
+  # (ADR-0070 §2), and every other placement is given an address by cloister,
+  # which an instance's connection name is not. Nothing cloister writes holds
+  # the edge, so its strength is "none" (ADR-0070 §3).
   # Append-only ordinal per ADR-0004.
   cloudSql @4 :CloudSqlTarget = () $Traits.doc("A database that Cloud SQL runs, in place of bundle and port. Only a bundle placed cloudRun in this env may name one.");
 }

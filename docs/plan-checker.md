@@ -289,9 +289,10 @@ port = 5432
 
 The instance is named by its connection name, which its Overview page in the
 Google Cloud console shows. So far only a bundle placed `cloudRun` in that
-environment may have such a target. The connection's `appProtocol` is
-`art.postgres` or `art.mysql`. Cloister has no label for SQL Server's, so give
-it one of the form `x-<vendor>-<protocol>`.
+environment may have such a target. Its Terraform may be yours, or [written from
+`cluster.toml`](deployment/cloud-run.md#a-database-that-cloud-sql-runs). The
+connection's `appProtocol` is `art.postgres` or `art.mysql`. Cloister has no
+label for SQL Server's, so give it one of the form `x-<vendor>-<protocol>`.
 
 What the program is given names the connection, and is declared once:
 
