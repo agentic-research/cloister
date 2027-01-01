@@ -783,6 +783,9 @@ Everything a workload is started with is sorted by what it is:
 | An env value from a secret reference | An env row with `secret`. |
 | An env value taken from a variable, or anything else unresolved | **Not drafted.** Named at the top of the draft, with where it comes from. |
 
+*Amended 2027-01-01:* an address in an argument, or among other text in a value,
+is drafted as the name of the connection to it (below).
+
 **Env is read from the plan's configuration, not its planned values.** A
 provider may mark a whole env block sensitive because one variable in it is.
 The planned values are then withheld, all of them. The configuration still
@@ -832,12 +835,12 @@ rows before it, and one in the command or args from the whole list. Where
 these inputs do not show what kubelet gives for a reference (a row after it,
 a Secret's value, a ConfigMap or Secret read whole, a variable kubelet sets
 for a Service), the value is `unknown` and is not drafted. Neither is text
-built from a value that may differ by environment, unless it is a workload's
-address. Cloud Run expands no reference: its API reference says "Variable
-references are not supported in Cloud Run" of a container's command, args
-and env values, so its values are read as written. Which pass each forwarded
-kind's values go through is one table (`VALUE_PASS`), and a test holds it to
-every forwarded kind, so a kind added later is decided there.
+built from a value that may differ by environment, unless that value is a
+workload's address. Cloud Run expands no reference: its API reference says
+"Variable references are not supported in Cloud Run" of a container's command,
+args and env values, so its values are read as written. Which pass each
+forwarded kind's values go through is one table (`VALUE_PASS`), and a test holds
+it to every forwarded kind, so a kind added later is decided there.
 
 An address whose port is given through a reference that is not shown
 (`http://ledger.ops.svc:$(LEDGER_PORT)`) names no known port, and never the
@@ -1072,7 +1075,41 @@ value = "app@tcp(${CLOISTER_CONNECTION_ADDR_orders-db})/shop"
 - **A draft writes no such text.** `inspect --draft` copies an argument as the
   plan has it, and binds a variable whose whole value is a workload's address to
   the connection. It leaves out one whose port speaks a protocol with no URL
-  form, and says what to write.
+  form, and says what to write. *Amended 2027-01-01:* it writes them, as the next
+  section says.
+
+#### A draft names a connection where a text has its address (amendment 2027-01-01)
+
+A draft copied an argument, and a value that has an address among other text, as
+the plan has them. That address is one environment's: a bundle drafted from
+production and lowered for a second cluster was started with production's host.
+So a draft writes what stands for each (above), and each placement writes its
+own in.
+
+| In an argument or an env value of the plan | In the draft |
+|---|---|
+| The address of a drafted workload that it has a connection to | The connection's token in its place: its URL where the text has that, else its host, with the port where the text states one. The text around it is kept. |
+| A variable that is such a URL and a path, and nothing else | An env row with `connection`, as before. |
+| Its own address; one of a workload that is not drafted, or of a Service where the plan does not show which workload answers; one at another port than the connection is dialled at | **The text as it is**, which is right in this environment alone. The header says whose it is, and where. |
+| A host with no port beside it | The host's token. The header says that the port is given elsewhere, or that the scheme before it states one for every environment. |
+| A variable taken from elsewhere that is a host, or a host and a port, and nothing else | An env row with the token: wherever it is taken from, it is that address. |
+| A variable taken from elsewhere that has more in its text | Not drafted, as before. The header says which token stands for the address. |
+
+- **A draft still checks clean against the plan it was drafted from.** The check
+  reads each text around its tokens, and holds the address the plan has there to
+  the connection (above).
+- **Where a peer dials another number than the program listens on, the
+  placement's `ports` row says so.** It is 80 for a Knative Service, and for
+  another workload of one port the number that the plan's texts give, where they
+  give one (443 for a Cloud Run service that listens on 8080). Without the row
+  the check would hold an address to the number the program listens on.
+- **Which port an address reaches is not read.** A plan's Service says which
+  number leads to which port, and the mapping reads neither. So a connection
+  goes to the first port a workload declares, as before, and the header says so
+  where it declares several, or where its one port is dialled at two numbers.
+- **Any other host is copied, and the header does not name it.** A public API's
+  is the same in every environment, and a database's private address may not be.
+  Nothing in a plan's text tells the two apart.
 
 #### What it does not do
 
@@ -1098,6 +1135,8 @@ value = "app@tcp(${CLOISTER_CONNECTION_ADDR_orders-db})/shop"
 - **A path the plan appends to an address is not read** (`"${uri}/sweep"`).
   The configuration lists what a value references, not the text around it.
   The draft says so for each such row, and `path` is where to put it back.
+  *Amended 2027-01-01:* that is where the address is known only after apply.
+  Where the plan has the text, what is around the address is read from that.
 - A probe, a resource limit, a volume, a service account: not in the bundle,
   so not written. (*Amended 2026-12-31:* a bundle's CPU and memory limits are
   written since [ADR-0088](0088-a-bundles-cpu-and-memory-are-declared-once-and-applied-exactly.md),
@@ -1154,6 +1193,7 @@ value = "app@tcp(${CLOISTER_CONNECTION_ADDR_orders-db})/shop"
 | §7 Lower a connection binding to a microVM | built (`runtime plan`): the address the grant presents in the guest, `127.0.0.1:<guestPort>`, as a variable, or for a Worker's binding on workerd's command line (ADR-0075 §15). Not run on a live microVM in CI |
 | §7 Lower a secret binding to a microVM | refused: a launch plan carries no secret, and the credential path into a guest is the vault |
 | §7 An address inside a text (`${CLOISTER_CONNECTION_ADDR_<connection>}` and its like in `args` and an env row's `value`, amendment of 2026-12-31) | built: written for compose, Kubernetes, Knative, a microVM and a run on this host by one function (`rowValue`), and read back by `inspect --env` |
+| §7 A draft that names a connection where a text of the plan has its address (amendment of 2027-01-01) | built (`inspect --draft`, `cli/lib/facts/drafted-texts.mjs`); drafted from a plan on Cloud Run, Kubernetes and Knative, and lowered for a second environment, in a test |
 | §4 A bundle's name per environment (`[[bundles.placements]] name`) | built: used by `inspect --env`, which reports a bundle placed there under a name no resource has, and an environment `cluster.toml` places nothing in (amendment 2026-12-01). Where a bundle goes by another name, a resource of its own name is not it (amendment 2026-12-04) |
 | §4 A workload drafted under the bundle name the operator gives, with its own name on the `--env` row (`inspect --draft --bundle`, amendment of 2026-12-04) | built; run in CI (`task smoke:lowered-drafted`), where GCP's names differ from kind's |
 | §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | built (`inspect --env`): placement, runs, container, image, command, env and ports, and a host's addresses on workerd's command line (ADR-0075 §15), each found `evidenced`, `contradicted`, `undeclared` or `unknown` by name, never by value; the draft reads env as the check does. Run in CI (`task smoke:lowered-drafted`) |
