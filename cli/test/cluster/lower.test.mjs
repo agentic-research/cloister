@@ -686,7 +686,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     // binding, the workload that reads the one and has the other. cloister
     // writes no Namespace beside one the operator states.
     const [NAMESPACE, SECRET, RIGHTS, WORKLOAD] = ["10-1-reader-namespace.yaml", "10-2-reader-secret.yaml", "10-3-reader-rights.yaml", "10-4-reader.yaml"];
-    assert.deepEqual(readdirSync(join(dir, "k8s/reader")).sort(), [NAMESPACE, SECRET, RIGHTS, WORKLOAD, "20-networkpolicy.yaml"]);
+    assert.deepEqual(readdirSync(join(dir, "k8s/reader")).sort(), [NAMESPACE, SECRET, RIGHTS, WORKLOAD, "20-networkpolicy.yaml", "20-resourcequota.yaml"]);
     for (const [copy, source] of [[NAMESPACE, "reader-namespace.yaml"], [SECRET, "reader-secret.yaml"], [RIGHTS, "reader-rights.yaml"], [WORKLOAD, "reader.yaml"]]) {
       assert.equal(readFileSync(join(dir, "k8s/reader", copy), "utf8"), readFileSync(join(dir, source), "utf8"), `${copy} is not ${source}, byte for byte`);
     }

@@ -109,7 +109,7 @@ cluster ([ADR-0070](../adr/0070-placements-and-channel-strength.md)):
 
 ```sh
 cloister cluster lower --env prod             # the manifest each placement row names
-cloister cluster k8s --env prod --out k8s     # checked, with namespaces and NetworkPolicies
+cloister cluster k8s --env prod --out k8s     # checked, with what holds each bundle's pods
 ```
 
 `cluster lower` writes each manifest from the bundle as `cluster.toml`
@@ -117,8 +117,9 @@ declares it: a Deployment and a Service on Kubernetes (a Job instead, for
 a bundle declared `runs = "job"`), or a Knative Service. It never
 overwrites a manifest that exists. `cluster k8s` holds each manifest to
 the declared ports and connections, copies it unchanged, and adds its
-namespace and its NetworkPolicies. It reads a manifest as `kubectl` does, a list
-of any kind and a `<<` merge included, and refuses what it cannot read alike, by
+namespace, its NetworkPolicies and, for a bundle placed `kubernetes`, a
+ResourceQuota. It reads a manifest as `kubectl` does, a list of any kind and a
+`<<` merge included, and refuses what it cannot read alike, by
 its line. Beside them it writes `apply.sh`, which
 applies each directory, `leftovers.sh`, which lists the bundles on the cluster
 that have none, and `kind.conf`, for a local kind cluster. Neither command
@@ -202,6 +203,14 @@ The namespace `cluster k8s` writes for a bundle placed `kubernetes` is held to
 Kubernetes' `baseline` level, so the cluster refuses such a pod whoever makes it
 ([ADR-0078](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)
 §11, §12).
+
+A cluster has two priorities for its own pods, `system-cluster-critical` and
+`system-node-critical`, and `cluster k8s` refuses a pod that names either
+(`priorityClassName`). The ResourceQuota it writes has the cluster refuse any
+other such pod in the namespace of a bundle placed `kubernetes`. It counts
+nothing else, and a quota of your own holds beside it. Where a bundle's pods are
+to go before others', name a PriorityClass that is applied apart from these
+manifests.
 
 A pod's volume is what its namespace holds, a claim, an image or a directory of
 the pod's own. `cluster k8s` refuses one that the pod's node gets from

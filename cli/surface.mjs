@@ -514,7 +514,8 @@ export const COMMANDS = [
       "manifest's Services against the ports cluster.toml declares, copies the " +
       "manifest unchanged, and adds an overlay in a namespace named after the " +
       "bundle: the Namespace, which has the cluster refuse a pod that asks for what is its " +
-      "node's (Kubernetes' level \"baseline\"), and three NetworkPolicies. One refuses every caller but the " +
+      "node's (Kubernetes' level \"baseline\"), a ResourceQuota, which has it refuse a pod of the two priorities that a cluster has " +
+      "for its own, system-cluster-critical and system-node-critical, and three NetworkPolicies. One refuses every caller but the " +
       "bundle's own pods, one admits the pods of each bundle that declares a connection into it, " +
       "and one says what its pods may call. Its pods are every pod its manifest runs, whether or " +
       "not a Service selects them. Each policy has one name whatever cluster.toml declares, so applying the directory again " +
@@ -580,8 +581,8 @@ export const COMMANDS = [
       "with expose = \"edge\" does, or one a microvm bundle dials: type NodePort or LoadBalancer is " +
       "refused otherwise, and so is the hostPort of any other port of a container. " +
       "Each pod of a bundle, kubernetes or knative, is a guest of its node (ADR-0078 §12): one that asks " +
-      "for its node's network, processes or files, for a privileged container, or for less to hold it " +
-      "there, is refused by the field that asks. So is one with a volume that its node gets from elsewhere, such as an nfs share: " +
+      "for its node's network, processes or files, for a privileged container, for a priority that the cluster has for its own pods, " +
+      "or for less to hold it there, is refused by the field that asks. So is one with a volume that its node gets from elsewhere, such as an nfs share: " +
       "a volume is what the pod's namespace holds, a claim or an image. Each container keeps what its bundle declares of root's " +
       "rights and no more (needsRoot, and a port below 1024), and its securityContext says so: it drops " +
       "the others, sets allowPrivilegeEscalation to false and names a seccompProfile. One that does not " +
