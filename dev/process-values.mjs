@@ -71,7 +71,7 @@ function entriesOf(bytes, what) {
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
 
 /** Text as a reader can see it: quoted, each character outside printable ASCII as its escape. */
-function quoted(text) {
+export function quoted(text) {
   return JSON.stringify(text).replace(/[^\x20-\x7e]/gu, (c) => {
     const point = c.codePointAt(0);
     return point > 0xffff ? `\\u{${point.toString(16)}}` : `\\u${point.toString(16).padStart(4, "0")}`;

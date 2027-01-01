@@ -281,11 +281,14 @@ is the bundle, declared once. Four decisions follow.
      contract adds `PORT` to a service's ingress container only, and a
      service's bundle is that container (decision 4). A variable set twice in
      one container is `unknown`.
-   - **`port`**, by number, and by protocol where the inputs declare one. A
-     provider's default port, where the workload declares none, is said to
-     be assumed. A port the bundle listens on and the workload does not
-     declare is `contradicted` only where the mapping says the platform
-     serves a container on the ports it declares and no other (`ports.only`).
+   - **`port`**, by number, and by protocol where the inputs declare one.
+     *(Since 2027-01-01 by what carries it: Cloud Run and Knative say which
+     version of HTTP a port is served as, `http1` or `h2c`, and gRPC and MCP
+     are spoken over HTTP.)* A provider's default port, where the workload
+     declares none, is said to be assumed. A port the bundle listens on and
+     the workload does not declare is `contradicted` only where the mapping
+     says the platform serves a container on the ports it declares and no
+     other (`ports.only`).
      Cloud Run's reference says of a container's ports, "Only a single port
      can be specified" (v2 and v1). Elsewhere a container may serve a port it
      does not declare, so it is `unknown`.

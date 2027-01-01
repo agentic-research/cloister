@@ -278,6 +278,22 @@ test("a manifest that exists is never overwritten", async () => {
   });
 });
 
+test("two bundles that name one manifest file are refused by name, and neither is written", async () => {
+  const one = editToml(HAND, (doc) => { named(bundleIn(doc, "payments").placements.map((p) => ({ name: p.env, p })), "local").p.manifest = "orders.yaml"; });
+  await inDir(one, async (dir) => {
+    const before = readdirSync(dir);
+    await assert.rejects(lowerDir({ root: dir, env: "local" }), new Error(
+      'bundle "payments" names orders.yaml as its manifest for env "local", and so does bundle "orders". ' +
+        "`cloister cluster lower` writes one bundle's manifest to a file. Name another file in one of the two placement rows",
+    ));
+    assert.deepEqual(readdirSync(dir), before);
+    // A file that is there is its operator's, whoever names it.
+    writeFileSync(join(dir, "orders.yaml"), "# mine\n");
+    assert.deepEqual((await lowerDir({ root: dir, env: "local" })).written, ["jobs/nightly.yaml"]);
+    assert.equal(readFileSync(join(dir, "orders.yaml"), "utf8"), "# mine\n");
+  });
+});
+
 const refusals = [
   ["an env row with a value and a connection", (t) => t.replace('name = "PAYMENTS_URL"\n', 'name = "PAYMENTS_URL"\nvalue = "x"\n'),
     /bundle "orders" env "PAYMENTS_URL" sets value and connection: a variable's value comes from exactly one of value, connection or secret/],
@@ -530,6 +546,13 @@ test("Knative lowering refuses what a Knative Service cannot be, and writes noth
     // Lowered as declared; the existing check then says what is missing.
     await assert.rejects(emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") }), /port "http" is dialled on 9090 in cluster\.toml, but a Knative Service is reached on port 80.*Add a \[\[bundles\.placements\.ports\]\] row/);
   });
+  // What is not HTTP has no wire there, and of a vendor's protocol nothing says that it has.
+  for (const label of ["art.tcp", "x-myorg-rpc"]) {
+    await inDir(editToml(KNATIVE, (doc) => { bundleIn(doc, "orders").ports[0].appProtocol = label; }), async (dir) => {
+      await assert.rejects(lowerDir({ root: dir, env: "local" }), new Error(`bundle "orders" port "http" speaks "${label}", which Knative has no wire for; a Knative Service serves HTTP only`));
+      assert.deepEqual(readdirSync(dir), ["cluster.toml"]);
+    });
+  }
 });
 
 test("a draft placed on Knative sets each port's dialled number, and keeps a job on Kubernetes", async () => {

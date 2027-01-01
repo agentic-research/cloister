@@ -53,12 +53,11 @@ import { yamlStreamText } from "../yaml-text.mjs";
 import { kubeletLiteral } from "./kubelet-values.mjs";
 import { URL_SCHEMES, bridgedConnections, connectionsNamedIn, envSource, isExposed, isServiceTarget, joinable, listenAddresses, placementFor, portsFor, rowValue, secretIn, serviceHost, startOf, urlOf } from "./connections.mjs";
 import { serviceNameProblem } from "./names.mjs";
-import { KNATIVE_WIRES } from "./emit-k8s.mjs";
+import { knativeWires } from "./emit-k8s.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL } from "./knative-routes.mjs";
-import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
-import { bundleLimits } from "./limits.mjs";
 import { dialerOf, placedConnections, placedEnvRows } from "./hosts.mjs";
 import { securityContext } from "./k8s-privileges.mjs";
+import { addressInSecret, addressesOf, boundTo, headerOf, limitsOf, requireWorkload, workloadImage } from "./lowered-file.mjs";
 import { loweredGateway } from "./manifest-gateway.mjs";
 import { loweredState } from "./manifest-state.mjs";
 import { isApiServer } from "./outside.mjs";
@@ -143,9 +142,6 @@ function podAddresses(bundle, { byName, connections, env, kind }) {
   };
 }
 
-/** The addresses a text names (`connectionsNamedIn`), in words. */
-const addressesOf = (names) => (names.length === 1 ? `the address of connection "${names[0]}"` : `the addresses of connections ${names.map((name) => `"${name}"`).join(" and ")}`);
-
 /**
  * A bundle's env rows as Kubernetes `env` entries, with what each one is, and
  * how its workerd is started when it names a Worker (`hostStart`): the flags,
@@ -207,18 +203,15 @@ function podEnv(bundle, { byName, connections, env, kind, declared }) {
       // connection, when it is in a file the placement row lists (ADR-0070 §2,
       // amendment of 2026-12-08). The header says so where the operator is
       // told to create it. A secret that holds anything else has no such line.
+      const address = addressInSecret(row, named);
       secrets.push(
-        `env ${row.name}: create Secret "${secret}" with key "${key}" in namespace "${name}". Its value is not in cluster.toml` +
-          (row.connection || named.length > 0
-            ? `. cluster.toml says ${row.connection ? `it holds the address of connection "${row.connection}"${row.path ? `, with "${row.path}" appended` : ""}` : `its text names ${addressesOf(named)}`}: ` +
-              "write the address for this placement into it. " +
-              "If you keep that Secret in a file, list the file in this placement row's extraManifests: " +
-              "`cloister cluster k8s` then reads the address and holds it to the connection"
-            : ""),
+        `env ${row.name}: create Secret "${secret}" with key "${key}" in namespace "${name}". Its value is not in cluster.toml${address}` +
+          (address === "" ? "" : ". If you keep that Secret in a file, list the file in this placement row's extraManifests: " +
+            "`cloister cluster k8s` then reads the address and holds it to the connection"),
       );
     } else {
       rows.push({ name: row.name, value: kubeletLiteral(rowValue(row, addresses)) });
-      if (source === "connection") bound.push(`env ${row.name}: the address of connection "${row.connection}"${row.path ? `, with "${row.path}" appended` : ""}`);
+      if (source === "connection") bound.push(`env ${row.name}: ${boundTo(row)}`);
       else if (named.length > 0) bound.push(`env ${row.name}: ${addressesOf(named)}, in the text cluster.toml gives`);
       else literal.push(`env ${row.name}`);
     }
@@ -226,91 +219,8 @@ function podEnv(bundle, { byName, connections, env, kind, declared }) {
   return { rows, literal, bound, secrets, inside, flags, addresses };
 }
 
-/** The header every lowered manifest starts with, a comment line each: where each part came from. */
-function headerOf({ name, env, what, external, source, literal, bound, secrets, inside, tail, pinnedBy, resources = {} }) {
-  const section = (title, items) => (items.length ? [title, ...items.map((i) => `  - ${i}`)] : []);
-  // An image an input names is not declared in cluster.toml, so a bundle may
-  // have nothing in these.
-  const sections = [
-    ...section("As cluster.toml declares it:", [
-      ...(source.by === "operator" ? ["image"] : []), ...(external.entryPoint ? ["command"] : []), ...(external.args?.length ? ["args"] : []), ...literal,
-      ...Object.keys(resources.limits ?? {}).map((field) => `its ${field} limit, which its request defaults to`),
-    ]),
-    ...section("Written for this placement:", bound),
-    ...section("Nothing written here:", inside),
-    ...section("For you to provide:", secrets),
-  ];
-  return [
-    `LOWERED. Written by \`cloister cluster lower\` from cluster.toml, for env "${env}".`,
-    `"${name}" as ${what}. Read it before you apply it.`,
-    "",
-    ...imageLines(source, pinnedBy),
-    "",
-    ...(sections.length ? [...sections, ""] : []),
-    ...tail,
-  ];
-}
-
-/**
- * What the header says of the image: where it is named when cluster.toml does
- * not name it (ADR-0038), and which file pins its digest (ADR-0083).
- */
-function imageLines(source, pinnedBy) {
-  const named = {
-    operator: [],
-    producer: [
-      `Its image is the one input "${source.input}" publishes for it: cluster.lock.toml records`,
-      `it at [[inputs.${source.input}.ociBundles]] (ADR-0038).`,
-    ],
-    input: [
-      "Its image is the one the inputs that run in it name: cluster.lock.toml records it",
-      `at [inputs.${source.input}.oci] (ADR-0038, ADR-0089 §5).`,
-    ],
-  }[source.by];
-  return [
-    ...named,
-    ...(pinnedBy
-      ? [`Its image runs by the digest ${pinnedBy} (ADR-0083).`]
-      : [
-        `Its image ${source.ref} is not pinned by digest: it runs whatever its tag names`,
-        "when the pod starts. `cloister cluster resolve` pins one that names a registry (ADR-0083).",
-      ]),
-  ];
-}
-
-/**
- * A bundle's workload and the image it runs, which every placement runs
- * (`decidedImage`, ADR-0083 §1): refused when the bundle is not external, or
- * nothing decides its image.
- */
-function requireWorkload(bundle, lock, declared) {
-  const external = bundle.kind?.external;
-  if (!external) throw new Error(`bundle "${bundle.name}" is not an external bundle; only an external bundle has a workload to write`);
-  const { source, why } = decidedImage(lock, bundle.name, declared);
-  if (source === null) throw new Error(why);
-  return { external, source };
-}
-
-/**
- * The image a workload runs (ADR-0083 §1), and which file pins its digest:
- * cluster.toml when the operator's image writes it, otherwise the lock.
- */
-function workloadImage(source) {
-  if (!parseImageRef(source.ref).digest) return { image: source.ref, pinnedBy: null };
-  const written = source.by === "operator" && parseImageRef(source.declared).digest;
-  return { image: source.ref, pinnedBy: written ? "cluster.toml writes" : "cluster.lock.toml pins" };
-}
-
-/**
- * A container's `resources`: the limits the bundle declares, as declared, and
- * no requests, which Kubernetes defaults to the limits (ADR-0088 §3). Empty
- * when the bundle declares none.
- */
-function resourcesOf(bundle) {
-  const { cpu, memory } = bundleLimits(bundle);
-  const limits = { ...(cpu ? { cpu: cpu.text } : {}), ...(memory ? { memory: memory.text } : {}) };
-  return Object.keys(limits).length ? { limits } : {};
-}
+/** What the header says of each limit: with no requests here, Kubernetes defaults each to its limit (ADR-0088 §3). */
+const limitLines = (limits) => Object.keys(limits).map((field) => `its ${field} limit, which its request defaults to`);
 
 /** What a lowered manifest's header says of the rights its program keeps. */
 const rightsLines = (bundle) => needsRoot(bundle)
@@ -454,7 +364,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
   if (ports.length) assertServiceName(name, "exposes a port, so it is lowered with a Service named after it, which a peer dials");
   const job = external.runs === "job";
   const { rows, literal, bound, secrets, inside, flags, addresses } = podEnv(bundle, { byName, connections, env, kind: "kubernetes", declared });
-  const resources = resourcesOf(bundle);
+  const limits = limitsOf(bundle);
   const labels = () => ({ [LABEL]: name });
   const metadata = () => ({ name, namespace: name, labels: labels() });
   const state = loweredState(bundle, { namespace: name, labels: labels() });
@@ -468,7 +378,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
     ...started(external, addresses, flags),
     ...(ports.length ? { ports: ports.map((p) => ({ name: p.name, containerPort: p.listen })) } : {}),
     ...(rows.length ? { env: rows } : {}),
-    ...(resources.limits ? { resources } : {}),
+    ...(Object.keys(limits).length ? { resources: { limits } } : {}),
     ...(volumeMounts.length ? { volumeMounts } : {}),
     securityContext: securityContext({ root: needsRoot(bundle), rights: rightsOf(bundle, env) }, "kubernetes"),
   };
@@ -525,7 +435,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
     }),
   )];
   const header = headerOf({
-    name, env, external, source, literal, bound, secrets, inside, pinnedBy, resources,
+    name, env, external, source, pinnedBy, starts: "when the pod starts", declared: [...literal, ...limitLines(limits)], bound, secrets, inside,
     what: [...new Set(objects.map(({ kind }) => `a ${kind}`))].join(", ").replace(/, (?=[^,]*$)/, () => " and "),
     tail: [
       ...state.lines, ...gateway.lines, ...rightsLines(bundle), "", ...tokenLines(calls, "kubernetes"), "",
@@ -558,12 +468,12 @@ export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, 
     throw new Error(`${where} exposes ${ports.length} ports; a Knative Service serves exactly one`);
   }
   const [port] = ports;
-  const wires = Object.hasOwn(KNATIVE_WIRES, port.appProtocol) ? KNATIVE_WIRES[port.appProtocol] : [];
+  const wires = knativeWires(port.appProtocol) ?? [];
   if (wires.length === 0) {
     throw new Error(`${where} port "${port.name}" speaks "${port.appProtocol}", which Knative has no wire for; a Knative Service serves HTTP only`);
   }
   const { rows, literal, bound, secrets, inside, flags, addresses } = podEnv(bundle, { byName, connections, env, kind: "knative", declared });
-  const resources = resourcesOf(bundle);
+  const limits = limitsOf(bundle);
   const container = {
     name,
     image,
@@ -571,7 +481,7 @@ export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, 
     // Knative reads the wire from the port's name, and routes to this number.
     ports: [{ name: wires[0], containerPort: port.listen }],
     ...(rows.length ? { env: rows } : {}),
-    ...(resources.limits ? { resources } : {}),
+    ...(Object.keys(limits).length ? { resources: { limits } } : {}),
     securityContext: securityContext({ root: needsRoot(bundle), rights: rightsOf(bundle, env) }, "knative"),
   };
   const calls = apiCalls(name, { byName, connections, env });
@@ -583,7 +493,7 @@ export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, 
     spec: { template: { metadata: { labels: { [LABEL]: name } }, spec: { ...(calls.length > 0 ? {} : { automountServiceAccountToken: false }), containers: [container] } } },
   };
   const header = headerOf({
-    name, env, external, source, literal, bound, secrets, inside, pinnedBy, resources,
+    name, env, external, source, pinnedBy, starts: "when the pod starts", declared: [...literal, ...limitLines(limits)], bound, secrets, inside,
     what: "a Knative Service",
     tail: [
       ...rightsLines(bundle),

@@ -20,7 +20,7 @@ import { parseAllDocuments } from "yaml";
 
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { ADDRESS_FAIL_ON, ADDRESS_FAIL_ON_RETIRED, addressNotes, bridgedEdges, KNATIVE_WIRES, lowerK8s, nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
+import { ADDRESS_FAIL_ON, ADDRESS_FAIL_ON_RETIRED, addressNotes, bridgedEdges, knativeWires, lowerK8s, nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
 import { addressesIn, clusterService, startedPods, textsOf, tokenForm } from "../../lib/cluster/manifest-addresses.mjs";
 import { manifestObjects } from "../../lib/cluster/manifest-objects.mjs";
 import { hostPorts, WORKLOADS } from "../../lib/cluster/manifest-pods.mjs";
@@ -953,8 +953,15 @@ test("the right wire passes: gRPC on h2c, and a vendor label is not checked", as
   await lowerKn(knToml({ appProtocol: "x-example-rpc" }), { ...KN_MANIFESTS, "reconciler.yaml": ksvc("reconciler", { portName: "h2c" }) });
 });
 
-test("every blessed appProtocol label is placed in the Knative wire table", () => {
-  assert.deepEqual(Object.keys(KNATIVE_WIRES).sort(), [...BLESSED_LABELS].sort());
+test("a Knative port is named by the version of HTTP that carries what it speaks", () => {
+  const served = BLESSED_LABELS.map((label) => [label, knativeWires(label)]);
+  assert.deepEqual(served.filter(([, wires]) => wires.length > 0), [
+    ["art.mcp-jsonrpc", ["http1", "h2c"]],
+    ["art.http", ["http1"]],
+    ["art.http2", ["h2c"]],
+    ["art.grpc", ["h2c"]],
+  ]);
+  assert.equal(knativeWires("x-example-rpc"), null);
 });
 
 // A placement may be described by something other than YAML (a plan), so a

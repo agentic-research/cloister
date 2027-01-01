@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 
-import { validateAppProtocol, BLESSED_LABELS } from "../lib/app-protocol.mjs";
+import { validateAppProtocol, BLESSED_LABELS, httpVersionsOf } from "../lib/app-protocol.mjs";
 
 // ── accepts the blessed set ──────────────────
 
@@ -36,6 +36,23 @@ test("validateAppProtocol: the blessed set is ADR-0030 §A4's, and changes only 
     "art.mysql",
     "art.postgres",
   ]);
+});
+
+test("httpVersionsOf: what carries each label where a platform serves HTTP alone, and nothing is said of a vendor's", () => {
+  const over = (...versions) => versions.map((version) => `art.${version}`);
+  assert.deepEqual(Object.fromEntries(BLESSED_LABELS.map((label) => [label, httpVersionsOf(label)])), {
+    "art.mcp-jsonrpc": over("http", "http2"),
+    "art.interlace-capnp": [],
+    "art.capnp-uds": [],
+    "art.http": over("http"),
+    "art.http2": over("http2"),
+    "art.grpc": over("http2"),
+    "art.tcp": [],
+    "art.tls": [],
+    "art.mysql": [],
+    "art.postgres": [],
+  });
+  for (const label of ["x-myorg-redis", "art.unknown", "", "toString"]) assert.equal(httpVersionsOf(label), null, label);
 });
 
 // ── rejects unknown art.* ────────────────────

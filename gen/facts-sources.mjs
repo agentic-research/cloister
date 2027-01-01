@@ -29,10 +29,12 @@
 //
 // The providers need OpenTofu: `tofu` on PATH, or TOFU=<path>.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 
 import { rejectionDetail } from "../cli/lib/rejection-detail.mjs";
@@ -154,13 +156,19 @@ export async function download(url, file, { fetchImpl = fetch, wait = (ms) => ne
   throw new Error(`could not fetch ${url}: ${failure}`);
 }
 
-function tofu(args, cwd, stdout) {
+/**
+ * Runs OpenTofu, `tofu` on PATH or TOFU=<path>, and throws where it fails.
+ * Gives what it wrote to stdout when that is asked for (`stdout`). What it
+ * says otherwise goes to stderr: this process's stdout may hold an answer.
+ */
+export async function tofu(args, { cwd, env = process.env, stdout = false }) {
   const bin = process.env.TOFU || "tofu";
-  // tofu's progress goes to stderr: stdout may be the variables this prints.
-  const result = spawnSync(bin, args, { cwd, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", stdout ? "pipe" : 2, 2] });
-  if (result.error) throw new Error(`could not run ${bin}: ${result.error.message}. Install OpenTofu, or name it with TOFU=<path>`);
-  if (result.status !== 0) throw new Error(`${bin} ${args.join(" ")} exited ${result.status}`);
-  return result.stdout;
+  const run = spawn(bin, args, { cwd, env, stdio: ["ignore", stdout ? "pipe" : 2, 2] });
+  const [written, [status]] = await Promise.all([stdout ? text(run.stdout) : "", once(run, "close")]).catch((error) => {
+    throw new Error(`could not run ${bin}: ${error.message}. Install OpenTofu, or name it with TOFU=<path>`);
+  });
+  if (status !== 0) throw new Error(`${bin} ${args.join(" ")} exited ${status}`);
+  return written;
 }
 
 /**
@@ -185,9 +193,9 @@ export async function fetchSources(dir, { vendored = readVendored(), fetchImpl =
     mkdirSync(work, { recursive: true });
     writeFileSync(join(work, "main.tf"), providersConfig(providers));
     console.error(`facts-sources: ${providers.map((p) => `${p.provider} ${p.version}`).join(", ")}`);
-    tofu(["init", "-input=false", "-no-color"], work, false);
+    await tofu(["init", "-input=false", "-no-color"], { cwd: work });
     const schema = join(dir, "providers-schema.json");
-    writeFileSync(schema, tofu(["providers", "schema", "-json"], work, true));
+    writeFileSync(schema, await tofu(["providers", "schema", "-json"], { cwd: work, stdout: true }));
     env.FACTS_PROVIDERS_SCHEMA = schema;
   }
   return env;

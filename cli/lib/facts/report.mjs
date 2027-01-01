@@ -28,6 +28,7 @@
 // by guessing at a resource's name.
 
 import { ownMember } from "../../../src/wire/json-object.ts";
+import { httpVersionsOf } from "../app-protocol.mjs";
 import {
   FORWARDED_KINDS,
   checkableBundle,
@@ -1765,8 +1766,9 @@ function compareBindings(bindings, start, here, say) {
  * Each port the bundle can be reached on in this placement, beside the port
  * its container declares with that number, and each port the container
  * declares that the bundle does not. A protocol is compared where the
- * inputs declare it (a Cloud Run or Knative port's name is its protocol);
- * where a port's name is free text (Kubernetes) it says nothing exact, and
+ * inputs declare it: a Cloud Run or Knative port's name is the version of HTTP
+ * it is served as, which carries what the program speaks over it (gRPC, MCP).
+ * Where a port's name is free text (Kubernetes) it says nothing exact, and
  * only the number is compared.
  */
 function comparePorts(declared, bundle, run, say) {
@@ -1794,7 +1796,11 @@ function comparePorts(declared, bundle, run, say) {
       continue;
     }
     if (q.appProtocol === "") { one("unknown", { reason: `it declares that number, served as "${q.name}", which the mapping does not sort into a protocol` }); continue; }
-    if (q.appProtocol === p.appProtocol) one("evidenced", { matched: assumed ? `${assumed}, with its protocol` : "the same number and protocol", ...(assumed ? { label: `port "${p.name}" (the provider's default)` } : {}) });
+    const label = assumed ? { label: `port "${p.name}" (the provider's default)` } : {};
+    const versions = httpVersionsOf(p.appProtocol);
+    if (q.appProtocol === p.appProtocol) one("evidenced", { matched: assumed ? `${assumed}, with its protocol` : "the same number and protocol", ...label });
+    else if (versions === null) one("unknown", { reason: `it is served as "${q.name}", and cloister does not know whether that carries ${p.appProtocol}` });
+    else if (versions.includes(q.appProtocol)) one("evidenced", { matched: `${assumed || "the same number"}, served as "${q.name}", which carries ${p.appProtocol}`, ...label });
     else one("contradicted", { reason: `it is served as "${q.name}", which is not ${p.appProtocol}` });
   }
   for (const q of bundle.ports) {
