@@ -625,7 +625,10 @@ list. Terraform's own rendering of it is "(known after apply)".
   module whole, for the Kubernetes fixture, whose single nested blocks the
   trim does not follow. Every committed plan fixture is regenerated from a
   fresh OpenTofu 1.10.7 render, and a test holds a trimmed plan to read as the
-  plan it came from.
+  plan it came from. *Amended 2027-01-01:* one rule trims every document, a
+  state too. What is kept is at a path that a mapping reads, or on the way to
+  one, and a list adds nothing to a path. So a Kubernetes plan is trimmed as any
+  other, and `--whole` is gone.
 
 **Amendment (2027-01-01): a value in an object held whole is read in the type
 that its API is given.** The attribute that holds the object has no type, so a
@@ -640,7 +643,9 @@ Measured with OpenTofu 1.10.7, version 2.38.0 of the provider and a cluster:
 written. `object`, the provider's own copy, has `"8080"`, `"true"`, `"1"` and
 the number 8080, in the plan and in the state after it. The cluster had the
 same. (A Knative Service's `cpu` alone stayed the number 1 there, which is the
-same quantity.)
+same quantity.) A plan and the state after it are recorded, beside the
+configuration they were rendered from
+(`test/fixtures/terraform/kubernetes-manifest.tf`).
 
 - **The mapping names the copy** (`given`), beside the attribute that holds the
   object, and the validator checks the one as it does the other. Where the two

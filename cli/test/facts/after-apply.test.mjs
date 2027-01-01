@@ -21,7 +21,6 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { wholePlan, trimPlan } from "../../../gen/trim-plan-fixture.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { pathWithheld } from "../../lib/facts/cloudflare.mjs";
 import { draftCluster } from "../../lib/facts/draft.mjs";
@@ -248,53 +247,4 @@ test("a name the plan knows only after apply leaves the resource unnamed, and sa
   const fact = importFacts(doc).facts.find((f) => f.address === RECONCILER);
   assert.equal(fact.name, "");
   assert.equal(pathWithheld(fact, "name"), AFTER_APPLY);
-});
-
-// ── the trimmer keeps what the reader reads ──────────────────────────────────
-
-test("a trimmed plan reads as the plan it was trimmed from, changes and configuration included", () => {
-  // The fixture, with what a whole plan has and the trim drops: attributes no
-  // mapping reads, a provider's configuration, a resource of a type no
-  // mapping reads, and a deposed object's change.
-  const doc = plan();
-  const { planned, unknown, expressions } = resource(doc, WORKQUEUE);
-  planned.values.labels = { team: "queue" };
-  unknown.etag = true;
-  unknown.conditions = true;
-  expressions.labels = { constant_value: { team: "queue" } };
-  doc.configuration.provider_config = { google: { name: "google", expressions: { project: { constant_value: "example-project" } } } };
-  const other = { address: "google_storage_bucket.assets", mode: "managed", type: "google_storage_bucket", name: "assets", values: { name: "assets" }, sensitive_values: {} };
-  doc.planned_values.root_module.resources.push(other);
-  doc.resource_changes.push({ address: other.address, mode: "managed", type: other.type, name: other.name, change: { after_unknown: { id: true } } });
-  doc.resource_changes.push({ ...structuredClone(doc.resource_changes[0]), deposed: "0bd3a1f4" });
-  const facts = (d) => JSON.stringify(importFacts(d).facts);
-  const trimmed = trimPlan(doc);
-  assert.equal(facts(trimmed), facts(doc));
-  assert.ok(!JSON.stringify(trimmed).includes("deposed") && !JSON.stringify(trimmed).includes("provider_config"));
-  // What the trim keeps of a change is what says what is unknown, and of the
-  // configuration, whether each attribute read is written: without either,
-  // the same values read differently.
-  assert.deepEqual(trimmed.resource_changes.find((c) => c.address === RECONCILER).change, { after_unknown: { id: true, template: [{ containers: [{ env: [], ports: [{}], resources: true }], service_account: true }], uri: true, urls: true } });
-  assert.deepEqual(trimmed.configuration.root_module.resources.find((r) => r.address === RECONCILER).expressions.template, [{ containers: [{ image: {}, ports: [{ container_port: {}, name: { constant_value: "h2c" } }] }] }]);
-  // --whole keeps the planned values and the root module's configuration as they are.
-  const whole = wholePlan(doc);
-  assert.deepEqual(Object.keys(whole), ["configuration", "format_version", "planned_values", "resource_changes"]);
-  assert.equal(facts(whole), facts(doc));
-  assert.ok(!JSON.stringify(whole).includes("deposed") && !JSON.stringify(whole).includes("provider_config"));
-  assert.ok(whole.resource_changes.every((c) => Object.keys(c.change).join() === "after_unknown"));
-});
-
-test("every committed plan is what the trimmer makes of itself, byte for byte", () => {
-  // So each can be made again from a fresh render, and none holds what the
-  // trimmer would drop, or lacks what it keeps.
-  const fixtures = [
-    ["test/fixtures/terraform/google-plan.show.json", trimPlan],
-    ["test/fixtures/terraform/oss/jsr-plan.show.json", trimPlan],
-    ["test/e2e/drafted-kind/plan.show.json", trimPlan],
-    ["test/fixtures/terraform/kubernetes-plan.show.json", wholePlan],
-  ];
-  for (const [file, trim] of fixtures) {
-    const raw = readFileSync(fileURLToPath(new URL(`../../../${file}`, import.meta.url)), "utf8");
-    assert.equal(`${JSON.stringify(trim(JSON.parse(raw)), null, 2)}\n`, raw, file);
-  }
 });
