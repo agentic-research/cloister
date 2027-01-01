@@ -576,9 +576,9 @@ holds what runs to what `cluster.toml` declares:
   and no other bundle.
 - `cloister cluster up`, run again, leaves each container as it is. Once
   `cluster.toml` has changed what the gateway dials, or a container has been
-  killed, it makes that anew, with what kept its network namespace or its
-  address, and each serves as it did
-  ([ADR-0075 §23](../adr/0075-one-graph.md)).
+  killed, it makes that anew, with what joined its network namespace. The
+  gateway goes on running, and each serves through it as it did
+  ([ADR-0075 §24](../adr/0075-one-graph.md)).
 
 It needs Docker with the compose plugin, or podman with Docker Compose, and the
 gateway's image, which no registry holds:
@@ -732,10 +732,12 @@ declaration of one.
 
 ## Bootstrap path (cold-start)
 
-When a fresh container comes up:
+The containers start in no order. A call to one that is not there yet fails at
+once, and the next finds it once it is
+([ADR-0075 §24](../adr/0075-one-graph.md)).
 
-1. **cloister-router** starts first. Its Durable Object volume (see
-   [Persistence](#persistence)) is empty if this is the first boot.
+1. **cloister-router** opens its Durable Object volume (see
+   [Persistence](#persistence)), which is empty if this is the first boot.
 2. **notme-identity** makes its master key on the first request that needs
    it. The workerd config its image runs keeps the key in memory alone
    (`NOTME_KEY_STORAGE = "ephemeral"`), so it makes a new one each time its

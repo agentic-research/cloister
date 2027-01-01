@@ -200,7 +200,9 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
 
   # The name of this bundle's Worker in its host's workerd config: the
   # `services[].name` there (ADR-0089 §2). An external bundle that sets it
-  # says its image runs workerd, and is a host. A `workerd` bundle must set
+  # says its image runs workerd, and is a host. That workerd is 1.20261014.1 or
+  # later, the first to look a peer's name up when it dials it, so that a host
+  # finds a peer wherever it is by then (ADR-0075 §24). A `workerd` bundle must set
   # it. Following workerd, the name is private to one host: two hosts may
   # each have a Worker of one name, and two bundles of one host may not.
   # Empty for a bundle that runs no Worker (mache, rosary).
@@ -209,7 +211,7 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
   # host and this name. Per math-friend review of ADR-0018 (gap 3): the
   # join was once a hand-kept alias map (`{ cloister: "cloister-router" }`)
   # that silently mis-classified bundles on rename collisions.
-  workerdServiceName @6 :Text $Traits.doc("The name of this bundle's Worker in its host's workerd config. Set on an external bundle whose image runs workerd, and required on a bundle of kind 'workerd'. Empty for a bundle that runs no Worker.");
+  workerdServiceName @6 :Text $Traits.doc("The name of this bundle's Worker in its host's workerd config. Set on an external bundle whose image runs workerd (1.20261014.1 or later), and required on a bundle of kind 'workerd'. Empty for a bundle that runs no Worker.");
 
   # Free-form text rationale that explains WHY this bundle is hypervisor-
   # tier (per ADR-0011's three-criterion test: mediates trust, multi-

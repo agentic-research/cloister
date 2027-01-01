@@ -48,13 +48,12 @@
 //
 // Before it starts compose, it clears what the last run left: a container that
 // does not run is removed, and compose makes a new one (`clearLastRun`,
-// ADR-0078 §8). So is one that runs with the network namespace, or the address,
-// of a container that is made anew (ADR-0091 §3, ADR-0075 §23), one of a
-// service the file no longer names, and one on a network it no longer names,
-// which goes too (ADR-0071). So is what another compose made of the file, which
-// Docker Compose does not take for its own (ADR-0009). Compose has read the
-// run's files by then: what it refuses, such as a secret it is not given, it
-// refuses while the last run is as it was.
+// ADR-0078 §8). So is one that runs in the network namespace of a container
+// that is made anew (ADR-0091 §3), one of a service the file no longer names,
+// and one on a network it no longer names, which goes too (ADR-0071). So is what
+// another compose made of the file, which Docker Compose does not take for its
+// own (ADR-0009). Compose has read the run's files by then: what it refuses,
+// such as a secret it is not given, it refuses while the last run is as it was.
 //
 // A bundle given the operator's workspace runs as the workspace's owner, whom
 // `up` gives compose by CLOISTER_WORKSPACE_USER where the operator has not
@@ -223,9 +222,9 @@ export function composeNames(text) {
 export const composeArgs = (project, file) => [...(project === null ? [] : ["-p", project]), "-f", file];
 
 /**
- * The services cluster.compose.yaml starts, with each one's image, the user
- * the file names for it, null where that is the image's, and the services it is
- * started after, and its project name, as compose reads them.
+ * The services cluster.compose.yaml starts, with each one's image and the user
+ * the file names for it, null where that is the image's, and its project name,
+ * as compose reads them.
  *
  * Only those are read, and the file writes no variable in any: an image is
  * held to that (`literalText`), and a cluster's name holds no `$`
@@ -234,12 +233,12 @@ export const composeArgs = (project, file) => [...(project === null ? [] : ["-p"
  * reads the environment it runs in and the `.env` file beside it, refuses to
  * start the service without it.
  *
- * @returns {{project: string|null, services: Array<{service: string, image: string, user: string | null, after: string[]}>}}
+ * @returns {{project: string|null, services: Array<{service: string, image: string, user: string | null}>}}
  */
 export function composeServices(text) {
   const doc = readYaml(text) ?? {};
   const services = Object.entries(doc.services ?? {})
-    .map(([service, spec]) => ({ service, image: typeof spec?.image === "string" ? literalText(spec.image) : "", user: spec?.user ?? null, after: spec?.depends_on ?? [] }))
+    .map(([service, spec]) => ({ service, image: typeof spec?.image === "string" ? literalText(spec.image) : "", user: spec?.user ?? null }))
     .filter(({ image }) => image !== "")
     .sort((a, b) => (a.service < b.service ? -1 : a.service > b.service ? 1 : 0));
   return { project: composeNames(text).project, services };

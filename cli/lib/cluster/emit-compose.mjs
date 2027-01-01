@@ -42,7 +42,6 @@ import { ROOT, heldTo } from "./compose-privileges.mjs";
 import { relayService } from "./compose-relay.mjs";
 import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "./limits.mjs";
 import { needsRoot, rightsOf } from "./privileges.mjs";
-import { inStartOrder } from "./start-order.mjs";
 
 /**
  * Every connection with a target in the compose env is one this emitter
@@ -87,21 +86,6 @@ function assertConnectionsLowered(netPlan, udsPlan, view) {
     // Any other edge is a network of its two ends and no one else, which holds
     // it as strongly as an edge is held (ADR-0075 §6), so it is below no floor.
   }
-}
-
-/**
- * The hosts whose Workers dial one another have an order they can be started
- * in (ADR-0075 §23), which compose would refuse the file without.
- *
- * @param {Map<string, string[]>} after the services each host is started after
- */
-function assertStartOrder(after) {
-  const found = inStartOrder([...after.keys()], (service) => after.get(service) ?? []);
-  if (!("cycle" in found)) return;
-  throw new Error(
-    `emit-compose: ${found.cycle.join(" → ")}: each of these is started after the next, whose name its workerd looks up once, as it starts, ` +
-      "so there is no order to start them in (ADR-0075 §23). A port served on a unix socket (`socket` on its [[bundles.ports]] row) is dialled by its path, and is waited for by nothing",
-  );
 }
 
 /** What compose prints when it refuses to start without a secret's variable. */
@@ -236,10 +220,7 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   // name is kept by two services.
   const stateVolumes = new Map();
 
-  // The services each host of a Worker is started after (ADR-0075 §23).
-  const after = new Map();
-
-  const file = { declared, services, after, stateVolumes, doBindPath, exists, colocation, udsPlan, netPlan, secrets, imageOf, relayImage };
+  const file = { declared, services, stateVolumes, doBindPath, exists, colocation, udsPlan, netPlan, secrets, imageOf, relayImage };
   for (const b of cluster.bundles) {
     if (!("external" in b.kind)) {
       // A Worker inside another bundle's workerd has no service: it runs in
@@ -250,7 +231,6 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
     const tenants = b.perTenant === true ? placedTenants(b.name, cluster) : [null];
     for (const tenant of tenants) emitBundleContainer(b, tenant, file);
   }
-  assertStartOrder(after);
   header.push(...unpinnedHeader(unpinned));
 
   const volumes = new ComposeMap();
@@ -364,7 +344,7 @@ function resolveBundleImageOrWarn({ name: bundleName, kind: { external } }, colo
  *   `emitCompose` read or worked out of the cluster, and the parts of the file
  *   this adds to
  */
-function emitBundleContainer(b, tenant, { declared, services, after, stateVolumes, doBindPath, exists, colocation, udsPlan, netPlan, secrets, imageOf, relayImage }) {
+function emitBundleContainer(b, tenant, { declared, services, stateVolumes, doBindPath, exists, colocation, udsPlan, netPlan, secrets, imageOf, relayImage }) {
   const ext = b.kind.external;
   const colocatedInputs = colocation.get(b.name) ?? [];
   const serviceName = tenant ? `${b.name}-${tenant.name}` : b.name;
@@ -409,25 +389,14 @@ function emitBundleContainer(b, tenant, { declared, services, after, stateVolume
   // name its networks give it (`hostStart`, §18); one to a Worker in the same
   // workerd needs neither. The address is the edge's from here: a socket's
   // path, or a host and port. The name is the service's, by which every
-  // container on a network of the host finds it.
-  const dialled = new Set();
+  // container on a network of the host finds it. workerd looks a name up when
+  // it dials it, so the host is started in no order, and is left running while
+  // what it dials is made anew (ADR-0075 §24).
   const { flags, environment: hostEnvironment } = hostStart(declared, b, (r) => {
     const edge = connectionEdgeOf(r.bundle, r.connection, netPlan);
     if (!edge) throw new Error(`emit-compose: bundle "${r.bundle}" reads connection "${r.connection}" as "${r.name}", which has no target for env "${COMPOSE_ENV}"`);
-    if (edge.kind === "socket") return `unix:${edge.path}`;
-    dialled.add(attachedAs(edge.service, netPlan));
-    return edge.hostPort;
+    return edge.kind === "socket" ? `unix:${edge.path}` : edge.hostPort;
   }, serviceName);
-  // workerd looks up each name on its command line once, as it starts, and
-  // dials the address it found from then on. So the host is started after each
-  // service that answers to one, and `cluster up` makes it anew whenever it
-  // makes one of those anew (`leftBehind`, compose-containers.mjs; ADR-0075
-  // §23).
-  if (dialled.size > 0) {
-    after.set(serviceName, [...dialled].sort());
-    svc.note("Started after these, whose names its workerd looks up once, as it starts (ADR-0075 §23).");
-    svc.set("depends_on", after.get(serviceName));
-  }
   // What the bundle starts with, as every placement lowers it (`startOf`):
   // its entryPoint is compose's `entrypoint`, which also drops the image's
   // own command, and its args are compose's `command`. Each argument reaches

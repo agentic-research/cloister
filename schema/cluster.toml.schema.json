@@ -123,7 +123,7 @@
         },
         "workerdServiceName": {
           "type": "string",
-          "description": "The name of this bundle's Worker in its host's workerd config. Set on an external bundle whose image runs workerd, and required on a bundle of kind 'workerd'. Empty for a bundle that runs no Worker."
+          "description": "The name of this bundle's Worker in its host's workerd config. Set on an external bundle whose image runs workerd (1.20261014.1 or later), and required on a bundle of kind 'workerd'. Empty for a bundle that runs no Worker."
         },
         "hypervisorRationale": {
           "type": "string",
