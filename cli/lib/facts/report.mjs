@@ -32,6 +32,7 @@ import { httpVersionsOf } from "../app-protocol.mjs";
 import {
   FORWARDED_KINDS,
   checkableBundle,
+  envSource,
   environmentsOf,
   cloudSqlOf,
   instanceLabel,
@@ -62,8 +63,9 @@ import { LIMIT_FIELDS } from "../cluster/limits.mjs";
 import { decidedImage } from "../oci-artifact.mjs";
 import { printedLine } from "../printed-text.mjs";
 import { connectionNameOf, connectionNames, engineOf, instanceAt, instanceCalled, instanceNamed, instanceOf, instancesIn, sameInstance } from "./cloud-sql.mjs";
-import { SHIPPED, WITHHELD_FIELDS, bindingTarget, isWorkloadBinding, pathWithheld, reasonOf, resolveBinding, resolveRelations, withheldSpots } from "./cloudflare.mjs";
+import { PRESENT_BLOCKS, SHIPPED, WITHHELD_FIELDS, bindingTarget, isBlockAfterApply, isWorkloadBinding, pathWithheld, reasonOf, resolveBinding, resolveRelations, withheldSpots } from "./cloudflare.mjs";
 import { AFTER_APPLY, SENSITIVE, entryOf, pairedRow, rowAt, within } from "./facts.mjs";
+import { aliasesIn, sameSecret, secretCalled } from "./secret-names.mjs";
 
 const SCRIPT = "cloudflare_workers_script";
 const WRANGLER = "wrangler_worker";
@@ -496,6 +498,11 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
       portsOnly: rule.ports?.only === true,
       shown: env,
     };
+    // The variables the platform sets itself, by name, and for the one that
+    // holds the port it serves the container on, that port, where it is shown.
+    const served = ports.length === 1 && portsWithheld === undefined ? ports[0] : undefined;
+    bundle.run.project = ownProject(fact, rule.env);
+    bundle.run.platform = new Map((rule.env?.platform ?? []).map((name) => [name, name === rule.env.port ? served : undefined]));
     if (unpaired && configured) bundle.run.envUnplaced = true;
     if (argsWithheld) bundle.run.argsWithheld = argsWithheld;
     if (commandWithheld) bundle.run.commandWithheld = commandWithheld;
@@ -699,7 +706,9 @@ const heldBy = ({ shown, drafted }) =>
  *              it, or a value taken from exactly one workload that the
  *              document does not show (what follows it is then not known).
  *   secret     a reference to a named secret. The reference is carried; the
- *              value is never in the document.
+ *              value is never in the document. `written` is whether the
+ *              configuration writes the name and key out, so that they are the
+ *              same wherever it is applied.
  *   unknown    anything else, named with why: a value taken from something
  *              that may differ by environment (a variable), or one not shown.
  *
@@ -707,9 +716,9 @@ const heldBy = ({ shown, drafted }) =>
  * row a `dynamic` block writes too; the configuration says what a row is
  * where the plan pairs this container with it. `unread` is why a name not
  * listed may still be set (a row not read, or not read with its name), or
- * undefined when every row of the container's env list was read. `only` and
- * `platform` are the mapping's: whether that list is the only part of the
- * spec that sets a variable, and the variables the platform sets itself.
+ * undefined when every row of the container's env list was read. `only` is the
+ * mapping's: whether that list is the only part of the spec that sets a
+ * variable.
  *
  * With `kubelet`, the container is one kubelet starts (`KUBELET_KINDS`), and
  * each value is read as kubelet gives it to the container: a reference to a
@@ -728,7 +737,7 @@ function readEnv(fact, rule, chosen, unpaired, facts, addressed, kubelet = false
   if (!rule) {
     const unread = "the mapping reads no env for this kind of workload";
     if (scope) scope.blind = unread;
-    return { rows, drafted, unread, only: false, platform: [], scope };
+    return { rows, drafted, unread, only: false, scope };
   }
   const place = rowAt(chosen);
   const inContainer = (list) => (Array.isArray(list) ? list.filter((row) => within(rowAt(row), place)) : []);
@@ -819,7 +828,6 @@ function readEnv(fact, rule, chosen, unpaired, facts, addressed, kubelet = false
     drafted,
     unread: unread.length ? [...new Set(unread)].join("; ") : undefined,
     only: rule.only === true,
-    platform: rule.platform ?? [],
     scope,
   };
 }
@@ -856,49 +864,29 @@ function oneVariable(given, source, rule, fact, facts, addressed, expand = AS_WR
     }
     return { shown: { text }, drafted: written ? { kind: "constant", value: text } : otherwise };
   };
-  const secretRef = (secret, key) => ({ shown: { secret, key }, drafted: { kind: "secret", secret, version: key } });
+  // An object held whole is one expression (ADR-0073, amendment of
+  // 2026-11-23): the configuration says what it takes from, and not which
+  // value took what. So what is in it is written out only where the object
+  // takes from nothing. With no configuration for it (a state, a child
+  // module), where a value came from is not known.
+  const object = rule.list === undefined ? undefined : fact.attrs.takenFrom;
+  const objectFrom = object ? [...object.references, ...object.unresolved] : [];
+  const writtenOut = object !== undefined && objectFrom.length === 0;
+  const secret = secretOf(given, source, rule, fact, writtenOut);
+  if (secret) return secret;
+  if (given?.[PRESENT_BLOCKS]?.[rule.from]) return notShown("its value is taken from something cloister does not read, such as a ConfigMap or a field of the pod");
   const knownValue = () => {
     if (!given) return {};
     const why = hiddenField(given, rule.value);
     if (why) return { withheld: why };
     const value = given[rule.value];
-    if (value === undefined) return {};
+    // A row without text that takes its value from nowhere else is an empty
+    // one, where the mapping says what would show that it does (`from`).
+    if (value === undefined) return rule.from === undefined ? {} : { value: "" };
     return typeof value === "string" ? { value } : { withheld: "given as something other than text" };
   };
   const withheld = (why) => notShown(`its value is ${why} and was not read`, { kind: "unknown", from: [], withheld: why });
-  if (rule.list !== undefined) {
-    // An object held whole is one expression (ADR-0073, amendment of
-    // 2026-11-23): the configuration says what it takes from, and not which
-    // value took what. So a value is a literal only where the object takes
-    // from nothing. With no configuration for it (a state, a child module),
-    // where a value came from is not known.
-    const secretWhy = rule.secret ? hiddenField(given, rule.secret) : undefined;
-    if (secretWhy) return notShown(`the secret it may read is ${secretWhy} and was not read`);
-    const secret = rule.secret ? given[rule.secret] : undefined;
-    if (typeof secret === "string" && secret !== "") {
-      const keyWhy = rule.secretVersion ? hiddenField(given, rule.secretVersion) : undefined;
-      if (keyWhy) return notShown(`the key of the secret it reads is ${keyWhy} and was not read`);
-      const secretKey = rule.secretVersion ? given[rule.secretVersion] : undefined;
-      return secretRef(secret, typeof secretKey === "string" ? secretKey : "");
-    }
-    const known = knownValue();
-    if (known.withheld) return withheld(known.withheld);
-    if (known.value !== undefined) {
-      const object = fact.attrs.takenFrom;
-      const from = object ? [...object.references, ...object.unresolved] : [];
-      return exactly(known.value, object !== undefined && from.length === 0, { kind: "unknown", from, inObject: true });
-    }
-    return notShown("these inputs do not show its value: it may be taken from something other than a secret, such as a ConfigMap or a field of the pod");
-  }
   if (source) {
-    const secret = rule.secret ? source[rule.secret] : undefined;
-    if (secret !== undefined) {
-      if (!Object.hasOwn(secret, "constant")) return notShown(`it reads a secret whose name is taken from ${takenFrom(secret)}`);
-      if (typeof secret.constant !== "string" || secret.constant === "") return notShown("it reads a secret, and the configuration writes no name for it");
-      const version = rule.secretVersion ? source[rule.secretVersion] : undefined;
-      if (version !== undefined && !Object.hasOwn(version, "constant")) return notShown(`it reads a secret at a key or version taken from ${takenFrom(version)}`);
-      return secretRef(secret.constant, version === undefined ? "" : String(version.constant));
-    }
     const value = source[rule.value];
     if (value !== undefined && Object.hasOwn(value, "constant")) return exactly(String(value.constant), true);
     if (value !== undefined) {
@@ -918,17 +906,71 @@ function oneVariable(given, source, rule, fact, facts, addressed, expand = AS_WR
       );
     }
   }
-  // No configuration says what it is: a state, or a row a `dynamic` block
-  // writes. Its value is shown, and not whether it is the same in every
-  // environment. A provider gives "" for a value it does not hold as text
-  // (one read from a secret), so only text is a value here.
+  // No configuration says how its value is written: a state, an object held
+  // whole, or a row a `dynamic` block writes. It is shown, and not whether it
+  // is the same in every environment.
   const known = knownValue();
   if (known.withheld) return withheld(known.withheld);
-  if (known.value !== undefined && known.value !== "") {
-    return exactly(known.value, false, { kind: "unknown", from: [], why: "these inputs show its value and not how it is written, so whether it is the same in every environment is not known" });
+  if (known.value !== undefined) {
+    return exactly(known.value, writtenOut, rule.list !== undefined
+      ? { kind: "unknown", from: objectFrom, inObject: true }
+      : { kind: "unknown", from: [], why: `${source ? "the configuration writes no value for it, and it is empty here" : "these inputs show its value and not how it is written"}, so whether it is the same in every environment is not known` });
   }
   return notShown(source ? "the configuration writes no value or secret for it, and the plan shows none" : "these inputs do not show its value, or where it comes from");
 }
+
+/**
+ * The secret one variable is read from, in both views, or why it is not known
+ * which one. Undefined where neither row says that it reads one.
+ *
+ * Its name and its key are each as the configuration writes them out, which is
+ * read where the document withholds the row. Otherwise they are what the
+ * document's own row has, wherever the configuration takes them from, and where
+ * no configuration is read for it: a state, a module, a row a `dynamic` block
+ * writes (ADR-0074 §4, amendment of 2027-01-01). `writtenOut` is whether what
+ * the document gives is known to be written out all the same.
+ *
+ * The name may be one that the workload itself gives a secret (an alias): the
+ * secret is then the one it stands for, by the name the document gives that.
+ */
+function secretOf(given, source, rule, fact, writtenOut) {
+  const part = (field) => {
+    const expression = source?.[field];
+    const constant = expression !== undefined && Object.hasOwn(expression, "constant") ? String(expression.constant) : undefined;
+    if (constant) return { text: constant, written: true };
+    if (typeof given?.[field] === "string") return { text: given[field], written: writtenOut };
+    const hidden = given && hiddenField(given, field);
+    if (expression === undefined || constant === "") return { hidden };
+    return { taken: `is taken from ${takenFrom(expression)}, and ${hidden ? `is ${hidden}` : "these inputs do not show it"}` };
+  };
+  const [name, key] = [part(rule.secret), part(rule.secretVersion)];
+  if (name.taken) return notShown(`it reads a secret whose name ${name.taken}`);
+  if (name.text === undefined) {
+    if (name.hidden) return notShown(`the secret it may read is ${name.hidden} and was not read`);
+    return source?.[rule.secret] === undefined ? undefined : notShown("it reads a secret, and the configuration writes no name for it");
+  }
+  if (key.taken) return notShown(`it reads a secret at a key or version that ${key.taken}`);
+  if (key.hidden) return notShown(`the key of the secret it reads is ${key.hidden} and was not read`);
+
+  const aliases = rule.secretManager?.aliases;
+  // Where a plan knows the block with them only after apply, as a whole,
+  // nothing is written in it, and a provider names no secret. A `dynamic`
+  // block whose rows are not known yet looks the same. So that there is no
+  // such name is assumed, and said to be, as a port is (bundleOf).
+  const assumed = aliases && isBlockAfterApply(fact, aliases.map) ? `that it gives no secret a name of its own, in ${aliases.key}, is assumed, since the plan knows that only after apply` : undefined;
+  const why = aliases && !assumed && pathWithheld(fact, aliases.map);
+  if (why) return notShown(`what it calls secrets itself, in ${aliases.key}, is ${why} and was not read, so which secret it reads is not known`);
+  const aliased = aliases && aliasesIn(fact.attrs.maps?.[aliases.map]?.[aliases.key] ?? "").get(name.text);
+  const secret = aliased ?? name.text;
+  const written = name.written && aliased === undefined && (key.text === undefined || key.written);
+  return {
+    shown: { secret, key: key.text ?? "", assumed },
+    drafted: { kind: "secret", secret: secretCalled(secret, ownProject(fact, rule)), version: key.text ?? "", written, ...(assumed ? { assumed } : {}) },
+  };
+}
+
+/** The project whose secrets a workload reads by their IDs alone: its own, "" where these inputs do not give it. Undefined where no name of a secret gives a project. */
+const ownProject = (fact, rule) => (rule?.secretManager === undefined ? undefined : fact.attrs.ids?.[rule.secretManager.project] ?? "");
 
 /** The keys of the lists `entry` reads that `fact` withholds for `why`, in whole or in part. */
 function listsWithheld(fact, entry, why) {
@@ -1555,7 +1597,7 @@ function compareRuns(join, cluster, env, lock, locked) {
       const start = compareHostStart(held, run, (kind, basis) => say("command", "", kind, basis));
       compareBindings(bindings, start, here, (fieldName, kind, basis) => say("binding", fieldName, kind, basis));
     }
-    compareEnv(held, run.shown, here, (fieldName, kind, basis) => say("env", fieldName, kind, basis));
+    compareEnv(held, run, here, (fieldName, kind, basis) => say("env", fieldName, kind, basis));
     comparePorts(portsFor(checkable, env).filter(isExposed), w.bundle, run, (fieldName, kind, basis) => say("port", fieldName, kind, basis));
     compareLimits(external, w.bundle, run, (fieldName, kind, basis) => say("limit", fieldName, kind, basis));
   }
@@ -1669,22 +1711,27 @@ function addressJudge(b, here) {
  * bundle does not. A row bound to a connection holds the address of its
  * target in this environment: the workload's text must be the whole address
  * of what the connection reaches (`addressOff`), with the same path after it.
+ * A variable the platform sets itself is in no list. One that holds the port
+ * the workload is served on is held to that port.
  */
-function compareEnv(held, shown, here, say) {
+function compareEnv(started, { shown, platform, project }, here, say) {
   if (shown === null) return;
+  const held = project === undefined ? started : { ...started, sameSecret: (a, b) => sameSecret(a, b, project) };
   const { bundle: b, env } = held;
   const declared = new Set();
   // A bundle that names a Worker declares no variable but the gateway's
   // configuration values (ADR-0090 §5): its other rows are service bindings.
   for (const row of placedEnvRows(b)) {
     declared.add(row.name);
-    const one = (kind, basis) => say(row.name, kind, basis);
-    const variable = shown.rows.get(row.name);
+    const port = shown.rows.has(row.name) || shown.unread ? undefined : platform.get(row.name);
+    const variable = port ? { text: String(port.port) } : shown.rows.get(row.name);
+    const rests = port ? servedOn(port) : envSource(row, b, env) === "secret" ? variable?.assumed : undefined;
+    const one = (kind, basis) => say(row.name, kind, rests === undefined ? basis : restingOn(rests, basis));
     if (variable === undefined) {
       // A variable not shown is not set only where every row was read, and
       // the env list is the only part of the spec that sets one.
       if (shown.unread) one("unknown", { reason: shown.unread });
-      else if (shown.platform.includes(row.name)) one("unknown", { reason: "the platform sets it itself, so these inputs do not show it" });
+      else if (platform.has(row.name)) one("unknown", { reason: "the platform sets it itself, so these inputs do not show it" });
       else if (!shown.only) one("unknown", { reason: "the workload's env list does not set it, and its spec may set it elsewhere (from a ConfigMap or a Secret as a whole), which these inputs do not read" });
       else compareVariable(row, undefined, held, one);
       continue;
@@ -1717,6 +1764,13 @@ function compareEnv(held, shown, here, say) {
     });
   }
 }
+
+/** What a variable that the platform sets to the port it serves the workload on is known by. */
+const servedOn = ({ port, assumed }) =>
+  `the platform sets it itself, to ${port}, ${assumed ? "this provider's default, assumed because the workload declares no port" : "the port it serves the workload on"}`;
+
+/** A finding's basis, with what it rests on. */
+const restingOn = (what, { matched, reason }) => (matched === undefined ? { reason: `${reason}: ${what}` } : { matched: `${matched}: ${what}` });
 
 /**
  * Each binding of a Worker in the bundle's workerd whose connection leaves

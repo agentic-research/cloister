@@ -705,6 +705,32 @@ a workload is given one:
   `report.address`, as a service's URL is one. Each is a host by itself, so a
   whole value that is a host is read as one there.
 
+**Amendment (2027-01-01): a row says where its value comes from.** A provider
+gives an empty text for a variable that is empty, and for one that is read from
+a secret ([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4,
+amendment of the same date). So a mapping says which blocks of a row it asks
+for, and its `env` rule what each means:
+
+- **`present`, on a list,** names the blocks that are asked for. That one is
+  there is kept, and what is in it is read only where `read` names it. One that
+  the document withholds counts as there. An entry had this key already, for the
+  condition of a grant.
+- **`from`, on an `env` rule,** names the block that a value is taken from where
+  it is not written as text. A row with no text, and without that block, is
+  empty. For a mapping that has no `from`, such a row says nothing, as before.
+- **`secretManager`, on an `env` rule,** says that its secrets are Google Secret
+  Manager's. It names which of the entry's `ids` is the workload's project and,
+  for the first version of the API, the map and the key where a workload gives
+  secrets names of its own.
+- **`port`, on an `env` rule,** is the one of its `platform` variables that
+  holds the port the workload is served on.
+- **A block that is not there has an empty list for its marker, as it has for
+  its value.** In the recorded documents a row with no such block has
+  `"value_source": []` in its values and in its markers. The reader took that
+  for a marker it cannot read, and withheld what it is on. A marker is read
+  beside its value now. An empty list beside an empty list marks nothing, and
+  beside anything else it is still one that cannot be read.
+
 ## What exists today
 
 | Part | State |
@@ -729,6 +755,7 @@ a workload is given one:
 | A value in an object held whole, read in the type its API is given (amendment of 2027-01-01) | built |
 | A plan that failed, refused; one that says it is not complete, said to be so (in the amendment of 2026-12-04) | built |
 | A database that Cloud SQL runs, by its addresses, its sockets and its connection name (amendment of 2027-01-01) | built |
+| Where a row's value comes from, and the names of a Secret Manager secret (amendment of 2027-01-01) | built |
 | Other providers | not built |
 | Target resolution from facts; emitting a policy fragment | not built; each needs its own decision |
 

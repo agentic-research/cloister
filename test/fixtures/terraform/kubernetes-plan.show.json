@@ -224,6 +224,7 @@
       ]
     }
   },
+  "errored": false,
   "format_version": "1.2",
   "planned_values": {
     "root_module": {
@@ -257,9 +258,21 @@
                               false
                             ],
                             "env": [
-                              {},
-                              {},
-                              {}
+                              {
+                                "value_from": []
+                              },
+                              {
+                                "value_from": []
+                              },
+                              {
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": [
+                                      {}
+                                    ]
+                                  }
+                                ]
+                              }
                             ],
                             "port": [],
                             "resources": []
@@ -304,15 +317,27 @@
                             "env": [
                               {
                                 "name": "SERVER_URL",
-                                "value": "http://server.shop.svc.cluster.local:8080"
+                                "value": "http://server.shop.svc.cluster.local:8080",
+                                "value_from": []
                               },
                               {
                                 "name": "LOG_LEVEL",
-                                "value": "info"
+                                "value": "info",
+                                "value_from": []
                               },
                               {
                                 "name": "DB_PASSWORD",
-                                "value": null
+                                "value": null,
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": [
+                                      {
+                                        "key": "latest",
+                                        "name": "db-password"
+                                      }
+                                    ]
+                                  }
+                                ]
                               }
                             ],
                             "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
@@ -462,7 +487,9 @@
                               false
                             ],
                             "env": [
-                              {}
+                              {
+                                "value_from": []
+                              }
                             ],
                             "port": [],
                             "resources": []
@@ -508,7 +535,8 @@
                             "env": [
                               {
                                 "name": "SERVER_URL",
-                                "value": "http://server.shop.svc.cluster.local:8080"
+                                "value": "http://server.shop.svc.cluster.local:8080",
+                                "value_from": []
                               }
                             ],
                             "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
@@ -607,9 +635,21 @@
                             false
                           ],
                           "env": [
-                            {},
-                            {},
-                            {}
+                            {
+                              "value_from": []
+                            },
+                            {
+                              "value_from": []
+                            },
+                            {
+                              "value_from": [
+                                {
+                                  "secret_key_ref": [
+                                    {}
+                                  ]
+                                }
+                              ]
+                            }
                           ],
                           "port": [],
                           "resources": true
@@ -705,7 +745,9 @@
                             false
                           ],
                           "env": [
-                            {}
+                            {
+                              "value_from": []
+                            }
                           ],
                           "port": [],
                           "resources": true

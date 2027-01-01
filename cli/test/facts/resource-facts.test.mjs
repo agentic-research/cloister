@@ -804,7 +804,7 @@ test("jsr fixture: only mapped attributes and no placeholder credential text", (
  */
 function assertMappedKeysOnly(doc) {
   const allowed = new Set([
-    "format_version", "planned_values", "root_module", "resources", "address", "mode", "type",
+    "format_version", "errored", "planned_values", "root_module", "resources", "address", "mode", "type",
     "name", "provider_name", "values", "sensitive_values", "resource_changes", "change", "after_unknown",
   ]);
   const constants = new Set(["name"]);
@@ -816,7 +816,7 @@ function assertMappedKeysOnly(doc) {
       for (const path of entry.maps ?? []) wholes.add(path.split(".").pop());
       for (const list of entry.lists ?? []) {
         list.path.split(".").forEach((p) => allowed.add(p));
-        for (const field of [...(list.read ?? []), ...(list.strings ?? []), ...(list.maps ?? [])]) field.split(".").forEach((p) => allowed.add(p));
+        for (const field of [...(list.read ?? []), ...(list.strings ?? []), ...(list.maps ?? []), ...(list.present ?? [])]) field.split(".").forEach((p) => allowed.add(p));
         for (const field of list.maps ?? []) wholes.add(field.split(".").pop());
       }
       for (const list of entry.configLists ?? []) for (const field of list.fields) constants.add(field.split(".").pop());

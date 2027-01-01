@@ -350,7 +350,7 @@ test("a value that is not of the type meant, and that no copy shows, is said and
   // A variable with no value here, and a port with no number, are not values of another type.
   const bare = rewritten(asManifests(plan()), [SERVER], (o) => { Object.assign(containerIn(o), { env: [{ name: "FROM", valueFrom: { configMapKeyRef: { name: "c", key: "k" } } }], ports: [{ name: "http" }] }); });
   const { bundle } = workload(bare, "server", "Kubernetes deployments");
-  assert.deepEqual([...bundle.run.shown.rows], [["FROM", { unknown: "these inputs do not show its value: it may be taken from something other than a secret, such as a ConfigMap or a field of the pod" }]]);
+  assert.deepEqual([...bundle.run.shown.rows], [["FROM", { unknown: "its value is taken from something cloister does not read, such as a ConfigMap or a field of the pod" }]]);
   assert.deepEqual([bundle.ports, bundle.portsWithheld], [[], undefined]);
 
   // A null in a list stays in the plan, in the copy too.
@@ -449,7 +449,9 @@ test("a state's copy is read only where the same item stands in it", () => {
 
 test("a secret reference and a workload's address are drafted from a manifest as they are from a typed resource", () => {
   const env = envOf(asManifests(plan()), "caller", "Kubernetes deployments");
-  assert.deepEqual(env.DB_PASSWORD, { name: "DB_PASSWORD", kind: "secret", secret: "db-password", version: "latest" });
+  // The object is one expression, which takes from the Service: whether the
+  // secret's name is written out in it is not said.
+  assert.deepEqual(env.DB_PASSWORD, { name: "DB_PASSWORD", kind: "secret", secret: "db-password", version: "latest", written: false });
   assert.deepEqual([env.SERVER_URL.kind, env.SERVER_URL.to], ["workload", "server"]);
 });
 

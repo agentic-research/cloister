@@ -205,30 +205,34 @@ export const single = (o) => (Array.isArray(o) ? (o.length === 1 ? o[0] : undefi
 export const getPath = (values, path) => path.split(".").reduce((value, name) => ownMember(single(value), name), values);
 
 /**
- * The marker for the value at `path`, walked beside the value.
+ * The marker for the value at `path` in `values`, walked beside the value.
  *
  * A container marked whole (`true`, or UNKNOWN when the plan knows it only
  * after apply) marks everything under it, so the walk stops there and returns
  * that marker. Walking on, as `getPath` does for a value, would find no marker
  * under it and read the value as public. A single nested block's marker is a
- * list of one, like its value; a marker list of any other length, or a marker
+ * list of one, like its value, and that of a block which is not there is an
+ * empty list, like its value. A marker list of any other length, or a marker
  * of any other shape, is malformed and returns `true`: fail closed.
  */
-function markerAt(markers, path) {
+function markerAt(markers, path, values) {
   let marker = markers;
+  let value = values;
   for (const segment of path.split(".")) {
-    marker = unwrapMarker(marker);
+    marker = unwrapMarker(marker, value);
     if (marker === undefined) return undefined;
     if (isLeaf(marker)) return marker;
     marker = marker[segment];
+    value = ownMember(single(value), segment);
   }
   return marker;
 }
 
-/** A marker with a list of one unwrapped: an object, `undefined` (nothing marked), or a leaf. */
-function unwrapMarker(marker) {
+/** The marker of `value` with a list of one unwrapped: an object, `undefined` (nothing marked), or a leaf. */
+function unwrapMarker(marker, value) {
   if (marker === undefined || marker === false) return undefined;
   if (Array.isArray(marker)) {
+    if (marker.length === 0 && Array.isArray(value) && value.length === 0) return undefined;
     if (marker.length !== 1) return true;
     return unwrapMarker(marker[0]);
   }
@@ -287,9 +291,10 @@ function unset(written, path) {
 function readPath(values, markers, path, written) {
   const parts = path.split(".");
   const key = parts.pop();
-  const v = parts.length ? single(getPath(values, parts.join("."))) : values;
-  const m = parts.length ? unwrapMarker(markerAt(markers, parts.join("."))) : markers;
-  const value = pickPublic(v, m, [key])[key];
+  const around = parts.join(".");
+  const holder = parts.length ? getPath(values, around) : values;
+  const m = parts.length ? unwrapMarker(markerAt(markers, around, values), holder) : markers;
+  const value = pickPublic(single(holder), m, [key])[key];
   if (value !== undefined) return { value };
   const why = scalarReason(isRecord(m) ? ownMember(m, key) : m);
   if (why === undefined || (why === AFTER_APPLY && unset(written, path))) return {};
@@ -396,6 +401,13 @@ function rowMarker(marker) {
 export const WITHHELD_FIELDS = "(withheld)";
 
 /**
+ * The key, on a list row, under which each block of it that its list asks for
+ * (`present`) and that is there is kept, by its path. What is in a block may
+ * not be read: this says that there is one.
+ */
+export const PRESENT_BLOCKS = "(present)";
+
+/**
  * Where a fact's list `key` is withheld under the row at `place` (a
  * container's, say): at that row, or at one it is within; with no place,
  * anywhere. Each is `{ at, why, whole }` (see rowsAt).
@@ -413,6 +425,19 @@ export const reasonOf = (reasons) => {
 /** Why a fact's attribute at `path` (a read, strings or maps path, or its name) was not read, or undefined. */
 export const pathWithheld = (fact, path) => ownMember(fact.attrs.withheld?.paths, path);
 
+/** Whether the map at `path` was not read since a plan knows the whole block around it only after apply. */
+export const isBlockAfterApply = (fact, path) => (fact.attrs.withheld?.blocks ?? []).includes(path);
+
+/**
+ * Whether the block at `path` is there. A marker that withholds it does not say
+ * that it is not, so it counts as there: fail closed.
+ */
+function isThere(values, markers, path) {
+  const block = getPath(values, path);
+  const there = Array.isArray(block) ? block.length > 0 : block !== undefined && block !== null;
+  return there || isMarked(markerAt(markers, path, values));
+}
+
 /** The ONE generic importer: a resource of a mapped type in, a fact out. */
 export function importResource(resource, entry, references, expressions) {
   const { values, markers } = resource;
@@ -423,6 +448,7 @@ export function importResource(resource, entry, references, expressions) {
   // What the document has and does not give, and why (ADR-0073, amendment of 2026-12-04).
   const withheldPaths = {};
   const withheldLists = {};
+  const withheldBlocks = [];
   for (const path of entry.read ?? []) {
     const found = readPath(values, markers, path, written);
     if (found.value !== undefined) attrs[path] = found.value;
@@ -432,7 +458,7 @@ export function importResource(resource, entry, references, expressions) {
   // other than "nothing here is marked" withholds it. The marker is asked
   // first, since a list the plan knows only after apply is not there at all.
   for (const path of entry.strings ?? []) {
-    const why = listReason(markerAt(markers, path));
+    const why = listReason(markerAt(markers, path, values));
     if (why !== undefined) {
       if (!(why === AFTER_APPLY && unset(written, path))) withheldPaths[path] = why;
       continue;
@@ -441,13 +467,7 @@ export function importResource(resource, entry, references, expressions) {
     if (!Array.isArray(list)) continue;
     attrs[path] = list.filter((item) => typeof item === "string");
   }
-  // Whether a block is there. A marker that withholds it does not say it is
-  // not, so it counts as there: fail closed.
-  for (const path of entry.present ?? []) {
-    const block = getPath(values, path);
-    const there = Array.isArray(block) ? block.length > 0 : block !== undefined && block !== null;
-    (attrs.present ??= {})[path] = there || isMarked(markerAt(markers, path));
-  }
+  for (const path of entry.present ?? []) (attrs.present ??= {})[path] = isThere(values, markers, path);
   attrs.ids = {};
   for (const path of entry.ids ?? []) {
     const { value } = readPath(values, markers, path, written);
@@ -468,9 +488,10 @@ export function importResource(resource, entry, references, expressions) {
         if (found.value !== undefined) picked[path] = found.value;
         else if (found.withheld) hidden[path] = found.withheld;
       }
+      for (const path of list.present ?? []) if (isThere(row, marker, path)) (picked[PRESENT_BLOCKS] ??= {})[path] = true;
       for (const name of list.strings ?? []) {
         // A list of strings is read whole or not at all, as a top-level one is.
-        const why = listReason(markerAt(marker, name));
+        const why = listReason(markerAt(marker, name, row));
         if (why !== undefined) {
           if (!(why === AFTER_APPLY && unset(rowWritten, name))) hidden[name] = why;
           continue;
@@ -486,7 +507,7 @@ export function importResource(resource, entry, references, expressions) {
       // kept as it is: a quantity may be a number, and what reads it says
       // whether it can be read exactly.
       for (const path of list.maps ?? []) {
-        const mapMarker = unwrapMarker(markerAt(marker, path));
+        const mapMarker = unwrapMarker(markerAt(marker, path, row));
         if (mapMarker !== undefined && !isRecord(mapMarker)) {
           const why = mapMarker === UNKNOWN ? AFTER_APPLY : SENSITIVE;
           if (!(why === AFTER_APPLY && unset(rowWritten, path))) hidden[path] = why;
@@ -516,9 +537,11 @@ export function importResource(resource, entry, references, expressions) {
   // obeyed: any marker on the map withholds all of it. A value that is no text
   // is kept: a selector with one left out would select what it does not.
   for (const path of entry.maps ?? []) {
-    const why = listReason(markerAt(markers, path));
+    const why = listReason(markerAt(markers, path, values));
     if (why !== undefined) {
-      if (!(why === AFTER_APPLY && unset(written, path))) withheldPaths[path] = why;
+      if (why === AFTER_APPLY && unset(written, path)) continue;
+      withheldPaths[path] = why;
+      if (markerAt(markers, path.split(".").slice(0, -1).join("."), values) === UNKNOWN) withheldBlocks.push(path);
       continue;
     }
     const map = getPath(values, path);
@@ -568,7 +591,7 @@ export function importResource(resource, entry, references, expressions) {
     named = found.value;
     if (found.withheld) withheldPaths[entry.name] = found.withheld;
   }
-  if (Object.keys(withheldPaths).length || Object.keys(withheldLists).length) attrs.withheld = { paths: withheldPaths, lists: withheldLists };
+  if (Object.keys(withheldPaths).length || Object.keys(withheldLists).length) attrs.withheld = { paths: withheldPaths, lists: withheldLists, ...(withheldBlocks.length ? { blocks: withheldBlocks } : {}) };
   // Every entry is one of a mapping loaded and validated above, which names
   // its provider. Any other entry has no provider to state, and none is assumed.
   const source = SOURCE_OF.get(entry);
