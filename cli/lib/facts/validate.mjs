@@ -286,7 +286,12 @@ function checkReport(type, entry, types = {}, attributes = {}) {
     if (!isRecord(report) || !isText(report.section) || !Array.isArray(report.show)) {
       throw new Error(`mapping: ${type}.report needs a "section" title and a "show" list`);
     }
-    onlyKeys(report, ["section", "show", "address", "hosts", "standsFor", "dials", "references", "bundle", "unchecked", "cloudSql"], `${type}.report`);
+    onlyKeys(report, ["section", "show", "address", "hosts", "standsFor", "dialled", "dials", "references", "bundle", "unchecked", "cloudSql"], `${type}.report`);
+    // `dialled`: false of a resource nothing answers at, as a namespace. A
+    // reference to any other resource of a report is a dial to it.
+    if (report.dialled !== undefined && report.dialled !== false) {
+      throw new Error(`mapping: ${type}.report dialled may be false alone: a resource is dialled unless its entry says it is not`);
+    }
     // `unchecked`: a setting that turns an access check off (Cloud Run's
     // invoker_iam_disabled). When it is true, the label is granted to anyone
     // the network lets through. It must be a bool the entry reads, and the

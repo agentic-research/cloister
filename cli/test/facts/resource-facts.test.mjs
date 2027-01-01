@@ -1187,23 +1187,27 @@ test("plan: an address unknown until apply resolves through the configuration's 
     // `uri` is computed, so a plan has no value for it; and the env values
     // taken from what is computed are unknown too, so they are absent from the
     // planned values. The plan's changes say which values those are.
-    [RUN, "workqueue", { name: "workqueue", location: "us-central1", project: "example-project", template: [{ containers: [container({ env: [{ name: "RECONCILER_URL" }, { name: "DB" }] })] }] }],
+    [RUN, "workqueue", { name: "workqueue", location: "us-central1", project: "example-project", template: [{ containers: [container({ env: [{ name: "RECONCILER_URL" }, { name: "DB" }, { name: "BUCKET", value: "uploads" }] })] }] }],
     [RUN, "reconciler", { name: "reconciler", location: "us-central1", project: "example-project", template: [{ containers: [container()] }] }],
     ["google_sql_database_instance", "main", { name: "main", database_version: "POSTGRES_15", region: "us-central1", project: "example-project" }],
+    ["cloudflare_r2_bucket", "uploads", { name: "uploads" }],
   ]);
   doc.planned_values = doc.values;
   delete doc.values;
-  const [workqueueResource, reconcilerResource, mainResource] = doc.planned_values.root_module.resources;
+  const [workqueueResource, reconcilerResource, mainResource, bucketResource] = doc.planned_values.root_module.resources;
   doc.resource_changes = [
-    changeOf(workqueueResource, { uri: true, template: [{ containers: [{ env: [{ value: true }, { value: true }] }] }] }),
+    changeOf(workqueueResource, { uri: true, template: [{ containers: [{ env: [{ value: true }, { value: true }, {}] }] }] }),
     changeOf(reconcilerResource, { uri: true }),
     changeOf(mainResource, { connection_name: true }),
+    changeOf(bucketResource),
   ];
   doc.configuration = { root_module: { resources: [{
     address: `${RUN}.workqueue`, type: RUN, name: "workqueue",
     expressions: { name: { constant_value: "workqueue" }, template: [{ containers: [{ env: [
       { name: { constant_value: "RECONCILER_URL" }, value: { references: [`${RUN}.reconciler.uri`, `${RUN}.reconciler`] } },
       { name: { constant_value: "DB" }, value: { references: ["google_sql_database_instance.main.connection_name", "google_sql_database_instance.main", "var.region"] } },
+      // A bucket's mapping gives it no section of the report, and a reference to one is no dial.
+      { name: { constant_value: "BUCKET" }, value: { references: ["cloudflare_r2_bucket.uploads.name", "cloudflare_r2_bucket.uploads"] } },
     ] }] }] },
   }] } };
   const imported = importFacts(doc);
@@ -1249,6 +1253,7 @@ test("validateMapping holds dials, address and references to what the entry read
   assert.throws(() => validateMapping(withReport({ dials: [{ list: "containers", strings: "image", prefix: "x" }] }), GOOGLE_SPEC), /strings "image" is not read from list "containers"/);
   assert.throws(() => validateMapping(withReport({ dials: [{ list: "env", prefix: "env" }] }), GOOGLE_SPEC), /needs exactly one of "value" or "strings"/);
   assert.throws(() => validateMapping(withReport({ references: ["ingress"] }), GOOGLE_SPEC), /references "ingress", which is not in its "referenceAttrs"/);
+  assert.throws(() => validateMapping(withReport({ dialled: true }), GOOGLE_SPEC), /dialled may be false alone: a resource is dialled unless its entry says it is not/);
   // A list of strings must really be one in the provider's schema.
   const mapping = structuredClone(GOOGLE_MAPPING);
   mapping.types[RUN].lists[0].strings = ["image"];
