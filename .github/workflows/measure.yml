@@ -1,196 +1,82 @@
 name: measure
-'on':
+on:
   push:
-    branches:
-    - claude/measure-default-cluster
-permissions:
-  contents: read
+    branches: [claude/measure-default-cluster]
+permissions: {contents: read}
 jobs:
   newest:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: files
-      run: |
-        mkdir -p /tmp/s5
-        cat > /tmp/s5/names1.sh <<'END_OF_FILE'
-        # What the pinned workerd does on Kubernetes with the name of a Service that it looks up once, when it starts: as it is, after an init container that waits for the name, and with a startup probe beside that.
-        set +e
-        ROOT=$1; T=/tmp/n; mkdir -p $T/image; K="kubectl --context kind-known"
-        kubectl config use-context kind-known > /dev/null
-        say() { echo; echo "== $*"; }
-        indent() { sed 's/^/  /' | cut -c1-260; }
-        cp $ROOT/node_modules/.pnpm/@cloudflare+workerd-linux-64@*/node_modules/@cloudflare/workerd-linux-64/bin/workerd $T/image/workerd
-        cat > $T/image/config.capnp <<'CAPNP'
-        using Workerd = import "/workerd/workerd.capnp";
-        const config :Workerd.Config = (
-          sockets = [( name = "http", address = "*:8080", http = (), service = "main" )],
-          services = [
-            ( name = "main", worker = ( compatibilityDate = "2026-05-01", bindings = [( name = "PEER", service = "peer" )],
-              modules = [( name = "main.js", esModule = "export default { async fetch(r, env) { try { const a = await env.PEER.fetch('http://peer/hostname'); return new Response('found ' + a.status + '\\n'); } catch (e) { return new Response((e.retryable ? 'lost: ' : 'never found: ') + e.message.slice(0, 24) + '\\n'); } } }" )] ) ),
-            ( name = "peer", external = ( http = () ) ),
-          ],
-        );
-        CAPNP
-        printf 'FROM docker.io/library/debian:stable-slim\nCOPY workerd /usr/bin/workerd\nCOPY config.capnp /config.capnp\nENTRYPOINT ["/usr/bin/workerd"]\n' > $T/image/Dockerfile
-        for n in 1 2 3; do docker build -q -t names:1 $T/image > $T/build.log 2>&1 && break; sleep 3; done; tail -1 $T/build.log | indent
-        AGN=registry.k8s.io/e2e-test-images/agnhost:2.53
-        for n in 1 2 3; do docker pull -q $AGN > /dev/null 2>&1 && break; sleep 3; done
-        kind load docker-image --name known names:1 2>&1 | indent; kind load docker-image --name known $AGN > /dev/null 2>&1
-        docker exec known-control-plane crictl images 2>/dev/null | grep "names " | indent
-        WAIT='"/usr/bin/getent", "ahosts", "peer.peer.svc.cluster.local"'
-        pod() { # <name> <init containers> <startup probe>
-          printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: %s, namespace: w}\nspec:\n  replicas: 1\n  strategy: {type: Recreate}\n  selector: {matchLabels: {app: %s}}\n  template:\n    metadata: {labels: {app: %s}}\n    spec:\n      terminationGracePeriodSeconds: 5\n%s      containers:\n        - name: main\n          image: names:1\n          args: [serve, /config.capnp, "--external-addr=peer=peer.peer.svc.cluster.local:80"]\n%s' "$1" "$1" "$1" "$2" "$3"
-        }
-        INIT="      initContainers: [{name: names, image: \"names:1\", command: [$WAIT]}]
-        "
-        PROBE="          startupProbe: {exec: {command: [$WAIT]}, periodSeconds: 1, timeoutSeconds: 15, failureThreshold: 1}
-        "
-        service() { printf 'apiVersion: v1\nkind: Service\nmetadata: {name: peer, namespace: peer}\nspec: {selector: {app: peer}, ports: [{name: http, port: 80, targetPort: 8080}]}\n' | $K apply -f - 2>&1 | indent; }
-        ask() { # what each says now, with how often its container was started again
-          for d in bare init both; do
-            p=$($K -n w get pods -l app=$d --sort-by=.metadata.creationTimestamp -o name | tail -1 | cut -d/ -f2)
-            said=$(timeout 20 $K get --raw "/api/v1/namespaces/w/pods/$p:8080/proxy/" 2>&1 | head -1)
-            echo "  $d: $(echo "$said" | cut -c1-90) | $($K -n w get pod "$p" -o jsonpath='{.status.phase} init {.status.initContainerStatuses[0].restartCount} restarts {.status.containerStatuses[0].restartCount}' 2>&1)"
-          done
-        }
-        $K create namespace w > /dev/null; $K create namespace peer > /dev/null
-        $K -n peer create deployment peer --image=$AGN -- /agnhost netexec --http-port=8080 > /dev/null 2>&1; $K -n peer rollout status deployment/peer --timeout=90s 2>&1 | tail -1 | indent
-        say "started before the Service is there"
-        { pod bare "" ""; echo ---; pod init "$INIT" ""; echo ---; pod both "$INIT" "$PROBE"; } | $K apply -f - 2>&1 | indent
-        sleep 8; ask
-        if $K -n w get pods 2>&1 | grep -q "ErrImage\|ImagePull"; then $K -n w describe pods 2>&1 | grep -i "fail" | head -3 | indent; exit 1; fi
-        echo "  the Service is made:"; service; sleep 30; ask
-        say "the Service made anew, at another address"
-        $K -n peer get service peer -o jsonpath='  {.spec.clusterIP}{"\n"}'; $K -n peer delete service peer > /dev/null; $K -n peer create service clusterip holds --tcp=1 > /dev/null 2>&1; service; $K -n peer get service peer -o jsonpath='  {.spec.clusterIP}{"\n"}'
-        sleep 8; ask
-        say "each started again"
-        $K -n w rollout restart deployment/bare deployment/init deployment/both > /dev/null; for d in bare init both; do $K -n w rollout status deployment/$d --timeout=90s 2>&1 | tail -1 | indent; done; sleep 3; ask
-        say "a container that ends while no name server answers, which is back after 10 s"
-        $K -n kube-system scale deployment/coredns --replicas=0 > /dev/null; $K -n kube-system wait --for=delete pod -l k8s-app=kube-dns --timeout=60s > /dev/null 2>&1
-        for d in bare init both; do $K -n w exec deploy/$d -- sh -c 'kill -TERM 1' > /dev/null 2>&1; done; sleep 10; ask
-        $K -n kube-system scale deployment/coredns --replicas=2 > /dev/null; $K -n kube-system rollout status deployment/coredns --timeout=90s 2>&1 | tail -1 | indent; sleep 30; ask
-        say "the node started again"
-        $K -n w rollout restart deployment/bare deployment/init deployment/both > /dev/null; for d in bare init both; do $K -n w rollout status deployment/$d --timeout=90s > /dev/null 2>&1; done; ask
-        docker restart known-control-plane > /dev/null; for n in $(seq 60); do $K get --raw /readyz > /dev/null 2>&1 && break; sleep 2; done; $K -n kube-system rollout status deployment/coredns --timeout=120s 2>&1 | tail -1 | indent; sleep 40; ask
-        $K -n w get pods 2>&1 | indent
-        say "what getent says"
-        $K -n w exec deploy/bare -- sh -c 'getent ahosts peer.peer.svc.cluster.local; echo "exit $?"; getent ahosts peer.peer.svc.cluster.local nothing.peer.svc.cluster.local; echo "exit $?"; getent ahosts nothing.peer.svc.cluster.local; echo "exit $?"; time getent ahosts nothing.peer.svc.cluster.local; cat /etc/resolv.conf' 2>&1 | indent
-        true
-        END_OF_FILE
-    - name: cluster
-      run: |
-        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-    - name: names
-      run: |
-        bash /tmp/s5/names1.sh "$PWD"
-  oldest:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: files
-      run: |
-        mkdir -p /tmp/s5
-        cat > /tmp/s5/names1.sh <<'END_OF_FILE'
-        # What the pinned workerd does on Kubernetes with the name of a Service that it looks up once, when it starts: as it is, after an init container that waits for the name, and with a startup probe beside that.
-        set +e
-        ROOT=$1; T=/tmp/n; mkdir -p $T/image; K="kubectl --context kind-known"
-        kubectl config use-context kind-known > /dev/null
-        say() { echo; echo "== $*"; }
-        indent() { sed 's/^/  /' | cut -c1-260; }
-        cp $ROOT/node_modules/.pnpm/@cloudflare+workerd-linux-64@*/node_modules/@cloudflare/workerd-linux-64/bin/workerd $T/image/workerd
-        cat > $T/image/config.capnp <<'CAPNP'
-        using Workerd = import "/workerd/workerd.capnp";
-        const config :Workerd.Config = (
-          sockets = [( name = "http", address = "*:8080", http = (), service = "main" )],
-          services = [
-            ( name = "main", worker = ( compatibilityDate = "2026-05-01", bindings = [( name = "PEER", service = "peer" )],
-              modules = [( name = "main.js", esModule = "export default { async fetch(r, env) { try { const a = await env.PEER.fetch('http://peer/hostname'); return new Response('found ' + a.status + '\\n'); } catch (e) { return new Response((e.retryable ? 'lost: ' : 'never found: ') + e.message.slice(0, 24) + '\\n'); } } }" )] ) ),
-            ( name = "peer", external = ( http = () ) ),
-          ],
-        );
-        CAPNP
-        printf 'FROM docker.io/library/debian:stable-slim\nCOPY workerd /usr/bin/workerd\nCOPY config.capnp /config.capnp\nENTRYPOINT ["/usr/bin/workerd"]\n' > $T/image/Dockerfile
-        for n in 1 2 3; do docker build -q -t names:1 $T/image > $T/build.log 2>&1 && break; sleep 3; done; tail -1 $T/build.log | indent
-        AGN=registry.k8s.io/e2e-test-images/agnhost:2.53
-        for n in 1 2 3; do docker pull -q $AGN > /dev/null 2>&1 && break; sleep 3; done
-        kind load docker-image --name known names:1 2>&1 | indent; kind load docker-image --name known $AGN > /dev/null 2>&1
-        docker exec known-control-plane crictl images 2>/dev/null | grep "names " | indent
-        WAIT='"/usr/bin/getent", "ahosts", "peer.peer.svc.cluster.local"'
-        pod() { # <name> <init containers> <startup probe>
-          printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: %s, namespace: w}\nspec:\n  replicas: 1\n  strategy: {type: Recreate}\n  selector: {matchLabels: {app: %s}}\n  template:\n    metadata: {labels: {app: %s}}\n    spec:\n      terminationGracePeriodSeconds: 5\n%s      containers:\n        - name: main\n          image: names:1\n          args: [serve, /config.capnp, "--external-addr=peer=peer.peer.svc.cluster.local:80"]\n%s' "$1" "$1" "$1" "$2" "$3"
-        }
-        INIT="      initContainers: [{name: names, image: \"names:1\", command: [$WAIT]}]
-        "
-        PROBE="          startupProbe: {exec: {command: [$WAIT]}, periodSeconds: 1, timeoutSeconds: 15, failureThreshold: 1}
-        "
-        service() { printf 'apiVersion: v1\nkind: Service\nmetadata: {name: peer, namespace: peer}\nspec: {selector: {app: peer}, ports: [{name: http, port: 80, targetPort: 8080}]}\n' | $K apply -f - 2>&1 | indent; }
-        ask() { # what each says now, with how often its container was started again
-          for d in bare init both; do
-            p=$($K -n w get pods -l app=$d --sort-by=.metadata.creationTimestamp -o name | tail -1 | cut -d/ -f2)
-            said=$(timeout 20 $K get --raw "/api/v1/namespaces/w/pods/$p:8080/proxy/" 2>&1 | head -1)
-            echo "  $d: $(echo "$said" | cut -c1-90) | $($K -n w get pod "$p" -o jsonpath='{.status.phase} init {.status.initContainerStatuses[0].restartCount} restarts {.status.containerStatuses[0].restartCount}' 2>&1)"
-          done
-        }
-        $K create namespace w > /dev/null; $K create namespace peer > /dev/null
-        $K -n peer create deployment peer --image=$AGN -- /agnhost netexec --http-port=8080 > /dev/null 2>&1; $K -n peer rollout status deployment/peer --timeout=90s 2>&1 | tail -1 | indent
-        say "started before the Service is there"
-        { pod bare "" ""; echo ---; pod init "$INIT" ""; echo ---; pod both "$INIT" "$PROBE"; } | $K apply -f - 2>&1 | indent
-        sleep 8; ask
-        if $K -n w get pods 2>&1 | grep -q "ErrImage\|ImagePull"; then $K -n w describe pods 2>&1 | grep -i "fail" | head -3 | indent; exit 1; fi
-        echo "  the Service is made:"; service; sleep 30; ask
-        say "the Service made anew, at another address"
-        $K -n peer get service peer -o jsonpath='  {.spec.clusterIP}{"\n"}'; $K -n peer delete service peer > /dev/null; $K -n peer create service clusterip holds --tcp=1 > /dev/null 2>&1; service; $K -n peer get service peer -o jsonpath='  {.spec.clusterIP}{"\n"}'
-        sleep 8; ask
-        say "each started again"
-        $K -n w rollout restart deployment/bare deployment/init deployment/both > /dev/null; for d in bare init both; do $K -n w rollout status deployment/$d --timeout=90s 2>&1 | tail -1 | indent; done; sleep 3; ask
-        say "a container that ends while no name server answers, which is back after 10 s"
-        $K -n kube-system scale deployment/coredns --replicas=0 > /dev/null; $K -n kube-system wait --for=delete pod -l k8s-app=kube-dns --timeout=60s > /dev/null 2>&1
-        for d in bare init both; do $K -n w exec deploy/$d -- sh -c 'kill -TERM 1' > /dev/null 2>&1; done; sleep 10; ask
-        $K -n kube-system scale deployment/coredns --replicas=2 > /dev/null; $K -n kube-system rollout status deployment/coredns --timeout=90s 2>&1 | tail -1 | indent; sleep 30; ask
-        say "the node started again"
-        $K -n w rollout restart deployment/bare deployment/init deployment/both > /dev/null; for d in bare init both; do $K -n w rollout status deployment/$d --timeout=90s > /dev/null 2>&1; done; ask
-        docker restart known-control-plane > /dev/null; for n in $(seq 60); do $K get --raw /readyz > /dev/null 2>&1 && break; sleep 2; done; $K -n kube-system rollout status deployment/coredns --timeout=120s 2>&1 | tail -1 | indent; sleep 40; ask
-        $K -n w get pods 2>&1 | indent
-        say "what getent says"
-        $K -n w exec deploy/bare -- sh -c 'getent ahosts peer.peer.svc.cluster.local; echo "exit $?"; getent ahosts peer.peer.svc.cluster.local nothing.peer.svc.cluster.local; echo "exit $?"; getent ahosts nothing.peer.svc.cluster.local; echo "exit $?"; time getent ahosts nothing.peer.svc.cluster.local; cat /etc/resolv.conf' 2>&1 | indent
-        true
-        END_OF_FILE
-    - name: cluster
-      run: |
-        kind create cluster --name known --wait 150s --image kindest/node:v1.32.2 > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-    - name: names
-      run: |
-        bash /tmp/s5/names1.sh "$PWD"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: {node-version: '22'}
+      - name: files
+        run: |
+          mkdir -p /tmp/dial
+          cat > /tmp/dial/config.capnp <<'END_OF_FILE'
+          using Workerd = import "/workerd/workerd.capnp";
+          const config :Workerd.Config = (
+            services = [
+              (name = "main", worker = .main), (name = "dial", worker = .dial),
+              (name = "peer", external = (http = ())),
+              (name = "cluster", network = (allow = ["private", "local"])),
+            ],
+            sockets = [ (name = "http", address = "127.0.0.1:8100", http = (), service = "main") ],
+          );
+          const main :Workerd.Worker = (
+            modules = [ (name = "main.js", esModule = embed "main.js") ],
+            compatibilityDate = "2026-05-01",
+            bindings = [ (name = "BOUND", service = "peer"), (name = "DIALLED", service = (name = "dial", props = (json = "{\"at\":\"peer.test:9000\"}"))) ],
+          );
+          const dial :Workerd.Worker = (
+            modules = [ (name = "dial.js", esModule = embed "dial.js") ],
+            compatibilityDate = "2026-05-01",
+            globalOutbound = "cluster",
+          );
+          END_OF_FILE
+          cat > /tmp/dial/main.js <<'END_OF_FILE'
+          export default { async fetch(request, env) {
+            const which = new URL(request.url).pathname.slice(1);
+            try { const r = await env[which].fetch("http://somewhere.else/", { headers: { "x-from": "main" } }); return new Response(r.status + " " + await r.text()); }
+            catch (e) { return new Response("error: " + e.message + " retryable " + e.retryable, { status: 502 }); }
+          } };
+          END_OF_FILE
+          cat > /tmp/dial/dial.js <<'END_OF_FILE'
+          import { WorkerEntrypoint } from "cloudflare:workers";
+          export default class extends WorkerEntrypoint {
+            fetch(request) { const to = new URL(request.url); to.protocol = "http:"; to.host = this.ctx.props.at; return fetch(new Request(to, request), { redirect: "manual" }); }
+          }
+          END_OF_FILE
+          cat > /tmp/dial/probe.mjs <<'END_OF_FILE'
+          import { spawn } from "node:child_process";
+          import { createServer } from "node:http";
+          import { writeFileSync } from "node:fs";
+          const dir = "/tmp/dial";
+          const workerd = process.env.WORKERD;
+          const capnp = process.env.CAPNP;
+          const hosts = (address) => writeFileSync("/etc/hosts", `127.0.0.1 localhost\n${address ? `${address} peer.test\n` : ""}`);
+          let sockets = 0;
+          const serve = (address, says) => new Promise((done) => { const s = createServer((req, res) => res.end(`${says} host ${req.headers.host} ${req.headers["x-from"]}`)); s.on("connection", () => { sockets += 1; }); s.listen(9000, address, () => done(s)); });
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          const one = async (which) => { const t = Date.now(); try { const r = await fetch(`http://127.0.0.1:8100/${which}`, { signal: AbortSignal.timeout(8000) }); return `${r.status} ${(await r.text()).slice(0, 90)} (${Date.now() - t} ms)`; } catch (e) { return `${e.name} (${Date.now() - t} ms)`; } };
+          const ask = async (when) => console.log(`${when}:\n   bound   ${await one("BOUND")}\n   dialled ${await one("DIALLED")}`);
+          hosts(null);
+          const w = spawn(workerd, ["serve", "--experimental", "-I", capnp, "--external-addr=peer=peer.test:9000", `${dir}/config.capnp`], { stdio: ["ignore", "inherit", "ignore"] });
+          await wait(1500); await ask("no such name yet");
+          hosts("127.0.0.2"); const first = await serve("127.0.0.2", "the first"); await ask("the name is there, at once"); await wait(1000); await ask("a second later");
+          // The peer made anew at another address, while it is being asked all the time.
+          let on = true; const seen = []; const load = (async () => { while (on) { seen.push((await one("DIALLED")).replace(/ host.*/, "").replace(/ \(\d+ ms\)/, "")); await wait(20); } })();
+          await wait(300); first.close(); first.closeAllConnections(); hosts("127.0.0.3"); const second = await serve("127.0.0.3", "the second"); const at = seen.length; await wait(1500); on = false; await load;
+          console.log("asked all the time while it moved:", JSON.stringify(seen.slice(Math.max(0, at - 2), at + 6)), "...", seen.at(-1)); await ask("moved");
+          // The name moves while the old address still answers: a connection that is kept goes on.
+          const third = await serve("127.0.0.4", "the third"); hosts("127.0.0.4"); await ask("the name moved, the old one still there"); await wait(7000); await ask("seven seconds later");
+          w.kill("SIGKILL"); process.exit(0);
+          END_OF_FILE
+      - name: ask
+        run: |
+          set +e
+          mkdir -p /tmp/w/new /tmp/w/old; cd /tmp/w
+          for v in old=1.20260511.1 new=1.20261229.1; do d=${v%%=*}; for p in @cloudflare/workerd-linux-64 workerd; do (cd $d && npm pack --silent $p@${v#*=} > name && mkdir -p $(basename $p) && tar -xzf $(cat name) -C $(basename $p) --strip-components=1); done; done
+          cp /etc/hosts /tmp/hosts.before
+          for d in old new; do echo "== $(/tmp/w/$d/workerd-linux-64/bin/workerd --version)"; sudo env WORKERD=/tmp/w/$d/workerd-linux-64/bin/workerd CAPNP=/tmp/w/$d/workerd $(command -v node) /tmp/dial/probe.mjs 2>&1 | cut -c1-240; sudo cp /tmp/hosts.before /etc/hosts; done
+          true
