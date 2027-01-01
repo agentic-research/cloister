@@ -542,7 +542,9 @@ found two places where the plan's own setting was not taken for what it says:
   open. A mapping may now name such a setting (`report.unchecked`, a bool the
   entry reads, and the label it opens), and when it is true the label is
   granted to anyone, as a public member row grants it. A connection to the
-  service is then contradicted, as it is by an `allUsers` row.
+  service is then contradicted, as it is by an `allUsers` row. *(Since
+  2027-01-01 only where its port is not open to callers of any kind:
+  [ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4.)*
 - **`INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER` is unknown, not edge.** It admits
   traffic from outside only through an external load balancer, and cloister
   reads no load balancer, so whether one fronts the service is not in what it
@@ -631,7 +633,9 @@ list. Terraform's own rendering of it is "(known after apply)".
   drafted only from one `--container` names. An access row whose role or
   member is not read is said, and decides nothing: a connection to its target
   is unknown. A role not read may be any role. Whether `invoker_iam_disabled`
-  is set, not read, leaves who may call the service unknown.
+  is set, not read, leaves who may call the service unknown. *(Since
+  2027-01-01 neither takes anything from a grant to anyone, where the port is
+  open to callers of any kind.)*
 - **"An edge that is only in it is missing" names only what an edge is read
   from**: the lists and fields a mapping's `dials` read. An image or a port
   that is not read holds no edge.
