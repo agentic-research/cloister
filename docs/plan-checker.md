@@ -228,7 +228,9 @@ refuse a secret row.
 ## A database that Cloud SQL runs
 
 A system may run its database in a container on a local cluster, and use Cloud
-SQL in Google Cloud. That is one connection, with a target for each environment:
+SQL in Google Cloud. The container keeps its rows where its bundle declares
+`state` ([on Kubernetes](deployment/cluster-in-a-pod.md#a-bundles-state-on-kubernetes)).
+The connection is one, with a target for each environment:
 
 ```toml
 [[connections]]

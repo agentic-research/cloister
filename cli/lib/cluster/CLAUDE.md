@@ -176,9 +176,9 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   it, and refuses a pod that asks for what is its node's (§12,
   `k8s-privileges.mjs`: a rule for each such field, and a row of
   `cli/test/fixtures/pod-levels.mjs`), a token with no declared use (§14), what
-  is the whole cluster's or undoes what holds a program (§15,
-  `manifest-{scope,rights}.mjs`), a way in that no port declares
-  (`knative-routes.mjs`), and a start not its bundle's (`manifest-starts.mjs`).
+  is the whole cluster's or undoes what holds a program (§15), a way in that no
+  port declares (`knative-routes.mjs`), and a start or a state not its bundle's
+  (`manifest-{scope,rights,starts,state}.mjs`).
 - **What follows the declaration on Kubernetes is one object a bundle, always
   written** (ADR-0070 §4). `kubectl apply` removes nothing it is no longer given,
   so with an object for each connection, one taken out would go on being admitted.

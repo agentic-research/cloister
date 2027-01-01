@@ -26,6 +26,7 @@ import { placedEnvRows } from "./hosts.mjs";
 import { securityContext, withheldFromRoot } from "./k8s-privileges.mjs";
 import { LIMIT_FIELDS } from "./limits.mjs";
 import { addressesIn, oneUrl, tokenForm } from "./manifest-addresses.mjs";
+import { stateName } from "./state.mjs";
 import { hostBindings } from "./worker-connections.mjs";
 
 const list = (value) => (Array.isArray(value) ? value : []);
@@ -48,8 +49,8 @@ const AS_DECLARED = "write it in the manifest as cluster.toml has it, or in clus
  * containers it is the one the placement names, else the only one, or on Knative
  * the one with a port, which is the one it serves.
  */
-function chosen(bundle, env, pods) {
-  const uncompared = "so what it starts is not held to cluster.toml";
+export function ownContainer(bundle, env, pods) {
+  const uncompared = `so what it starts${stateName(bundle) === "" ? "" : ", and where it keeps its state,"} is not held to cluster.toml`;
   const name = placementName(bundle, env);
   const own = pods.length === 1 ? pods : pods.filter(({ object }) => object.metadata?.name === name);
   if (pods.length === 0) {
@@ -129,7 +130,7 @@ const GIVES = Object.freeze({ URL: "address", ADDR: "address", HOST: "host", POR
 export function heldStart(bundle, { cluster, lock, env, pods, reaches, dialled, needs }) {
   const differs = [];
   const notes = [];
-  const { pod, container, refused, unknown, more } = chosen(bundle, env, pods);
+  const { pod, container, refused, unknown, more } = ownContainer(bundle, env, pods);
   const note = (text, instead) => notes.push({ kind: "unknown", text: `${quoted(bundle.name)}: ${text}`, more: instead });
   const differ = (said, instead = []) => differs.push({ objects: pod.objects, said: `${pod.workload}${said}`, instead });
   if (unknown !== undefined) note(unknown, more);

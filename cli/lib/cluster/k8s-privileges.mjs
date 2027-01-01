@@ -13,7 +13,9 @@
 // there (ADR-0080). A pod holds a token for the API server where its bundle
 // declares that it calls that server, and nowhere else (manifest-tokens.mjs). A
 // manifest holds no object that is the whole cluster's (manifest-scope.mjs), and lets
-// no program undo what holds it (manifest-rights.mjs).
+// no program undo what holds it (manifest-rights.mjs). What it starts its bundle with
+// (manifest-starts.mjs) and the state it gives that (manifest-state.mjs) are the
+// bundle's, and `holdManifests` refuses either with the rest, all at once.
 //
 // A bundle may have pods that no manifest shows: a controller makes them, or its
 // own program does. So the Namespace that `cluster k8s` writes has the API server
@@ -32,6 +34,7 @@ import { rightsIn } from "./manifest-rights.mjs";
 import { clusterWide } from "./manifest-scope.mjs";
 import { tokensIn } from "./manifest-tokens.mjs";
 import { FIRST_OPEN_PORT, LOW_PORTS, rightsKept } from "./privileges.mjs";
+import { STATE_PATH } from "./state.mjs";
 
 const list = (v) => (Array.isArray(v) ? v : []);
 const quoted = (value) => JSON.stringify(value);
@@ -249,17 +252,22 @@ const askedOfNode = (objects, { kind }) => podsIn(objects).flatMap((pod) => [
 
 // ── All of it, held ───────────────────────────────────────────────────────
 
+/** What is said where a manifest lacks what its bundle has come to declare. */
+const ANEW = "A manifest that `cloister cluster lower` wrote is written anew once it is removed.";
+
 /**
  * Refuse the manifests that hold what is the whole cluster's, or let a program undo
  * what holds it (ADR-0078 §15), those by which callers from outside reach a Knative
  * bundle otherwise than its port says (ADR-0070 §2), and those whose pods ask for
  * what is their node's, keep a right of root's that their bundle does not declare
  * (§12), or hold a token for the API server that it does not say it calls (§14), and
- * those that start their bundle with something else than it declares (ADR-0074 §4).
- * Each object, pod and container is named at once, with what to write.
+ * those that start their bundle with something else than it declares (ADR-0074 §4),
+ * or do not give it its state as it declares that (ADR-0078 §4). Each object, pod
+ * and container is named at once, with what to write.
  *
  * @param {Array<{name: string, kind: "kubernetes" | "knative", namespace: string, publishes?: string, root: boolean, rights: string[], callsApi: boolean,
- *   differs: ReturnType<typeof import("./manifest-starts.mjs").heldStart>["differs"], files: Array<{label: string, objects: Array<object>}>}>} bundles `namespace`:
+ *   differs: ReturnType<typeof import("./manifest-starts.mjs").heldStart>["differs"], unkept: ReturnType<typeof import("./manifest-state.mjs").heldState>["differs"],
+ *   files: Array<{label: string, objects: Array<object>}>}>} bundles `namespace`:
  *   the bundle's, or "" where its Knative Service states none. `publishes`: the name
  *   of that Service, where its port has expose = "edge". `callsApi`: whether a
  *   connection of the bundle's names the cluster's API server
@@ -337,14 +345,18 @@ export function holdManifests(bundles, env) {
       "a workload is started with what its bundle declares, in every environment (ADR-0074 §4). These are not:",
       (objects, { differs }) => differs.filter((one) => one.objects === objects),
       (_, instead) => [
-        "Write each in its manifest as cluster.toml has it, or correct cluster.toml, which says it for every environment. A manifest that " +
-          "`cloister cluster lower` wrote is written anew once it is removed.",
+        `Write each in its manifest as cluster.toml has it, or correct cluster.toml, which says it for every environment. ${ANEW}`,
         ...(instead.length === 0 ? [] : [
           "What differs by environment has a name in cluster.toml: a secret, in a row of its bundle's placement (ADR-0074 §4), and an " +
             "address, by its connection (ADR-0078 §5). For these that is:",
         ]),
         ...instead,
       ],
+    ),
+    ...problem(
+      `a bundle is given its state at ${STATE_PATH}, by a claim of that state's name, and one pod at a time has the claim (ADR-0078 §4). These say otherwise:`,
+      (objects, { unkept }) => unkept.filter((one) => one.objects === objects),
+      (_, instead) => [...instead, ANEW],
     ),
   ];
   if (problems.length > 0) throw new Error(problems.join("\n"));

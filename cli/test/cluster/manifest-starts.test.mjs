@@ -88,7 +88,7 @@ async function said({ kind = "kubernetes", external, first, edit, later, files =
     }) };
   } catch (error) {
     const [rule, ...lines] = error.message.split("\n");
-    assert.equal(rule, RULE);
+    if (rule !== RULE) throw error;
     const at = lines.indexOf(WRITE);
     assert.notEqual(at, -1, error.message);
     return { differs: lines.slice(0, at).map((line) => less(line, `  bundle "app" manifest app.yaml: ${workload}`)), write: lines.slice(at + 1), notes: [] };
@@ -141,7 +141,8 @@ const notGiven = (declares) => (kind) =>
   new RegExp(`^bundle "app" declares ${declares}, and its "${kind}" placement for env "${ENV}" does not give it one: `);
 /**
  * Each field of a bundle, declared anew once its manifest was written, and what
- * is said then: `refused` or `noted` by `cluster k8s`, or refused by the parser.
+ * is said then: `refused` or `noted` as what its manifest starts it with, or
+ * refused `elsewhere`, by the parser or by another rule of `cluster k8s`.
  * One that is none of these is not a manifest's to state, as its row says.
  */
 const DECLARED_LATER = {
@@ -161,12 +162,13 @@ const DECLARED_LATER = {
   // Which kind of host runs it where a placement does not say, and why.
   executionMode: { value: "microvm" },
   executionModeRationale: { value: "it is not a guest yet" },
-  // No placement on Kubernetes gives a bundle these.
-  workspace: { value: "read", parser: notGiven('workspace = "read"') },
-  state: { value: "kept", parser: notGiven('state = "kept"') },
+  // No placement on a Kubernetes cluster gives a bundle this.
+  workspace: { value: "read", elsewhere: notGiven('workspace = "read"') },
+  // Nor this on Knative. On Kubernetes a claim does, which the manifest has (manifest-state.test.mjs).
+  state: { value: "kept", elsewhere: (kind) => (kind === "kubernetes" ? /^a bundle is given its state at \/data, .*\n  bundle "app" manifest app\.yaml: Deployment "app" container "app" has nothing at \/data, / : notGiven('state = "kept"')(kind)) },
   // Retired: nothing declares one.
-  ipcSocket: { value: "/run/app.sock", parser: () => /^cluster\.toml sets ipcSocket, which is retired: / },
-  httpPort: { value: 8080, parser: () => /^cluster\.toml sets httpPort, which is retired: / },
+  ipcSocket: { value: "/run/app.sock", elsewhere: () => /^cluster\.toml sets ipcSocket, which is retired: / },
+  httpPort: { value: 8080, elsewhere: () => /^cluster\.toml sets httpPort, which is retired: / },
 };
 
 test("each field that a bundle declares once its manifest was written is refused by its name, or is not the manifest's to state", async () => {
@@ -175,8 +177,8 @@ test("each field that a bundle declares once its manifest was written is refused
     for (const kind of kinds) {
       const what = `${kind} ${field}`;
       const later = ({ external }) => { external[field] = value; };
-      if (says.parser) {
-        await assert.rejects(said({ kind, first, later }), ({ message }) => { assert.match(message.replace(/^toml-to-cluster: /, ""), says.parser(kind), what); return true; });
+      if (says.elsewhere) {
+        await assert.rejects(said({ kind, first, later }), ({ message }) => { assert.match(message.replace(/^toml-to-cluster: /, ""), says.elsewhere(kind), what); return true; });
         continue;
       }
       const { differs, notes } = await said({ kind, first, later });

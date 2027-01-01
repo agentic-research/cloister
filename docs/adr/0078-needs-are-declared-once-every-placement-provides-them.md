@@ -89,6 +89,9 @@ name where a connection is dialled, as they name where a port listens.
 Amended 2027-01-01 (§12): a pod takes no place that its cluster keeps for its
 own pods, whoever makes it.
 
+Amended again 2027-01-01 (§4): Kubernetes gives a bundle its state by a claim,
+which one pod at a time has.
+
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -223,16 +226,18 @@ placement gives it at `/data`, or refuses by name (§2):
 | compose | a named volume of the state's name, mounted at `/data`. Under `CLOISTER_DO_BIND`, the directory of that name under the directory it names. |
 | microvm | ley-line-open's `guestState` (confinement/v1, ley-line-open#600): a namespace mounted read-write at `/data`. The ley-line-open this cloister pins has none, so the launch plan refuses the bundle by name until a pin does. |
 | process | nothing: a process the host runtime starts runs on the host's filesystem, so the launch plan refuses it by name. |
-| kubernetes, knative, cloudRun | not lowered: refused when cluster.toml is parsed. A claim mounted at `/data` is the engineering for kubernetes. |
+| kubernetes | a claim of the state's name in the bundle's namespace, mounted at `/data`, which one pod at a time has (amended 2027-01-01, below). |
+| knative, cloudRun | not lowered: refused when cluster.toml is parsed. |
 
 `/data` because that is where ley-line-open mounts a guest's state, so a
 bundle's image reads its state at one path whatever places it.
 
-The name is the state's, not the bundle's: renaming a bundle keeps its state.
-It is a DNS-1123 label, which a compose volume, a ley-line-open namespace and
-a Kubernetes claim all admit. One state is kept by one bundle: two processes
-writing one SQLite store corrupt it, and ley-line-open admits one guest per
-namespace. A `perTenant` bundle keeps one per tenant, `<state>-<tenant>`.
+The name is the state's, not the bundle's: renaming a bundle keeps its state,
+except on Kubernetes (below). It is a DNS-1123 label, which a compose volume, a
+ley-line-open namespace and a Kubernetes claim all admit. One state is kept by
+one bundle: two processes writing one SQLite store corrupt it, and ley-line-open
+admits one guest per namespace. A `perTenant` bundle keeps one per tenant,
+`<state>-<tenant>`.
 
 `[storage]` is retired. The parser refuses it, and names, for each store the
 retired rule gave, the line that keeps it: `state = "cloister-do"` for the
@@ -259,6 +264,92 @@ Held by lint Inv 20 (every disk the gateway's workerd writes lies at or beneath
 the image's `/data` is its user's directory, and `/data/do` an empty file),
 and `cli/test/cluster/state.test.mjs`. These replace `lint:paths`, which
 matched the text of three files for one path.
+
+**Amended 2027-01-01: Kubernetes gives a state by a claim.** Until now the
+parser refused `state` in an environment that places the bundle `kubernetes`. So
+a database that is a container in a kind cluster, and Cloud SQL's in production
+([ADR-0069](0069-declared-connections.md) §1), had nowhere to keep its rows, and
+the gateway, which declares a state, could not be placed there at all
+([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md) §4).
+
+For a bundle that declares `state = "orders"`, `cloister cluster lower` writes:
+
+- a claim (`PersistentVolumeClaim`) named `orders`, in the bundle's namespace,
+  of the access mode `ReadWriteOncePod`. It asks for 1 GiB, and its operator
+  writes how much the environment needs;
+- the same Deployment or Job as for a bundle with no state, whose container has
+  the claim at `/data`. The Deployment's strategy is `Recreate`;
+- a group for the pod (`fsGroup`), to which the kubelet gives the volume. A new
+  disk's root directory is root's, and a program that is not root could not
+  write there.
+
+**One pod at a time has the claim.** Two processes that write one store corrupt
+it, and what makes a bundle's pods does not keep them apart by itself. This is
+what a program did that writes five times a second, and that takes several
+seconds to end, on kind with Kubernetes 1.37.0, 1.34.0 and 1.32.2 alike:
+
+| What makes the pod | The claim's mode | Its pod is deleted | Its template changes |
+|---|---|---|---|
+| a Deployment, by its default | `ReadWriteOnce` | two wrote at once, for over 5 s | two wrote at once, for over 5 s |
+| a Deployment, by its default | `ReadWriteOncePod` | one at a time | the next pod waits for good, and the last runs on |
+| a Deployment, by `Recreate` | `ReadWriteOnce` | two wrote at once, for over 5 s | one at a time |
+| a Deployment, by `Recreate` | `ReadWriteOncePod` | one at a time | one at a time |
+| a StatefulSet of one replica | either | one at a time | one at a time |
+| a Job, by its default | `ReadWriteOnce` | two wrote at once, for over 14 s | |
+| a Job, by `podReplacementPolicy: Failed` | `ReadWriteOnce` | one at a time | |
+
+By `ReadWriteOncePod` the cluster itself holds it, whoever makes a pod. So that
+is what cloister writes.
+
+**It is a Deployment, as without a state.** Google advises a StatefulSet for a
+`ReadWriteOnce` volume, "because the default Deployment strategy creates a
+second Pod before bringing down the first Pod" ([Persistent volumes and dynamic
+provisioning](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/persistent-volumes)).
+`Recreate` is the other strategy, and it does not. Two things count against a
+StatefulSet here, both tried on those three:
+
+- a bundle that comes to declare a state, or gives one up, would get a workload
+  of another kind. `kubectl apply` leaves the old one, and both run. A
+  Deployment is changed in place;
+- a StatefulSet that was given an image that is not there, or a command that
+  fails, stays with that pod once the right manifest is applied again, until
+  somebody deletes it. (One whose `podManagementPolicy` is `Parallel` does not.)
+  A Deployment by `Recreate` gets over both by itself.
+
+**`cloister cluster k8s` holds a manifest to the same**, whoever wrote it. It
+refuses one in which the bundle's own container does not have the claim of that
+name at `/data`, or may not write there. It refuses a Deployment that starts its
+next pod before it ends the last, and a claim whose mode lets two pods have it,
+unless what makes the bundle's pod runs one at a time: a StatefulSet of one
+replica, a Job by `podReplacementPolicy: Failed`, or a Pod by itself. Each
+refusal says what to write. A claim that a StatefulSet makes for its pod
+(`volumeClaimTemplates`) counts by the name it is given. A claim that none of
+the bundle's files has is not read, so that is said, and `--fail-on unknown`
+refuses it. A claim that the bundle does not declare is its operator's.
+
+What this does not give:
+
+- **A bundle that is renamed does not keep its state here.** Its namespace has
+  its name, so its claim there is a new one. The
+  [guide](../deployment/cluster-in-a-pod.md#a-bundles-state-on-kubernetes) says
+  how its volume is moved.
+- **A claim begins empty.** Docker and podman fill a new volume with what the
+  image has at that path.
+- A claim never asks for less than it has, and keeps the mode it was made with.
+- Another pod of the bundle's manifest that has the claim by another mode is its
+  operator's.
+- `inspect` does not compare a plan's volumes with the declared state yet.
+
+Rejected:
+
+- **A size in `cluster.toml`.** The manifest has a field for it, and how much is
+  kept differs by environment (ADR-0070 §2).
+- **A StatefulSet's own claim.** It is named for the workload and the pod's
+  number, and not for the state.
+
+Held by `cli/test/cluster/manifest-state.test.mjs`, and in CI on a real cluster:
+a bundle in `test/e2e/lowered-kind` finds what it wrote after its pod is deleted
+and after its template changes, and no two of its pods write at once.
 
 ### 5. Amendment (2026-12-10): a listener's address is given by its placement, and `args` name it
 

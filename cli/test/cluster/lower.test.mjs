@@ -575,17 +575,17 @@ test("a Knative bundle exposed at the edge is lowered with a route from outside,
 // from rotting where a cluster-less gate can see it.
 test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the graph the smoke observes", async () => {
   // The whole directory, as the smoke copies it: reader's placement row lists
-  // three files of the operator's that lowering never writes, store's names one
-  // that is its whole manifest, and ledger.yaml is a Service cloister does not
-  // place, which no row lists.
+  // three files of the operator's that lowering never writes, and store's names one
+  // that is its whole manifest. No row lists ledger.yaml, a Service cloister does
+  // not place, or keeper-volume.yaml, which is the whole cluster's.
   await inCopyOf(KIND_SMOKE, async (dir) => {
     const operators = readdirSync(dir).filter((name) => name !== "cluster.toml").sort();
-    assert.deepEqual(operators, ["ledger.yaml", "reader-namespace.yaml", "reader-rights.yaml", "reader-secret.yaml", "store.yaml"]);
+    assert.deepEqual(operators, ["keeper-volume.yaml", "ledger.yaml", "reader-namespace.yaml", "reader-rights.yaml", "reader-secret.yaml", "store.yaml"]);
     const before = Object.fromEntries(operators.map((name) => [name, readFileSync(join(dir, name), "utf8")]));
     const { written, kept } = await lowerDir({ root: dir, env: "local" });
     assert.deepEqual(kept, ["store.yaml"]);
     // vm is a microvm bundle: nothing is lowered for it here.
-    assert.deepEqual(written, ["server.yaml", "caller.yaml", "probe.yaml", "reader.yaml", "stranger.yaml", "published.yaml", "front.yaml", "values.yaml"]);
+    assert.deepEqual(written, ["server.yaml", "caller.yaml", "probe.yaml", "reader.yaml", "stranger.yaml", "published.yaml", "front.yaml", "values.yaml", "keeper.yaml"]);
     for (const name of operators) assert.equal(readFileSync(join(dir, name), "utf8"), before[name], `cluster lower changed ${name}`);
     // Lowering writes a ClusterIP Service for published, and its header says
     // that the port vm dials gets one of its own, whose node port is the
@@ -630,7 +630,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     ]);
     // Nothing is written for that Service: no directory, no policy and no copy
     // of the operator's file. The smoke applies the file itself.
-    assert.deepEqual(readdirSync(join(dir, "k8s")).sort(), ["apply.sh", "caller", "front", "kind.conf", "leftovers.sh", "probe", "published", "reader", "server", "store", "stranger", "values"]);
+    assert.deepEqual(readdirSync(join(dir, "k8s")).sort(), ["apply.sh", "caller", "front", "keeper", "kind.conf", "leftovers.sh", "probe", "published", "reader", "server", "store", "stranger", "values"]);
     assert.ok(smokeScript().includes('k apply -f "$WORK/ledger.yaml"'), "dev/lowered-kind.sh does not apply the Service cloister does not place");
     // The smoke's claims, as policy: caller, probe and reader are admitted, and stranger is not.
     const policy = readFileSync(join(dir, "k8s/server/20-networkpolicy.yaml"), "utf8");
@@ -763,7 +763,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     // And of hosts outside: reader declares that it calls them, and a policy holds each other bundle on the cluster.
     assert.deepEqual(graph.outside.map((row) => [row.bundle, row.declared, row.strength]), [
       ["server", "", "policy"], ["caller", "", "policy"], ["probe", "", "policy"], ["reader", "any", "none"], ["stranger", "", "policy"],
-      ["published", "", "policy"], ["vm", "", "capability"], ["front", "", "policy"], ["store", "", "policy"], ["values", "", "policy"],
+      ["published", "", "policy"], ["vm", "", "capability"], ["front", "", "policy"], ["store", "", "policy"], ["values", "", "policy"], ["keeper", "", "policy"],
     ]);
     const calls = (bundle) => objectsIn(readFileSync(join(dir, `k8s/${bundle}/20-networkpolicy.yaml`), "utf8")).find((p) => p.metadata.name === `cloister-calls-${bundle}`).spec;
     assert.deepEqual(namespacesIn(calls("caller").egress), ["front", "ops", "published", "server", "store"]);
@@ -775,6 +775,18 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     const values = declaredProcess(await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8")), "values", "local");
     assert.deepEqual(values.argv.slice(4), [...AS_DECLARED, ...KIND_REFERENCES]);
     assert.ok(smokeScript().includes(SMOKE_READBACK_LINE), `dev/lowered-kind.sh does not read values' process back: ${SMOKE_READBACK_LINE}`);
+    // keeper's state is a claim, and the volume that the smoke applies for it names
+    // that claim and has its access mode. The smoke makes the directory the volume
+    // is, replaces keeper's pod in both ways, and reads what each of them wrote.
+    const claim = objectIn(objectsIn(readFileSync(join(dir, "keeper.yaml"), "utf8")), "PersistentVolumeClaim", "kept");
+    const { spec: volume } = objectIn(objectsIn(before["keeper-volume.yaml"]), "PersistentVolume", "kept");
+    assert.deepEqual([volume.claimRef, volume.accessModes, volume.local], [{ namespace: claim.metadata.namespace, name: claim.metadata.name }, claim.spec.accessModes, { path: "/kept" }]);
+    smokeRuns(
+      `docker exec "\${CLUSTER_NAME}-control-plane" sh -c 'mkdir /kept && chown 1000:1000 /kept'\n`, 'k apply -f "$WORK/keeper-volume.yaml"\n',
+      'must_keep keeper deployment/keeper "$NO_RIGHTS" refused\n', 'must_hold keeper deployment/keeper "no token"\n',
+      'k delete pod "$wrote" -n keeper\n', 'k rollout restart deployment/keeper -n keeper\n',
+      'said="$(k exec -n keeper deployment/keeper -- uniq /data/log 2>&1)"', '[ "$said" = "$wrote" ] || fail ',
+    );
     // What each program keeps of root's rights, which the smoke asks the kernel of the ones that go on running.
     const contexts = written.map((file) => [file, containerOf(readFileSync(join(dir, file), "utf8")).securityContext]);
     assert.deepEqual(contexts.filter(([, context]) => context.runAsUser === 0).map(([file, { capabilities }]) => [file, capabilities.add.length]), [["published.yaml", 7]]);
@@ -786,7 +798,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     // Which programs hold a token for the cluster's API server, which the smoke
     // asks of each that goes on running, and of the server for the one that does.
     const holding = [...written, "store.yaml"].flatMap((file) => podsIn(objectsIn(readFileSync(join(dir, file), "utf8"))).map(({ spec }) => [file, spec.automountServiceAccountToken]));
-    assert.deepEqual([holding.length, holding.filter(([, holds]) => holds !== false)], [10, [["reader.yaml", true]]]);
+    assert.deepEqual([holding.length, holding.filter(([, holds]) => holds !== false)], [11, [["reader.yaml", true]]]);
     smokeRuns(
       'for bundle in server caller stranger; do must_hold "$bundle" "deployment/$bundle" "no token"; done', 'for bundle in published front; do must_hold "$bundle" "deployment/$bundle" "no token"; done',
       'must_hold store deployment/store-primary "no token" http\n', 'must_hold store deployment/store-replica "no token"\n',
@@ -814,7 +826,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
       'can 403 "bind the cluster\'s own admin" POST "$RBAC_API/rolebindings" "$(binding_to ClusterRole cluster-admin)"\n',
     );
     // And the script names the same bundles this file declares.
-    for (const bundle of ["server", "caller", "stranger", "probe", "reader", "published", "vm", "front", "store", "values"]) assert.ok(smokeScript().includes(bundle), `dev/lowered-kind.sh does not mention "${bundle}"`);
+    for (const bundle of ["server", "caller", "stranger", "probe", "reader", "published", "vm", "front", "store", "values", "keeper"]) assert.ok(smokeScript().includes(bundle), `dev/lowered-kind.sh does not mention "${bundle}"`);
   });
 });
 
