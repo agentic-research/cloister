@@ -128,6 +128,9 @@ test("a plan of databases that are not made yet shows them by what its configura
 });
 
 test("a database whose ID a plan does not give may be the declared one, where its project is the declared one's", async () => {
+  // It may be another of these inputs too, and is listed beside them.
+  const { sections } = await reportOf(firstPlan());
+  assert.deepEqual(named(sections.map((s) => ({ ...s, name: s.title })), "Databases").resources.map((r) => r.instance.id), ["ledger", "orders", ""]);
   const how = '"trial" dials a Cloud SQL instance of project "example-project" whose ID these inputs do not give (referenced by configuration in env INSTANCE_CONNECTION_NAME)';
   const unset = 'undeclared trial env "INSTANCE_CONNECTION_NAME" in env prod: the workload sets it, and the bundle declares no such variable';
   // One whose region is given, and whose ID is not, has no connection name either.

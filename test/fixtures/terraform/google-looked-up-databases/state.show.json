@@ -1,0 +1,265 @@
+{
+  "format_version": "1.0",
+  "values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "data.google_sql_database_instance.again",
+          "mode": "data",
+          "name": "again",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {},
+          "type": "google_sql_database_instance",
+          "values": {
+            "database_version": "POSTGRES_17",
+            "dns_name": "",
+            "name": "orders",
+            "private_ip_address": "10.20.0.3",
+            "project": "example-project",
+            "public_ip_address": "",
+            "region": "us-central1"
+          }
+        },
+        {
+          "address": "data.google_sql_database_instance.ledger",
+          "mode": "data",
+          "name": "ledger",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {},
+          "type": "google_sql_database_instance",
+          "values": {
+            "database_version": "MYSQL_8_0",
+            "dns_name": "",
+            "name": "ledger",
+            "private_ip_address": "10.20.0.4",
+            "project": "other-project",
+            "public_ip_address": "",
+            "region": "us-central1"
+          }
+        },
+        {
+          "address": "data.google_sql_database_instance.orders",
+          "mode": "data",
+          "name": "orders",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {},
+          "type": "google_sql_database_instance",
+          "values": {
+            "database_version": "POSTGRES_17",
+            "dns_name": "",
+            "name": "orders",
+            "private_ip_address": "10.20.0.3",
+            "project": "example-project",
+            "public_ip_address": "",
+            "region": "us-central1"
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_job.report",
+          "mode": "managed",
+          "name": "report",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "template": [
+                  {
+                    "containers": [
+                      {
+                        "env": [
+                          {
+                            "value_source": []
+                          }
+                        ],
+                        "ports": [],
+                        "resources": []
+                      }
+                    ],
+                    "volumes": []
+                  }
+                ]
+              }
+            ]
+          },
+          "type": "google_cloud_run_v2_job",
+          "values": {
+            "id": "projects/example-project/locations/us-central1/jobs/report",
+            "location": "us-central1",
+            "name": "report",
+            "project": "example-project",
+            "template": [
+              {
+                "template": [
+                  {
+                    "containers": [
+                      {
+                        "args": null,
+                        "command": null,
+                        "env": [
+                          {
+                            "name": "INSTANCE_CONNECTION_NAME",
+                            "value": "example-project:us-central1:orders",
+                            "value_source": []
+                          }
+                        ],
+                        "image": "example.com/report:1",
+                        "name": "",
+                        "ports": [],
+                        "resources": []
+                      }
+                    ],
+                    "service_account": "",
+                    "volumes": []
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.api",
+          "mode": "managed",
+          "name": "api",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": [
+                      false
+                    ],
+                    "env": [
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      }
+                    ],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": [
+              false,
+              false
+            ]
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "id": "projects/example-project/locations/us-central1/services/api",
+            "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+            "invoker_iam_disabled": false,
+            "location": "us-central1",
+            "name": "api",
+            "project": "example-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": [
+                      "--history=10.20.0.3:5432"
+                    ],
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "DB_HOST",
+                        "value": "10.20.0.3",
+                        "value_source": []
+                      },
+                      {
+                        "name": "DB_PORT",
+                        "value": "5432",
+                        "value_source": []
+                      }
+                    ],
+                    "image": "example.com/api:1",
+                    "name": "",
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "service_account": "",
+                "volumes": []
+              }
+            ],
+            "uri": "https://api-h4sh3dname-uc.a.run.app",
+            "urls": [
+              "https://api-123456789012.us-central1.run.app",
+              "https://api-h4sh3dname-uc.a.run.app"
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.books",
+          "mode": "managed",
+          "name": "books",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "value_source": []
+                      }
+                    ],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": [
+              false,
+              false
+            ]
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "id": "projects/example-project/locations/us-central1/services/books",
+            "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+            "invoker_iam_disabled": false,
+            "location": "us-central1",
+            "name": "books",
+            "project": "example-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": null,
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "LEDGER_DSN",
+                        "value": "app@tcp(10.20.0.4:3306)/books",
+                        "value_source": []
+                      }
+                    ],
+                    "image": "example.com/books:1",
+                    "name": "",
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "service_account": "",
+                "volumes": []
+              }
+            ],
+            "uri": "https://books-h4sh3dname-uc.a.run.app",
+            "urls": [
+              "https://books-123456789012.us-central1.run.app",
+              "https://books-h4sh3dname-uc.a.run.app"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

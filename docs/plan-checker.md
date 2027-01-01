@@ -308,11 +308,13 @@ value = "${CLOISTER_CONNECTION_PORT_db}"
 The connection is `evidenced` where the plan gives the program the instance: one
 of its addresses, the directory of its socket (`/cloudsql/<connection name>`),
 its connection name, or its socket by the service's own list of Cloud SQL
-instances. A plan that makes the instance knows no address of it yet. The
-connection is then `evidenced` by what the configuration refers to, and the
-variable is `unknown` until the instance is made. Another instance's address is
-`contradicted`, and so is a connection whose protocol the instance does not
-speak. A database that no connection reaches is `undeclared`.
+instances. A plan that looks the instance up
+(`data "google_sql_database_instance"`) shows its addresses before anything is
+applied. One that makes it knows no address of it yet: the connection is then
+`evidenced` by what the configuration refers to, and the variable is `unknown`
+until the instance is made. Another instance's address is `contradicted`, and so
+is a connection whose protocol the instance does not speak. A database that no
+connection reaches is `undeclared`.
 
 A draft writes the connection where the plan gives the instance's whole
 connection name and what it runs. Where it writes none, the draft's header says
