@@ -141,11 +141,12 @@ export const PATH_DIFFERS = "the path after the address differs";
  * @param {{text?: string, secret?: string, key?: string} | undefined} variable its
  *   text, or the secret it is read from and the key or version ("" where none is
  *   named). Undefined where the workload does not set it
- * @param {{bundle: object, env: string, judge: Function}} held the bundle, the
- *   environment, and what says whether an address the workload is given is its
- *   connection's (`foundIn`)
+ * @param {{bundle: object, env: string, judge: Function, sameSecret?: Function}} held
+ *   the bundle, the environment, what says whether an address the workload is
+ *   given is its connection's (`foundIn`) and, where a platform has two names
+ *   for one secret, what says whether two are: true, false, or why not known
  */
-export function compareVariable(row, variable, { bundle, env, judge }, say) {
+export function compareVariable(row, variable, { bundle, env, judge, sameSecret = (a, b) => a === b }, say) {
   if (variable === undefined) {
     say("contradicted", { reason: "the bundle sets it, and the workload does not" });
     return true;
@@ -161,7 +162,12 @@ export function compareVariable(row, variable, { bundle, env, judge }, say) {
     const want = secretIn(row, bundle, env);
     if (variable.secret === undefined) {
       say("contradicted", { reason: `${want.placed.secret ? "its placement here" : "the bundle"} reads it from a secret, and the workload sets it as text` });
-    } else if (variable.secret !== want.secret) {
+      return true;
+    }
+    const same = sameSecret(variable.secret, want.secret);
+    if (typeof same === "string") {
+      say("unknown", { reason: same });
+    } else if (!same) {
       say("contradicted", { reason: want.placed.secret ? "it reads another secret than its placement here names" : `it reads another secret${unsaid("its secret goes by another name")}` });
     } else if (variable.key === "") {
       say("unknown", { reason: "the workload names no key or version of its secret, and these inputs do not show which one it reads" });

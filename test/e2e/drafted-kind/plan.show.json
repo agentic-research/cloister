@@ -240,6 +240,7 @@
       ]
     }
   },
+  "errored": false,
   "format_version": "1.2",
   "planned_values": {
     "root_module": {
@@ -275,12 +276,15 @@
                           false
                         ],
                         "env": [
-                          {}
+                          {
+                            "value_source": []
+                          }
                         ],
                         "ports": [],
                         "resources": []
                       }
-                    ]
+                    ],
+                    "volumes": []
                   }
                 ]
               }
@@ -318,7 +322,8 @@
                         ],
                         "env": [
                           {
-                            "name": "SERVER_URL"
+                            "name": "SERVER_URL",
+                            "value_source": []
                           }
                         ],
                         "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
@@ -326,7 +331,8 @@
                         "ports": []
                       }
                     ],
-                    "service_account": "batch@example-project.iam.gserviceaccount.com"
+                    "service_account": "batch@example-project.iam.gserviceaccount.com",
+                    "volumes": []
                   }
                 ]
               }
@@ -353,12 +359,15 @@
                           false
                         ],
                         "env": [
-                          {}
+                          {
+                            "value_source": []
+                          }
                         ],
                         "ports": [],
                         "resources": []
                       }
-                    ]
+                    ],
+                    "volumes": []
                   }
                 ]
               }
@@ -384,7 +393,8 @@
                         ],
                         "env": [
                           {
-                            "name": "SERVER_URL"
+                            "name": "SERVER_URL",
+                            "value_source": []
                           }
                         ],
                         "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
@@ -392,7 +402,8 @@
                         "ports": []
                       }
                     ],
-                    "service_account": "probe@example-project.iam.gserviceaccount.com"
+                    "service_account": "probe@example-project.iam.gserviceaccount.com",
+                    "volumes": []
                   }
                 ]
               }
@@ -416,13 +427,18 @@
                       false
                     ],
                     "env": [
-                      {},
-                      {}
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      }
                     ],
                     "ports": [],
                     "resources": []
                   }
-                ]
+                ],
+                "volumes": []
               }
             ],
             "urls": []
@@ -447,17 +463,20 @@
                     "env": [
                       {
                         "name": "LOG_LEVEL",
-                        "value": "info"
+                        "value": "info",
+                        "value_source": []
                       },
                       {
-                        "name": "SERVER_URL"
+                        "name": "SERVER_URL",
+                        "value_source": []
                       }
                     ],
                     "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
                     "name": null
                   }
                 ],
-                "service_account": "caller@example-project.iam.gserviceaccount.com"
+                "service_account": "caller@example-project.iam.gserviceaccount.com",
+                "volumes": []
               }
             ]
           }
@@ -489,7 +508,8 @@
                       }
                     ]
                   }
-                ]
+                ],
+                "volumes": []
               }
             ],
             "urls": []
@@ -531,7 +551,8 @@
                     ]
                   }
                 ],
-                "service_account": "server@example-project.iam.gserviceaccount.com"
+                "service_account": "server@example-project.iam.gserviceaccount.com",
+                "volumes": []
               }
             ]
           }
@@ -556,7 +577,8 @@
                     "ports": [],
                     "resources": []
                   }
-                ]
+                ],
+                "volumes": []
               }
             ],
             "urls": []
@@ -583,7 +605,8 @@
                     "name": null
                   }
                 ],
-                "service_account": "stranger@example-project.iam.gserviceaccount.com"
+                "service_account": "stranger@example-project.iam.gserviceaccount.com",
+                "volumes": []
               }
             ]
           }
@@ -674,13 +697,15 @@
                       ],
                       "env": [
                         {
-                          "value": true
+                          "value": true,
+                          "value_source": []
                         }
                       ],
                       "ports": [],
                       "resources": true
                     }
-                  ]
+                  ],
+                  "volumes": []
                 }
               ]
             }
@@ -711,13 +736,15 @@
                       ],
                       "env": [
                         {
-                          "value": true
+                          "value": true,
+                          "value_source": []
                         }
                       ],
                       "ports": [],
                       "resources": true
                     }
-                  ]
+                  ],
+                  "volumes": []
                 }
               ]
             }
@@ -744,15 +771,19 @@
                     false
                   ],
                   "env": [
-                    {},
                     {
-                      "value": true
+                      "value_source": []
+                    },
+                    {
+                      "value": true,
+                      "value_source": []
                     }
                   ],
                   "ports": true,
                   "resources": true
                 }
-              ]
+              ],
+              "volumes": []
             }
           ],
           "uri": true,
@@ -789,7 +820,8 @@
                     }
                   ]
                 }
-              ]
+              ],
+              "volumes": []
             }
           ],
           "uri": true,
@@ -819,7 +851,8 @@
                   "ports": true,
                   "resources": true
                 }
-              ]
+              ],
+              "volumes": []
             }
           ],
           "uri": true,

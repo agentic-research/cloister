@@ -46,6 +46,8 @@ import { draftedTexts } from "./drafted-texts.mjs";
 import { AFTER_APPLY, SENSITIVE } from "./facts.mjs";
 import { sectionsOf } from "./report.mjs";
 
+const LIST = new Intl.ListFormat("en");
+
 /**
  * "its command is known only after apply", "its command and args are marked
  * sensitive", or each with its own reason, from `[[what, why], ...]`.
@@ -438,6 +440,10 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     const texts = draftedTexts({ run, env, called, connectionTo, connectionToInstance });
     if (external.args) external.args = external.args.map((arg) => texts.declared(arg, "its args"));
     const rows = [];
+    // The variables whose secret is known only by the name it has here, and
+    // what is assumed of the names of any.
+    const namedHere = [];
+    const assumed = new Set();
     for (const entry of run.env ?? []) {
       const where = `env ${entry.name}`;
       const text = run.shown.rows.get(entry.name)?.text;
@@ -466,6 +472,8 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
         }
       } else if (entry.kind === "secret") {
         rows.push({ name: entry.name, secret: entry.secret, ...(entry.version ? { secretKey: entry.version } : {}) });
+        if (!entry.written) namedHere.push(entry.name);
+        if (entry.assumed) assumed.add(entry.assumed);
         // A row that names no key reads DEFAULT_SECRET_KEY, and a workload
         // that names none reads its platform's, which is not shown (ADR-0074 §4).
         if (!entry.version) notes.push(`"${bundleName}": env ${entry.name} names no key or version of its secret, and is drafted without one, which cloister reads as "${DEFAULT_SECRET_KEY}"; these inputs do not show which one the workload reads`);
@@ -488,6 +496,11 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
       }
     }
     if (rows.length) external.env = rows;
+    if (namedHere.length) {
+      notes.push(`"${bundleName}": env ${LIST.format(namedHere)} ${namedHere.length === 1 ? "is" : "are each"} drafted with the name and key its secret has in "${env}". ` +
+        "Where another environment names it otherwise, a [[bundles.placements.secrets]] row on the placement there says how");
+    }
+    notes.push(...[...assumed].map((what) => `"${bundleName}": ${what}`));
     named ||= texts.named();
     notes.push(...texts.notes().map((note) => `"${bundleName}": ${note}`));
   }

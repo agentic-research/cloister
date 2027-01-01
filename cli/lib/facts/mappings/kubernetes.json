@@ -38,7 +38,12 @@
           "path": "spec.template.spec.container.env",
           "read": [
             "name",
-            "value"
+            "value",
+            "value_from.secret_key_ref.name",
+            "value_from.secret_key_ref.key"
+          ],
+          "present": [
+            "value_from"
           ]
         },
         {
@@ -118,6 +123,7 @@
             "configured": "env",
             "name": "name",
             "value": "value",
+            "from": "value_from",
             "secret": "value_from.secret_key_ref.name",
             "secretVersion": "value_from.secret_key_ref.key"
           },
@@ -265,6 +271,9 @@
             "value",
             "valueFrom.secretKeyRef.name",
             "valueFrom.secretKeyRef.key"
+          ],
+          "present": [
+            "valueFrom"
           ]
         },
         {
@@ -324,6 +333,7 @@
             "list": "env",
             "name": "name",
             "value": "value",
+            "from": "valueFrom",
             "secret": "valueFrom.secretKeyRef.name",
             "secretVersion": "valueFrom.secretKeyRef.key"
           },
@@ -399,6 +409,9 @@
             "value",
             "valueFrom.secretKeyRef.name",
             "valueFrom.secretKeyRef.key"
+          ],
+          "present": [
+            "valueFrom"
           ]
         },
         {
@@ -463,6 +476,7 @@
             "list": "env",
             "name": "name",
             "value": "value",
+            "from": "valueFrom",
             "secret": "valueFrom.secretKeyRef.name",
             "secretVersion": "valueFrom.secretKeyRef.key"
           },

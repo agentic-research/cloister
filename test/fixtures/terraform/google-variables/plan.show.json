@@ -1,0 +1,2002 @@
+{
+  "configuration": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "google_cloud_run_service.first",
+          "expressions": {
+            "location": {},
+            "name": {},
+            "template": [
+              {
+                "metadata": [
+                  {
+                    "annotations": {}
+                  }
+                ],
+                "spec": [
+                  {
+                    "containers": [
+                      {
+                        "env": [
+                          {
+                            "name": {
+                              "constant_value": "LITERAL"
+                            },
+                            "value_from": [
+                              {
+                                "secret_key_ref": [
+                                  {
+                                    "key": {
+                                      "constant_value": "latest"
+                                    },
+                                    "name": {
+                                      "constant_value": "literal-pin"
+                                    }
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "name": {
+                              "constant_value": "ALIASED"
+                            },
+                            "value_from": [
+                              {
+                                "secret_key_ref": [
+                                  {
+                                    "key": {
+                                      "constant_value": "latest"
+                                    },
+                                    "name": {
+                                      "constant_value": "shared-pin"
+                                    }
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "name": {
+                              "constant_value": "FROM_VAR"
+                            },
+                            "value_from": [
+                              {
+                                "secret_key_ref": [
+                                  {
+                                    "key": {
+                                      "references": [
+                                        "var.db_version"
+                                      ]
+                                    },
+                                    "name": {
+                                      "references": [
+                                        "var.db_secret"
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "name": {
+                              "constant_value": "EMPTY"
+                            },
+                            "value": {
+                              "constant_value": ""
+                            }
+                          },
+                          {
+                            "name": {
+                              "constant_value": "ALONE"
+                            }
+                          }
+                        ],
+                        "image": {
+                          "references": [
+                            "local.image"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "first",
+          "type": "google_cloud_run_service"
+        },
+        {
+          "address": "google_cloud_run_service.plain",
+          "expressions": {
+            "location": {},
+            "name": {},
+            "template": [
+              {
+                "spec": [
+                  {
+                    "containers": [
+                      {
+                        "env": [
+                          {
+                            "name": {
+                              "constant_value": "LITERAL"
+                            },
+                            "value_from": [
+                              {
+                                "secret_key_ref": [
+                                  {
+                                    "key": {
+                                      "constant_value": "latest"
+                                    },
+                                    "name": {
+                                      "constant_value": "literal-pin"
+                                    }
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ],
+                        "image": {
+                          "references": [
+                            "local.image"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "plain",
+          "type": "google_cloud_run_service"
+        },
+        {
+          "address": "google_cloud_run_v2_job.nightly",
+          "expressions": {
+            "location": {},
+            "name": {},
+            "template": [
+              {
+                "template": [
+                  {
+                    "containers": [
+                      {
+                        "env": [
+                          {
+                            "name": {
+                              "constant_value": "FROM_VAR"
+                            },
+                            "value_source": [
+                              {
+                                "secret_key_ref": [
+                                  {
+                                    "secret": {
+                                      "references": [
+                                        "var.db_secret"
+                                      ]
+                                    },
+                                    "version": {
+                                      "references": [
+                                        "var.db_version"
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "name": {
+                              "constant_value": "EMPTY"
+                            },
+                            "value": {
+                              "constant_value": ""
+                            }
+                          }
+                        ],
+                        "image": {
+                          "references": [
+                            "local.image"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "nightly",
+          "type": "google_cloud_run_v2_job"
+        },
+        {
+          "address": "google_cloud_run_v2_service.each",
+          "expressions": {
+            "location": {},
+            "name": {},
+            "template": [
+              {
+                "containers": [
+                  {
+                    "image": {
+                      "references": [
+                        "local.image"
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "each",
+          "type": "google_cloud_run_v2_service"
+        },
+        {
+          "address": "google_cloud_run_v2_service.either",
+          "expressions": {
+            "location": {},
+            "name": {},
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "name": {
+                          "constant_value": "PERHAPS"
+                        },
+                        "value": {
+                          "references": [
+                            "var.db_secret"
+                          ]
+                        }
+                      }
+                    ],
+                    "image": {
+                      "references": [
+                        "local.image"
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "either",
+          "type": "google_cloud_run_v2_service"
+        },
+        {
+          "address": "google_cloud_run_v2_service.hidden",
+          "expressions": {
+            "location": {},
+            "name": {},
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "name": {
+                          "constant_value": "HIDDEN_NAME"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "var.hidden_name"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "LEVEL"
+                        },
+                        "value": {
+                          "constant_value": "info"
+                        }
+                      }
+                    ],
+                    "image": {
+                      "references": [
+                        "local.image"
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "hidden",
+          "type": "google_cloud_run_v2_service"
+        },
+        {
+          "address": "google_cloud_run_v2_service.orders",
+          "expressions": {
+            "location": {},
+            "name": {},
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "name": {
+                          "constant_value": "LITERAL"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "constant_value": "literal-pin"
+                                },
+                                "version": {
+                                  "constant_value": "3"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "OWN_PROJECT"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "constant_value": "projects/example-project/secrets/literal-pin"
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "OTHER_PROJECT"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "constant_value": "projects/other-project/secrets/literal-pin"
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "FROM_VAR"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "var.db_secret"
+                                  ]
+                                },
+                                "version": {
+                                  "references": [
+                                    "var.db_version"
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "FROM_LOCAL"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "local.names[\"rates\"]",
+                                    "local.names"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "FROM_SECRET_ID"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.db.secret_id",
+                                    "google_secret_manager_secret.db"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "FROM_ID"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.db.id",
+                                    "google_secret_manager_secret.db"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "FROM_NAME"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.db.name",
+                                    "google_secret_manager_secret.db"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "MADE_VERSION"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.db.secret_id",
+                                    "google_secret_manager_secret.db"
+                                  ]
+                                },
+                                "version": {
+                                  "references": [
+                                    "google_secret_manager_secret_version.db.version",
+                                    "google_secret_manager_secret_version.db"
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "NO_VERSION"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "constant_value": "literal-pin"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "MODE"
+                        },
+                        "value": {
+                          "references": [
+                            "var.mode"
+                          ]
+                        }
+                      },
+                      {
+                        "name": {
+                          "constant_value": "EMPTY"
+                        },
+                        "value": {
+                          "constant_value": ""
+                        }
+                      },
+                      {
+                        "name": {
+                          "constant_value": "EMPTY_VAR"
+                        },
+                        "value": {
+                          "references": [
+                            "var.empty"
+                          ]
+                        }
+                      },
+                      {
+                        "name": {
+                          "constant_value": "NULL"
+                        },
+                        "value": {
+                          "constant_value": null
+                        }
+                      },
+                      {
+                        "name": {
+                          "constant_value": "ALONE"
+                        }
+                      }
+                    ],
+                    "image": {
+                      "references": [
+                        "local.image"
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "orders",
+          "type": "google_cloud_run_v2_service"
+        }
+      ]
+    }
+  },
+  "errored": false,
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "google_cloud_run_service.first",
+          "mode": "managed",
+          "name": "first",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "metadata": [],
+            "template": [
+              {
+                "metadata": [
+                  {
+                    "annotations": {}
+                  }
+                ],
+                "spec": [
+                  {
+                    "containers": [
+                      {
+                        "env": [
+                          {
+                            "value_from": [
+                              {
+                                "secret_key_ref": [
+                                  {}
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "value_from": []
+                          },
+                          {
+                            "value_from": []
+                          },
+                          {
+                            "value_from": [
+                              {
+                                "secret_key_ref": [
+                                  {}
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "value_from": [
+                              {
+                                "secret_key_ref": [
+                                  {}
+                                ]
+                              }
+                            ]
+                          }
+                        ],
+                        "ports": [],
+                        "resources": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "type": "google_cloud_run_service",
+          "values": {
+            "location": "us-central1",
+            "name": "first",
+            "project": "example-project",
+            "template": [
+              {
+                "metadata": [
+                  {
+                    "annotations": {
+                      "run.googleapis.com/secrets": "shared-pin:projects/other-project/secrets/literal-pin"
+                    }
+                  }
+                ],
+                "spec": [
+                  {
+                    "containers": [
+                      {
+                        "args": null,
+                        "command": null,
+                        "env": [
+                          {
+                            "name": "ALIASED",
+                            "value": "",
+                            "value_from": [
+                              {
+                                "secret_key_ref": [
+                                  {
+                                    "key": "latest",
+                                    "name": "shared-pin"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "name": "ALONE",
+                            "value": "",
+                            "value_from": []
+                          },
+                          {
+                            "name": "EMPTY",
+                            "value": "",
+                            "value_from": []
+                          },
+                          {
+                            "name": "FROM_VAR",
+                            "value": "",
+                            "value_from": [
+                              {
+                                "secret_key_ref": [
+                                  {
+                                    "key": "3",
+                                    "name": "orders-db"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "name": "LITERAL",
+                            "value": "",
+                            "value_from": [
+                              {
+                                "secret_key_ref": [
+                                  {
+                                    "key": "latest",
+                                    "name": "literal-pin"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ],
+                        "image": "us-docker.pkg.dev/example-project/shop/app:1"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_service.plain",
+          "mode": "managed",
+          "name": "plain",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "metadata": [],
+            "template": [
+              {
+                "metadata": [],
+                "spec": [
+                  {
+                    "containers": [
+                      {
+                        "env": [
+                          {
+                            "value_from": [
+                              {
+                                "secret_key_ref": [
+                                  {}
+                                ]
+                              }
+                            ]
+                          }
+                        ],
+                        "ports": [],
+                        "resources": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "type": "google_cloud_run_service",
+          "values": {
+            "location": "us-central1",
+            "name": "plain",
+            "project": "example-project",
+            "template": [
+              {
+                "spec": [
+                  {
+                    "containers": [
+                      {
+                        "args": null,
+                        "command": null,
+                        "env": [
+                          {
+                            "name": "LITERAL",
+                            "value": "",
+                            "value_from": [
+                              {
+                                "secret_key_ref": [
+                                  {
+                                    "key": "latest",
+                                    "name": "literal-pin"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ],
+                        "image": "us-docker.pkg.dev/example-project/shop/app:1"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_job.nightly",
+          "mode": "managed",
+          "name": "nightly",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "template": [
+                  {
+                    "containers": [
+                      {
+                        "env": [
+                          {
+                            "value_source": []
+                          },
+                          {
+                            "value_source": [
+                              {
+                                "secret_key_ref": [
+                                  {}
+                                ]
+                              }
+                            ]
+                          }
+                        ],
+                        "ports": [],
+                        "resources": []
+                      }
+                    ],
+                    "volumes": []
+                  }
+                ]
+              }
+            ]
+          },
+          "type": "google_cloud_run_v2_job",
+          "values": {
+            "location": "us-central1",
+            "name": "nightly",
+            "project": "example-project",
+            "template": [
+              {
+                "template": [
+                  {
+                    "containers": [
+                      {
+                        "args": null,
+                        "command": null,
+                        "env": [
+                          {
+                            "name": "EMPTY",
+                            "value": "",
+                            "value_source": []
+                          },
+                          {
+                            "name": "FROM_VAR",
+                            "value": "",
+                            "value_source": [
+                              {
+                                "secret_key_ref": [
+                                  {
+                                    "secret": "orders-db",
+                                    "version": "3"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ],
+                        "image": "us-docker.pkg.dev/example-project/shop/app:1",
+                        "name": null,
+                        "ports": []
+                      }
+                    ],
+                    "volumes": []
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.each",
+          "mode": "managed",
+          "name": "each",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": []
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "invoker_iam_disabled": null,
+            "location": "us-central1",
+            "name": "each",
+            "project": "example-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": null,
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "FIRST_KEY",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "first-key",
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "LEVEL",
+                        "value": "info",
+                        "value_source": []
+                      },
+                      {
+                        "name": "NONE",
+                        "value": "",
+                        "value_source": []
+                      },
+                      {
+                        "name": "SECOND_KEY",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "second-key",
+                                "version": "2"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "image": "us-docker.pkg.dev/example-project/shop/app:1",
+                    "name": null
+                  }
+                ],
+                "volumes": []
+              }
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.either",
+          "mode": "managed",
+          "name": "either",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": []
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "invoker_iam_disabled": null,
+            "location": "us-central1",
+            "name": "either",
+            "project": "example-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": null,
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "PERHAPS",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "orders-db",
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "image": "us-docker.pkg.dev/example-project/shop/app:1",
+                    "name": null
+                  }
+                ],
+                "volumes": []
+              }
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.hidden",
+          "mode": "managed",
+          "name": "hidden",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": true,
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": []
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "invoker_iam_disabled": null,
+            "location": "us-central1",
+            "name": "hidden",
+            "project": "example-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": null,
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "HIDDEN_NAME",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "hidden-name",
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "LEVEL",
+                        "value": "info",
+                        "value_source": []
+                      }
+                    ],
+                    "image": "us-docker.pkg.dev/example-project/shop/app:1",
+                    "name": null
+                  }
+                ],
+                "volumes": []
+              }
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.orders",
+          "mode": "managed",
+          "name": "orders",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": []
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "invoker_iam_disabled": null,
+            "location": "us-central1",
+            "name": "orders",
+            "project": "example-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": null,
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "ALONE",
+                        "value": "",
+                        "value_source": []
+                      },
+                      {
+                        "name": "EMPTY",
+                        "value": "",
+                        "value_source": []
+                      },
+                      {
+                        "name": "EMPTY_VAR",
+                        "value": "",
+                        "value_source": []
+                      },
+                      {
+                        "name": "FROM_ID",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "FROM_LOCAL",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "rates-key",
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "FROM_NAME",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "FROM_SECRET_ID",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "orders-db",
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "FROM_VAR",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "orders-db",
+                                "version": "3"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "LITERAL",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "literal-pin",
+                                "version": "3"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "MADE_VERSION",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "orders-db"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "MODE",
+                        "value": "full",
+                        "value_source": []
+                      },
+                      {
+                        "name": "NO_VERSION",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "literal-pin",
+                                "version": ""
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "NULL",
+                        "value": "",
+                        "value_source": []
+                      },
+                      {
+                        "name": "OTHER_PROJECT",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "projects/other-project/secrets/literal-pin",
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "OWN_PROJECT",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "projects/example-project/secrets/literal-pin",
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "image": "us-docker.pkg.dev/example-project/shop/app:1",
+                    "name": null
+                  }
+                ],
+                "volumes": []
+              }
+            ]
+          }
+        },
+        {
+          "address": "module.app.google_cloud_run_v2_service.app",
+          "mode": "managed",
+          "name": "app",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {}
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      }
+                    ],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": []
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "invoker_iam_disabled": null,
+            "location": "us-central1",
+            "name": "app",
+            "project": "example-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": null,
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "DB_PASSWORD",
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "orders-db",
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "EMPTY",
+                        "value": "",
+                        "value_source": []
+                      },
+                      {
+                        "name": "LEVEL",
+                        "value": "info",
+                        "value_source": []
+                      }
+                    ],
+                    "image": "us-docker.pkg.dev/example-project/shop/app:1",
+                    "name": null
+                  }
+                ],
+                "volumes": []
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "google_cloud_run_service.first",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "metadata": true,
+          "template": [
+            {
+              "metadata": [
+                {
+                  "annotations": {}
+                }
+              ],
+              "spec": [
+                {
+                  "containers": [
+                    {
+                      "env": [
+                        {
+                          "value_from": [
+                            {
+                              "secret_key_ref": [
+                                {}
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "value_from": []
+                        },
+                        {
+                          "value_from": []
+                        },
+                        {
+                          "value_from": [
+                            {
+                              "secret_key_ref": [
+                                {}
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "value_from": [
+                            {
+                              "secret_key_ref": [
+                                {}
+                              ]
+                            }
+                          ]
+                        }
+                      ],
+                      "name": true,
+                      "ports": true,
+                      "resources": true
+                    }
+                  ],
+                  "service_account_name": true
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "name": "first",
+      "type": "google_cloud_run_service"
+    },
+    {
+      "address": "google_cloud_run_service.plain",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "metadata": true,
+          "template": [
+            {
+              "metadata": true,
+              "spec": [
+                {
+                  "containers": [
+                    {
+                      "env": [
+                        {
+                          "value_from": [
+                            {
+                              "secret_key_ref": [
+                                {}
+                              ]
+                            }
+                          ]
+                        }
+                      ],
+                      "name": true,
+                      "ports": true,
+                      "resources": true
+                    }
+                  ],
+                  "service_account_name": true
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "name": "plain",
+      "type": "google_cloud_run_service"
+    },
+    {
+      "address": "google_cloud_run_v2_job.nightly",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "template": [
+                {
+                  "containers": [
+                    {
+                      "env": [
+                        {
+                          "value_source": []
+                        },
+                        {
+                          "value_source": [
+                            {
+                              "secret_key_ref": [
+                                {}
+                              ]
+                            }
+                          ]
+                        }
+                      ],
+                      "ports": [],
+                      "resources": true
+                    }
+                  ],
+                  "service_account": true,
+                  "volumes": []
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "name": "nightly",
+      "type": "google_cloud_run_v2_job"
+    },
+    {
+      "address": "google_cloud_run_v2_service.each",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "ingress": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {}
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {}
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "ports": true,
+                  "resources": true
+                }
+              ],
+              "service_account": true,
+              "volumes": []
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "each",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "google_cloud_run_v2_service.either",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "ingress": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {}
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "ports": true,
+                  "resources": true
+                }
+              ],
+              "service_account": true,
+              "volumes": []
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "either",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "google_cloud_run_v2_service.hidden",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "ingress": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {}
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": []
+                    }
+                  ],
+                  "ports": true,
+                  "resources": true
+                }
+              ],
+              "service_account": true,
+              "volumes": []
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "hidden",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "google_cloud_run_v2_service.orders",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "ingress": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "secret": true
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {}
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "secret": true
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {}
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {}
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {}
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "version": true
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {}
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {}
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {}
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "ports": true,
+                  "resources": true
+                }
+              ],
+              "service_account": true,
+              "volumes": []
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "orders",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "module.app.google_cloud_run_v2_service.app",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "ingress": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {}
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    }
+                  ],
+                  "ports": true,
+                  "resources": true
+                }
+              ],
+              "service_account": true,
+              "volumes": []
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "app",
+      "type": "google_cloud_run_v2_service"
+    }
+  ]
+}

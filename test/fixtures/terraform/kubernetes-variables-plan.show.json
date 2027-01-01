@@ -1,0 +1,1288 @@
+{
+  "configuration": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "kubernetes_deployment_v1.each",
+          "expressions": {
+            "metadata": [
+              {
+                "name": {},
+                "namespace": {}
+              }
+            ],
+            "spec": [
+              {
+                "template": [
+                  {
+                    "metadata": [
+                      {
+                        "labels": {}
+                      }
+                    ],
+                    "spec": [
+                      {
+                        "container": [
+                          {
+                            "args": {},
+                            "image": {},
+                            "name": {
+                              "constant_value": "each"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "each",
+          "type": "kubernetes_deployment_v1"
+        },
+        {
+          "address": "kubernetes_deployment_v1.orders",
+          "expressions": {
+            "metadata": [
+              {
+                "name": {},
+                "namespace": {}
+              }
+            ],
+            "spec": [
+              {
+                "template": [
+                  {
+                    "metadata": [
+                      {
+                        "labels": {}
+                      }
+                    ],
+                    "spec": [
+                      {
+                        "container": [
+                          {
+                            "args": {},
+                            "env": [
+                              {
+                                "name": {
+                                  "constant_value": "LITERAL"
+                                },
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": [
+                                      {
+                                        "key": {
+                                          "constant_value": "password"
+                                        },
+                                        "name": {
+                                          "constant_value": "orders-db"
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": {
+                                  "constant_value": "FROM_VAR"
+                                },
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": [
+                                      {
+                                        "key": {
+                                          "constant_value": "password"
+                                        },
+                                        "name": {
+                                          "references": [
+                                            "var.db_secret"
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": {
+                                  "constant_value": "FROM_RESOURCE"
+                                },
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": [
+                                      {
+                                        "key": {
+                                          "constant_value": "password"
+                                        },
+                                        "name": {
+                                          "references": [
+                                            "kubernetes_secret_v1.db.metadata[0].name",
+                                            "kubernetes_secret_v1.db.metadata[0]",
+                                            "kubernetes_secret_v1.db.metadata",
+                                            "kubernetes_secret_v1.db"
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": {
+                                  "constant_value": "FROM_CONFIG"
+                                },
+                                "value_from": [
+                                  {
+                                    "config_map_key_ref": [
+                                      {
+                                        "name": {
+                                          "references": [
+                                            "kubernetes_config_map_v1.settings.metadata[0].name",
+                                            "kubernetes_config_map_v1.settings.metadata[0]",
+                                            "kubernetes_config_map_v1.settings.metadata",
+                                            "kubernetes_config_map_v1.settings"
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": {
+                                  "constant_value": "POD_NAME"
+                                },
+                                "value_from": [
+                                  {}
+                                ]
+                              },
+                              {
+                                "name": {
+                                  "constant_value": "CPU_LIMIT"
+                                },
+                                "value_from": [
+                                  {}
+                                ]
+                              },
+                              {
+                                "name": {
+                                  "constant_value": "LEVEL"
+                                },
+                                "value": {
+                                  "constant_value": "info"
+                                }
+                              },
+                              {
+                                "name": {
+                                  "constant_value": "EMPTY"
+                                },
+                                "value": {
+                                  "constant_value": ""
+                                }
+                              },
+                              {
+                                "name": {
+                                  "constant_value": "ALONE"
+                                }
+                              }
+                            ],
+                            "image": {},
+                            "name": {
+                              "constant_value": "orders"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "orders",
+          "type": "kubernetes_deployment_v1"
+        },
+        {
+          "address": "kubernetes_manifest.held",
+          "expressions": {
+            "manifest": {
+              "references": [
+                "var.db_secret"
+              ]
+            }
+          },
+          "name": "held",
+          "type": "kubernetes_manifest"
+        },
+        {
+          "address": "kubernetes_manifest.written",
+          "expressions": {
+            "manifest": {}
+          },
+          "name": "written",
+          "type": "kubernetes_manifest"
+        }
+      ]
+    }
+  },
+  "errored": false,
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "kubernetes_deployment_v1.each",
+          "mode": "managed",
+          "name": "each",
+          "provider_name": "registry.opentofu.org/hashicorp/kubernetes",
+          "sensitive_values": {
+            "metadata": [
+              {}
+            ],
+            "spec": [
+              {
+                "template": [
+                  {
+                    "metadata": [
+                      {
+                        "labels": {}
+                      }
+                    ],
+                    "spec": [
+                      {
+                        "container": [
+                          {
+                            "args": [
+                              false
+                            ],
+                            "env": [
+                              {
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": [
+                                      {}
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            "port": [],
+                            "resources": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "type": "kubernetes_deployment_v1",
+          "values": {
+            "metadata": [
+              {
+                "name": "each",
+                "namespace": "shop"
+              }
+            ],
+            "spec": [
+              {
+                "template": [
+                  {
+                    "metadata": [
+                      {
+                        "labels": {
+                          "app": "each"
+                        }
+                      }
+                    ],
+                    "spec": [
+                      {
+                        "container": [
+                          {
+                            "args": [
+                              "pause"
+                            ],
+                            "command": null,
+                            "env": [
+                              {
+                                "name": "FIRST_KEY",
+                                "value": null,
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": [
+                                      {
+                                        "key": "first",
+                                        "name": "orders-db"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
+                            "name": "each",
+                            "port": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "kubernetes_deployment_v1.orders",
+          "mode": "managed",
+          "name": "orders",
+          "provider_name": "registry.opentofu.org/hashicorp/kubernetes",
+          "sensitive_values": {
+            "metadata": [
+              {}
+            ],
+            "spec": [
+              {
+                "template": [
+                  {
+                    "metadata": [
+                      {
+                        "labels": {}
+                      }
+                    ],
+                    "spec": [
+                      {
+                        "container": [
+                          {
+                            "args": [
+                              false
+                            ],
+                            "env": [
+                              {
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": [
+                                      {}
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": [
+                                      {}
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": [
+                                      {}
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": []
+                                  }
+                                ]
+                              },
+                              {
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": []
+                                  }
+                                ]
+                              },
+                              {
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": []
+                                  }
+                                ]
+                              },
+                              {
+                                "value_from": []
+                              },
+                              {
+                                "value_from": []
+                              },
+                              {
+                                "value_from": []
+                              }
+                            ],
+                            "port": [],
+                            "resources": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "type": "kubernetes_deployment_v1",
+          "values": {
+            "metadata": [
+              {
+                "name": "orders",
+                "namespace": "shop"
+              }
+            ],
+            "spec": [
+              {
+                "template": [
+                  {
+                    "metadata": [
+                      {
+                        "labels": {
+                          "app": "orders"
+                        }
+                      }
+                    ],
+                    "spec": [
+                      {
+                        "container": [
+                          {
+                            "args": [
+                              "pause"
+                            ],
+                            "command": null,
+                            "env": [
+                              {
+                                "name": "LITERAL",
+                                "value": null,
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": [
+                                      {
+                                        "key": "password",
+                                        "name": "orders-db"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "FROM_VAR",
+                                "value": null,
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": [
+                                      {
+                                        "key": "password",
+                                        "name": "orders-db"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "FROM_RESOURCE",
+                                "value": null,
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": [
+                                      {
+                                        "key": "password",
+                                        "name": "orders-db"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "FROM_CONFIG",
+                                "value": null,
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": []
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "POD_NAME",
+                                "value": null,
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": []
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "CPU_LIMIT",
+                                "value": null,
+                                "value_from": [
+                                  {
+                                    "secret_key_ref": []
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "LEVEL",
+                                "value": "info",
+                                "value_from": []
+                              },
+                              {
+                                "name": "EMPTY",
+                                "value": "",
+                                "value_from": []
+                              },
+                              {
+                                "name": "ALONE",
+                                "value": null,
+                                "value_from": []
+                              }
+                            ],
+                            "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
+                            "name": "orders",
+                            "port": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "kubernetes_manifest.held",
+          "mode": "managed",
+          "name": "held",
+          "provider_name": "registry.opentofu.org/hashicorp/kubernetes",
+          "sensitive_values": {
+            "manifest": {
+              "metadata": {},
+              "spec": {
+                "template": {
+                  "metadata": {
+                    "labels": {}
+                  },
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          false
+                        ],
+                        "env": [
+                          {
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {
+                            "valueFrom": {}
+                          },
+                          {},
+                          {}
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "object": {
+              "metadata": {},
+              "spec": {
+                "template": {
+                  "metadata": {
+                    "labels": {}
+                  },
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          false
+                        ],
+                        "command": [],
+                        "env": [
+                          {
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          }
+                        ],
+                        "ports": [],
+                        "resources": {
+                          "limits": {}
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "type": "kubernetes_manifest",
+          "values": {
+            "manifest": {
+              "apiVersion": "apps/v1",
+              "kind": "Deployment",
+              "metadata": {
+                "name": "held",
+                "namespace": "shop"
+              },
+              "spec": {
+                "template": {
+                  "metadata": {
+                    "labels": {
+                      "app": "held"
+                    }
+                  },
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          "pause"
+                        ],
+                        "env": [
+                          {
+                            "name": "LITERAL",
+                            "valueFrom": {
+                              "secretKeyRef": {
+                                "key": "password",
+                                "name": "orders-db"
+                              }
+                            }
+                          },
+                          {
+                            "name": "FROM_VAR",
+                            "valueFrom": {
+                              "secretKeyRef": {
+                                "key": "password",
+                                "name": "orders-db"
+                              }
+                            }
+                          },
+                          {
+                            "name": "FROM_CONFIG",
+                            "valueFrom": {}
+                          },
+                          {
+                            "name": "LEVEL",
+                            "value": "info"
+                          },
+                          {
+                            "name": "ALONE"
+                          }
+                        ],
+                        "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
+                        "name": "held"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "object": {
+              "apiVersion": "apps/v1",
+              "kind": "Deployment",
+              "metadata": {
+                "name": "held",
+                "namespace": "shop"
+              },
+              "spec": {
+                "template": {
+                  "metadata": {
+                    "labels": {
+                      "app": "held"
+                    }
+                  },
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          "pause"
+                        ],
+                        "env": [
+                          {
+                            "name": "LITERAL",
+                            "valueFrom": {
+                              "secretKeyRef": {
+                                "key": "password",
+                                "name": "orders-db"
+                              }
+                            }
+                          },
+                          {
+                            "name": "FROM_VAR",
+                            "valueFrom": {
+                              "secretKeyRef": {
+                                "key": "password",
+                                "name": "orders-db"
+                              }
+                            }
+                          },
+                          {
+                            "name": "FROM_CONFIG",
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {
+                            "name": "LEVEL",
+                            "value": "info",
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {
+                            "name": "ALONE",
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          }
+                        ],
+                        "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
+                        "name": "held",
+                        "resources": {}
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "address": "kubernetes_manifest.written",
+          "mode": "managed",
+          "name": "written",
+          "provider_name": "registry.opentofu.org/hashicorp/kubernetes",
+          "sensitive_values": {
+            "manifest": {
+              "metadata": {},
+              "spec": {
+                "template": {
+                  "metadata": {
+                    "labels": {}
+                  },
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          false
+                        ],
+                        "env": [
+                          {
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {}
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "object": {
+              "metadata": {},
+              "spec": {
+                "template": {
+                  "metadata": {
+                    "labels": {}
+                  },
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          false
+                        ],
+                        "command": [],
+                        "env": [
+                          {
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          }
+                        ],
+                        "ports": [],
+                        "resources": {
+                          "limits": {}
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "type": "kubernetes_manifest",
+          "values": {
+            "manifest": {
+              "apiVersion": "apps/v1",
+              "kind": "Deployment",
+              "metadata": {
+                "name": "written",
+                "namespace": "shop"
+              },
+              "spec": {
+                "template": {
+                  "metadata": {
+                    "labels": {
+                      "app": "written"
+                    }
+                  },
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          "pause"
+                        ],
+                        "env": [
+                          {
+                            "name": "LITERAL",
+                            "valueFrom": {
+                              "secretKeyRef": {
+                                "key": "password",
+                                "name": "orders-db"
+                              }
+                            }
+                          },
+                          {
+                            "name": "LEVEL",
+                            "value": "info"
+                          }
+                        ],
+                        "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
+                        "name": "written"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "object": {
+              "apiVersion": "apps/v1",
+              "kind": "Deployment",
+              "metadata": {
+                "name": "written",
+                "namespace": "shop"
+              },
+              "spec": {
+                "template": {
+                  "metadata": {
+                    "labels": {
+                      "app": "written"
+                    }
+                  },
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          "pause"
+                        ],
+                        "env": [
+                          {
+                            "name": "LITERAL",
+                            "valueFrom": {
+                              "secretKeyRef": {
+                                "key": "password",
+                                "name": "orders-db"
+                              }
+                            }
+                          },
+                          {
+                            "name": "LEVEL",
+                            "value": "info",
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          }
+                        ],
+                        "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
+                        "name": "written",
+                        "resources": {}
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "kubernetes_deployment_v1.each",
+      "change": {
+        "after_unknown": {
+          "metadata": [
+            {}
+          ],
+          "spec": [
+            {
+              "template": [
+                {
+                  "metadata": [
+                    {
+                      "labels": {}
+                    }
+                  ],
+                  "spec": [
+                    {
+                      "container": [
+                        {
+                          "args": [
+                            false
+                          ],
+                          "env": [
+                            {
+                              "value_from": [
+                                {
+                                  "secret_key_ref": [
+                                    {}
+                                  ]
+                                }
+                              ]
+                            }
+                          ],
+                          "port": [],
+                          "resources": true
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "name": "each",
+      "type": "kubernetes_deployment_v1"
+    },
+    {
+      "address": "kubernetes_deployment_v1.orders",
+      "change": {
+        "after_unknown": {
+          "metadata": [
+            {}
+          ],
+          "spec": [
+            {
+              "template": [
+                {
+                  "metadata": [
+                    {
+                      "labels": {}
+                    }
+                  ],
+                  "spec": [
+                    {
+                      "container": [
+                        {
+                          "args": [
+                            false
+                          ],
+                          "env": [
+                            {
+                              "value_from": [
+                                {
+                                  "secret_key_ref": [
+                                    {}
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "value_from": [
+                                {
+                                  "secret_key_ref": [
+                                    {}
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "value_from": [
+                                {
+                                  "secret_key_ref": [
+                                    {}
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "value_from": [
+                                {
+                                  "secret_key_ref": []
+                                }
+                              ]
+                            },
+                            {
+                              "value_from": [
+                                {
+                                  "secret_key_ref": []
+                                }
+                              ]
+                            },
+                            {
+                              "value_from": [
+                                {
+                                  "secret_key_ref": []
+                                }
+                              ]
+                            },
+                            {
+                              "value_from": []
+                            },
+                            {
+                              "value_from": []
+                            },
+                            {
+                              "value_from": []
+                            }
+                          ],
+                          "port": [],
+                          "resources": true
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "name": "orders",
+      "type": "kubernetes_deployment_v1"
+    },
+    {
+      "address": "kubernetes_manifest.held",
+      "change": {
+        "after_unknown": {
+          "manifest": {
+            "metadata": {},
+            "spec": {
+              "template": {
+                "metadata": {
+                  "labels": {}
+                },
+                "spec": {
+                  "containers": [
+                    {
+                      "args": [
+                        false
+                      ],
+                      "env": [
+                        {
+                          "valueFrom": {
+                            "secretKeyRef": {}
+                          }
+                        },
+                        {
+                          "valueFrom": {
+                            "secretKeyRef": {}
+                          }
+                        },
+                        {
+                          "valueFrom": {}
+                        },
+                        {},
+                        {}
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "object": {
+            "metadata": {},
+            "spec": {
+              "template": {
+                "metadata": {
+                  "labels": {}
+                },
+                "spec": {
+                  "containers": [
+                    {
+                      "args": [
+                        false
+                      ],
+                      "command": true,
+                      "env": [
+                        {
+                          "value": true,
+                          "valueFrom": {
+                            "secretKeyRef": {}
+                          }
+                        },
+                        {
+                          "value": true,
+                          "valueFrom": {
+                            "secretKeyRef": {}
+                          }
+                        },
+                        {
+                          "value": true,
+                          "valueFrom": {
+                            "secretKeyRef": {
+                              "key": true,
+                              "name": true
+                            }
+                          }
+                        },
+                        {
+                          "valueFrom": {
+                            "secretKeyRef": {
+                              "key": true,
+                              "name": true
+                            }
+                          }
+                        },
+                        {
+                          "value": true,
+                          "valueFrom": {
+                            "secretKeyRef": {
+                              "key": true,
+                              "name": true
+                            }
+                          }
+                        }
+                      ],
+                      "ports": true,
+                      "resources": {
+                        "limits": true
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "mode": "managed",
+      "name": "held",
+      "type": "kubernetes_manifest"
+    },
+    {
+      "address": "kubernetes_manifest.written",
+      "change": {
+        "after_unknown": {
+          "manifest": {
+            "metadata": {},
+            "spec": {
+              "template": {
+                "metadata": {
+                  "labels": {}
+                },
+                "spec": {
+                  "containers": [
+                    {
+                      "args": [
+                        false
+                      ],
+                      "env": [
+                        {
+                          "valueFrom": {
+                            "secretKeyRef": {}
+                          }
+                        },
+                        {}
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "object": {
+            "metadata": {},
+            "spec": {
+              "template": {
+                "metadata": {
+                  "labels": {}
+                },
+                "spec": {
+                  "containers": [
+                    {
+                      "args": [
+                        false
+                      ],
+                      "command": true,
+                      "env": [
+                        {
+                          "value": true,
+                          "valueFrom": {
+                            "secretKeyRef": {}
+                          }
+                        },
+                        {
+                          "valueFrom": {
+                            "secretKeyRef": {
+                              "key": true,
+                              "name": true
+                            }
+                          }
+                        }
+                      ],
+                      "ports": true,
+                      "resources": {
+                        "limits": true
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "mode": "managed",
+      "name": "written",
+      "type": "kubernetes_manifest"
+    }
+  ]
+}

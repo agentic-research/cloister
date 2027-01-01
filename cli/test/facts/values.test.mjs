@@ -495,13 +495,13 @@ test("a literal that names a port's address is compared as the workload's placem
 
 test("a variable the bundle sets is contradicted only where the workload's whole env is read and is the only place one is set", async () => {
   const cluster = await clusterOf(plan(), (file) => {
-    addEnv(file, "caller", { name: "EXTRA", value: "1" }, { name: "PORT", value: "8080" }, { name: "K_SERVICE", value: "caller" });
+    addEnv(file, "caller", { name: "EXTRA", value: "1" }, { name: "K_SERVICE", value: "caller" });
     addEnv(file, "batch", { name: "CLOUD_RUN_TASK_INDEX", value: "0" });
   });
   let report = check(plan(), cluster);
   assert.deepEqual(one(report, "caller", "env", "EXTRA"), ["contradicted", "the bundle sets it, and the workload does not"]);
   // The platform sets these in the container itself, so no plan lists them (the mapping names them).
-  for (const [bundle, name] of [["caller", "PORT"], ["caller", "K_SERVICE"], ["batch", "CLOUD_RUN_TASK_INDEX"]]) {
+  for (const [bundle, name] of [["caller", "K_SERVICE"], ["batch", "CLOUD_RUN_TASK_INDEX"]]) {
     assert.deepEqual(one(report, bundle, "env", name), ["unknown", "the platform sets it itself, so these inputs do not show it"], name);
   }
   // An env list not read in whole may hold it.
@@ -635,20 +635,6 @@ test("a variable its placement here reads from a secret is held to that secret, 
   }
   // A workload that sets as text what is a secret there.
   assert.deepEqual(await finding({ value: "info" }, { secret: "log-level" }, "LOG_LEVEL"), ["contradicted", "its placement here reads it from a secret, and the workload sets it as text"]);
-});
-
-test("a secret whose name the configuration takes from elsewhere is unknown, and is not drafted", async () => {
-  const doc = plan();
-  const c = container(doc, CALLER);
-  // The plan shows the name it resolved to here; another environment may resolve another.
-  c.planned.env.push({ name: "DB_PASSWORD", value: "", value_source: [{ secret_key_ref: [{ secret: "db-password", version: null }] }] });
-  c.sensitive.env.push({});
-  c.unknown.env.push({});
-  c.written.env.push({ name: { constant_value: "DB_PASSWORD" }, value_source: [{ secret_key_ref: [{ secret: { references: ["var.secret_name"] } }] }] });
-  const why = "it reads a secret whose name is taken from var.secret_name";
-  assert.ok(draftOf(doc).notes.includes(`"caller": env DB_PASSWORD is not drafted: ${why}`));
-  const cluster = await clusterOf(plan(), (file) => addEnv(file, "caller", { name: "DB_PASSWORD", secret: "db-password" }));
-  assert.deepEqual(one(check(doc, cluster), "caller", "env", "DB_PASSWORD"), ["unknown", why]);
 });
 
 test("a variable bound to a connection holds the whole address of the workload its target is there, with the same path", async () => {

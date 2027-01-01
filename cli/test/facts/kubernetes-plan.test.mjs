@@ -135,7 +135,7 @@ test("an env value is sorted into what it is: an address, a constant, a secret r
   assert.equal(env.SERVER_URL.kind, "workload");
   assert.equal(env.SERVER_URL.to, "server");
   assert.deepEqual(env.LOG_LEVEL, { name: "LOG_LEVEL", kind: "constant", value: "info" });
-  assert.deepEqual(env.DB_PASSWORD, { name: "DB_PASSWORD", kind: "secret", secret: "db-password", version: "latest" });
+  assert.deepEqual(env.DB_PASSWORD, { name: "DB_PASSWORD", kind: "secret", secret: "db-password", version: "latest", written: true });
 });
 
 test("a literal address shows the path after it, and the draft carries it", () => {
