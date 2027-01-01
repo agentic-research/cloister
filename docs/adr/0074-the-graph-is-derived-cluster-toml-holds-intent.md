@@ -120,7 +120,7 @@ similar name. Two nodes with one name resolve to neither. This is the rule
 `inspect` already uses to compare declared connections with derived edges.
 
 It is deliberately strict. A naming convention that differs between the cloud
-and the local cluster will show up as "no resource named X", and the answer
+and the local cluster will show up as "no workload named X", and the answer
 is a declared alias on the bundle, added when a real case needs it, not a
 looser match.
 
@@ -158,13 +158,19 @@ there the report had no findings, so a clean report said nothing about
 whether the two matched (#389). The alias above was the answer, but nothing
 pointed to it. Now, with `--env`:
 
-- **A bundle placed there that no resource is named for is unknown.** That
-  is a bundle with a forwarded placement row for the environment and no
-  resource of the name it goes by there. The finding names the bundle, the
-  environment and that name, and says how to state another (`name` on the
-  row). A constructed placement is not looked for, since cloister builds it
-  and no input describes it. `inspect --json` carries it as a finding about a
-  placement (`FindingSubject.placement`, InspectReport 1.3).
+- **A bundle placed there that no workload is named for is unknown.** That is a
+  bundle with a forwarded placement row for the environment and no workload of
+  the name it goes by there. The finding names the bundle, the environment and
+  that name, and says how to state another (`name` on the row). A constructed
+  placement is not looked for, since cloister builds it and no input describes
+  it. `inspect --json` carries it as a finding about a placement
+  (`FindingSubject.placement`, InspectReport 1.3). *Amended 2027-01-01:*
+  anything of that name had counted as the bundle: a Kubernetes Service, a
+  namespace, a database. None of them runs anything, so only a workload counts
+  now. A connection to a bundle whose workload is not in the inputs says so, and
+  who a caller runs as is read from its workload alone. A dial to a database
+  that has a bundle's name still counts as one to the bundle, until a target can
+  name a database ([ADR-0069](0069-declared-connections.md) §1).
 - **An environment `cluster.toml` places nothing in is unchecked.** No bundle
   has a row for it and no connection a target, so no workload could be
   matched to one. The report says so, instead of listing every workload as

@@ -178,6 +178,10 @@ test("a workload two resources are named for is not compared with either", async
   const report = check(doc, await clusterOf());
   assert.deepEqual(fieldsOf(report, "caller"), [["unknown", "workload", ""]]);
   assert.match(about(report, "caller", "workload")[0].reason, /^more than one workload in these inputs is named "caller-prod" \(what "caller" is called in "prod"\) \(Cloud Run services, Cloud Run services\), so which one runs it is not known$/);
+  assert.equal(
+    report.findings.find((f) => f.connection?.from === "caller").reason,
+    'more than one workload named "caller-prod" (what "caller" is called in "prod") in these inputs (Cloud Run services, Cloud Run services)',
+  );
 });
 
 // ── which container is the bundle (decision 4) ──────────────────────────────

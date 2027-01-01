@@ -123,7 +123,7 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
   if (local !== undefined && local === env) throw new Error(`--local and --env are both "${env}"; a second placement needs a second environment`);
   const unnamed = clusterNameProblem(name);
   if (unnamed !== null) throw new DraftChoiceError(`--name ${name}: a cluster's name must be one compose takes, and ${JSON.stringify(name)} ${unnamed}`);
-  const notes = [];
+  const notes = imported.partial ? [`${imported.partial}. What it leaves out is not drafted`] : [];
   const workloads = sectionsOf(imported.facts, imported.kind, { withRun: true, registry: imported.registry, containers: chosen })
     .flatMap((section) => section.resources.map((r) => ({ ...r, section: section.title })))
     .filter((r) => r.bundle);

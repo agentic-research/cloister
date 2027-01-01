@@ -101,6 +101,12 @@ test("of an expression its references or its constant are kept where they are re
   });
 });
 
+test("what a plan says of itself is kept: that it failed, or whether it is complete", () => {
+  for (const itself of [{ errored: true, complete: false }, { errored: false, complete: true }]) {
+    assert.deepEqual(trimmed({ ...google(), ...itself, applyable: true }), { ...google(), ...itself });
+  }
+});
+
 test("a resource in a module is kept as one of the root module is, without its configuration, which is not read", () => {
   const doc = google();
   const { resources } = doc.planned_values.root_module;

@@ -12,14 +12,14 @@ import { readShowJson } from "./terraform.mjs";
 /**
  * @param {object} document parsed `terraform show -json` / `tofu show -json` output
  * @param {object} [registry] the mappings to read with (cloudflare.mjs makeRegistry)
- * @returns {{kind: string, formatVersion: string, facts: object[], skipped: Record<string, number>, registry: object}}
+ * @returns {{kind: string, formatVersion: string, partial: string, facts: object[], skipped: Record<string, number>, registry: object}}
  *   `skipped` counts managed resources by type that no mapping reads (for an
  *   object a resource holds whole, by the type of its kind), so the report can
  *   say what it did not look at instead of implying it saw everything.
  *   `registry` is what read them, for the report to read the same way.
  */
 export function importFacts(document, registry = SHIPPED) {
-  const { kind, formatVersion, resources, references, expressions } = readShowJson(document);
+  const { kind, formatVersion, partial, resources, references, expressions } = readShowJson(document);
   const facts = [];
   const skipped = new Map(); // a Map, so a type named `toString` counts like any other
   for (const found of resources) {
@@ -35,5 +35,5 @@ export function importFacts(document, registry = SHIPPED) {
     const plan = kind === "plan";
     facts.push(importResource(resource, entry, plan ? references.get(resource.address) : undefined, plan ? expressions.get(resource.address) : undefined));
   }
-  return { kind, formatVersion, facts, skipped: Object.fromEntries(skipped), registry };
+  return { kind, formatVersion, partial, facts, skipped: Object.fromEntries(skipped), registry };
 }
