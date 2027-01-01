@@ -124,6 +124,11 @@ overlay: the connection env vars, and policy for the declared edges. This
 follows ADR-0038, which derives what it needs from an artifact the operator
 already publishes rather than having it restated.
 
+*Amended 2027-01-01:* a manifest is still copied unchanged, and what it adds to
+its bundle is its operator's. What `cluster.toml` declares the bundle is started
+with, the manifest states, or `cluster k8s` refuses it
+([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4).
+
 Three rules keep this from growing into a platform:
 - **Rendered manifests only.** Cloister runs no Helm, no Kustomize and no
   terraform.
@@ -389,6 +394,14 @@ what makes an edge.
   count only where the value puts them in host position (after a scheme or an
   `@`, or before a `:port`), and a bare name only in the source's own
   namespace.
+
+  *Amended 2027-01-01:* a name may end with the root's dot, after which a
+  lookup adds nothing to it (`orders.shop.svc.cluster.local.:8080`). It names
+  the same Service, and its port is the one after the dot. That port was not
+  read before, and the one the scheme implies was taken for it: a manifest that
+  dialled the declared port by such a name was refused, and one that dialled
+  another was taken. Whether a Knative Service answers to such a name is for its
+  ingress to say (ADR-0073), and `cluster k8s` does not.
 - An address that resolves to another bundle needs a declared connection to it
   in that env. Its port, when stated or implied by `http`/`https`, must be one
   a declared connection reaches. Otherwise the build fails by name.

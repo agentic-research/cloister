@@ -18,10 +18,10 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { parseAllDocuments } from "yaml";
 
-import { parseTomlToCluster, checkableBundle } from "../../lib/cluster/toml-to-cluster.mjs";
+import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { ADDRESS_FAIL_ON, ADDRESS_FAIL_ON_RETIRED, addressNotes, bridgedEdges, KNATIVE_WIRES, lowerK8s, nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
-import { addressesIn, clusterService, containerStrings } from "../../lib/cluster/manifest-addresses.mjs";
+import { addressesIn, clusterService, startedPods, textsOf, tokenForm } from "../../lib/cluster/manifest-addresses.mjs";
 import { manifestObjects } from "../../lib/cluster/manifest-objects.mjs";
 import { hostPorts, WORKLOADS } from "../../lib/cluster/manifest-pods.mjs";
 import { publishedHostPort } from "../../lib/cluster/manifest-services.mjs";
@@ -60,9 +60,7 @@ const writtenFor = (bundle) => ({
 async function emit(toml = DEMO_TOML, manifests = MANIFESTS, env = "local") {
   const cluster = await parseTomlToCluster(toml);
   return lowerK8s({
-    cluster: cluster.metadata.name,
-    bundles: cluster.bundles.map(checkableBundle),
-    connections: cluster.connections,
+    cluster,
     env,
     readManifest: (p) => {
       if (!(p in manifests)) throw new Error(`fixture has no ${p}`);
@@ -207,9 +205,11 @@ test("cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objec
     "dolt/00-namespace.yaml",
     "dolt/10-dolt.yaml",
     "dolt/20-networkpolicy.yaml",
+    "dolt/20-resourcequota.yaml",
     "orders/00-namespace.yaml",
     "orders/10-orders.yaml",
     "orders/20-networkpolicy.yaml",
+    "orders/20-resourcequota.yaml",
   ]);
   const byPath = Object.fromEntries(files.map((f) => [f.path, f.content]));
   // Forwarded means forwarded: byte-for-byte copies.
@@ -407,13 +407,11 @@ test("a placement row of kind workerd fails the build (ADR-0089 §1)", () => {
 });
 
 test("cluster k8s keeps its unlowered-kind refusal as defense in depth", () => {
-  const bundles = [
-    { name: "orders", kind: "external", executionMode: "", ports: [], placements: [{ env: "local", kind: "kubernetes", manifest: "orders.yaml" }] },
-    { name: "dolt", kind: "external", executionMode: "", ports: [], placements: [{ env: "local", kind: "cloudRun", manifest: "" }] },
-  ];
+  const placed = (name, kind) => ({ name, kind: { external: {} }, ports: [], placements: [{ env: "local", kind, manifest: `${name}.yaml` }] });
+  const bundles = [placed("orders", "kubernetes"), placed("dolt", "cloudRun")];
   const connections = [{ from: "orders", name: "orders-db", appProtocol: "art.mysql", minStrength: "", targets: [{ env: "local", bundle: "dolt", port: "mysql" }] }];
   assert.throws(
-    () => lowerK8s({ cluster: "demo", bundles, connections, env: "local", readManifest: () => "" }),
+    () => lowerK8s({ cluster: { metadata: { name: "demo" }, bundles, connections }, env: "local", readManifest: () => "" }),
     /"dolt" is placed "cloudRun", which is not lowered yet/,
   );
 });
@@ -530,12 +528,7 @@ test("cluster k8s admits a bridged edge by its port alone, in a rule that names 
 
 test("bridgedEdges reports the connection, ends and host port", async () => {
   const cluster = await parseTomlToCluster(bridgedToml());
-  const edges = bridgedEdges({
-    bundles: cluster.bundles.map(checkableBundle),
-    connections: cluster.connections,
-    env: "local",
-    readManifest: (p) => bridgedManifests[p],
-  });
+  const edges = bridgedEdges({ cluster, env: "local", readManifest: (p) => bridgedManifests[p] });
   assert.deepEqual(edges, [{ connection: "orders-db", from: "orders", dialer: "orders", to: "dolt", port: "mysql", hostPort: 30306 }]);
 });
 
@@ -544,7 +537,7 @@ test("an all-kubernetes fixture has no bridged edge, and every rule on a caller 
   assert.deepEqual(rules.map(({ from }) => from?.length), [1]);
   const cluster = await parseTomlToCluster(DEMO_TOML);
   assert.deepEqual(
-    bridgedEdges({ bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local", readManifest: (p) => MANIFESTS[p] }),
+    bridgedEdges({ cluster, env: "local", readManifest: (p) => MANIFESTS[p] }),
     [],
   );
 });
@@ -859,13 +852,7 @@ ${namespace ? `  namespace: ${namespace}\n` : ""}${visibility ? `  labels:\n    
 const KN_MANIFESTS = { "workqueue.yaml": ksvc("workqueue"), "reconciler.yaml": ksvc("reconciler") };
 async function lowerKn(toml = knToml(), manifests = KN_MANIFESTS) {
   const cluster = await parseTomlToCluster(toml);
-  return lowerK8s({
-    cluster: cluster.metadata.name,
-    bundles: cluster.bundles.map(checkableBundle),
-    connections: cluster.connections,
-    env: "local",
-    readManifest: (p) => manifests[p],
-  });
+  return lowerK8s({ cluster, env: "local", readManifest: (p) => manifests[p] });
 }
 
 test("strengthOf: knative is none, so its edges never report a strength nothing enforces", () => {
@@ -876,8 +863,8 @@ test("strengthOf: knative is none, so its edges never report a strength nothing 
 test("knative ↔ knative at minStrength none (or unset): checked, its manifest and namespace written, and no policy on its callers", async () => {
   for (const minStrength of ["none", null]) {
     const { files, checked, applies } = await lowerKn(knToml({ minStrength }));
-    // The same directory a kubernetes bundle gets. Nothing enforces who may
-    // call a Knative Service, so its one policy is on what its pods call.
+    // The same directory a kubernetes bundle gets, but for its quota. Nothing enforces
+    // who may call a Knative Service, so its one policy is on what its pods call.
     assert.deepEqual(files.map((f) => f.path), [
       "workqueue/00-namespace.yaml", "workqueue/10-workqueue.yaml", "workqueue/20-networkpolicy.yaml",
       "reconciler/00-namespace.yaml", "reconciler/10-reconciler.yaml", "reconciler/20-networkpolicy.yaml",
@@ -977,7 +964,7 @@ test("a knative placement without a manifest parses, and `cluster k8s` names wha
   const cluster = await parseTomlToCluster(text);
   assert.equal(cluster.bundles.find((b) => b.name === "reconciler").placements[0].manifest ?? "", "");
   assert.throws(
-    () => lowerK8s({ cluster: cluster.metadata.name, bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections ?? [], env: "local", readManifest: () => "" }),
+    () => lowerK8s({ cluster, env: "local", readManifest: () => "" }),
     /bundle "reconciler" is placed "knative" for env "local" and names no manifest\. `cloister cluster k8s` works from a manifest: add `manifest = "reconciler\.yaml"`/,
   );
 });
@@ -1083,6 +1070,10 @@ test("addressesIn finds a host in a URL, a bare host:port and a DSN, and never a
   assert.deepEqual(hosts("root:hunter2@tcp(dolt.dolt.svc:3306)/shop?parseTime=true"), ["dolt.dolt.svc:3306"]);
   assert.deepEqual(hosts("postgres://app:1234@db.data.svc:5432/app"), ["db.data.svc:5432"], "a number before @ is a password, not a port");
   assert.deepEqual(hosts("redis://cache"), ["cache"]);
+  assert.deepEqual(hosts("amqp://a:1@one.mq.svc:5672,amqp://b:2@two.mq.svc:5672"), ["one.mq.svc:5672", "two.mq.svc:5672"]);
+  assert.deepEqual(addressesIn("orders.shop.svc,me@db.data.svc").map((a) => a.host), ["orders.shop.svc", "db.data.svc"], "a user is what stands right before its @");
+  assert.deepEqual(hosts("orders:8080 me@db/shop"), ["orders:8080", "db"], "a user has no white space, and what follows an @ is a host");
+  assert.deepEqual(hosts("run:1234567890"), [], "no port has more than five digits");
   assert.deepEqual(hosts("HTTP://Reconciler.Platform.SVC"), ["reconciler.platform.svc:80"], "DNS names compare without case");
   // A port given through an expansion the text does not show is not the
   // scheme's: which one it is is not known.
@@ -1101,6 +1092,55 @@ test("addressesIn finds a host in a URL, a bare host:port and a DSN, and never a
   assert.deepEqual(clusterService("dolt.dolt.svc.cluster.local"), { service: "dolt", namespace: "dolt" });
   assert.deepEqual(clusterService("dolt.dolt.svc"), { service: "dolt", namespace: "dolt" });
   for (const host of ["dolt.dolt", "dolt.svc", "svc", "example.com", ".dolt.svc", "dolt..svc", "a..dolt.svc"]) assert.equal(clusterService(host), null, host);
+});
+
+// A name that ends with a dot is whole: a lookup adds nothing to it. Its port
+// stands after the dot, and the one that the scheme implies was read there.
+test("a name that ends with the root's dot is read without it, with the port that follows, and only the full one is a Service's", () => {
+  const NAME = "orders.shop.svc.cluster.local";
+  const read = (v) => addressesIn(v).filter((a) => a.hostPosition).map(({ host, port, portStated }) => [host, port, portStated]);
+  for (const [text, port, stated] of [
+    [`http://${NAME}.:8080/v1`, 8080, true],
+    [`${NAME}.:8080`, 8080, true],
+    [`app@tcp(${NAME}.:3306)/shop`, 3306, true],
+    [`http://${NAME}./v1`, 80, false],
+    [`see https://${NAME}.`, 443, false],
+    [`http://${NAME}.:$(PORT)/v1`, null, false],
+    [`http://me.@${NAME}/v1`, 80, false],
+  ]) assert.deepEqual(read(text), [[NAME, port, stated]], text);
+  assert.deepEqual(clusterService(`${NAME}.`), { service: "orders", namespace: "shop" });
+  for (const host of ["orders.shop.svc.", "orders.shop.", `${NAME}..`]) assert.equal(clusterService(host), null, host);
+});
+
+test("a port is no part of the name that follows it", () => {
+  assert.deepEqual(addressesIn("orders.shop.svc:8080db.data.svc:3306").map(({ host, port }) => [host, port]), [["orders.shop.svc", 8080], ["db.data.svc", 3306]]);
+});
+
+// Each name once had the whole text before it searched for its scheme, and the
+// whole text after it for its user: a value of 100 KB took twenty seconds.
+test("a long text is read once, whatever it is made of", () => {
+  for (const piece of ["a", "a.", "a-", "a:", "a@", "a+", "a/", "a://", "a:80,", "a:80:", "u:p@a.b.svc ", "http://a.b.svc:80/c ", "a b "]) {
+    const begun = performance.now();
+    addressesIn(piece.repeat(Math.ceil(1_000_000 / piece.length)));
+    assert.ok(performance.now() - begun < 5_000, piece);
+  }
+});
+
+test("an address stands for a connection's URL, its host and port, or its host, by what the text has of it", () => {
+  for (const [text, appProtocol, form] of [
+    ["http://orders.shop.svc:8080/v1", "art.http", "URL"],
+    ["HTTPS://orders.shop.svc/v1", "art.grpc", "URL"],
+    // By another scheme, with a user, or for a protocol that has no URL, it is no URL of the connection's.
+    ["ws://orders.shop.svc:8080/live", "art.http", "ADDR"],
+    ["ws://orders.shop.svc/live", "art.http", "HOST"],
+    ["http://me@orders.shop.svc:8080", "art.http", "ADDR"],
+    ["http://orders.shop.svc:3306", "art.mysql", "ADDR"],
+    ["orders.shop.svc:8080", "art.http", "ADDR"],
+    ["orders.shop.svc.cluster.local.:8080", "art.http", "ADDR"],
+    ["orders.shop.svc", "art.http", "HOST"],
+    // The expansion is not a port that the text states.
+    ["orders.shop.svc:$(PORT)", "art.http", "HOST"],
+  ]) assert.equal(tokenForm(addressesIn(text).find(({ host }) => host.startsWith("orders.")), appProtocol), form, text);
 });
 
 // Every name the specification of the cluster's DNS defines under `svc` has
@@ -1134,21 +1174,24 @@ test("a pod's own name is held to the declared connections like the Service's", 
   );
 });
 
-test("containerStrings reads literal env, args and command from every workload kind, and nothing from valueFrom", () => {
+/** Each container of what `objects` run, with what kubelet starts it with. */
+const started = (objects) => startedPods(objects).flatMap(({ containers }) => containers);
+
+test("startedPods reads literal env, args and command from every workload kind, and nothing from valueFrom", () => {
   const pod = { initContainers: [{ name: "init", command: ["sh", "-c", "wait init.x.svc:1"] }], containers: [{ name: "app", args: ["--to", "a.x.svc:2"], env: [{ name: "LIT", value: "b.x.svc:3" }, { name: "SECRET", valueFrom: { secretKeyRef: { name: "s", key: "k" } } }, { name: "NUM", value: 5 }] }] };
   const nest = (path) => path.reduceRight((inner, key) => ({ [key]: inner }), pod);
   for (const w of WORKLOADS) {
     const obj = { apiVersion: w.group ? `${w.group}/v1` : "v1", kind: w.kind, ...nest(w.path) };
-    const { strings, unread } = containerStrings([obj]);
+    const containers = started([obj]);
     assert.deepEqual(
-      strings.map((x) => `${x.container} ${x.where} ${x.value}`),
+      containers.flatMap((c) => textsOf(c).map((x) => `${c.name} ${x.where} ${x.value}`)),
       ["init command sh", "init command -c", "init command wait init.x.svc:1", "app env LIT b.x.svc:3", "app args --to", "app args a.x.svc:2"],
       `${w.group}/${w.kind}`,
     );
-    assert.deepEqual(unread, [{ container: "app", where: "env SECRET", kind: "Secret", name: "s", variable: "SECRET", key: "k" }], `${w.group}/${w.kind}`);
+    assert.deepEqual(containers.flatMap((c) => c.unread), [{ container: "app", where: "env SECRET", kind: "Secret", name: "s", variable: "SECRET", key: "k" }], `${w.group}/${w.kind}`);
   }
   // An object of the same kind in another API group is not a workload.
-  assert.deepEqual(containerStrings([{ apiVersion: "example.com/v1", kind: "Deployment", spec: { template: { spec: pod } } }]).strings, []);
+  assert.deepEqual(started([{ apiVersion: "example.com/v1", kind: "Deployment", spec: { template: { spec: pod } } }]), []);
 });
 
 // The environment is resolved in layers, and only the value that wins is one
@@ -1161,10 +1204,10 @@ const deployment = (container, extra = []) => [
 const configMap = (name, data) => ({ apiVersion: "v1", kind: "ConfigMap", metadata: { name }, data });
 const secret = (name, fields) => ({ apiVersion: "v1", kind: "Secret", metadata: { name }, ...fields });
 const b64 = (text) => Buffer.from(text).toString("base64");
-const resolved = (objects) => {
-  const { strings, unread } = containerStrings(objects);
-  return { strings: strings.map((x) => `${x.where} = ${x.value}`), unread: unread.map((u) => `${u.where} <- ${u.kind} ${u.name}`) };
-};
+const resolved = (objects) => ({
+  strings: started(objects).flatMap((c) => textsOf(c).map((x) => `${x.where} = ${x.value}`)),
+  unread: started(objects).flatMap((c) => c.unread.map((u) => `${u.where} <- ${u.kind} ${u.name}`)),
+});
 
 test("env resolution: envFrom, then env, a later entry overriding an earlier one", () => {
   const out = resolved(deployment(
@@ -1381,6 +1424,7 @@ test("an address that names a declared connection's target is evidence, in any s
   for (const value of [
     "http://reconciler.platform.svc",
     "http://reconciler.platform.svc.cluster.local:80/run",
+    "http://reconciler.platform.svc.cluster.local.:80/run",
     "reconciler.platform.svc:80",
     "http://reconciler.platform",
     "http://reconciler",
@@ -1408,6 +1452,9 @@ const addressRefusals = [
   ["the right service on the wrong port",
     knToml(), withEnv(["RECONCILER_URL", lit("http://reconciler.platform.svc:8080")]),
     /env RECONCILER_URL names reconciler\.platform\.svc:8080 \(bundle "reconciler"\), but the declared connection "reconcile" reaches port 80/],
+  ["the right service by its whole name, with the root's dot, on the wrong port",
+    knToml(), withEnv(["RECONCILER_URL", lit("http://reconciler.platform.svc.cluster.local.:8080")]),
+    /env RECONCILER_URL names reconciler\.platform\.svc\.cluster\.local:8080 \(bundle "reconciler"\), but the declared connection "reconcile" reaches port 80/],
   ["a non-HTTP address on the wrong port",
     knToml(), withEnv(["DSN", lit("app:s3cret-value@tcp(reconciler.platform.svc:3306)/db")]),
     /env DSN names reconciler\.platform\.svc:3306 \(bundle "reconciler"\), but the declared connection "reconcile" reaches port 80/],
@@ -1578,10 +1625,12 @@ test("a cluster name in a kubernetes bundle's namespace that is no Service of it
 });
 
 test("a short name in that namespace that matches nothing is still not read: it may be a public host", async () => {
-  const short = ordersDialling("https://status.dolt");
+  const short = editYaml(MANIFESTS["orders.yaml"], (docs) => {
+    objectIn(docs, "Deployment", "orders").spec.template.spec.containers[0].env = [{ name: "STATUS_URL", value: "https://status.dolt" }];
+  });
   const cluster = await parseTomlToCluster(DEMO_TOML);
-  const { references } = lowerK8s({ cluster: cluster.metadata.name, bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local", readManifest: (p) => ({ ...MANIFESTS, "orders.yaml": short })[p] });
-  assert.deepEqual(references, []);
+  const { references } = lowerK8s({ cluster, env: "local", readManifest: (p) => ({ ...MANIFESTS, "orders.yaml": short })[p] });
+  assert.deepEqual(references.map(({ where, address }) => [where, address]), [["args", "dolt.dolt.svc.cluster.local:3306"]]);
 });
 
 test("a Knative Service in a kubernetes bundle's namespace is refused: that namespace's default-deny refuses Knative's ingress and activator", async () => {
@@ -1711,7 +1760,7 @@ test("a short name resolves only in the source's own namespace", async () => {
 
 test("the kubernetes demo: its args name the database, which is the declared connection", async () => {
   const cluster = await parseTomlToCluster(DEMO_TOML);
-  const opts = { cluster: cluster.metadata.name, bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local" };
+  const opts = { cluster, env: "local" };
   const { references, unreferenced } = lowerK8s({ ...opts, readManifest: (p) => MANIFESTS[p] });
   assert.deepEqual(references, [
     { bundle: "orders", container: "orders", where: "args", address: "dolt.dolt.svc.cluster.local:3306", to: "dolt", connections: ["orders-db"] },
@@ -1787,7 +1836,7 @@ test("several Knative Services and none named after the bundle is refused, namin
   const stack = `${ksvc("workqueue")}---\n${ksvc("recon")}`;
   await assert.rejects(
     lowerKn(shared("stack.yaml"), { "stack.yaml": stack }),
-    /bundle "reconciler" is placed "knative" and must declare exactly one Knative Service \(serving\.knative\.dev; found 2\)\. With several in one manifest, the one named "reconciler" is used, and none is \(found: "workqueue", "recon"\)/,
+    /bundle "reconciler" is placed "knative" and must declare exactly one Knative Service \(serving\.knative\.dev; found 2\)\. With several in one manifest, the one named "reconciler" is used, and none is \(found: "workqueue", "recon"\): say which is the bundle's in its placement, name = "<its name>"$/,
   );
   await assert.rejects(lowerKn(knToml(), { ...KN_MANIFESTS, "reconciler.yaml": "apiVersion: v1\nkind: List\n" }), /a List with no items/);
 });
@@ -1795,8 +1844,8 @@ test("several Knative Services and none named after the bundle is refused, namin
 test("a kubernetes placement reads a List export too", async () => {
   const cluster = await parseTomlToCluster(DEMO_TOML);
   const wrapped = { "dolt.yaml": asList(MANIFESTS["dolt.yaml"]), "orders.yaml": asList(MANIFESTS["orders.yaml"]) };
-  const { files, references } = lowerK8s({ cluster: cluster.metadata.name, bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local", readManifest: (p) => wrapped[p] });
-  assert.equal(files.length, 6);
+  const { files, references } = lowerK8s({ cluster, env: "local", readManifest: (p) => wrapped[p] });
+  assert.equal(files.length, 8);
   assert.deepEqual(references.map((r) => r.connections), [["orders-db"]]);
 });
 

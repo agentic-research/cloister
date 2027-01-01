@@ -292,6 +292,8 @@ tier = "cluster"
 
 [bundles.external]
 image = "registry.k8s.io/e2e-test-images/agnhost:2.53@sha256:99c6b4bb4a1e1df3f0b3752168c89358794d02258ebebc26bf21c29399011a85"
+entryPoint = "/agnhost"
+args = ["netexec", "--http-port=${CLOISTER_PORT_http}", "--udp-port=-1"]
 
 [[bundles.ports]]
 name = "http"
@@ -302,6 +304,8 @@ expose = "cluster"
 [[bundles.placements]]
 env = "local"
 kind = "kubernetes"
+name = "store-primary"
+container = "http"
 manifest = "store.yaml"
 
 # Declares no connection. Its shell does nothing, and stays process 1, so what

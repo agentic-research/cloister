@@ -99,7 +99,8 @@ export function isSocketPort(port) {
 // ── Placements and channel strength (ADR-0070 §2–3) ──────────────────────
 
 /**
- * Constructed: cloister builds the node. Forwarded: it owns only the edges.
+ * Constructed: cloister builds the node. Forwarded: a manifest or a plan that its
+ * operator owns describes it, and cloister holds that to cluster.toml.
  * A placement is where a process runs, so `workerd` is not one: it is a
  * program a placed process runs (ADR-0089 §1).
  */
@@ -1448,7 +1449,7 @@ export const EVERY_ADDRESS = "0.0.0.0";
 export const ADDRESS_TOKEN_PREFIX = "${CLOISTER_";
 
 /** The forms of an address token, and what each gives of an address. Only a connection's has a URL, which is what a row bound to it holds. */
-const ADDRESS_FORMS = Object.freeze({
+export const ADDRESS_FORMS = Object.freeze({
   URL: (a) => a.bound,
   ADDR: (a) => `${a.host}:${a.number}`,
   HOST: (a) => a.host,
@@ -1456,7 +1457,7 @@ const ADDRESS_FORMS = Object.freeze({
 });
 
 /** The token that gives `form` of where connection `name` is dialled. */
-const connectionToken = (form, name) => `${ADDRESS_TOKEN_PREFIX}CONNECTION_${form}_${name}}`;
+export const connectionToken = (form, name) => `${ADDRESS_TOKEN_PREFIX}CONNECTION_${form}_${name}}`;
 
 /**
  * The address tokens in one argument or value, in order. Each is `{at, end,

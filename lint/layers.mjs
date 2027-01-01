@@ -96,8 +96,8 @@ export const LAYERS = Object.freeze({
   // What a declared CPU or memory limit is, as one exact number every
   // placement applies (ADR-0088).
   "cli/lib/cluster/limits.mjs": "core/declaration",
-  // How a workload is held to what its bundle declares (ADR-0074 §4), whichever
-  // input says what the workload runs.
+  // How a workload is held to what its bundle declares (ADR-0074 §4). `inspect`
+  // asks it of a plan, and the kubernetes driver of a manifest.
   "cli/lib/cluster/bundle-start.mjs": "core/declaration",
   "cli/lib/cluster/names.mjs": "core/declaration",
   "cli/lib/cluster/lockfile.mjs": "core/declaration",
@@ -290,6 +290,7 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/manifest-rights.mjs": "driver/kubernetes",
   "cli/lib/cluster/manifest-scope.mjs": "driver/kubernetes",
   "cli/lib/cluster/manifest-services.mjs": "driver/kubernetes",
+  "cli/lib/cluster/manifest-starts.mjs": "driver/kubernetes",
   "cli/lib/cluster/manifest-tokens.mjs": "driver/kubernetes",
   // What kubelet starts a container with: its expansion of `$(NAME)` in a
   // command, its args and env values, and the escape that writes a value as

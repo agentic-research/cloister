@@ -655,11 +655,11 @@
         },
         "name": {
           "type": "string",
-          "description": "What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it. Forwarded kinds only."
+          "description": "What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it, and 'cluster k8s' where a manifest runs several workloads. Forwarded kinds only."
         },
         "container": {
           "type": "string",
-          "description": "Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only."
+          "description": "Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' and 'cluster k8s' compare what that container runs with the bundle. Forwarded kinds only."
         },
         "secrets": {
           "type": "array",

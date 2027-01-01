@@ -173,6 +173,12 @@ Field by field and exactly, as ADR-0074 §4 compares the rest:
   it is not known to differ either.
 - **Only the workload states it**: `undeclared`, as for any value the bundle
   does not hold.
+
+*Amended 2027-01-01:* `cluster k8s` holds a manifest's limits to its bundle in
+the same way ([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md)
+§4). It refuses a declared limit that the manifest does not state, since a
+manifest shows all that its container states, and says nothing of one that the
+manifest alone states.
 - **The bundle declares none, and the workload's is not read**: nothing is
   reported, as for an env value or a port that is not read. There is nothing
   to hold it to.

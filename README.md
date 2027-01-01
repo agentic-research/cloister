@@ -59,7 +59,7 @@ mache, rosary, notme and ley-line-open.
 | `cloister cluster up` | `cluster.compose.yaml` | Starts the bundles placed `compose`, with Podman, or with Docker where there is no Podman. Refuses a compose file, or a file of `gateway/`, that `cluster generate` would not write now. Each image runs by its digest, or by the ID of the copy the engine holds |
 | `cloister cluster up --env <env>` | `cluster.toml`, `cluster.lock.toml` | Starts each bundle placed `microvm`, each connection's target before its caller, from a root filesystem `cloister runtime import` made from its image. macOS on arm64 only |
 | `cloister cluster lower --env <env>` | `cluster.toml` | A Deployment and a Service (or a Job) for each bundle placed `kubernetes`, and a Knative Service for each bundle placed `knative`. Never overwrites a file |
-| `cloister cluster k8s --env <env> --out <dir>` | The manifests those placements name | Checks every address a container starts with against the connections, and that no pod asks for more than its bundle declares, then writes a namespace per bundle, `NetworkPolicies` on who may call it and what it may call, `apply.sh`, `leftovers.sh` and `kind.conf`. Applies nothing |
+| `cloister cluster k8s --env <env> --out <dir>` | The manifests those placements name | Checks what each manifest starts its bundle with against `cluster.toml`, every address in it against the connections, and that no pod asks for more than its bundle declares, then writes what holds each bundle's pods, a namespace with its `NetworkPolicies` and a quota, and `apply.sh`, `leftovers.sh` and `kind.conf`. Applies nothing |
 | `cloister inspect --terraform <plan.json>` | A Terraform or OpenTofu JSON document (plan or state), and wrangler configs with `--wrangler` | A report of each service, what it dials and who may invoke it. With `--dir` and `--env` it compares them with `cluster.toml`; with `--draft --env` it prints a `cluster.toml` |
 | `cloister run --harness <name> --repo <abs>` | The harness rows in `cluster.toml` | Runs the agent confined to the repositories, reaching its provider through the gateway's vault |
 | `cloister receipts verify <log> --key <key>` | A log of receipts, as a run's shim keeps | Checks each receipt again, against the key you name or, with `--index`, a saved copy of the gateway's discovery index, and names each that does not verify. Asks no network |
@@ -135,13 +135,15 @@ cloister cluster k8s --env local --out ./out
 ```
 
 For each bundle placed `kubernetes`, cloister checks the manifest you rendered
-against the ports you declared, copies it unchanged, and writes a namespace
-with three `NetworkPolicy` objects. One refuses every caller but the bundle's own
-pods, one admits the callers your connections declare, and one holds the bundle's
-pods to calling each other and what its connections name, unless it declares
-`outside = "any"`. Each keeps its name whatever you declare, so once you have
-taken a connection out of `cluster.toml`, applying the directory again refuses
-it. It reads rendered YAML, not Helm charts.
+against the ports you declared, copies it unchanged, and writes a namespace with
+three `NetworkPolicy` objects and a `ResourceQuota`. One policy refuses every
+caller but the bundle's own pods, one admits the callers your connections
+declare, and one holds the bundle's pods to calling each other and what its
+connections name, unless it declares `outside = "any"`. The quota refuses a pod
+of a priority that the cluster has for its own. Each object keeps its name
+whatever you declare, so once you have taken a connection out of `cluster.toml`,
+applying the directory again refuses it. It reads rendered YAML, not Helm
+charts.
 
 The policies that select a pod add up, so a `NetworkPolicy` in your manifest is
 read too, and one that admits a caller or a call you have not declared is
@@ -154,6 +156,13 @@ address is any host, in a URL, a DSN or a bare `host:port`. The build fails on a
 address that names another bundle with no declared connection, or a port no
 connection reaches; on a cluster DNS name no connection declares; and on a
 name in a bundle's own namespace that is no Service of its manifest.
+
+It holds the rest of what a bundle is started with to `cluster.toml` too: its
+image, command, arguments, variables and limits. One that the manifest lacks, or
+has otherwise, is refused by its name. What a manifest adds, such as a sidecar
+or a variable of its own, is yours
+([ADR-0074](docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md)
+§4).
 
 A Service cloister does not place, such as one another team runs, is a
 connection's target by its name, namespace and port:

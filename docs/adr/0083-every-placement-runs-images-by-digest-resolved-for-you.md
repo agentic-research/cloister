@@ -172,6 +172,9 @@ pins, and refuses the rest by name before anything starts or is written:
   in the same way
   ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
   §12).
+  *Amended 2027-01-01:* the container that is the bundle is held to its bundle's
+  digest without `--locked` too, whatever registry each names
+  ([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4).
 - **microVM**: it already runs only the rootfs the lock records, by digest.
 - **a plan** (`inspect --env <name> --locked`, added 2026-12-09): a workload
   whose image is not the digest the declaration writes or the lock pins for

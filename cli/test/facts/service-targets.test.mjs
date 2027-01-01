@@ -74,7 +74,7 @@ const SERVICE_LABEL = 'Service "ledger" in namespace "ops"';
 const VARIABLE = { bundle: "caller", workload: "caller", env: "prod", field: "env", name: "LEDGER_URL", section: "Kubernetes deployments" };
 
 test("a dial to the Service a connection names is evidenced, and so is the variable that carries it", async () => {
-  for (const host of ["ledger.ops.svc.cluster.local", "ledger.ops.svc"]) {
+  for (const host of ["ledger.ops.svc.cluster.local", "ledger.ops.svc.cluster.local.", "ledger.ops.svc"]) {
     assert.deepEqual(about(await reportOf(callerWith(`http://${host}:8080`))), [
       { kind: "evidenced", connection: { from: "caller", name: "ledger", to: "", env: "prod", service: LEDGER }, dial: { section: "", by: "address", where: "env LEDGER_URL" } },
       { kind: "evidenced", value: VARIABLE, matched: `the address of ${SERVICE_LABEL} at port 8080, the target of connection "ledger", with the same path` },
@@ -111,6 +111,8 @@ test("the variable is held to the Service by its whole URL, and what it cannot s
     ["http://ledger.ops.svc:8080/v2", "contradicted", "the path after the address differs"],
     ["http://ledger.ops.svc", "contradicted", `it reaches port 80 of ${SERVICE_LABEL}, and connection "ledger" reaches port 8080`],
     ["http://ledger:8080", "unknown", `its text is not one URL whose host is a cluster DNS name, so whether it reaches ${SERVICE_LABEL}, which connection "ledger" reaches in "prod", is not shown`],
+    // With the root's dot nothing completes it, and no Service has that name.
+    ["http://ledger.ops.svc.:8080", "unknown", `its text is not one URL whose host is a cluster DNS name, so whether it reaches ${SERVICE_LABEL}, which connection "ledger" reaches in "prod", is not shown`],
     ["foo://ledger.ops.svc", "unknown", 'it states no port, and its scheme implies none, so whether it reaches port 8080, which connection "ledger" reaches, is not shown'],
   ]) {
     const finding = await valueOf(text);
@@ -125,6 +127,7 @@ test("a text that names the connection's address holds the Service's cluster DNS
     [at("HOST"), "ledger.ops.svc", "evidenced", `the same text, and the host of ${SERVICE_LABEL} for connection "ledger"`],
     [at("PORT"), "8080", "evidenced", `the same text, and port 8080 of ${SERVICE_LABEL} for connection "ledger"`],
     [`tcp(${at("ADDR")})/`, "tcp(ledger.ops.svc.cluster.local:8080)/", "evidenced", `the same text, and the address of ${SERVICE_LABEL} for connection "ledger"`],
+    [`tcp(${at("ADDR")})/`, "tcp(ledger.ops.svc.cluster.local.:8080)/", "evidenced", `the same text, and the address of ${SERVICE_LABEL} for connection "ledger"`],
     [`${at("URL")}/v2`, "http://ledger.ops.svc:8080/v2", "evidenced", `the same text, and the address of ${SERVICE_LABEL} for connection "ledger"`],
     [at("HOST"), "other.ops.svc", "contradicted", `it is given the address of Service "other" in namespace "ops" ${reaches} ${SERVICE_LABEL} in "prod"`],
     [at("HOST"), "ledger.other.svc", "contradicted", `it is given the address of Service "ledger" in namespace "other" ${reaches} ${SERVICE_LABEL} in "prod"`],

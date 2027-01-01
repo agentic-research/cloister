@@ -86,6 +86,9 @@ claim or an image, and none that its node gets from elsewhere for it.
 Amended a ninth time 2026-12-31 (§5): a bundle's `args` and an env row's value
 name where a connection is dialled, as they name where a port listens.
 
+Amended 2027-01-01 (§12): a pod takes no place that its cluster keeps for its
+own pods, whoever makes it.
+
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -935,7 +938,10 @@ each serve where it is. memcached's names a user of its own and serves without
 it.
 
 A manifest that an operator wrote, or that was lowered before this amendment, is
-held to the same (§12).
+held to the same (§12). *Added 2027-01-01:* one that keeps back what `needsRoot`
+asks for is taken, since that loosens nothing, and `cluster k8s` prints what it
+keeps back and the `securityContext` that gives it
+([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4).
 
 **What is not held yet.** `inspect` does not compare what a plan says of it.
 
@@ -1016,6 +1022,7 @@ refused whose pods ask for:
 | every right of root's over their node | `privileged` |
 | less to hold them there | a seccomp or AppArmor profile that is `Unconfined`, an unmasked `/proc` (`procMount`), an SELinux user or role of their own, and an SELinux type or a kernel setting (`sysctls`) that the level below admits for no pod |
 | a call that their node makes | a `host` in a probe or a lifecycle hook, which no policy on the bundle's calls holds (§10) |
+| a place that the cluster keeps for its own pods *(added 2027-01-01)* | the `priorityClassName` `system-cluster-critical` or `system-node-critical` |
 
 A port opened on the node (`hostPort`) is refused as before, unless
 `cluster.toml` declares who reaches it from outside
@@ -1085,6 +1092,26 @@ refuses, with a warning, and then makes none of them, which only events say. The
 level says nothing of what a container keeps where its manifest says nothing. It
 takes each kind of volume but a `hostPath`. So there `cluster k8s` alone asks.
 
+*Added 2027-01-01:* **a pod takes no place that the cluster keeps for its own.**
+Every cluster has two classes of priority, `system-cluster-critical` and
+`system-node-critical`, and takes a pod of either in any namespace. On a node of
+kind 0.33.0 that had no room for both, such a pod had the pod of another bundle
+put off it. The kernel of a node also spares a pod of the second as it does one
+with guaranteed limits, though the pod declares none (`oom_score_adj` −997). So
+a manifest whose pods name either is refused. Where a bundle's pods are to go
+before others', they name a PriorityClass that whoever runs the cluster applies
+(§15). Kubernetes lets nobody else make a class whose name begins with
+`system-`, or one above 1000000000, so the cluster's own pods still go first.
+
+The level says nothing of a pod's priority. So the directory of a bundle placed
+`kubernetes` has a ResourceQuota too, of no pod of either class. The API server
+then refuses one there, whoever makes it, and names the quota. It counts no
+other pod, and a quota of the operator's own holds beside it (tried on releases
+1.32.2, 1.34.0 and 1.37.0). No bundle's program may change one (§15). A pod that
+ran before the quota was applied runs on. A Knative bundle's namespace may hold
+what is no bundle's, so no quota is written there. Knative 1.24.0 as released
+refuses a `priorityClassName` of any name.
+
 Three Namespaces do not ask for the level, and `cluster k8s` says so of the
 first two:
 
@@ -1105,9 +1132,9 @@ Namespace in its manifest, at `privileged`.
 
 - a pod that no manifest shows: which of its runtime's rights it keeps, what its
   node mounts for it, and in a Knative bundle's namespace, what else it asks for
-  of its node. An admission policy that `cluster k8s` writes for each bundle's
-  pods would hold each. *Amended 2026-12-31:* a Knative bundle's own program is
-  given no right to make one there (§15);
+  of its node, and its priority. An admission policy that `cluster k8s` writes
+  for each bundle's pods would hold each. *Amended 2026-12-31:* a Knative
+  bundle's own program is given no right to make one there (§15);
 - what a driver of the cluster's gets for a pod's own volume (`csi`), which is
   said and not held. *Amended the same day:* a volume that a node mounts over a
   network (`nfs`, for one) was not held either, and a manifest's is refused now;
@@ -1127,7 +1154,10 @@ as GKE documents them: `baseline` is "minimally restrictive", and `restricted`
 namespaces, its ports and a privileged container by default, and lets a pod read
 a node's directory only beneath `/var/log`. It takes the kinds of volume that
 `restricted` admits, and `gcePersistentDisk` and `nfs`
-([its security page](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/autopilot-security);
+([its security page](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/autopilot-security)).
+A PriorityClass that whoever runs the cluster applies is how GKE has some
+workloads go before others
+([its page on spare capacity](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/capacity-provisioning);
 each read on 2026-12-31).
 
 Rejected:
@@ -1154,15 +1184,23 @@ Rejected:
 - **Refuse `csi` too** *(added the same day)*. Whoever runs the cluster has the
   driver serve every pod there, and what it gets is not known to be outside what
   the bundle declares. So it is said.
+- **Refuse every class of priority** *(added 2027-01-01)*. Which pods go first
+  is for whoever runs the cluster to say, and they say it by the classes they
+  apply.
+- **A field for a bundle's priority** *(added 2027-01-01)*. It is a place among
+  the other pods of one cluster, and no other placement has one to give.
+- **Wait for the admission policy above** *(added 2027-01-01)*. A quota holds
+  this in the bundle's own namespace, on every release tried.
 
 Held by `cli/test/cluster/k8s-privileges.test.mjs`: what each container has to
 say, by what its bundle declares, that `cluster lower` says it, and that each
-pod the level refuses is refused, and each kind of volume but those nine. The
-pods, and what the API server of kind 0.33.0 answered of each, are in
+pod the level refuses is refused, each of the cluster's own priorities, and each
+kind of volume but those nine. It holds the quota whole too. The pods, and what
+the API server of kind 0.33.0 answered of each, are in
 `cli/test/fixtures/pod-levels.mjs`. `cli/test/cluster/locked.test.mjs` holds an
-image that is a volume. CI's
-lowered-kind job asks the API server it runs about each of them again, in a
-namespace that `cluster k8s` wrote (`dev/pod-levels.mjs`).
+image that is a volume. CI's lowered-kind job asks the API server it runs about
+each of them again, in a namespace that `cluster k8s` wrote, and which classes
+of priority it has for its own (`dev/pod-levels.mjs`).
 
 ### 13. Amendment (2026-12-31): an internal network leaves the engine's host out
 
