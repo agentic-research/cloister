@@ -38,7 +38,7 @@ jobs:
       if: ${{ !cancelled() }}
       shell: bash {0}
       run: |
-        # What the finished check leaves unprinted, and the same with another release of the provider and with Terraform.
+        # The same example, where Cloud SQL's API gives the instance a public address alone.
         set +e -u
         python3 - <<'PY'
         p = "dev/lowered-cloud-run.mjs"
@@ -47,6 +47,11 @@ jobs:
         assert t.count(gone) == 1
         t = t.replace(gone, '    writeFileSync(join(work, "asked.json"), JSON.stringify(google?.asked ?? []));\n    console.log(`work ${work}`);\n')
         open("dev/zz-measured.mjs", "w").write(t)
+        q = "dev/google-stand-in.mjs"
+        t = open(q).read()
+        assert t.count('type: "PRIVATE", ipAddress: address') == 1
+        t = t.replace('type: "PRIVATE", ipAddress: address', 'type: "PRIMARY", ipAddress: "203.0.113.7"')
+        open(q, "w").write(t)
         PY
         dump() { # <name> <file>
           echo "== begin $1"; gzip -9 -n < "$2" | base64 -w 200; echo "== end $1"
@@ -62,34 +67,4 @@ jobs:
         measured tofu-6.50.0
         sed -i 's/version = "6.50.0"/version = "8.12.0"/' test/e2e/lowered-cloud-run/cloud-run/main.tf
         measured tofu-8.12.0
-        V=1.17.3
-        mkdir -p "$RUNNER_TEMP/terraform"
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_linux_amd64.zip"
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/sums" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_SHA256SUMS"
-        (cd "$RUNNER_TEMP" && grep "terraform_${V}_linux_amd64.zip" sums | sha256sum -c -) || exit 1
-        unzip -q -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" terraform -d "$RUNNER_TEMP/terraform"
-        export TOFU="$RUNNER_TEMP/terraform/terraform"
-        measured terraform-8.12.0
-        sed -i 's/version = "8.12.0"/version = "6.50.0"/' test/e2e/lowered-cloud-run/cloud-run/main.tf
-        measured terraform-6.50.0
-
-        # What each tool says where the operator's own file does not give the address of a database.
-        cat > "$RUNNER_TEMP/without.py" <<'PY'
-        import re, sys
-        path, how = sys.argv[1:]
-        text = open(path).read()
-        whole = re.search(r"locals \{\n.*?\n\}\n", text, flags=re.S).group(0)
-        text = text.replace(whole, {"no-locals": "", "no-entry": "locals {\n  cloud_sql_hosts = {}\n}\n", "null-entry": 'locals {\n  cloud_sql_hosts = {\n    "example-project:us-central1:orders" = null\n  }\n}\n'}[how])
-        open(path, "w").write(text)
-        PY
-        for tool in tofu "$RUNNER_TEMP/terraform/terraform"; do
-          for how in no-locals no-entry null-entry; do
-            D=$(mktemp -d)
-            cp test/e2e/lowered-cloud-run/cloud-run/*.tf "$D/"
-            python3 "$RUNNER_TEMP/without.py" "$D/main.tf" "$how"
-            "$tool" -chdir="$D" init -input=false -no-color > "$D/init.log" 2>&1 || tail -20 "$D/init.log"
-            echo "== missing $(basename "$tool") $how"
-            "$tool" -chdir="$D" validate -no-color; echo "== missing exit $?"
-          done
-        done
         echo "== done"

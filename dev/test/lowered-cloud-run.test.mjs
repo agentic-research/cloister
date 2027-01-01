@@ -23,11 +23,15 @@ import { CLUSTER, ENV, differences, madeElsewhere } from "../lowered-cloud-run.m
 const authority = testAuthority("lowered-cloud-run-test");
 const issued = authority.issue([...HOSTS]);
 
-/** Three bundles of the example, with what they call: `web` and the job `sweep` call `store`, and `sweep` calls `ledger`, which is made elsewhere. */
+/**
+ * Four bundles of the example, with what they call: `web` and the job `sweep`
+ * call `store`, `sweep` calls `ledger`, which is made elsewhere, and `orders`
+ * has a database that Cloud SQL runs.
+ */
 async function clusterOf(t, edit = () => {}) {
   const dir = testDirectory(t, "lowered-cloud-run-");
   writeFileSync(join(dir, "cluster.toml"), editToml(readFileSync(join(CLUSTER, "cluster.toml"), "utf8"), (doc) => {
-    const kept = ["store", "web", "sweep", "ledger"];
+    const kept = ["store", "web", "sweep", "ledger", "orders", "postgres"];
     doc.bundles = doc.bundles.filter(({ name }) => kept.includes(name));
     doc.connections = doc.connections.filter(({ from }) => kept.includes(from));
     edit(doc);
@@ -57,7 +61,7 @@ async function ask({ url }, { method = "POST", host, path, body }) {
   });
 }
 
-const [IAM, RUN, SECRETS, , PROJECTS, BILLS] = HOSTS;
+const [IAM, RUN, SECRETS, , PROJECTS, BILLS, DATABASES] = HOSTS;
 const PROJECT = "projects/example-project";
 const THERE = `${PROJECT}/locations/us-central1`;
 const IMAGE = "us-docker.pkg.dev/example-project/shop/NAME@sha256:99c6b4bb4a1e1df3f0b3752168c89358794d02258ebebc26bf21c29399011a85";
@@ -65,7 +69,8 @@ const mail = (id) => `${id}@example-project.iam.gserviceaccount.com`;
 const account = (accountId) => ({ host: IAM, path: `/v1/${PROJECT}/serviceAccounts?alt=json`, body: { accountId, serviceAccount: { displayName: accountId } } });
 const grant = (host, object, role, ...ids) => ({ host, path: `/v${host === RUN ? 2 : 1}/${object}:setIamPolicy?alt=json`, body: { policy: { bindings: [{ role, members: ids.map((id) => `serviceAccount:${mail(id)}`) }] } } });
 const mayCall = (service, ...ids) => grant(RUN, `${THERE}/services/${service}`, "roles/run.invoker", ...ids);
-const BY_THE_NETWORK = { egress: "ALL_TRAFFIC", networkInterfaces: [{ subnetwork: "inside" }] };
+const INSIDE = [{ subnetwork: "inside" }];
+const BY_THE_NETWORK = { egress: "ALL_TRAFFIC", networkInterfaces: INSIDE };
 
 /** What is asked for when the module of those bundles is applied, in an order that works, by what each request is for. */
 const asApplied = () => ({
@@ -86,6 +91,25 @@ const asApplied = () => ({
             { name: "MODE", value: "full" }, { name: "PIN", valueSource: { secretKeyRef: { secret: "store-pin", version: "3" } } },
           ],
           ports: [{ name: "http1", containerPort: 8080 }], resources: { cpuIdle: true, limits: { cpu: "1", memory: "512Mi" } },
+        }],
+      },
+    },
+  },
+  ordersAccount: account("orders"),
+  password: grant(SECRETS, `${PROJECT}/secrets/orders-db-password`, "roles/secretmanager.secretAccessor", "orders"),
+  orders: {
+    host: RUN, path: `/v2/${THERE}/services?alt=json&serviceId=orders`,
+    body: {
+      ingress: "INGRESS_TRAFFIC_INTERNAL_ONLY",
+      template: {
+        serviceAccount: mail("orders"), vpcAccess: { egress: "PRIVATE_RANGES_ONLY", networkInterfaces: INSIDE },
+        containers: [{
+          name: "orders", image: IMAGE.replace("NAME", "orders"), args: ["--database", "postgres://orders@10.20.0.3:5432/orders"],
+          env: [
+            { name: "DB_HOST", value: "10.20.0.3" }, { name: "DB_PORT", value: "5432" },
+            { name: "DB_PASSWORD", valueSource: { secretKeyRef: { secret: "orders-db-password", version: "2" } } },
+          ],
+          ports: [{ name: "http1", containerPort: 8080 }],
         }],
       },
     },
@@ -178,6 +202,12 @@ const differing = [
   ["another port", ({ web }) => { containerOf(web).ports[0].containerPort = 8080; }, [sent(["web", "port"], '"h2c 9000"', 'port "h2c 8080"')]],
   ["a service that anyone may call", ({ store }) => { store.body.invokerIamDisabled = true; }, [sent(["store", "reached by"], '"INGRESS_TRAFFIC_INTERNAL_ONLY, by its callers"', 'reached by "INGRESS_TRAFFIC_INTERNAL_ONLY, by anyone"')]],
   ["a service that is reached from outside", ({ store }) => { store.body.ingress = "INGRESS_TRAFFIC_ALL"; }, [sent(["store", "reached by"], '"INGRESS_TRAFFIC_INTERNAL_ONLY, by its callers"', 'reached by "INGRESS_TRAFFIC_ALL, by its callers"')]],
+  ["the address of another database", ({ orders }) => { containerOf(orders).env[0].value = "10.20.0.4"; },
+    [sent(["orders", "env DB_HOST"], '"<example-project:us-central1:orders>"', 'env DB_HOST "10.20.0.4"')]],
+  ["a program with no way to its database", ({ orders }) => { delete orders.body.template.vpcAccess; },
+    [sent(["orders", "leaves by"], '"PRIVATE_RANGES_ONLY through inside"', 'leaves by "Cloud Run\'s own network"')]],
+  ["a program that sends all by the network of its database", ({ orders }) => { orders.body.template.vpcAccess = BY_THE_NETWORK; },
+    [sent(["orders", "leaves by"], '"PRIVATE_RANGES_ONLY through inside"', 'leaves by "ALL_TRAFFIC through inside"')]],
   ["a caller that does not leave by the network", ({ sweep }) => { delete sweep.body.template.template.vpcAccess; }, [sent(["sweep", "leaves by"], '"ALL_TRAFFIC through inside"', 'leaves by "Cloud Run\'s own network"')]],
   ["a second container", ({ web }) => { web.body.template.containers.push({ name: "sidecar", image: "other" }); }, ['"web" declares nothing more, and Google is sent another container "sidecar"']],
   ["two that run as one account", ({ web }) => { web.body.template.serviceAccount = mail("store-cloud-run"); }, [
@@ -234,6 +264,10 @@ test("the stand-in refuses what could not work there, and keeps each request wit
   assert.deepEqual((await get(PROJECTS, `/v1/${PROJECT}?alt=json`)).body, { projectId: "example-project", projectNumber: "123456789012", name: "example-project", lifecycleState: "ACTIVE" });
   assert.deepEqual((await get(BILLS, `/v1/${PROJECT}/billingInfo?alt=json`)).body, { name: `${PROJECT}/billingInfo`, projectId: "example-project", billingEnabled: false });
   assert.equal((await ask(google, { host: PROJECTS, path: `/v1/${PROJECT}`, body: {} })).status, 404);
+  // A database that cluster.toml names is there, at the address its program is given.
+  const database = (await get(DATABASES, `/sql/v1beta4/${PROJECT}/instances/orders?alt=json`)).body;
+  assert.deepEqual([database.connectionName, database.ipAddresses], ["example-project:us-central1:orders", [{ type: "PRIVATE", ipAddress: "10.20.0.3" }]]);
+  assert.equal((await get(DATABASES, `/sql/v1beta4/${PROJECT}/instances/other`)).status, 404);
   assert.equal((await get(RUN, `/v2/${THERE}/services/other`)).status, 404);
   assert.deepEqual(google.asked.at(-1), { method: "GET", path: `/v2/${THERE}/services/other`, query: {}, body: null, status: 404 });
 });

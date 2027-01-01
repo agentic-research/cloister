@@ -100,7 +100,7 @@ test("cluster graph shows the edge as none, to a database with no tier, and says
   assert.equal(renderGraph(graph).split("\n\n")[1], [
     `api → ${LABEL}, port 5432   [none]   connection "db"`,
     "  role:    unplaced, to what cloister does not place, which has no tier",
-    `  carried: cloudRun → ${LABEL}, port 5432, at the address its caller's deployment gives`,
+    `  carried: cloudRun → ${LABEL}, port 5432, at the address its caller's Terraform gives`,
     `  held by: ${LABEL} is no bundle, so nothing cloister writes says who may reach it, which is up to settings in Google Cloud that cluster.toml does not state`,
   ].join("\n"));
   // The JSON every consumer reads: `to` is empty, and `cloudSql` names it. An
@@ -183,7 +183,7 @@ for (const [what, change, message] of [
 test("only a bundle placed cloudRun may name a database, and each other placement is refused by its name", async () => {
   for (const kind of ["kubernetes", "knative", "microvm"]) {
     await assert.rejects(parsed(undefined, kind), (error) => (assert.ok(error.message.endsWith(
-      `${AT}${LABEL} is reached as its caller's deployment says, which cloister does not write, and "api" is placed "${kind}" for env "prod". ` +
+      `${AT}${LABEL} is reached as its caller's Terraform says, and "api" is placed "${kind}" for env "prod". ` +
         "Only a bundle placed cloudRun may dial a database Cloud SQL runs (ADR-0069 §1, amendment of 2027-01-01)",
     ), error.message), true));
   }
@@ -191,7 +191,7 @@ test("only a bundle placed cloudRun may name a database, and each other placemen
   await assert.rejects(parsed((doc) => {
     doc.bundles[0].placements[1] = { env: "compose", kind: "compose" };
     prodOf(doc).env = "compose";
-  }), /is reached as its caller's deployment says, which cloister does not write, and "api" is placed "compose" for env "compose"\. Only a bundle placed cloudRun may dial a database Cloud SQL runs/);
+  }), /is reached as its caller's Terraform says, and "api" is placed "compose" for env "compose"\. Only a bundle placed cloudRun may dial a database Cloud SQL runs/);
 });
 
 test("a target that names nothing is told each thing it may name", async () => {

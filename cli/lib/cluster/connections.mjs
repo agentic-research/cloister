@@ -933,9 +933,9 @@ export function unplacedTarget(t) {
       label,
       port: t.cloudSql.port,
       from: ["cloudRun"],
-      reached: "is reached as its caller's deployment says, which cloister does not write",
+      reached: "is reached as its caller's Terraform says",
       since: "2027-01-01",
-      at: "at the address its caller's deployment gives",
+      at: "at the address its caller's Terraform gives",
       why: `${label} is no bundle, so nothing cloister writes says who may reach it, which is up to settings in Google Cloud that cluster.toml does not state`,
     };
   }
