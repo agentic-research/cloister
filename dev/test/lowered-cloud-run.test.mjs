@@ -57,7 +57,7 @@ async function ask({ url }, { method = "POST", host, path, body }) {
   });
 }
 
-const [IAM, RUN, SECRETS] = HOSTS;
+const [IAM, RUN, SECRETS, , PROJECTS, BILLS] = HOSTS;
 const PROJECT = "projects/example-project";
 const THERE = `${PROJECT}/locations/us-central1`;
 const IMAGE = "us-docker.pkg.dev/example-project/shop/NAME@sha256:99c6b4bb4a1e1df3f0b3752168c89358794d02258ebebc26bf21c29399011a85";
@@ -230,6 +230,10 @@ test("the stand-in refuses what could not work there, and keeps each request wit
   const { body: store } = await get(RUN, `/v2/${THERE}/services/store`);
   assert.deepEqual([store.uri, store.urls], ["https://store-h4sh3dname-uc.a.run.app", ["https://store-123456789012.us-central1.run.app", "https://store-h4sh3dname-uc.a.run.app"]]);
   assert.deepEqual((await get(SECRETS, `/v1/${PROJECT}/secrets/store-pin:getIamPolicy`)).body.bindings, asApplied().pin.body.policy.bindings);
+  // A project has the number that is in those addresses. Its lookup asks who pays for it, too.
+  assert.deepEqual((await get(PROJECTS, `/v1/${PROJECT}?alt=json`)).body, { projectId: "example-project", projectNumber: "123456789012", name: "example-project", lifecycleState: "ACTIVE" });
+  assert.deepEqual((await get(BILLS, `/v1/${PROJECT}/billingInfo?alt=json`)).body, { name: `${PROJECT}/billingInfo`, projectId: "example-project", billingEnabled: false });
+  assert.equal((await ask(google, { host: PROJECTS, path: `/v1/${PROJECT}`, body: {} })).status, 404);
   assert.equal((await get(RUN, `/v2/${THERE}/services/other`)).status, 404);
   assert.deepEqual(google.asked.at(-1), { method: "GET", path: `/v2/${THERE}/services/other`, query: {}, body: null, status: 404 });
 });

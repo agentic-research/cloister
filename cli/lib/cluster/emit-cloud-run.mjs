@@ -12,7 +12,8 @@
 // other's resource, and Terraform makes that one first. Of two bundles that
 // call each other neither can be first, and a service that is described
 // elsewhere is no resource here. Their address is the one that Google says it
-// gives a service of that name.
+// gives a service of that name. The number of its project is in that one, so the
+// file looks the project up.
 //
 // What the module is given, such as its region, is a variable for its operator
 // to declare, and the file's header names each.
@@ -158,10 +159,13 @@ function calleesOf(bundle, { byName, connections, env }) {
  */
 export const predictedHost = (name, number, region) => [`${name}-`, number, ".", region, ".run.app"];
 
-/** The address of `callee` in each form an address token has (`ADDRESS_FORMS`), in pieces. */
-function addressOf({ bundle, name, first }) {
+/**
+ * The address of `callee` in each form an address token has (`ADDRESS_FORMS`),
+ * in pieces, in a file that looks its project up as `project`.
+ */
+function addressOf({ bundle, name, first }, project) {
   const uri = `google_cloud_run_v2_service.${localName(bundle)}.uri`;
-  const predicted = predictedHost(name, expression("var.project_number"), expression("var.region"));
+  const predicted = predictedHost(name, expression(`data.google_project.${project}.number`), expression("var.region"));
   const host = first ? [expression(`trimprefix(${uri}, "https://")`)] : predicted;
   return { URL: first ? [expression(uri)] : ["https://", ...predicted], HOST: host, PORT: [String(REACHED)], ADDR: [...host, `:${REACHED}`] };
 }
@@ -169,18 +173,21 @@ function addressOf({ bundle, name, first }) {
 /**
  * What the program of `bundle` is started with: its command and arguments, and
  * a block for each variable, each address in them as `callees` are reached.
- * `literal`, `bound`, `unset` and `secrets` are what the header says of them,
- * and `reads` the secrets it is given, each once.
+ * `literal`, `bound`, `unset` and `secrets` are what the header says of them.
+ * `reads` is the secrets it is given, and `numbered` the bundles in whose
+ * address here is the number of their project, each once.
  */
 function startOn(bundle, { callees, env, kind, listen }) {
   const where = `bundle "${bundle.name}"`;
   const { external } = bundle.kind;
   const addresses = listenAddresses(bundle, env);
   const pieces = (declared, what) => addressPieces(declared, `${where} ${what}`, addresses);
+  const numbered = new Set();
   const reached = (connection, what) => {
     const callee = callees.find((c) => c.connection === connection);
     if (!callee) throw new Error(`${where} ${what}: connection "${connection}" has no target for env "${env}"`);
-    return addressOf(callee);
+    if (!callee.first) numbered.add(callee.bundle);
+    return addressOf(callee, localName(bundle.name));
   };
   const written = (all, what) => {
     const problem = textProblem(all.map((piece) => (typeof piece === "string" ? piece : "-")).join(""));
@@ -243,7 +250,7 @@ function startOn(bundle, { callees, env, kind, listen }) {
       tell(`env ${row.name}`, named);
     }
   }
-  return { command: external.entryPoint ? [written([external.entryPoint], "entryPoint")] : [], args, rows, reads: [...reads], said };
+  return { command: external.entryPoint ? [written([external.entryPoint], "entryPoint")] : [], args, rows, reads: [...reads], numbered: [...numbered], said };
 }
 
 /**
@@ -272,7 +279,7 @@ export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {},
   const port = kind === "job" ? null : servedPort(bundle, env);
   const callees = calleesOf(bundle, { byName: new Map(bundles.map((b) => [b.name, b])), connections, env });
   const inward = callees.filter((c) => c.inside).map((c) => c.bundle);
-  const { command, args, rows, reads, said } = startOn(bundle, { callees, env, kind, listen: port?.listen });
+  const { command, args, rows, reads, numbered, said } = startOn(bundle, { callees, env, kind, listen: port?.listen });
   const limits = limitsOf(bundle);
 
   // An image is named by a tag or by a digest there, never by both.
@@ -316,6 +323,7 @@ export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {},
     ...callees.filter((c) => c.first || !c.beside).map((c) => `google_cloud_run_v2_service_iam_member.${id}_calls_${c.bundle}`),
   ];
   const blocks = [
+    ...(numbered.length ? [{ type: "data", labels: ["google_project", id], note: [`Its number is in the address of ${listed(numbered)}.`], body: [] }] : []),
     resource("google_service_account", id, [["account_id", account], ["display_name", name]]),
     ...(reads.length
       ? [resource("google_secret_manager_secret_iam_member", id, [
@@ -338,7 +346,6 @@ export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {},
     ], [`Connection "${c.connection}": it may call "${c.bundle}"${c.inside ? "" : ", as anyone may while the invoker check there is off"}.`])),
   ];
 
-  const predicted = callees.filter((c) => !c.first).map((c) => c.bundle);
   const callers = [...new Set(connections.filter((c) => c.targets.some((t) => t.env === env && t.bundle === bundle.name)).map((c) => c.from))];
   const header = headerOf({
     name: bundle.name, env, what: `a Cloud Run ${kind}`, external, source, pinnedBy, starts: "when it is deployed",
@@ -348,7 +355,7 @@ export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {},
     provide: [
       "var.region: the region it runs in",
       ...(inward.length ? ["var.subnetwork: a subnetwork of that region with Private Google Access"] : []),
-      ...(predicted.length ? [`var.project_number: the number of its project, which is in the address of ${listed(predicted)}`] : []),
+      ...(numbered.length ? [`the right to read its project, by the Cloud Resource Manager API: the project's number is in the address of ${listed(numbered)}`] : []),
       ...callees.filter((c) => !c.beside).map((c) => `the service "${c.name}", which is "${c.bundle}" there, in the same project and region: make it before you apply this`),
       ...said.secrets,
     ],

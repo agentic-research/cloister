@@ -20,9 +20,8 @@ port = 443
   and limits are the ones the bundle declares, in every environment.
 - The file is yours to read, edit and apply. Cloister runs no Terraform, writes
   no secret's value, and never writes the file again.
-- What the file does not know is a variable that its header names: the region, a
-  subnetwork for a bundle that calls another inside the project's network, and
-  the project's number where an address is predicted.
+- What the file does not know is a variable that its header names: the region,
+  and a subnetwork for a bundle that calls another inside the project's network.
 - `cloister inspect --terraform` holds the plan to `cluster.toml`.
 
 A program that runs on a kind cluster needs one thing more on Cloud Run: it sends

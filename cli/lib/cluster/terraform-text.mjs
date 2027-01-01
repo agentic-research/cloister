@@ -103,11 +103,10 @@ function bodyLines(body, indent) {
 const comment = (lines, indent) => commentText(lines).split("\n").map((line) => `${indent}#${line}`.trimEnd());
 
 function blockLines({ type, labels = [], note = [], body }, indent) {
+  const begins = `${indent}${[type, ...labels.map((label) => `"${label}"`)].join(" ")} {`;
   return [
     ...(note.length > 0 ? comment(note, indent) : []),
-    `${indent}${[type, ...labels.map((label) => `"${label}"`)].join(" ")} {`,
-    ...bodyLines(body, `${indent}  `),
-    `${indent}}`,
+    ...(body.length > 0 ? [begins, ...bodyLines(body, `${indent}  `), `${indent}}`] : [`${begins}}`]),
   ];
 }
 

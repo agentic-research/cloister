@@ -244,6 +244,9 @@ is. It does where the configuration looks the project up:
 data "google_project" "this" {}
 ```
 
+A file that `cloister cluster lower` writes for Cloud Run does so, where it has
+such an address.
+
 It also does where the configuration has made the project (`google_project`), or
 a service in it, already. Otherwise the connection is `unknown` until the first
 apply, and the finding says that the number is missing.
