@@ -60,6 +60,10 @@ function scalar(attributes, path, label) {
   return entry;
 }
 
+function block(attributes, path, label) {
+  if (!lookup(attributes, path, label).attributes) throw new Error(`mapping: "${label}${path}" is not a block, so its presence is not what can be read`);
+}
+
 /**
  * Throws by name on the first violation.
  *
@@ -156,12 +160,13 @@ export function validateMapping(mapping, spec, objectSpecs = []) {
       recordNesting(entry, list.path, attributes);
       // Each names attributes of a row by path, so a bare string is not
       // read as the list of its letters.
-      for (const field of ["read", "strings", "maps"]) {
+      for (const field of ["read", "strings", "maps", "present"]) {
         if (list[field] !== undefined && !(Array.isArray(list[field]) && list[field].every(isText))) {
           throw new Error(`mapping: list "${here}${list.path}" ${field} must be a list of attribute paths`);
         }
       }
       for (const path of list.read ?? []) scalar(nested.attributes, path, `${here}${list.path}.`);
+      for (const path of list.present ?? []) block(nested.attributes, path, `${here}${list.path}.`);
       // `strings` names attributes of a row that are themselves lists of
       // strings (a container's `args`), read whole.
       for (const path of list.strings ?? []) {
@@ -191,10 +196,9 @@ export function validateMapping(mapping, spec, objectSpecs = []) {
       if (!["list", "set"].includes(collection) || element !== "string") throw new Error(`mapping: "${here}${path}" is not a list of strings`);
     }
     // `present`: a block whose being there is what is read (an IAM grant's
-    // condition). Its fields need not be known for it to count.
-    for (const path of entry.present ?? []) {
-      if (!lookup(attributes, path, here).attributes) throw new Error(`mapping: "${here}${path}" is not a block, so its presence is not what can be read`);
-    }
+    // condition, or what a variable's value is taken from). Its fields need not
+    // be known for it to count.
+    for (const path of entry.present ?? []) block(attributes, path, here);
     // A map read whole: it must be a map of strings the provider does not
     // mark sensitive. Nothing else can be read as a set of pairs.
     for (const path of entry.maps ?? []) {
@@ -256,7 +260,7 @@ function checkListKeys(type, entry) {
   const keys = new Map();
   for (const list of entry.lists ?? []) {
     if (!isRecord(list) || !isText(list.path)) throw new Error(`mapping: ${type} lists needs a "path" on every list`);
-    onlyKeys(list, ["path", "read", "strings", "maps"], `${type} lists`);
+    onlyKeys(list, ["path", "read", "strings", "maps", "present"], `${type} lists`);
     const key = list.path.split(".").pop();
     if (keys.has(key)) throw new Error(`mapping: ${type} lists "${keys.get(key)}" and "${list.path}" would both be kept as "${key}"`);
     if (RESERVED_ATTRS.has(key)) throw new Error(`mapping: ${type} list "${list.path}" would be kept as "${key}", which a fact already uses`);
@@ -532,13 +536,14 @@ function checkReport(type, entry, types = {}, attributes = {}) {
       if (bundle.env !== undefined) {
         const { env } = bundle;
         if (!isRecord(env)) throw new Error(`mapping: ${where} env must be a table`);
-        onlyKeys(env, ["configured", "list", "name", "value", "secret", "secretVersion", "only", "platform"], `${where} env`);
+        onlyKeys(env, ["configured", "list", "name", "value", "from", "secret", "secretVersion", "secretManager", "only", "platform", "port"], `${where} env`);
         // `only`: the env list is the only part of a container's spec that
         // sets a variable (ADR-0074 §4, amendment of 2026-12-04). A variable
         // a bundle sets that the list does not is then a difference. Without
         // it, the spec may set it elsewhere (a Kubernetes container's
         // envFrom), and that is not known. `platform`: variables the platform
-        // sets in the container itself, so the plan never lists them.
+        // sets in the container itself, so the plan never lists them. `port`:
+        // the one of them that holds the number the container is served on.
         if (env.only !== undefined && env.only !== true) {
           throw new Error(`mapping: ${where} env "only" must be true, or left out`);
         }
@@ -547,6 +552,9 @@ function checkReport(type, entry, types = {}, attributes = {}) {
             throw new Error(`mapping: ${where} env "platform" must be a list of variable names`);
           }
           if (new Set(env.platform).size !== env.platform.length) throw new Error(`mapping: ${where} env "platform" lists a variable twice`);
+        }
+        if (env.port !== undefined && (!(env.platform ?? []).includes(env.port) || bundle.ports === undefined)) {
+          throw new Error(`mapping: ${where} env "port" must be one of its "platform" variables, in a bundle that reads "ports"`);
         }
         if ((env.configured === undefined) === (env.list === undefined)) {
           throw new Error(`mapping: ${where} env needs exactly one of "configured" (a configList) or "list" (a list the entry reads)`);
@@ -560,12 +568,40 @@ function checkReport(type, entry, types = {}, attributes = {}) {
           if (!lists.has(env.list)) throw new Error(`mapping: ${where} env "list" must be a list the entry reads`);
           fields = { of: `list "${env.list}"`, names: lists.get(env.list).read ?? [] };
         }
+        // `secretManager`: its secrets are Google Secret Manager's, which
+        // names one by its project (secret-names.mjs). It says where the
+        // workload's own project is and, where a workload may give secrets
+        // names of its own, in which map's entry it does.
+        if (env.secretManager !== undefined) {
+          const { secretManager } = env;
+          if (!isRecord(secretManager) || env.secret === undefined) throw new Error(`mapping: ${where} env secretManager must be a table, beside a "secret"`);
+          onlyKeys(secretManager, ["project", "aliases"], `${where} env secretManager`);
+          if (!(entry.ids ?? []).includes(secretManager.project)) throw new Error(`mapping: ${where} env secretManager project "${secretManager.project}" is not in its "ids" list`);
+          const { aliases } = secretManager;
+          if (aliases !== undefined) {
+            if (!isRecord(aliases) || !(entry.maps ?? []).includes(aliases.map) || !isText(aliases.key)) throw new Error(`mapping: ${where} env secretManager aliases needs a "map" the entry reads and a "key" of it`);
+            onlyKeys(aliases, ["map", "key"], `${where} env secretManager aliases`);
+          }
+        }
         for (const key of ["name", "value", "secret", "secretVersion"]) {
           if (key === "name" || key === "value" ? !isText(env[key]) : env[key] !== undefined && !isText(env[key])) {
             throw new Error(`mapping: ${where} env needs "name" and "value" fields`);
           }
           if (env[key] !== undefined && !fields.names.includes(env[key])) {
             throw new Error(`mapping: ${where} env ${key} "${env[key]}" is not a field of ${fields.of}`);
+          }
+        }
+        // `from`: the block of a row whose value is taken from elsewhere. A
+        // provider gives such a row an empty value, or none, so a row without
+        // text has an empty value only where that block is not there. It is
+        // asked of the rows the document gives, which say what secret one
+        // reads too (ADR-0074 §4, amendment of 2027-01-01).
+        if (env.from !== undefined) {
+          const key = env.configured ?? env.list;
+          const rows = lists.get(key);
+          if (!(rows?.present ?? []).includes(env.from)) throw new Error(`mapping: ${where} env from "${env.from}" is not in "present" of a list "${key}" the entry reads`);
+          for (const field of [env.secret, env.secretVersion]) {
+            if (field !== undefined && !(rows.read ?? []).includes(field)) throw new Error(`mapping: ${where} env has a "from", and list "${key}" does not read "${field}"`);
           }
         }
       }

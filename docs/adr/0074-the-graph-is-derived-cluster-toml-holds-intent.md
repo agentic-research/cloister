@@ -279,8 +279,10 @@ is the bundle, declared once. Four decisions follow.
      and `CLOUD_RUN_JOB`, `CLOUD_RUN_EXECUTION`, `CLOUD_RUN_TASK_INDEX`,
      `CLOUD_RUN_TASK_ATTEMPT` and `CLOUD_RUN_TASK_COUNT` for a job. The
      contract adds `PORT` to a service's ingress container only, and a
-     service's bundle is that container (decision 4). A variable set twice in
-     one container is `unknown`.
+     service's bundle is that container (decision 4). *(Since 2027-01-01 a
+     declared `PORT` is held to the port the workload is served on: the
+     amendment of that date.)* A variable set twice in one container is
+     `unknown`.
    - **`port`**, by number, and by protocol where the inputs declare one.
      *(Since 2027-01-01 by what carries it: Cloud Run and Knative say which
      version of HTTP a port is served as, `http1` or `h2c`, and gRPC and MCP
@@ -298,6 +300,8 @@ is the bundle, declared once. Four decisions follow.
    value known only after apply (ADR-0073), one marked sensitive, a secret
    whose name or key is taken from elsewhere, or a row bound to a connection
    that has no target there, or whose target has no workload in these inputs.
+   *(Since 2027-01-01 a secret is the one the document names, wherever its name
+   is taken from: the amendment of that date.)*
    A finding names the field, never the value: an argument or an env value
    may hold an address or worse, and the report is printed. Tests hold that
    no value reaches the text or the JSON.
@@ -339,7 +343,8 @@ secret named differently in each environment is decided by the amendment of
 2026-12-05 below. CPU and memory limits are decided by ADR-0088: the bundle
 declares them once, and the check holds each workload to them. A variable the
 platform sets is the platform's, not the bundle's, so it is reported
-`unknown` (decision 3) and not compared.
+`unknown` (decision 3) and not compared. *(Since 2027-01-01 a declared `PORT` is
+compared: the amendment of that date.)*
 
 A bundle that runs workerd is not started with variables for its Workers'
 connections: a Worker reads none. Each binding that leaves the bundle's
@@ -639,6 +644,77 @@ Rejected:
 Held by `cli/test/cluster/manifest-starts.test.mjs`. It takes each field of the
 schema that a bundle may gain, so a new one is decided there.
 
+**Amendment (2027-01-01): a variable is held to what a document shows of it.**
+Decision 3 left a secret `unknown` where the configuration takes its name from
+elsewhere, since another environment may give another. What a secret is called
+in each environment is declared now (amendments of 2026-12-05 and 2026-12-31),
+and a report is of one environment. So a variable is held to the secret that the
+plan or the state names, and not to how the configuration writes it.
+
+What the two show was recorded for each way a variable may be given
+(`test/fixtures/terraform/google-variables`, `kubernetes-variables.tf`), with
+OpenTofu 1.10.7: a plan made before anything was, and the state after it. The
+Google provider (6.50.0) applied it to a program that answers as Google's API
+does, and the Kubernetes provider (2.38.0) to a cluster.
+
+- **A row names its secret, wherever the configuration takes that name from**: a
+  variable, a local value, another resource. So it does in a module and in a
+  `dynamic` block, of which a plan's configuration shows nothing, and in a
+  state, which has no configuration. The variable is held to that secret, at its
+  key or version. A name known only after apply, or marked sensitive, is
+  `unknown`, and the finding says what it is taken from.
+- **A row with no text is empty, unless something else gives its value.** A
+  provider writes an empty text for `value = ""`, for `value = null`, for a row
+  with its name alone, and for a value read from a secret. What tells the last
+  from the others is the block that names the secret. A value that a ConfigMap
+  or a field of the pod gives is `unknown`, as it was.
+- **A secret of the workload's own project has two names**: its ID, and
+  `projects/{project}/secrets/{secretName}`
+  ([v2](https://docs.cloud.google.com/run/docs/reference/rest/v2/Container#SecretKeySelector)).
+  Terraform has the second as the `id` of a secret it makes. The two are one
+  secret's, and a name in another project is another's. A project may be given
+  by its number as well. Which project that is, cloister does not read, so such
+  a name is `unknown` beside one that has a project's ID, or no project.
+- **A service of the API's first version may give a secret a name of its own.**
+  "If the secret is in another project, you must define an alias", in the
+  annotation `run.googleapis.com/secrets`
+  ([v1](https://docs.cloud.google.com/run/docs/reference/rest/v1/Container)).
+  The variable is held to the secret that the alias stands for, so
+  `cluster.toml` names that secret and never the alias. Where the annotation is
+  withheld, any name may be an alias, and the variable is `unknown`. Where the
+  configuration has no block for annotations, the plan knows that whole block
+  only after apply. That there is no alias is then assumed, and the finding says
+  so, as one on a default port does. A `dynamic` block whose rows are not known
+  yet looks the same.
+- **A declared `PORT` is held to the port the workload is served on.** "Cloud
+  Run injects the PORT environment variable into the ingress container"
+  ([container
+  contract](https://docs.cloud.google.com/run/docs/container-contract)). It is
+  the one port the workload declares, or the provider's default, which the
+  finding says is assumed. The other variables that the platform sets are in no
+  document, and stay `unknown`.
+- **The draft writes the name that a secret has in the document.** A secret of
+  the workload's own project is written by its ID. Where the configuration does
+  not write the name out, another environment may give another. A note says so,
+  and names the row that declares it, `[[bundles.placements.secrets]]`. A text
+  that is taken from a variable is still left out. No placement row gives a
+  variable another text, so one that differs by environment is not the bundle's.
+
+Rejected:
+
+- **Draft no name that may differ.** The plan shows it, and the operator would
+  look each one up. Where it differs, one row says so.
+- **Compare the names as text.** A secret taken from the resource that makes it
+  goes by its full name in the plan. A `cluster.toml` that names it by its ID
+  would be contradicted.
+
+Held by `cli/test/facts/variables.test.mjs` over the recorded documents, and in
+CI by the `lowered-cloud-run` job, over a state that the provider has just
+written.
+
+Not built: reading the number of a project, which another resource of the same
+plan may give.
+
 **Amendment (2026-11-19): who may call a target is compared too.** A provider
 enforces an edge with an access row: "this principal may invoke that
 service". The report already listed those rows. It now holds them beside the
@@ -808,6 +884,9 @@ resource, or taken from a variable. Only a constant is copied, and only for a
 field the provider's schema does not mark sensitive
 ([ADR-0073](0073-resource-facts-are-imported-never-granted.md) amendment). A
 state document has no configuration, so its env is not drafted.
+
+*Amended 2027-01-01:* the secret that a variable is read from is drafted as the
+document names it, from a state too (§4).
 
 #### What lowering does
 
@@ -1217,6 +1296,7 @@ own in.
 | §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | built (`inspect --env`): placement, runs, container, image, command, env and ports, and a host's addresses on workerd's command line (ADR-0075 §15), each found `evidenced`, `contradicted`, `undeclared` or `unknown` by name, never by value; the draft reads env as the check does. Run in CI (`task smoke:lowered-drafted`) |
 | §4 A secret's name and key per environment (`[[bundles.placements.secrets]]`, amendment of 2026-12-05) | built: lowered for Kubernetes, Knative and Cloud Run, and held by `inspect --env`, through one function (`secretIn`) |
 | §4 A variable that is a secret in one environment alone (`[[bundles.placements.secrets]]`, amendment of 2026-12-31) | built: lowered for Kubernetes, Knative and Cloud Run, and read by `cluster k8s` and `inspect --env`, through one function (`envSource`) |
+| §4 A variable held to what a document shows of it: its secret, wherever the name is taken from, an empty text, and the port that the platform sets (amendment of 2027-01-01) | built (`inspect --env`, `inspect --draft`); held over a state that the provider wrote in CI (`task smoke:lowered-cloud-run`) |
 | §4 What a manifest starts its bundle with, held to `cluster.toml` (amendment of 2027-01-01) | built (`cluster k8s`), by the comparison `inspect --env` makes (`bundle-start.mjs`) |
 | §4 A secret of the gateway's host under compose, from compose's environment (amendment of 2026-12-09) | built: written `${VARIABLE:?…}` and named in the file's header; any other bundle's secret row is refused. Run against a real engine (`task smoke:compose-up-images`) |
 | §4 A run on this host reads a secret from the variable compose reads (amendment of 2026-12-19) | built: `task serve:local` reads it from its shell and stops without it; `task cluster:dev` stops at a row compose refuses and names each secret row of the gateway's host, which `wrangler dev` reads from `.env.local`, the one file the launcher names it (ADR-0042, amended 2026-12-22) |

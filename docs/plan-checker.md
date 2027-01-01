@@ -331,7 +331,11 @@ that is the bundle there is held to it, field by field:
   version it reads, as its placement there names them or else as its env row
   does (a row that names none reads `latest`); or, for one bound to a
   connection, the whole address of the workload that connection reaches
-  there, with the same path;
+  there, with the same path. The secret is the one that the plan or the state
+  names, wherever the configuration takes that name from. One of the workload's
+  own Google Cloud project is the same by its ID and by its full name,
+  `projects/<project>/secrets/<id>`. A declared `PORT` is held to the port that
+  Cloud Run serves the workload on;
 - each address that an argument or a variable's text names
   (`${CLOISTER_CONNECTION_ADDR_<connection>}` and its like,
   [ADR-0078](adr/0078-needs-are-declared-once-every-placement-provides-them.md)
@@ -384,28 +388,31 @@ them in the resource's `object`. Each is read from there. Where it has none, the
 value is not read, and the finding says so.
 
 A field that differs is `contradicted`, one the bundle does not declare is
-`undeclared`, and one the plan does not show exactly is `unknown`: a value
-known only after apply, a variable the platform sets itself (`PORT` on Cloud
-Run), a secret whose name is taken from a variable, one the workload reads
-at no key or version, or a reference kubelet expands from what the plan does
-not show (a row after it, a secret's value, a ConfigMap read whole, a
+`undeclared`, and one the plan does not show exactly is `unknown`: a value, or a
+secret's name, known only after apply, a variable the platform sets itself
+(`K_SERVICE` on Cloud Run), a value from a ConfigMap, a secret the workload
+reads at no key or version, or a reference kubelet expands from what the plan
+does not show (a row after it, a secret's value, a ConfigMap read whole, a
 variable kubelet sets for a Service). An address whose port is given that way
-dials no known port, never the one its scheme implies. A finding names the field, never the value, except a
-limit's: it is a number, not a secret, and both are given. Each bundle's
+dials no known port, never the one its scheme implies. A finding names the
+field, never the value, except a limit's, of which both are given, and the port
+that Cloud Run sets `PORT` to. Each is a number, not a secret. Each bundle's
 evidenced fields are one line.
 
 The draft reads the plan the same way, so it checks clean against the plan it
 was drafted from, except for what its notes name. A value taken from a variable,
 which may differ by environment, is not written, and nor is text that kubelet
-builds from one. A workload's address is, wherever it is taken from. The check
-reports each that is not written `undeclared` until you declare it. A value, a
-command or arguments that kubelet expands from what the plan does not show are
-not written either. A limit is written however the plan sets it: a bundle has
-one limit for every environment, so one that gives another is `contradicted`
-when it is checked. A secret read at no key or version, and a command of more
-than one word with no arguments, are written, and the notes say why the check
-reports them `unknown`. A limit the plan withholds, shows only as a number, or
-states in a form cloister refuses is not written, and the notes say why.
+builds from one. A workload's address is, wherever it is taken from. So is the
+name that a secret has here, and the notes say which secrets another environment
+may call otherwise. The check reports each that is not written `undeclared`
+until you declare it. A value, a command or arguments that kubelet expands from
+what the plan does not show are not written either. A limit is written however
+the plan sets it: a bundle has one limit for every environment, so one that
+gives another is `contradicted` when it is checked. A secret read at no key or
+version, and a command of more than one word with no arguments, are written, and
+the notes say why the check reports them `unknown`. A limit the plan withholds,
+shows only as a number, or states in a form cloister refuses is not written, and
+the notes say why.
 
 ## Kinds cloister does not ship
 

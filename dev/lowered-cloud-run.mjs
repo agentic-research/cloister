@@ -11,7 +11,7 @@
 //
 //   - the files are laid out as `tofu fmt` lays them out, and the module is valid;
 //   - `cloister inspect` finds nothing in the plan that cluster.toml rules out or does not
-//     declare, and nothing once it is applied;
+//     declare, and nothing once it is applied, when each variable is found to be its bundle's;
 //   - one apply makes all of it, each object after what it needs, and a second plan has
 //     nothing to change;
 //   - each service and job is what its bundle declares: its image by digest, its command, its
@@ -29,6 +29,8 @@ import { fileURLToPath } from "node:url";
 
 import { readCluster } from "../cli/lib/cluster/cluster-directory.mjs";
 import { addressPieces, envSource, isExposed, listenAddresses, placementFor, placementManifest, placementName, portsFor, secretIn } from "../cli/lib/cluster/connections.mjs";
+import { importFacts } from "../cli/lib/facts/import.mjs";
+import { buildReport } from "../cli/lib/facts/report.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { tofu } from "../gen/facts-sources.mjs";
 import { testAuthority } from "../lint/lib/x509.mjs";
@@ -220,7 +222,9 @@ async function main() {
     await run("plan", "-input=false", "-out=first.plan");
     await inspected("plan", "first.plan");
     await run("apply", "-input=false", "first.plan");
-    await inspected("state");
+    const variables = buildReport(importFacts(await inspected("state")), cluster, { env: ENV }).findings.filter(({ value }) => value?.field === "env");
+    const others = variables.filter(({ kind }) => kind !== "evidenced").map(({ kind, value, reason }) => `\n  ${value.bundle} ${value.name}: ${kind}: ${reason}`);
+    check(variables.length > 0 && others.length === 0, `the state shows each variable to be its bundle's${others.join("")}`);
     await run("plan", "-input=false", "-out=second.plan");
     const again = (await answerOf("show", "-json", "second.plan")).resource_changes.filter(({ change }) => change.actions.some((action) => action !== "no-op"));
     check(again.length === 0, `a second plan has nothing to change${again.map(({ address, change }) => `\n  ${address}: ${change.actions.join(", ")}`).join("")}`);

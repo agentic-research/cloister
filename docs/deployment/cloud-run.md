@@ -177,8 +177,10 @@ terraform apply plan.out
 
 `inspect` holds the plan to `cluster.toml`: each image, argument, variable and
 limit, who calls what, and who may. On a first plan it says `unknown` of an
-address that Google has yet to give. Keep `plan.json` out of git, since a plan
-can hold values of your configuration.
+address that Google has yet to give. Once the plan is applied, the state has
+those addresses, and `inspect` reads it the same way: `terraform show -json`
+with no file prints it. Keep both out of git, since each can hold values of your
+configuration.
 
 Applying a job (`runs = "job"`) makes it and doesn't run it:
 `gcloud run jobs execute <name>` does.

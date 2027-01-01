@@ -415,7 +415,9 @@
                       false
                     ],
                     "env": [
-                      {}
+                      {
+                        "value_source": []
+                      }
                     ],
                     "ports": [],
                     "resources": []
@@ -451,7 +453,8 @@
                     "command": null,
                     "env": [
                       {
-                        "name": "DB_HOST"
+                        "name": "DB_HOST",
+                        "value_source": []
                       }
                     ],
                     "image": "example.com/admin:1",
@@ -480,8 +483,12 @@
                 "containers": [
                   {
                     "env": [
-                      {},
-                      {}
+                      {
+                        "value_source": []
+                      },
+                      {
+                        "value_source": []
+                      }
                     ],
                     "ports": [],
                     "resources": []
@@ -507,11 +514,13 @@
                     "command": null,
                     "env": [
                       {
-                        "name": "DB_HOST"
+                        "name": "DB_HOST",
+                        "value_source": []
                       },
                       {
                         "name": "DB_PORT",
-                        "value": "5432"
+                        "value": "5432",
+                        "value_source": []
                       }
                     ],
                     "image": "example.com/api:1",
@@ -534,7 +543,9 @@
                 "containers": [
                   {
                     "env": [
-                      {}
+                      {
+                        "value_source": []
+                      }
                     ],
                     "ports": [],
                     "resources": []
@@ -560,7 +571,8 @@
                     "command": null,
                     "env": [
                       {
-                        "name": "LEDGER_DSN"
+                        "name": "LEDGER_DSN",
+                        "value_source": []
                       }
                     ],
                     "image": "example.com/books:1",
@@ -583,7 +595,9 @@
                 "containers": [
                   {
                     "env": [
-                      {}
+                      {
+                        "value_source": []
+                      }
                     ],
                     "ports": [],
                     "resources": []
@@ -609,7 +623,8 @@
                     "command": null,
                     "env": [
                       {
-                        "name": "INSTANCE_CONNECTION_NAME"
+                        "name": "INSTANCE_CONNECTION_NAME",
+                        "value_source": []
                       }
                     ],
                     "image": "example.com/trial:1",
@@ -753,7 +768,8 @@
                   ],
                   "env": [
                     {
-                      "value": true
+                      "value": true,
+                      "value_source": []
                     }
                   ],
                   "ports": true,
@@ -791,9 +807,12 @@
                 {
                   "env": [
                     {
-                      "value": true
+                      "value": true,
+                      "value_source": []
                     },
-                    {}
+                    {
+                      "value_source": []
+                    }
                   ],
                   "ports": true,
                   "resources": true
@@ -822,7 +841,8 @@
                 {
                   "env": [
                     {
-                      "value": true
+                      "value": true,
+                      "value_source": []
                     }
                   ],
                   "ports": true,
@@ -852,7 +872,8 @@
                 {
                   "env": [
                     {
-                      "value": true
+                      "value": true,
+                      "value_source": []
                     }
                   ],
                   "ports": true,

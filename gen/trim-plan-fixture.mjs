@@ -9,7 +9,8 @@
 //   - the resources that a mapping reads (`planned_values`, or a state's
 //     `values`), each with only what is at a path the mapping reads or on the
 //     way to one (a list, or the block around an attribute), and the same of
-//     its sensitive_values;
+//     its sensitive_values. Of a block that a mapping asks for and does not
+//     read (`present`), only that it is there;
 //   - of a plan, resource_changes for those addresses, with only
 //     `change.after_unknown`, reduced to the same paths: it says which of them
 //     the plan knows only after apply, and the importer refuses a plan without
@@ -34,8 +35,9 @@ import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 /**
  * What the importer reads of `resource`, by path: `values`, in its planned
- * values; `constants`, in its configuration; and `named`, the attributes there
- * it looks for references in. Undefined for a resource no mapping reads.
+ * values, and `blocks`, which it asks for there; `constants`, in its
+ * configuration; and `named`, the attributes there it looks for references in.
+ * Undefined for a resource no mapping reads.
  *
  * Of a resource that holds an object of another API whole, each path of the
  * object is in two attributes: as it is written, and as the API is given it.
@@ -46,33 +48,36 @@ function reads(resource) {
   if (!entry) return undefined;
   const fields = (lists, keys) => (lists ?? []).flatMap((list) => keys.flatMap((key) => (list[key] ?? []).map((field) => `${list.path}.${field}`)));
   const values = [
-    ...["name", "read", "ids", "strings", "maps", "present"].flatMap((key) => entry[key] ?? []),
+    ...["name", "read", "ids", "strings", "maps"].flatMap((key) => entry[key] ?? []),
     ...fields(entry.lists, ["read", "strings", "maps"]),
   ];
+  const blocks = [...(entry.present ?? []), ...fields(entry.lists, ["present"])];
   const object = SHIPPED.mappings.map((mapping) => heldObject(mapping, resource.type)).find(Boolean);
   if (object) {
-    const held = [object.attr, object.given].flatMap((attr) => [...object.by, ...values].map((path) => `${attr}.${path}`));
-    return { values: held, constants: [], named: [object.attr] };
+    const held = (paths) => [object.attr, object.given].flatMap((attr) => paths.map((path) => `${attr}.${path}`));
+    return { values: held([...object.by, ...values]), blocks: held(blocks), constants: [], named: [object.attr] };
   }
-  return { values, constants: fields(entry.configLists, ["fields"]), named: entry.referenceAttrs ?? [] };
+  return { values, blocks, constants: fields(entry.configLists, ["fields"]), named: entry.referenceAttrs ?? [] };
 }
 
 const below = (at, key) => (at === "" ? key : `${at}.${key}`);
 /** Whether `path` is `at`, or within it. */
 const isIn = (path, at) => `${path}.`.startsWith(`${at}.`);
+/** Whether what is at `at` is read or asked for, or something within it is. */
+const isRead = (read, at) => read.values.some((path) => isIn(path, at)) || read.blocks.some((path) => isIn(path, at));
 
 /**
- * `node` with only what is at one of `paths` or on the way to one. A list adds
+ * `node` with only what `read` reads of it, or is on the way to it. A list adds
  * nothing to the path of its items: a list of rows and a single nested block,
- * which is rendered as a list of one, are both passed through. What is at a
- * path is kept whole, and so is a marker that stands for all below it.
+ * which is rendered as a list of one, are both passed through. A value that is
+ * read is kept whole, and so is a marker that stands for all below it.
  */
-function onTheWay(node, paths, at = "") {
-  if (paths.includes(at) || node === null || typeof node !== "object") return node;
-  if (Array.isArray(node)) return node.map((item) => onTheWay(item, paths, at));
+function onTheWay(node, read, at = "") {
+  if (read.values.includes(at) || node === null || typeof node !== "object") return node;
+  if (Array.isArray(node)) return node.map((item) => onTheWay(item, read, at));
   return Object.fromEntries(Object.entries(node)
-    .filter(([key]) => paths.some((path) => isIn(path, below(at, key))))
-    .map(([key, value]) => [key, onTheWay(value, paths, below(at, key))]));
+    .filter(([key]) => isRead(read, below(at, key)))
+    .map(([key, value]) => [key, onTheWay(value, read, below(at, key))]));
 }
 
 /** A block of the configuration, or an attribute's expression, with only what `read` says is read of it: `{}` of one that is only written. */
@@ -84,7 +89,7 @@ function configured(node, read, at = "") {
   if (Object.hasOwn(node, "constant_value")) return read.constants.includes(at) || (isNamed && at.endsWith(".name")) ? node : {};
   return Object.fromEntries(Object.entries(node)
     .map(([key, value]) => [key, configured(value, read, below(at, key))])
-    .filter(([key, value]) => read.values.some((path) => isIn(path, below(at, key))) || says(value)));
+    .filter(([key, value]) => isRead(read, below(at, key)) || says(value)));
 }
 const says = (value) => (Array.isArray(value) ? value.some(says) : Object.keys(value).length > 0);
 
@@ -99,8 +104,8 @@ export function trimmed(document) {
       kept.set(r.address, read);
       resources.push({
         address: r.address, mode: r.mode, type: r.type, name: r.name, provider_name: r.provider_name,
-        values: onTheWay(r.values, read.values),
-        sensitive_values: onTheWay(r.sensitive_values, read.values),
+        values: onTheWay(r.values, read),
+        sensitive_values: onTheWay(r.sensitive_values, read),
       });
     }
     for (const child of module.child_modules ?? []) walk(child);
@@ -111,7 +116,7 @@ export function trimmed(document) {
   if (!document.planned_values) return sortKeys({ format_version: document.format_version, values });
   const changes = document.resource_changes
     .filter((c) => kept.has(c.address) && !Object.hasOwn(c, "deposed"))
-    .map((c) => ({ address: c.address, mode: c.mode, type: c.type, name: c.name, change: { after_unknown: onTheWay(c.change.after_unknown, kept.get(c.address).values) } }));
+    .map((c) => ({ address: c.address, mode: c.mode, type: c.type, name: c.name, change: { after_unknown: onTheWay(c.change.after_unknown, kept.get(c.address)) } }));
   const configuration = (document.configuration.root_module.resources ?? [])
     .filter((r) => kept.has(r.address))
     .map((r) => ({ address: r.address, type: r.type, name: r.name, expressions: configured(r.expressions, kept.get(r.address)) }));

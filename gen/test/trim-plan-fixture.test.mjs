@@ -97,7 +97,7 @@ test("of an expression its references or its constant are kept where they are re
   });
   // What is known only after apply is kept in the blocks it is in.
   assert.deepEqual(at(kept.resource_changes).change, {
-    after_unknown: { id: true, template: [{ containers: [{ env: [], ports: [{}], resources: true }], service_account: true }], uri: true, urls: true },
+    after_unknown: { id: true, template: [{ containers: [{ env: [], ports: [{}], resources: true }], service_account: true, volumes: [] }], uri: true, urls: true },
   });
 });
 

@@ -6,9 +6,10 @@ name: measure
 permissions:
   contents: read
 jobs:
-  record:
+  cloudrun:
+    name: cloudrun
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
       with:
@@ -17,72 +18,51 @@ jobs:
       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
       with:
         node-version: '22'
+    - name: Install pnpm (the version package.json pins)
+      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+    - name: Install Task
+      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Install Node dependencies
+      run: pnpm install --frozen-lockfile
     - name: Install OpenTofu
       uses: ./.github/actions/opentofu
-    - name: files
+    - name: Lower a cluster for Cloud Run, apply it, and hold what is made to cluster.toml
+      run: task smoke:lowered-cloud-run
+  kind:
+    name: kind
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - name: Setup Node
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - name: Install pnpm (the version package.json pins)
+      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - name: Install Task
+      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Install Node dependencies
+      run: task deps:node
+    - name: Show the cluster tooling
       run: |
-        mkdir -p /tmp/files && base64 -d <<'END_OF_FILES' | tar -xz -C /tmp/files
-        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
-        END_OF_FILES
-        ls -R /tmp/files | head -20
-    - name: record
-      shell: bash {0}
-      run: |
-        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-        node /tmp/files/record.mjs /tmp/files google-variables 2>&1
+        kind version
+        kubectl version --client
+    - name: Lower, apply to kind, and observe the graph
+      run: task smoke:lowered-kind
+    - name: The same from a Terraform plan nobody edited (draft, lower, apply, observe)
+      run: task smoke:lowered-drafted

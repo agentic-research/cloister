@@ -687,6 +687,7 @@
       ]
     }
   },
+  "errored": false,
   "format_version": "1.2",
   "planned_values": {
     "root_module": {
@@ -875,6 +876,7 @@
                 "bucket_name": null,
                 "class_name": null,
                 "dataset": null,
+                "environment": null,
                 "id": null,
                 "index_name": null,
                 "name": "ASSETS",
@@ -905,6 +907,7 @@
                 "bucket_name": null,
                 "class_name": null,
                 "dataset": null,
+                "environment": null,
                 "id": null,
                 "index_name": null,
                 "name": "FRONTEND_ROOT",
@@ -920,6 +923,7 @@
                 "bucket_name": null,
                 "class_name": null,
                 "dataset": null,
+                "environment": null,
                 "id": null,
                 "index_name": null,
                 "name": "API_ROOT",
@@ -935,6 +939,7 @@
                 "bucket_name": null,
                 "class_name": null,
                 "dataset": null,
+                "environment": null,
                 "id": null,
                 "index_name": null,
                 "name": "NO_COLOR",
@@ -950,6 +955,7 @@
                 "bucket_name": null,
                 "class_name": null,
                 "dataset": null,
+                "environment": null,
                 "id": null,
                 "index_name": null,
                 "name": "ALGOLIA_APP_ID",
@@ -965,6 +971,7 @@
                 "bucket_name": null,
                 "class_name": null,
                 "dataset": null,
+                "environment": null,
                 "id": null,
                 "index_name": null,
                 "name": "ALGOLIA_PACKAGES_SEARCH_API_KEY",
@@ -980,6 +987,7 @@
                 "bucket_name": null,
                 "class_name": null,
                 "dataset": null,
+                "environment": null,
                 "id": null,
                 "index_name": null,
                 "name": "ALGOLIA_PACKAGES_INDEX",
@@ -995,6 +1003,7 @@
                 "bucket_name": null,
                 "class_name": null,
                 "dataset": null,
+                "environment": null,
                 "id": null,
                 "index_name": null,
                 "name": "ALGOLIA_DOCS_SEARCH_API_KEY",
@@ -1010,6 +1019,7 @@
                 "bucket_name": null,
                 "class_name": null,
                 "dataset": null,
+                "environment": null,
                 "id": null,
                 "index_name": null,
                 "name": "ALGOLIA_DOCS_INDEX",
@@ -1025,6 +1035,7 @@
                 "bucket_name": null,
                 "class_name": null,
                 "dataset": null,
+                "environment": null,
                 "id": null,
                 "index_name": null,
                 "name": "TURNSTILE_SITE_KEY",
@@ -1326,7 +1337,8 @@
                       }
                     ]
                   }
-                ]
+                ],
+                "volumes": []
               }
             ],
             "urls": []
@@ -1351,162 +1363,259 @@
                     "env": [
                       {
                         "name": "ALGOLIA_APP_ID",
-                        "value": "placeholder"
+                        "value": "placeholder",
+                        "value_source": []
                       },
                       {
                         "name": "ALGOLIA_PACKAGES_INDEX",
-                        "value": "staging_packages"
+                        "value": "staging_packages",
+                        "value_source": []
                       },
                       {
                         "name": "ALGOLIA_SYMBOLS_INDEX",
-                        "value": "staging_symbols"
+                        "value": "staging_symbols",
+                        "value_source": []
                       },
                       {
                         "name": "ALGOLIA_WRITE_API_KEY",
-                        "value": ""
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
                       },
                       {
                         "name": "CLOUDFLARE_ACCOUNT_ID",
-                        "value": "c3f1be9953433bc0c6fcf7df942a5fea"
+                        "value": "c3f1be9953433bc0c6fcf7df942a5fea",
+                        "value_source": []
                       },
                       {
                         "name": "CLOUDFLARE_ANALYTICS_DATASET",
-                        "value": "deno-registry3-staging-downloads"
+                        "value": "deno-registry3-staging-downloads",
+                        "value_source": []
                       },
                       {
                         "name": "CLOUDFLARE_API_TOKEN",
-                        "value": ""
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
                       },
                       {
                         "name": "CLOUDFLARE_ZONE_ID",
-                        "value": "3a983f475e285e051aaf229773569ef8"
+                        "value": "3a983f475e285e051aaf229773569ef8",
+                        "value_source": []
                       },
                       {
-                        "name": "DATABASE_URL"
+                        "name": "DATABASE_URL",
+                        "value_source": []
                       },
                       {
-                        "name": "DB_CLIENT_CERT"
+                        "name": "DB_CLIENT_CERT",
+                        "value_source": []
                       },
                       {
-                        "name": "DB_CLIENT_KEY"
+                        "name": "DB_CLIENT_KEY",
+                        "value_source": []
                       },
                       {
                         "name": "DEPLOYMENT_ENVIRONMENT",
-                        "value": "staging"
+                        "value": "staging",
+                        "value_source": []
                       },
                       {
                         "name": "DOCS_BUCKET",
-                        "value": "deno-registry3-staging-docs"
+                        "value": "deno-registry3-staging-docs",
+                        "value_source": []
                       },
                       {
                         "name": "EMAIL_FROM",
-                        "value": "help@deno-registry-staging.net"
+                        "value": "help@deno-registry-staging.net",
+                        "value_source": []
                       },
                       {
                         "name": "EMAIL_FROM_NAME",
-                        "value": "Deno Registry Staging"
+                        "value": "Deno Registry Staging",
+                        "value_source": []
                       },
                       {
                         "name": "EMAIL_QUEUE_ID",
-                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/email-delivery"
+                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/email-delivery",
+                        "value_source": []
                       },
                       {
                         "name": "GCP_PROJECT_ID",
-                        "value": "deno-registry3-staging"
+                        "value": "deno-registry3-staging",
+                        "value_source": []
                       },
                       {
                         "name": "GITHUB_CLIENT_ID",
-                        "value": "Iv1.b30125ad4e70d4c1"
+                        "value": "Iv1.b30125ad4e70d4c1",
+                        "value_source": []
                       },
                       {
                         "name": "GITHUB_CLIENT_SECRET",
-                        "value": ""
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
                       },
                       {
                         "name": "GITLAB_CLIENT_ID",
-                        "value": "197c794fd89e3af665a8c146fca0d9a62f33c1c56e48895b578f5a74b11edb4c"
+                        "value": "197c794fd89e3af665a8c146fca0d9a62f33c1c56e48895b578f5a74b11edb4c",
+                        "value_source": []
                       },
                       {
                         "name": "GITLAB_CLIENT_SECRET",
-                        "value": ""
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
                       },
                       {
                         "name": "INBOUND_TRUSTED_AUTHSERV_ID",
-                        "value": "mx.google.com"
+                        "value": "mx.google.com",
+                        "value_source": []
                       },
                       {
                         "name": "LOGS_BIGQUERY_TABLE_ID",
-                        "value": "logs._Default"
+                        "value": "logs._Default",
+                        "value_source": []
                       },
                       {
                         "name": "METADATA_STRATEGY",
-                        "value": "instance_metadata"
+                        "value": "instance_metadata",
+                        "value_source": []
                       },
                       {
                         "name": "MODULES_BUCKET",
-                        "value": "deno-registry3-staging-modules"
+                        "value": "deno-registry3-staging-modules",
+                        "value_source": []
                       },
                       {
                         "name": "NO_COLOR",
-                        "value": "true"
+                        "value": "true",
+                        "value_source": []
                       },
                       {
                         "name": "NPM_BUCKET",
-                        "value": "deno-registry3-staging-npm"
+                        "value": "deno-registry3-staging-npm",
+                        "value_source": []
                       },
                       {
                         "name": "NPM_TARBALL_BUILD_QUEUE_ID",
-                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/npm-tarball-build-tasks2"
+                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/npm-tarball-build-tasks2",
+                        "value_source": []
                       },
                       {
                         "name": "NPM_URL",
-                        "value": "https://npm.deno-registry-staging.net"
+                        "value": "https://npm.deno-registry-staging.net",
+                        "value_source": []
                       },
                       {
                         "name": "OTLP_ENDPOINT",
-                        "value": "https://otlp-gateway-prod-us-east-3.grafana.net/otlp"
+                        "value": "https://otlp-gateway-prod-us-east-3.grafana.net/otlp",
+                        "value_source": []
                       },
                       {
                         "name": "POSTMARK_TOKEN",
-                        "value": ""
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
                       },
                       {
                         "name": "POSTMARK_WEBHOOK_PASSWORD",
-                        "value": ""
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
                       },
                       {
                         "name": "PUBLISHING_BUCKET",
-                        "value": "deno-registry3-staging-publishing"
+                        "value": "deno-registry3-staging-publishing",
+                        "value_source": []
                       },
                       {
                         "name": "PUBLISH_QUEUE_ID",
-                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/publishing-tasks"
+                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/publishing-tasks",
+                        "value_source": []
                       },
                       {
                         "name": "REGISTRY_URL",
-                        "value": "https://deno-registry-staging.net"
+                        "value": "https://deno-registry-staging.net",
+                        "value_source": []
                       },
                       {
-                        "name": "S3_ACCESS_KEY"
+                        "name": "S3_ACCESS_KEY",
+                        "value_source": []
                       },
                       {
                         "name": "S3_ENDPOINT",
-                        "value": "c3f1be9953433bc0c6fcf7df942a5fea.r2.cloudflarestorage.com"
+                        "value": "c3f1be9953433bc0c6fcf7df942a5fea.r2.cloudflarestorage.com",
+                        "value_source": []
                       },
                       {
                         "name": "S3_REGION",
-                        "value": "auto"
+                        "value": "auto",
+                        "value_source": []
                       },
                       {
-                        "name": "S3_SECRET_KEY"
+                        "name": "S3_SECRET_KEY",
+                        "value_source": []
                       },
                       {
                         "name": "TICKET_ATTACHMENTS_BUCKET",
-                        "value": "deno-registry3-staging-ticket-attachments"
+                        "value": "deno-registry3-staging-ticket-attachments",
+                        "value_source": []
                       },
                       {
                         "name": "TURNSTILE_SECRET_KEY",
-                        "value": ""
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
                       }
                     ],
                     "image": "placeholder",
@@ -1521,7 +1630,8 @@
                     ]
                   }
                 ],
-                "service_account": "registry-api@deno-registry3-staging.iam.gserviceaccount.com"
+                "service_account": "registry-api@deno-registry3-staging.iam.gserviceaccount.com",
+                "volumes": []
               }
             ]
           }
@@ -1549,7 +1659,8 @@
                       }
                     ]
                   }
-                ]
+                ],
+                "volumes": []
               }
             ],
             "urls": []
@@ -1574,158 +1685,246 @@
                     "env": [
                       {
                         "name": "ALGOLIA_APP_ID",
-                        "value": "placeholder"
+                        "value": "placeholder",
+                        "value_source": []
                       },
                       {
                         "name": "ALGOLIA_PACKAGES_INDEX",
-                        "value": "staging_packages"
+                        "value": "staging_packages",
+                        "value_source": []
                       },
                       {
                         "name": "ALGOLIA_SYMBOLS_INDEX",
-                        "value": "staging_symbols"
+                        "value": "staging_symbols",
+                        "value_source": []
                       },
                       {
                         "name": "ALGOLIA_WRITE_API_KEY",
-                        "value": ""
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
                       },
                       {
                         "name": "CLOUDFLARE_ACCOUNT_ID",
-                        "value": "c3f1be9953433bc0c6fcf7df942a5fea"
+                        "value": "c3f1be9953433bc0c6fcf7df942a5fea",
+                        "value_source": []
                       },
                       {
                         "name": "CLOUDFLARE_ANALYTICS_DATASET",
-                        "value": "deno-registry3-staging-downloads"
+                        "value": "deno-registry3-staging-downloads",
+                        "value_source": []
                       },
                       {
                         "name": "CLOUDFLARE_API_TOKEN",
-                        "value": ""
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
                       },
                       {
                         "name": "CLOUDFLARE_ZONE_ID",
-                        "value": "3a983f475e285e051aaf229773569ef8"
+                        "value": "3a983f475e285e051aaf229773569ef8",
+                        "value_source": []
                       },
                       {
-                        "name": "DATABASE_URL"
+                        "name": "DATABASE_URL",
+                        "value_source": []
                       },
                       {
-                        "name": "DB_CLIENT_CERT"
+                        "name": "DB_CLIENT_CERT",
+                        "value_source": []
                       },
                       {
-                        "name": "DB_CLIENT_KEY"
+                        "name": "DB_CLIENT_KEY",
+                        "value_source": []
                       },
                       {
                         "name": "DEPLOYMENT_ENVIRONMENT",
-                        "value": "staging"
+                        "value": "staging",
+                        "value_source": []
                       },
                       {
                         "name": "DOCS_BUCKET",
-                        "value": "deno-registry3-staging-docs"
+                        "value": "deno-registry3-staging-docs",
+                        "value_source": []
                       },
                       {
                         "name": "EMAIL_FROM",
-                        "value": "help@deno-registry-staging.net"
+                        "value": "help@deno-registry-staging.net",
+                        "value_source": []
                       },
                       {
                         "name": "EMAIL_FROM_NAME",
-                        "value": "Deno Registry Staging"
+                        "value": "Deno Registry Staging",
+                        "value_source": []
                       },
                       {
                         "name": "EMAIL_QUEUE_ID",
-                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/email-delivery"
+                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/email-delivery",
+                        "value_source": []
                       },
                       {
                         "name": "GCP_PROJECT_ID",
-                        "value": "deno-registry3-staging"
+                        "value": "deno-registry3-staging",
+                        "value_source": []
                       },
                       {
                         "name": "GITHUB_CLIENT_ID",
-                        "value": "Iv1.b30125ad4e70d4c1"
+                        "value": "Iv1.b30125ad4e70d4c1",
+                        "value_source": []
                       },
                       {
                         "name": "GITHUB_CLIENT_SECRET",
-                        "value": ""
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
                       },
                       {
                         "name": "GITLAB_CLIENT_ID",
-                        "value": "197c794fd89e3af665a8c146fca0d9a62f33c1c56e48895b578f5a74b11edb4c"
+                        "value": "197c794fd89e3af665a8c146fca0d9a62f33c1c56e48895b578f5a74b11edb4c",
+                        "value_source": []
                       },
                       {
                         "name": "GITLAB_CLIENT_SECRET",
-                        "value": ""
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
                       },
                       {
                         "name": "INBOUND_TRUSTED_AUTHSERV_ID",
-                        "value": "mx.google.com"
+                        "value": "mx.google.com",
+                        "value_source": []
                       },
                       {
                         "name": "LOGS_BIGQUERY_TABLE_ID",
-                        "value": "logs._Default"
+                        "value": "logs._Default",
+                        "value_source": []
                       },
                       {
                         "name": "METADATA_STRATEGY",
-                        "value": "instance_metadata"
+                        "value": "instance_metadata",
+                        "value_source": []
                       },
                       {
                         "name": "MODULES_BUCKET",
-                        "value": "deno-registry3-staging-modules"
+                        "value": "deno-registry3-staging-modules",
+                        "value_source": []
                       },
                       {
                         "name": "NO_COLOR",
-                        "value": "true"
+                        "value": "true",
+                        "value_source": []
                       },
                       {
                         "name": "NPM_BUCKET",
-                        "value": "deno-registry3-staging-npm"
+                        "value": "deno-registry3-staging-npm",
+                        "value_source": []
                       },
                       {
                         "name": "NPM_TARBALL_BUILD_QUEUE_ID",
-                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/npm-tarball-build-tasks2"
+                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/npm-tarball-build-tasks2",
+                        "value_source": []
                       },
                       {
                         "name": "NPM_URL",
-                        "value": "https://npm.deno-registry-staging.net"
+                        "value": "https://npm.deno-registry-staging.net",
+                        "value_source": []
                       },
                       {
                         "name": "OTLP_ENDPOINT",
-                        "value": "https://otlp-gateway-prod-us-east-3.grafana.net/otlp"
+                        "value": "https://otlp-gateway-prod-us-east-3.grafana.net/otlp",
+                        "value_source": []
                       },
                       {
                         "name": "POSTMARK_TOKEN",
-                        "value": ""
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
                       },
                       {
                         "name": "PUBLISHING_BUCKET",
-                        "value": "deno-registry3-staging-publishing"
+                        "value": "deno-registry3-staging-publishing",
+                        "value_source": []
                       },
                       {
                         "name": "PUBLISH_QUEUE_ID",
-                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/publishing-tasks"
+                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/publishing-tasks",
+                        "value_source": []
                       },
                       {
                         "name": "REGISTRY_URL",
-                        "value": "https://deno-registry-staging.net"
+                        "value": "https://deno-registry-staging.net",
+                        "value_source": []
                       },
                       {
-                        "name": "S3_ACCESS_KEY"
+                        "name": "S3_ACCESS_KEY",
+                        "value_source": []
                       },
                       {
                         "name": "S3_ENDPOINT",
-                        "value": "c3f1be9953433bc0c6fcf7df942a5fea.r2.cloudflarestorage.com"
+                        "value": "c3f1be9953433bc0c6fcf7df942a5fea.r2.cloudflarestorage.com",
+                        "value_source": []
                       },
                       {
                         "name": "S3_REGION",
-                        "value": "auto"
+                        "value": "auto",
+                        "value_source": []
                       },
                       {
-                        "name": "S3_SECRET_KEY"
+                        "name": "S3_SECRET_KEY",
+                        "value_source": []
                       },
                       {
                         "name": "TICKET_ATTACHMENTS_BUCKET",
-                        "value": "deno-registry3-staging-ticket-attachments"
+                        "value": "deno-registry3-staging-ticket-attachments",
+                        "value_source": []
                       },
                       {
                         "name": "TURNSTILE_SECRET_KEY",
-                        "value": ""
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
                       }
                     ],
                     "image": "placeholder",
@@ -1740,7 +1939,8 @@
                     ]
                   }
                 ],
-                "service_account": "registry-api@deno-registry3-staging.iam.gserviceaccount.com"
+                "service_account": "registry-api@deno-registry3-staging.iam.gserviceaccount.com",
+                "volumes": []
               }
             ]
           }
@@ -1927,39 +2127,19 @@
       "change": {
         "after_unknown": {
           "bindings": [
+            {},
             {
               "environment": true
             },
-            {
-              "environment": true
-            },
-            {
-              "environment": true
-            },
-            {
-              "environment": true
-            },
-            {
-              "environment": true
-            },
-            {
-              "environment": true
-            },
-            {
-              "environment": true
-            },
-            {
-              "environment": true
-            },
-            {
-              "environment": true
-            },
-            {
-              "environment": true
-            },
-            {
-              "environment": true
-            }
+            {},
+            {},
+            {},
+            {},
+            {},
+            {},
+            {},
+            {},
+            {}
           ],
           "worker_id": true
         }
@@ -2054,57 +2234,190 @@
                     false
                   ],
                   "env": [
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
                     {
-                      "value": true
+                      "value_source": []
                     },
                     {
-                      "value": true
+                      "value_source": []
                     },
                     {
-                      "value": true
+                      "value_source": []
                     },
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
                     {
-                      "value": true
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "secret": true
+                            }
+                          ]
+                        }
+                      ]
                     },
-                    {},
-                    {},
                     {
-                      "value": true
+                      "value_source": []
                     },
-                    {},
-                    {}
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "secret": true
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value": true,
+                      "value_source": []
+                    },
+                    {
+                      "value": true,
+                      "value_source": []
+                    },
+                    {
+                      "value": true,
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "secret": true
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "secret": true
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "secret": true
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "secret": true
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value": true,
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value": true,
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "secret": true
+                            }
+                          ]
+                        }
+                      ]
+                    }
                   ],
                   "ports": true,
                   "resources": [
@@ -2113,7 +2426,8 @@
                     }
                   ]
                 }
-              ]
+              ],
+              "volumes": []
             }
           ],
           "uri": true,
@@ -2139,56 +2453,179 @@
                     false
                   ],
                   "env": [
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
                     {
-                      "value": true
+                      "value_source": []
                     },
                     {
-                      "value": true
+                      "value_source": []
                     },
                     {
-                      "value": true
+                      "value_source": []
                     },
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
-                    {},
                     {
-                      "value": true
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "secret": true
+                            }
+                          ]
+                        }
+                      ]
                     },
-                    {},
-                    {},
                     {
-                      "value": true
+                      "value_source": []
                     },
-                    {},
-                    {}
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "secret": true
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value": true,
+                      "value_source": []
+                    },
+                    {
+                      "value": true,
+                      "value_source": []
+                    },
+                    {
+                      "value": true,
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "secret": true
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "secret": true
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "secret": true
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value": true,
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value": true,
+                      "value_source": []
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {
+                              "secret": true
+                            }
+                          ]
+                        }
+                      ]
+                    }
                   ],
                   "ports": true,
                   "resources": [
@@ -2197,7 +2634,8 @@
                     }
                   ]
                 }
-              ]
+              ],
+              "volumes": []
             }
           ],
           "uri": true,
@@ -2238,7 +2676,11 @@
     {
       "address": "google_sql_database_instance.main_pg15",
       "change": {
-        "after_unknown": {}
+        "after_unknown": {
+          "dns_name": true,
+          "private_ip_address": true,
+          "public_ip_address": true
+        }
       },
       "mode": "managed",
       "name": "main_pg15",

@@ -155,6 +155,7 @@
       ]
     }
   },
+  "errored": false,
   "format_version": "1.2",
   "planned_values": {
     "root_module": {
@@ -172,12 +173,15 @@
                     "containers": [
                       {
                         "env": [
-                          {}
+                          {
+                            "value_source": []
+                          }
                         ],
                         "ports": [],
                         "resources": []
                       }
-                    ]
+                    ],
+                    "volumes": []
                   }
                 ]
               }
@@ -198,7 +202,8 @@
                         "command": null,
                         "env": [
                           {
-                            "name": "TARGET"
+                            "name": "TARGET",
+                            "value_source": []
                           }
                         ],
                         "image": "example.com/sweep:1",
@@ -206,7 +211,8 @@
                         "ports": []
                       }
                     ],
-                    "service_account": "sweep@example-project.iam.gserviceaccount.com"
+                    "service_account": "sweep@example-project.iam.gserviceaccount.com",
+                    "volumes": []
                   }
                 ]
               }
@@ -229,7 +235,8 @@
                     ],
                     "resources": []
                   }
-                ]
+                ],
+                "volumes": []
               }
             ],
             "urls": []
@@ -257,7 +264,8 @@
                       }
                     ]
                   }
-                ]
+                ],
+                "volumes": []
               }
             ]
           }
@@ -280,7 +288,8 @@
                     "ports": [],
                     "resources": []
                   }
-                ]
+                ],
+                "volumes": []
               }
             ],
             "urls": []
@@ -304,25 +313,39 @@
                     "env": [
                       {
                         "name": "API_TOKEN",
-                        "value": "FIXTURE-SENSITIVE-VALUE"
+                        "value": "FIXTURE-SENSITIVE-VALUE",
+                        "value_source": []
                       },
                       {
                         "name": "DB_PASSWORD",
-                        "value": ""
+                        "value": "",
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": "db-password",
+                                "version": "latest"
+                              }
+                            ]
+                          }
+                        ]
                       },
                       {
                         "name": "LOG_LEVEL",
-                        "value": "info"
+                        "value": "info",
+                        "value_source": []
                       },
                       {
-                        "name": "RECONCILER_URL"
+                        "name": "RECONCILER_URL",
+                        "value_source": []
                       }
                     ],
                     "image": "example.com/workqueue:1",
                     "name": null
                   }
                 ],
-                "service_account": "workqueue@example-project.iam.gserviceaccount.com"
+                "service_account": "workqueue@example-project.iam.gserviceaccount.com",
+                "volumes": []
               }
             ]
           }
@@ -361,13 +384,15 @@
                     {
                       "env": [
                         {
-                          "value": true
+                          "value": true,
+                          "value_source": []
                         }
                       ],
                       "ports": [],
                       "resources": true
                     }
-                  ]
+                  ],
+                  "volumes": []
                 }
               ]
             }
@@ -394,7 +419,8 @@
                   "resources": true
                 }
               ],
-              "service_account": true
+              "service_account": true,
+              "volumes": []
             }
           ],
           "uri": true,
@@ -419,17 +445,31 @@
                     false
                   ],
                   "env": [
-                    {},
-                    {},
-                    {},
                     {
-                      "value": true
+                      "value_source": []
+                    },
+                    {
+                      "value_source": [
+                        {
+                          "secret_key_ref": [
+                            {}
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "value_source": []
+                    },
+                    {
+                      "value": true,
+                      "value_source": []
                     }
                   ],
                   "ports": true,
                   "resources": true
                 }
-              ]
+              ],
+              "volumes": []
             }
           ],
           "uri": true,
