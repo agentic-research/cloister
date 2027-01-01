@@ -128,6 +128,7 @@ export function heldGateway(bundle, { env, pods, files, digest }) {
   }
   if (!WORKLOADS.find((id) => isObject(object, id)).renewsPods) {
     differ(objects, `${workload} goes on with the pod that it has once its template has changed`, RENEWED);
+    return { differs, copies };
   }
   if (ownMember(metadata.annotations, DIGEST_ANNOTATION) !== undefined) {
     differ(objects, `${workload} says annotation ${DIGEST_ANNOTATION} of its pods itself`, `Take annotation ${DIGEST_ANNOTATION} out of the manifest: this command writes it.`);

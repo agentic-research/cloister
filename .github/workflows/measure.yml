@@ -9,7 +9,57 @@ jobs:
   gateway:
     name: gateway
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 25
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - name: Setup Node
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - name: Install pnpm (the version package.json pins)
+      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - name: Install Task
+      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
+      uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
+      with:
+        toolchain: 1.95.0
+        targets: wasm32-unknown-unknown
+    - name: Cache the cargo registry and the Rust build
+      uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
+      with:
+        workspaces: rs
+    - name: Setup Go, for the image's two build tools
+      uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+      with:
+        go-version: stable
+        cache: false
+    - name: Install melange and apko
+      run: task image:tools
+    - name: Parse the image's two recipes
+      run: task image:check
+    - name: Install Node dependencies
+      run: task deps:node
+    - name: Show the cluster tooling
+      run: |
+        kind version
+        kubectl version --client
+    - name: Build the gateway's image from this checkout
+      run: task image:load
+    - name: Place the gateway on a kind cluster, ask it what it serves, and edit that
+      run: task smoke:lowered-gateway
+  serves:
+    name: serves
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
     - name: Setup Node
@@ -55,112 +105,15 @@ jobs:
         podman version
     - name: Build the gateway's image from this checkout
       run: task image:load
-    - name: files
+    - name: Start the default cluster, have its gateway serve every tool it declares, and start each container again once it is killed
+      run: task smoke:compose-serves
+    - name: Scaffold each recipe that declares an input, and do the same with it
       run: |
-        mkdir -p /tmp/g
-        base64 -d > /tmp/g/files.tgz <<'END_OF_FILE'
-        H4sIAAAAAAAAA+1W227jNhDNs76CEBaoDcSSJVu+JJug3aYFtiiaRRy0D66RpamRrVgiVZKKY6T59w5ly7a8t96S3aI6LzbJmcPhXBXFCSj36EnRRvSDoPhFHP4W/72g4wX9jud1+0dtr93rBUckeFqz1siVppKQIymE/pjcp87/o4iK+N95jhZp8kR3mAD3ut0Pxd/v
-        ef2D+Pue1zsi7Seyp4L/efzHKWgaUk0nFqcpkDNiz6iGJV21BG8tYh7a1h1IFQtuztqO57RtyxqPpzkPMXUmE2u+ykDexUrIK6pRjiYFzVXOFdFzIBu+rxT5RcgFSMe2DK+RgXsNEhXsw8ttS8cgzcaO3baWhX44MhsMftqosETECnmMWRurnJJ4YlE5Uyg1JrZCNbCP
-        id1qwT2SxilwjXebnddurqSr5lQWEi5o5pa8LhM8imcOoxnPbDKx4pTOKjefbNyCqaQrB61Q7Dtra5YD/A49h8QcmN74diqmOz9c37y6fFXRzRLKwJhsfI76RioRzDivdOcinyI9aFC2lVIeR6D0nlOdFU2TKqeQBR3NsjdSaMFEYuSp1M5c68y20FFCFQZBOIOdeSnD
-        Q6ONi0F/0K9mxIfDW7yxDC1L8j8TN/Oge2DryBmzWubisxcP3/54+Xp0/d3VzZvLq+sbc/JYCY+EGUZBrpzFQDmxcMGHFvpGtwoJ5dIZnwulT3wn6HyNsfeD3slwyHrT7nTapR54YdSJ2tNOP/C93oANhp1g0B92w7bvBwOYwpT5vWnke8wfdobDtufRQfBvhQwd9Y/C
-        tfVt6fm1QBmy9qBtiKXIdSVic6CJnqMc1XOzdsuN9wlr4JTri1ihNNtX2hN3qkKbpWGZIkvMZ3vJnhqJn2mSFwa72i2yJRVhsTbsrUxCFN8f5JM1LhP87zazXSF+1L2RFGmlSR2Ysc/j4FiZwfqlRfi2ctVE2ERkE59n7/+b+e9/zvnf9/1353+3nv/PgXr+1/O/nv/1
-        /K/n/xcx/9/n5nWtlb4tVlbpXVwhP2UL4GFRLpO/+Amxnv8UmW7V00yYT85/r+N1Duc/7tbz/znguuQaZ3QiliAhJNsWtIwx32KtyAVkiViZJkaoIpQLHOmSFLkpImImciJoeEK4KdN1HpGXJc05eTkyMzHKkxHo3y8opILjP9xnc2ALTOJz7NdFDTwQCTT8HvNxtOLs
-        mCxlrKFckkdSFJ9trjmJlH26U2Oop+EKfstjCVVB7B15AiiMhYmPGptsPy6MPyalARMsm0wKBko5WLJ3jkrw46LhN0utB5JRqeCbJLkQLC/a+THBuYLNK45WeOFZ1YTG2xcPJfmjm2Fx4rRxbpXgb5sNu2jqW+5QMFO271zQ2PdFY222netoYDebTkqzRiNskrNzEuJ3
-        +w+jRnNLKJamtRlaJ8Jn7uTW3eQMW8guosYOVNicFX45tUJIcBwZIkdlwBx8Kb5ttkKPR6Sxo9kLrN3cE69+nJWt8tSCBCfTIblEW2JG1alVCffmxcUz9l67dTqum86tiHkDPwlav3LbOOBzl1KNGjVq1KhRo0aNGjVq1KhRo8YXiT8AxQ+8xAAoAAA=
-        END_OF_FILE
-        tar -C /tmp/g -xzf /tmp/g/files.tgz
-        cat > /tmp/g/g.sh <<'END_OF_FILE'
-        # The gateway placed on Kubernetes by this checkout's own `cluster lower` and `cluster k8s`: is an edit of a route followed by one apply,
-        # by a pod that reads the new files, whichever way it is applied and whatever workload runs it?
-        set +e -u
-        C=$1; AT=$2; F=/tmp/g/files; S=/tmp/g/$C; K="kubectl --context kind-$C"; NODE=$C-control-plane
-        say() { echo; echo "== $C: $*"; }
-        indent() { sed 's/^/  /' | cut -c1-230; }
-        pods() { $K -n gateway get pods -l app.kubernetes.io/name=gateway --sort-by=.metadata.creationTimestamp "$@"; }
-        about() { pods -o jsonpath='{range .items[*]}{.metadata.uid}{" "}{.status.phase}{" going:"}{.metadata.deletionTimestamp}{" restarts:"}{.status.containerStatuses[0].restartCount}{" "}{.metadata.annotations.cloister\.art/gateway-digest}{"\n"}{end}' | sed -E 's/^([0-9a-f]{8})[0-9a-f-]*/\1/; s/(sha256:.{8}).*/\1/' | indent; }
-        uid() { pods -o jsonpath='{.items[-1:].metadata.uid}' | cut -c1-8; }
-        code() { docker exec $NODE curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$@"; }
-        body() { docker exec $NODE curl -s --max-time 5 "$@" | head -c 120; }
-        written() { cp $F/$1.toml $S/cluster.toml; (cd $AT && node bin/cloister.mjs cluster k8s --dir $S --env local --out $S/k8s --fail-on unknown) > $S/said 2>&1 || { echo "  cluster k8s: exit $?"; indent < $S/said; }; }
-        applied() { sh $S/k8s/apply.sh --context kind-$C "$@" 2>&1 | grep -E "gateway|rror|arning" | grep -v unchanged | tr '\n' ';' | indent; echo; }
-        settled() { $K -n gateway rollout status $1 --timeout=150s 2>&1 | tail -1 | indent; }
-        # Ask /mcp every 50 ms or so, and say each change of what is answered: 404 by the first cluster.toml, 405 by the second.
-        watch_on() { docker exec -d $NODE bash -c "rm -f /tmp/stop /tmp/watch; from=\$(date +%s%3N); last=; n=0; while [ ! -e /tmp/stop ]; do c=\$(curl -s -o /dev/null -w '%{http_code}' --max-time 1 http://$IP:8787/mcp); t=\$((\$(date +%s%3N)-from)); n=\$((n+1)); [ \"\$c\" = \"\$last\" ] || echo \"\$t ms: \$c\" >> /tmp/watch; last=\$c; sleep 0.05; done; echo \"\$n asked\" >> /tmp/watch"; sleep 1; }
-        watch_off() { docker exec $NODE touch /tmp/stop; sleep 1.5; docker exec $NODE cat /tmp/watch | tr '\n' ';' | sed 's/^/  /'; echo; }
-        # One edit of cluster.toml, written and applied once: what the first answer after it is, and whose.
-        round() { # <v1|v2> <workload> [arguments of apply]
-          local v=$1 w=$2 was from got n; shift 2; [ $v = v2 ] && WANT=405 || WANT=404
-          was=$(uid); written $v; from=$(date +%s%3N); applied "$@" > $S/applied
-          for n in $(seq 300); do [ "$(uid)" != "$was" ] && break; sleep 0.1; done
-          $K -n gateway rollout status $w --timeout=150s > /dev/null 2>&1
-          for n in $(seq 300); do got=$(code http://$IP:8787/mcp); [ "$got" = 404 ] || [ "$got" = 405 ] && break; sleep 0.1; done
-          if [ "$got" = $WANT ] && [ "$(uid)" != "$was" ]; then OK=$((OK+1)); else echo "  NOT FOLLOWED: wanted $WANT, its first answer $got, the pod $was and then $(uid)"; indent < $S/applied; fi
-          TOOK="$TOOK $(($(date +%s%3N) - from))"
-        }
-
-        mkdir -p $S; cp $F/v1.toml $S/cluster.toml
-        $K version 2>/dev/null | grep Server | indent
-        (cd $AT && node bin/cloister.mjs cluster lower --dir $S --env local) 2>&1 | grep -v next | sed 's#.*wrote .*/#  lowered #'
-        cp $S/gateway.yaml $S/lowered.yaml
-        written v1
-        say "applied for the first time"
-        applied; settled deployment/gateway; $K -n bob rollout status deployment/bob --timeout=150s 2>&1 | tail -1 | indent; about
-        IP=$($K -n gateway get service gateway -o jsonpath='{.spec.clusterIP}')
-        for n in $(seq 100); do [ "$(code http://$IP:8787/health)" = 200 ] && break; sleep 0.3; done
-        echo "  /health $(code http://$IP:8787/health), /mcp $(code http://$IP:8787/mcp), /t/bob/hostname $(body http://$IP:8787/t/bob/hostname)"
-        $K -n gateway logs deployment/gateway --tail=3 2>&1 | indent
-
-        say "what its ConfigMap holds is what cluster generate writes into gateway/"
-        (cd $AT && node bin/cloister.mjs cluster generate --dir $S) > /dev/null 2>&1
-        for f in gateway.json config.capnp; do $K -n gateway get configmap cloister-gateway -o json | jq -j --arg f $f '.data[$f]' | cmp - $S/gateway/$f && echo "  $f: the same, $(wc -c < $S/gateway/$f) bytes"; done
-
-        say "written and applied again, with nothing changed"
-        W=$(uid); written v1; applied; sleep 5; settled deployment/gateway; [ "$(uid)" = "$W" ] && echo "  the same pod" || echo "  ANOTHER POD"
-
-        say "what kubectl diff shows of the next edit"
-        written v2; $K diff -n gateway -f $S/k8s/gateway 2>&1 | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' | indent; cp $F/v1.toml $S/cluster.toml
-
-        say "twenty edits, each written and applied once"
-        OK=0; TOOK=; watch_on
-        for n in $(seq 20); do [ $((n % 2)) = 1 ] && round v2 deployment/gateway || round v1 deployment/gateway; done
-        watch_off; echo "  followed: $OK of 20; each took (ms):$TOOK"; about
-
-        say "by --server-side, by turns with kubectl's own"
-        OK=0; TOOK=
-        round v2 deployment/gateway --server-side; indent < $S/applied; round v1 deployment/gateway --server-side; indent < $S/applied
-        round v2 deployment/gateway; indent < $S/applied; round v1 deployment/gateway --server-side --force-conflicts; round v2 deployment/gateway; round v1 deployment/gateway
-        echo "  followed: $OK of 6; each took (ms):$TOOK"; about
-
-        say "back to what it was, by kubectl rollout undo"
-        W=$(uid); $K -n gateway rollout undo deployment/gateway 2>&1 | indent; settled deployment/gateway; sleep 2
-        echo "  /mcp $(code http://$IP:8787/mcp), by the files of the last apply (404)"; about; written v1; applied; settled deployment/gateway; echo "  applied again: /mcp $(code http://$IP:8787/mcp)"; about
-
-        say "its node started again"
-        W=$(uid); docker restart $NODE > /dev/null; for n in $(seq 60); do $K get --raw /readyz > /dev/null 2>&1 && break; sleep 2; done
-        from=$(date +%s); for n in $(seq 120); do [ "$(code http://$IP:8787/health)" = 200 ] && break; sleep 1; done; echo "  /health 200 after $(($(date +%s) - from)) s"
-        for n in $(seq 120); do B=$(body http://$IP:8787/t/bob/hostname); case "$B" in bob-*) break ;; esac; sleep 1; done; echo "  /t/bob/hostname $B after $(($(date +%s) - from)) s; /mcp $(code http://$IP:8787/mcp)"
-        [ "$(uid)" = "$W" ] && echo "  the same pod" || echo "  another pod"; about
-
-        for kind in StatefulSet DaemonSet; do
-          say "run by a $kind"
-          $K -n gateway delete deployment,statefulset,daemonset --all --wait 2>&1 | indent; $K -n gateway wait --for=delete pod -l app.kubernetes.io/name=gateway --timeout=60s > /dev/null 2>&1
-          cp $S/lowered.yaml $S/gateway.yaml; node $F/as.mjs $S/gateway.yaml $kind $AT; w=$(echo $kind | tr 'A-Z' 'a-z')/gateway
-          written v1; applied; settled $w; for n in $(seq 100); do [ "$(code http://$IP:8787/health)" = 200 ] && break; sleep 0.3; done; about
-          OK=0; TOOK=; for n in 1 2 3 4; do [ $((n % 2)) = 1 ] && round v2 $w || round v1 $w; done; echo "  followed: $OK of 4; each took (ms):$TOOK"; about
-        done
-        echo; echo "== $C: END"
-        END_OF_FILE
-    - name: newest
+        task smoke:compose-serves -- agent-cluster
+        task smoke:compose-serves -- oss-launch-minimal
+        task smoke:compose-serves -- rosary-dev
+    - name: The default cluster again through podman
       run: |
-        kind create cluster --name newest --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-        kind load docker-image --name newest cloister:0.1.0
-        docker exec newest-control-plane crictl images 2>/dev/null | grep cloister
-        bash /tmp/g/g.sh newest "$PWD"
-        kind delete cluster --name newest
-    - name: oldest
-      run: |
-        kind create cluster --name oldest --wait 150s --image kindest/node:v1.32.2 > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-        kind load docker-image --name oldest cloister:0.1.0
-        docker exec oldest-control-plane crictl images 2>/dev/null | grep cloister
-        bash /tmp/g/g.sh oldest "$PWD"
-        kind delete cluster --name oldest
+        systemctl --user start podman.socket
+        task image:load ENGINE=podman
+        task smoke:compose-serves -- podman

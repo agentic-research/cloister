@@ -339,11 +339,13 @@ export function annotatedPods(text, index, { name, value, comment }) {
   const metadata = ["spec", "template", "metadata"].reduce((pair, key) => pairIn(pair?.value, key), { value: nodes.get(found[index].written) });
   const annotations = pairIn(metadata?.value, "annotations");
   const { key, value: into } = annotations ?? metadata ?? {};
-  if (!isMap(into)) return null;
+  // One that is written with nothing beneath it holds nothing yet.
+  const isEmpty = isScalar(into) && into.source === "";
+  if (!isMap(into) && !isEmpty) return null;
 
   const said = JSON.stringify(value);
-  const [start] = into.range;
-  const indent = text.slice(text.lastIndexOf("\n", start) + 1, start);
+  const [start] = isEmpty ? key.range : into.range;
+  const indent = text.slice(text.lastIndexOf("\n", start) + 1, start) + (isEmpty ? "  " : "");
   const lines = [`# ${comment}`, `${name}: ${said}`];
   const [place, added] = into.flow
     ? [start + 1, `${annotations ? `"${name}": ${said}` : `"annotations": {"${name}": ${said}}`}${into.items.length > 0 ? ", " : ""}`]
