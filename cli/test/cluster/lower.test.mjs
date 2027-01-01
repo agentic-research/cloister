@@ -278,6 +278,22 @@ test("a manifest that exists is never overwritten", async () => {
   });
 });
 
+test("two bundles that name one manifest file are refused by name, and neither is written", async () => {
+  const one = editToml(HAND, (doc) => { named(bundleIn(doc, "payments").placements.map((p) => ({ name: p.env, p })), "local").p.manifest = "orders.yaml"; });
+  await inDir(one, async (dir) => {
+    const before = readdirSync(dir);
+    await assert.rejects(lowerDir({ root: dir, env: "local" }), new Error(
+      'bundle "payments" names orders.yaml as its manifest for env "local", and so does bundle "orders". ' +
+        "`cloister cluster lower` writes one bundle's manifest to a file. Name another file in one of the two placement rows",
+    ));
+    assert.deepEqual(readdirSync(dir), before);
+    // A file that is there is its operator's, whoever names it.
+    writeFileSync(join(dir, "orders.yaml"), "# mine\n");
+    assert.deepEqual((await lowerDir({ root: dir, env: "local" })).written, ["jobs/nightly.yaml"]);
+    assert.equal(readFileSync(join(dir, "orders.yaml"), "utf8"), "# mine\n");
+  });
+});
+
 const refusals = [
   ["an env row with a value and a connection", (t) => t.replace('name = "PAYMENTS_URL"\n', 'name = "PAYMENTS_URL"\nvalue = "x"\n'),
     /bundle "orders" env "PAYMENTS_URL" sets value and connection: a variable's value comes from exactly one of value, connection or secret/],

@@ -123,7 +123,8 @@ export function clusterComposePath(dir) {
  * declares it (ADR-0074 §7).
  *
  * A manifest that already exists is left alone: it may be one the operator
- * rendered, or a lowered one they have edited. Nothing is ever overwritten.
+ * rendered, or a lowered one they have edited. Nothing is ever overwritten, and
+ * no two bundles are written to one file.
  */
 export async function lowerDir({ root, env }) {
   const { checkableBundle } = await import("../lib/cluster/toml-to-cluster.mjs");
@@ -138,6 +139,7 @@ export async function lowerDir({ root, env }) {
   const written = [];
   const kept = [];
   const pending = [];
+  const writtenFor = new Map();
   for (const bundle of cluster.bundles) {
     const checkable = bundles.find((b) => b.name === bundle.name);
     const kind = placementFor(checkable, env);
@@ -145,6 +147,13 @@ export async function lowerDir({ root, env }) {
     const manifest = requireManifest(checkable, env, "cloister cluster lower");
     const dest = resolve(root, manifest);
     if (existsSync(dest)) { kept.push(manifest); continue; }
+    if (writtenFor.has(manifest)) {
+      throw new Error(
+        `bundle "${bundle.name}" names ${manifest} as its manifest for env "${env}", and so does bundle "${writtenFor.get(manifest)}". ` +
+          "`cloister cluster lower` writes one bundle's manifest to a file. Name another file in one of the two placement rows",
+      );
+    }
+    writtenFor.set(manifest, bundle.name);
     pending.push({ manifest, dest, content: (kind === "knative" ? knativeWorkload : kubernetesWorkload)(bundle, { bundles, connections, env, lock: lock ?? {}, declared: cluster }) });
   }
   // Every manifest is worked out before any is written: a bundle that cannot
