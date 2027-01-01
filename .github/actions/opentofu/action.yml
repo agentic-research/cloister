@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Every workflow step that installs OpenTofu uses this action, so its release
+# and the digest that holds it are written once. The digest is the one OpenTofu
+# publishes for this release, pinned here rather than read from the release
+# beside the archive it vouches for.
+#
+# tofu runs each provider's own binary, so a job that uses this leaves it no
+# token (`persist-credentials: false`).
+name: OpenTofu
+description: Install the one release of OpenTofu that the checks here run, held to its digest.
+runs:
+  using: composite
+  steps:
+    - name: Install OpenTofu
+      shell: bash
+      env:
+        TOFU_VERSION: 1.10.7
+        TOFU_SHA256: c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6
+      run: |
+        set -euo pipefail
+        curl -fsSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/tofu.zip" "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_amd64.zip"
+        echo "${TOFU_SHA256}  $RUNNER_TEMP/tofu.zip" | sha256sum -c -
+        unzip -q -o "$RUNNER_TEMP/tofu.zip" tofu -d "$RUNNER_TEMP/tofu"
+        echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"

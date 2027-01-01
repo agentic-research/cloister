@@ -161,3 +161,27 @@ test("an Ubuntu package is installed from the archive the action names, not from
   }
   assert.ok(installs > 0, `no workflow step uses ${ACTION}, so this test reads nothing`);
 });
+
+test("one release of OpenTofu runs in CI, the one the action names and holds to its digest, in a job that leaves it no token", () => {
+  const ACTION = "./.github/actions/opentofu";
+  const action = parse(readFileSync(join(ROOT, ACTION, "action.yml"), "utf8"));
+  assert.equal(action.runs?.using, "composite", `${ACTION} is not a composite action`);
+  const [install, ...others] = action.runs.steps;
+  assert.deepEqual(others, []);
+  assert.match(install.env.TOFU_SHA256, /^[0-9a-f]{64}$/);
+  assert.match(install.run, /^echo "\$\{TOFU_SHA256\} {2}\$RUNNER_TEMP\/tofu\.zip" \| sha256sum -c -$/m);
+  const uses = [];
+  for (const file of readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml"))) {
+    for (const [name, job] of Object.entries(load(file).jobs ?? {})) {
+      for (const step of job.steps ?? []) {
+        const where = `${file} job ${name}, step "${step.name ?? step.uses ?? step.run}"`;
+        assert.doesNotMatch(`${step.uses ?? ""} ${step.run ?? ""}`.replace(ACTION, ""), /opentofu|setup-terraform|hashicorp\.com/i, `${where} gets a tool of its own. Install OpenTofu with uses: ${ACTION}`);
+        if (step.uses !== ACTION) continue;
+        uses.push(name);
+        // tofu runs the binary of each provider.
+        assert.equal(job.steps.find((s) => s.uses?.startsWith("actions/checkout@")).with?.["persist-credentials"], false, `${where}: the checkout before it leaves a token`);
+      }
+    }
+  }
+  assert.ok(uses.length > 1, `the jobs that use ${ACTION}: ${uses.join(", ")}`);
+});

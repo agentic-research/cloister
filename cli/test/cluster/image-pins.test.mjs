@@ -245,7 +245,29 @@ test("a lowered Kubernetes workload runs the lock's digest, and says whether its
     await lowerDir({ root: dir, env: "local" });
     const manifest = readFileSync(join(dir, "orders.yaml"), "utf8");
     assert.equal(workloadImage(manifest), "example.com/orders:1");
-    assert.match(header(manifest), /^Its image example\.com\/orders:1 is not pinned by digest/m);
+    assert.match(header(manifest), /^Its image example\.com\/orders:1 is not pinned by digest: it runs whatever its tag names\nwhen the pod starts\. `cloister cluster resolve` pins one that names a registry \(ADR-0083\)\.$/m);
+  });
+});
+
+// A producer of several images says which bundle runs which (ADR-0038).
+test("a bundle that runs the image a producer publishes for it is lowered by that row's digest, and its header says where it is recorded", async () => {
+  const toml = editToml(LOWER_TOML, (doc) => {
+    bundleIn(doc, "orders").external = {};
+    doc.inputs = { shop: { ref: "file:///shop/server.json" } };
+  });
+  const lock = `schema = "cloister/lockfile/v2"\n\n[inputs.shop]\nref = "file:///shop/server.json"\nfetchedFrom = "file:///shop/server.json"\n\n` +
+    `[[inputs.shop.ociBundles]]\nbundle = "orders"\nidentifier = "example.com/orders"\ndigest = "${DIGEST}"\n`;
+  await inDir({ "cluster.toml": toml, "cluster.lock.toml": lock }, async (dir) => {
+    await lowerDir({ root: dir, env: "local" });
+    const manifest = readFileSync(join(dir, "orders.yaml"), "utf8");
+    assert.equal(workloadImage(manifest), `example.com/orders@${DIGEST}`);
+    assert.ok(header(manifest).includes([
+      "",
+      'Its image is the one input "shop" publishes for it: cluster.lock.toml records',
+      "it at [[inputs.shop.ociBundles]] (ADR-0038).",
+      "Its image runs by the digest cluster.lock.toml pins (ADR-0083).",
+      "",
+    ].join("\n")), header(manifest));
   });
 });
 

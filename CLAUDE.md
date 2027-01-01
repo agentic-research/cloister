@@ -29,9 +29,9 @@ on Cloudflare Workers in production.
 That is the workerd gateway: one driver plus the MCP features, and today the
 home of most of core (ADR-0081). **Core** is what every deployment guarantees:
 the declaration, authority, credentials, audit, confinement policy and content
-addressing. **Drivers** run bundles: compose, microVM and kubernetes each place
-a process, and workerd runs Workers inside one (ADR-0089). **Features** build on
-both.
+addressing. **Drivers** run bundles: compose, microVM, kubernetes and Cloud Run
+each place a process, and workerd runs Workers inside one (ADR-0089).
+**Features** build on both.
 
 `lint/layers.mjs` maps every source file to its layer: give a new file the right
 one, and a new core file a reason. Imports point inward, and core stays under

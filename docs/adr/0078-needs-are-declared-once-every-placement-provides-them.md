@@ -92,6 +92,9 @@ own pods, whoever makes it.
 Amended again 2027-01-01 (§4): Kubernetes gives a bundle its state by a claim,
 which one pod at a time has.
 
+Amended a third time 2027-01-01 (§10, §11): what `cluster lower` writes for
+Cloud Run says by which way a bundle leaves there, and as which user it starts.
+
 ## Context
 
 Cloister is a hypervisor, and a hypervisor of hypervisors. The gateway runs
@@ -865,7 +868,7 @@ of each bundle what holds it, or that nothing does.
 | the gateway's workerd, wherever the rendered config is served | workerd's `internet` as its Worker's `globalOutbound`, which admits public addresses alone | the no-network Worker as its `globalOutbound` ([ADR-0013](0013-slice-grant-enforcement.md)) |
 | microvm | nothing: refused when `cluster.toml` is parsed. ley-line-open's broker is the engineering (`ley-line-open-e2c5ce`) | the guest: it is started without socket hijacking (ADR-0070), so it has the channels its connections name, and no other network |
 | kubernetes, knative | what the platform gives: its pods leave for any address, and no policy of cloister's holds them | a NetworkPolicy on what its pods may call: the pods its connections reach, and port 53 of any address, where names are looked up ([ADR-0070](0070-placements-and-channel-strength.md) §4, amended 2026-12-30). The cluster's network must enforce it |
-| cloudRun | what the platform gives: a workload leaves for any address | nothing yet. `inspect` reading what a plan says of a workload's way out is the engineering |
+| cloudRun | what the platform gives: a workload leaves for any address. One that calls a service inside its project's network leaves by that network, whose operator gives it a way out ([ADR-0070](0070-placements-and-channel-strength.md) §2, amended 2027-01-01) | nothing yet, as the file `cluster lower` writes says. `inspect` reading what a plan says of a workload's way out is the engineering |
 
 The gateway calls out for its vault alone
 ([ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)).
@@ -1000,7 +1003,7 @@ so without it a bundle would listen on one engine and fail on another.
 | knative | `runAsUser: 0`, and the runtime's other rights dropped by their names, since Knative 1.24.0 refuses a Service that gives its container one | as on kubernetes |
 | microvm | the guest: its program is root of a kernel of its own | nothing: what a guest's root may do, it may do to that kernel |
 | process | nothing: refused when its launch plan is written, since a process of the host's runs as whoever started it | nothing, for the same reason |
-| cloudRun | what the platform gives a program whose image starts as root. An image that names another user runs as that one there, and nothing says so yet | the platform: its containers have none of root's rights over the instance they run on, and escalation is off |
+| cloudRun | what the platform gives a program whose image starts as root. An image that names another user runs as that one there, which the file that `cluster lower` writes says (since 2027-01-01) | the platform: its containers have none of root's rights over the instance they run on, and escalation is off |
 
 The rights are CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, SETGID and SETUID, and
 NET_BIND_SERVICE for such a port (`cli/lib/cluster/privileges.mjs`). A bundle

@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Lower a bundle placed on Cloud Run to Terraform (ADR-0070 §2, amendment of
+// 2027-01-01): a service, or a job when the bundle runs to completion, under a
+// service account of its own, with what lets that account read its secrets and
+// call the bundles it calls. One file a bundle, for its operator to read, keep
+// with their own and apply. Nothing here runs Terraform, and nothing reads the
+// file again: `inspect --env` holds the plan that it renders to cluster.toml.
+//
+// A service's address is known once Google has made the service. So where a
+// bundle calls another of its module, the address is a reference to the
+// other's resource, and Terraform makes that one first. Of two bundles that
+// call each other neither can be first, and a service that is described
+// elsewhere is no resource here. Their address is the one that Google says it
+// gives a service of that name.
+//
+// What the module is given, such as its region, is a variable for its operator
+// to declare, and the file's header names each.
+
+import { createHash } from "node:crypto";
+import { posix } from "node:path";
+import { httpVersionsOf } from "../app-protocol.mjs";
+import { isLocalBuild, parseImageRef } from "../oci-artifact.mjs";
+import {
+  addressPieces, connectionsNamedIn, envSource, isBundleTarget, isExposed, listenAddresses, placementFor, placementManifest, placementName, portsFor, secretIn, targetLabel,
+} from "./connections.mjs";
+import { placedEnvRows } from "./hosts.mjs";
+import { addressInSecret, addressesOf, boundTo, headerOf, limitsOf, requireWorkload, workloadImage } from "./lowered-file.mjs";
+import { dnsLabelProblem, serviceNameProblem } from "./names.mjs";
+import { callsOutside } from "./outside.mjs";
+import { needsRoot } from "./privileges.mjs";
+import { expression, template, terraformText, textProblem } from "./terraform-text.mjs";
+
+/** The port a service is reached at, by https, whichever its container listens on. */
+const REACHED = 443;
+
+/** What Cloud Run names a service's one port, by the version of HTTP it serves there. */
+const WIRES = Object.freeze({ "art.http": "http1", "art.http2": "h2c" });
+
+/**
+ * The variables Cloud Run sets in a container itself, and takes from no
+ * workload ("The environment variables defined in the container runtime
+ * contract are reserved and cannot be set"). A test holds them to the ones
+ * `inspect` knows as the platform's (facts/mappings/google.json).
+ */
+export const SET_BY_CLOUD_RUN = Object.freeze({
+  service: ["PORT", "K_SERVICE", "K_REVISION", "K_CONFIGURATION"],
+  job: ["CLOUD_RUN_JOB", "CLOUD_RUN_EXECUTION", "CLOUD_RUN_TASK_INDEX", "CLOUD_RUN_TASK_ATTEMPT", "CLOUD_RUN_TASK_COUNT"],
+});
+
+/** A secret of Secret Manager, in the service's own project or a named one, and a version of it. */
+const SECRET = /^(?:projects\/[A-Za-z0-9.:-]+\/secrets\/)?[A-Za-z0-9_-]{1,255}$/;
+const VERSION = /^(?:latest|[1-9][0-9]*)$/;
+
+/** A text that ends where a host begins, in a URL of a scheme that has no TLS. */
+const PLAIN_URL = /(?:^|[^a-z0-9+.-])(http|ws):\/\/(?:[^/?#@\s]*@)?$/i;
+
+const TOKENS = "https://docs.cloud.google.com/run/docs/authenticating/service-to-service";
+
+/** What a bundle's resources are called in the module: its own name, which no other bundle has. */
+const localName = (name) => (/^[0-9]/.test(name) ? `_${name}` : name);
+
+const LIST = new Intl.ListFormat("en");
+/** Names in words, each quoted. */
+const listed = (names) => LIST.format(names.map((name) => `"${name}"`));
+
+const comesTo = (items) => (items.length ? [...items, ""] : []);
+
+/**
+ * The id of the service account for a workload called `name`. Google takes one
+ * of 6 to 30 characters, so a shorter name says where it runs, and a longer one
+ * is cut and told from another by eight digits of its SHA-256.
+ */
+function accountId(name) {
+  if (name.length < 6) return `${name}-cloud-run`;
+  return name.length <= 30 ? name : `${name.slice(0, 21)}-${createHash("sha256").update(name).digest("hex").slice(0, 8)}`;
+}
+
+/** What the service or job of `bundle` and its account are called in `env`. Throws by name where Google takes no such name, or two bundles would share an account. */
+function calledIn(bundle, job, { bundles, env }) {
+  const name = placementName(bundle, env);
+  const called = `is called ${JSON.stringify(name)} in env "${env}"`;
+  // "must begin with letter, and cannot end with hyphen; must contain fewer than 50 characters"
+  const problem = serviceNameProblem(name) ?? (job || name.length < 50 ? null : `is ${name.length} characters (at most 49)`);
+  if (problem) {
+    throw new Error(`bundle "${bundle.name}" ${called}, and Cloud Run takes no ${job ? "job" : "service"} of that name: it ${problem}. Its placement row's \`name\` says what it is called there`);
+  }
+  const account = accountId(name);
+  const other = bundles.find((b) => b.name !== bundle.name && placementFor(b, env) === "cloudRun" && accountId(placementName(b, env)) === account);
+  if (other) {
+    throw new Error(
+      `bundle "${bundle.name}" ${called} and bundle "${other.name}" ${JSON.stringify(placementName(other, env))}, and both would run as the service account "${account}". ` +
+        "Each has an account of its own: give one of the two placement rows another `name`",
+    );
+  }
+  return { name, account };
+}
+
+/** The one port a service of `bundle` serves in `env`, with what Cloud Run names it. Throws by name where there is no such port. */
+function servedPort(bundle, env) {
+  const where = `bundle "${bundle.name}"`;
+  const ports = portsFor(bundle, env).filter(isExposed);
+  if (ports.length !== 1) throw new Error(`${where} exposes ${ports.length} ports, and a Cloud Run service serves exactly one`);
+  const [port] = ports;
+  const [version] = httpVersionsOf(port.appProtocol) ?? [];
+  if (!version) throw new Error(`${where} port "${port.name}" speaks "${port.appProtocol}", which Cloud Run has no wire for: a service serves HTTP only`);
+  if (port.port !== REACHED) {
+    throw new Error(
+      `${where} port "${port.name}" is dialled on ${port.port} in cluster.toml, but a Cloud Run service is reached on port ${REACHED}. Add a [[bundles.placements.ports]] row to its ` +
+        `placement for env "${env}" with name = "${port.name}" and port = ${REACHED}: the bundle's port stays what the workload listens on`,
+    );
+  }
+  return { ...port, wire: WIRES[version] };
+}
+
+/**
+ * The bundles that `bundle` calls in `env`, each with the connection that
+ * reaches it. There is one, since a service has one port and no two connections
+ * of a bundle reach the same one:
+ *
+ *   beside   its file is in the directory of this one, which Terraform reads
+ *            as one module, so its service is a resource here
+ *   first    it is beside, and does not call `bundle` back, itself or through
+ *            another, so Terraform can make it first
+ *   inside   it is reached from inside the project's network alone
+ */
+function calleesOf(bundle, { byName, connections, env }) {
+  const moduleOf = (b) => (placementFor(b, env) === "cloudRun" && placementManifest(b, env) !== "" ? posix.dirname(placementManifest(b, env)) : null);
+  const called = (name) => connections.filter((c) => c.from === name).flatMap((c) => {
+    const target = c.targets.find((t) => t.env === env);
+    return target ? [{ connection: c.name, target }] : [];
+  });
+  const home = moduleOf(bundle);
+  const reaches = (from, to, seen = new Set([from])) => called(from).some(({ target }) => {
+    if (!isBundleTarget(target) || seen.has(target.bundle) || moduleOf(byName.get(target.bundle)) !== home) return false;
+    seen.add(target.bundle);
+    return target.bundle === to || reaches(target.bundle, to, seen);
+  });
+  return called(bundle.name).map(({ connection, target }) => {
+    const said = `bundle "${bundle.name}": connection "${connection}" reaches ${targetLabel(target)}`;
+    if (!isBundleTarget(target)) throw new Error(`${said} in env "${env}", and nothing lowers such a connection for Cloud Run yet`);
+    const callee = byName.get(target.bundle);
+    const kind = placementFor(callee, env);
+    if (kind !== "cloudRun") {
+      throw new Error(`${said}, which is placed "${kind}" for env "${env}". An address across placements needs LLO's broker, which nothing lowers yet`);
+    }
+    const beside = moduleOf(callee) === home;
+    return {
+      connection, bundle: callee.name, name: placementName(callee, env), beside, first: beside && !reaches(callee.name, bundle.name), inside: servedPort(callee, env).expose !== "edge",
+    };
+  });
+}
+
+/** The address of `callee` in each form an address token has (`ADDRESS_FORMS`), in pieces. */
+function addressOf({ bundle, name, first }) {
+  const uri = `google_cloud_run_v2_service.${localName(bundle)}.uri`;
+  const predicted = [`${name}-`, expression("var.project_number"), ".", expression("var.region"), ".run.app"];
+  const host = first ? [expression(`trimprefix(${uri}, "https://")`)] : predicted;
+  return { URL: first ? [expression(uri)] : ["https://", ...predicted], HOST: host, PORT: [String(REACHED)], ADDR: [...host, `:${REACHED}`] };
+}
+
+/**
+ * What the program of `bundle` is started with: its command and arguments, and
+ * a block for each variable, each address in them as `callees` are reached.
+ * `literal`, `bound`, `unset` and `secrets` are what the header says of them,
+ * and `reads` the secrets it is given, each once.
+ */
+function startOn(bundle, { callees, env, kind, listen }) {
+  const where = `bundle "${bundle.name}"`;
+  const { external } = bundle.kind;
+  const addresses = listenAddresses(bundle, env);
+  const pieces = (declared, what) => addressPieces(declared, `${where} ${what}`, addresses);
+  const reached = (connection, what) => {
+    const callee = callees.find((c) => c.connection === connection);
+    if (!callee) throw new Error(`${where} ${what}: connection "${connection}" has no target for env "${env}"`);
+    return addressOf(callee);
+  };
+  const written = (all, what) => {
+    const problem = textProblem(all.map((piece) => (typeof piece === "string" ? piece : "-")).join(""));
+    if (problem) throw new Error(`${where} ${what} ${problem}`);
+    return template(all);
+  };
+  const text = (declared, what) => written(pieces(declared, what).flatMap((piece, i, all) => {
+    if (typeof piece === "string") return [piece];
+    const scheme = PLAIN_URL.exec(all[i - 1])?.[1].toLowerCase();
+    if (scheme) {
+      throw new Error(
+        `${where} ${what} dials connection "${piece.connection}" by ${scheme}, which has no TLS, and a Cloud Run service is reached by https alone` +
+          (scheme === "http" ? `. Write \${CLOISTER_CONNECTION_URL_${piece.connection}} in place of the scheme and the address: it is the whole URL, with each placement's own scheme` : ""),
+      );
+    }
+    return reached(piece.connection, what)[piece.form];
+  }), what);
+
+  const said = { literal: [], bound: [], unset: [], secrets: [] };
+  const tell = (label, named) => (named.length > 0 ? said.bound : said.literal).push(named.length > 0 ? `${label}: ${addressesOf(named)}, in the text cluster.toml gives` : label);
+  const args = (external.args ?? []).map((arg, i) => {
+    const what = `args[${i}]`;
+    if (arg === "") throw new Error(`${where} ${what} is empty, and Terraform's provider for Google leaves out an argument that is`);
+    if (connectionsNamedIn(arg).length > 0) tell(what, connectionsNamedIn(arg));
+    return text(arg, what);
+  });
+  const rows = [];
+  const reads = new Set();
+  for (const row of placedEnvRows(bundle)) {
+    const what = `env "${row.name}"`;
+    const source = envSource(row, bundle, env);
+    const named = connectionsNamedIn(row.value ?? "");
+    if (SET_BY_CLOUD_RUN[kind].includes(row.name)) {
+      const own = source === "value" ? pieces(row.value ?? "", what) : [];
+      if (row.name !== "PORT" || own.length !== 1 || own[0] !== String(listen)) {
+        throw new Error(
+          `${where} ${what}: Cloud Run sets that variable itself, and takes it from no workload` + (row.name === "PORT" ? `. It is ${listen} there, where the bundle listens, and cluster.toml gives it another value` : ""),
+        );
+      }
+      said.unset.push(`env PORT: Cloud Run sets it itself, to ${listen}`);
+    } else if (source === "secret") {
+      const { secret, key, placed } = secretIn(row, bundle, env);
+      if (!SECRET.test(secret) || !VERSION.test(key)) {
+        throw new Error(
+          `${where} ${what}: secret "${secret}" version "${key}" cannot name a secret of Secret Manager and a version of it, which is a number or latest` +
+            (placed.secret && placed.key ? "" : `. If it goes by another name or version in env "${env}", a [[bundles.placements.secrets]] row says so`),
+        );
+      }
+      rows.push({ type: "env", body: [["name", row.name], { type: "value_source", body: [{ type: "secret_key_ref", body: [["secret", secret], ["version", key]] }] }] });
+      reads.add(secret);
+      said.secrets.push(
+        `env ${row.name}: ${key === "latest" ? "the latest version" : `version ${key}`} of secret "${secret}" in Secret Manager` +
+          `${key === "latest" ? ", read when an instance starts" : ""}. Its value is not in cluster.toml${addressInSecret(row, named)}`,
+      );
+    } else if (source === "connection") {
+      rows.push({ type: "env", body: [["name", row.name], ["value", written([...reached(row.connection, what).URL, row.path ?? ""], what)]] });
+      said.bound.push(`env ${row.name}: ${boundTo(row)}`);
+    } else {
+      rows.push({ type: "env", body: [["name", row.name], ["value", text(row.value ?? "", what)]] });
+      tell(`env ${row.name}`, named);
+    }
+  }
+  return { command: external.entryPoint ? [written([external.entryPoint], "entryPoint")] : [], args, rows, reads: [...reads], said };
+}
+
+/**
+ * One bundle placed on Cloud Run as the Terraform of its service or job.
+ *
+ * @param {object} bundle a validated bundle (the zod shape)
+ * @param {{bundles: Array, connections: Array, env: string, lock?: object, declared: object}} cluster as
+ *   `kubernetesWorkload` takes them (emit-workload.mjs)
+ * @returns {string} the file, with a header saying where each part came from
+ */
+export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {}, declared }) {
+  const { external, source } = requireWorkload(bundle, lock, declared);
+  const { image, pinnedBy } = workloadImage(source);
+  const where = `bundle "${bundle.name}"`;
+  if (bundle.workerdServiceName) {
+    throw new Error(`${where} names the Worker "${bundle.workerdServiceName}", and a workerd dials its peers by plain HTTP, which no Cloud Run service answers. Nothing lowers one there yet`);
+  }
+  if (isLocalBuild(image)) {
+    throw new Error(`${where} runs the local build "${image}", which names no registry, and Cloud Run pulls each image from one. Push it, and name it there as the bundle's image`);
+  }
+  const kind = external.runs === "job" ? "job" : "service";
+  const { name, account } = calledIn(bundle, kind === "job", { bundles, env });
+  const container = (bundle.placements ?? []).find((p) => p.env === env)?.container || bundle.name;
+  const unnamed = dnsLabelProblem(container);
+  if (unnamed) throw new Error(`${where}: its placement row for env "${env}" calls its container ${JSON.stringify(container)}, and Cloud Run takes a DNS label: it ${unnamed}`);
+  const port = kind === "job" ? null : servedPort(bundle, env);
+  const callees = calleesOf(bundle, { byName: new Map(bundles.map((b) => [b.name, b])), connections, env });
+  const inward = callees.filter((c) => c.inside).map((c) => c.bundle);
+  const { command, args, rows, reads, said } = startOn(bundle, { callees, env, kind, listen: port?.listen });
+  const limits = limitsOf(bundle);
+
+  // An image is named by a tag or by a digest there, never by both.
+  const { registry, repository, digest } = parseImageRef(image);
+  const id = localName(bundle.name);
+  const resource = (type, label, body, note) => ({ type: "resource", labels: [type, label], note, body });
+  const member = ["member", expression(`google_service_account.${id}.member`)];
+  const run = [
+    ["service_account", expression(`google_service_account.${id}.email`)],
+    ...(inward.length
+      ? [{
+        type: "vpc_access",
+        note: [`${listed(inward)} ${inward.length === 1 ? "answers" : "answer"} only what comes by the project's network.`],
+        body: [["egress", "ALL_TRAFFIC"], { type: "network_interfaces", body: [["subnetwork", expression("var.subnetwork")]] }],
+      }]
+      : []),
+    {
+      type: "containers",
+      body: [
+        ["name", container],
+        ["image", digest ? `${registry === null ? "" : `${registry}/`}${repository}@${digest}` : image],
+        ...(command.length ? [["command", command]] : []),
+        ...(args.length ? [["args", args]] : []),
+        ...(port ? [{ type: "ports", body: [["name", port.wire], ["container_port", port.listen]] }] : []),
+        ...rows,
+        ...(Object.keys(limits).length
+          ? [{
+            type: "resources",
+            // "if 'resources' is set, this field must be explicitly set to true to preserve the default behavior"
+            ...(port ? { note: ["With cpu_idle it has a CPU only while it answers, as a service with no limits does."] } : {}),
+            body: [...(port ? [["cpu_idle", true]] : []), ["limits", limits]],
+          }]
+          : []),
+      ],
+    },
+  ];
+  // The grants that are made before it starts: to read its secrets, and to call
+  // each service that is there before it.
+  const granted = [
+    ...(reads.length ? [`google_secret_manager_secret_iam_member.${id}`] : []),
+    ...callees.filter((c) => c.first || !c.beside).map((c) => `google_cloud_run_v2_service_iam_member.${id}_calls_${c.bundle}`),
+  ];
+  const blocks = [
+    resource("google_service_account", id, [["account_id", account], ["display_name", name]]),
+    ...(reads.length
+      ? [resource("google_secret_manager_secret_iam_member", id, [
+        ["for_each", expression(`toset([${reads.map((secret) => `"${secret}"`).join(", ")}])`)], ["secret_id", expression("each.value")], ["role", "roles/secretmanager.secretAccessor"], member,
+      ])]
+      : []),
+    resource(`google_cloud_run_v2_${kind}`, id, [
+      ["name", name],
+      ["location", expression("var.region")],
+      ...(port ? [["ingress", port.expose === "edge" ? "INGRESS_TRAFFIC_ALL" : "INGRESS_TRAFFIC_INTERNAL_ONLY"]] : []),
+      ...(port?.expose === "edge" ? [["invoker_iam_disabled", true]] : []),
+      { type: "template", body: port ? run : [{ type: "template", body: run }] },
+      ...(granted.length ? [["depends_on", granted.map(expression)]] : []),
+    ]),
+    ...callees.map((c) => resource("google_cloud_run_v2_service_iam_member", `${id}_calls_${c.bundle}`, [
+      ["name", c.beside ? expression(`google_cloud_run_v2_service.${localName(c.bundle)}.name`) : c.name],
+      ["location", c.beside ? expression(`google_cloud_run_v2_service.${localName(c.bundle)}.location`) : expression("var.region")],
+      ["role", "roles/run.invoker"],
+      member,
+    ], [`Connection "${c.connection}": it may call "${c.bundle}"${c.inside ? "" : ", as anyone may while the invoker check there is off"}.`])),
+  ];
+
+  const predicted = callees.filter((c) => !c.first).map((c) => c.bundle);
+  const callers = [...new Set(connections.filter((c) => c.targets.some((t) => t.env === env && t.bundle === bundle.name)).map((c) => c.from))];
+  const header = headerOf({
+    name: bundle.name, env, what: `a Cloud Run ${kind}`, external, source, pinnedBy, starts: "when it is deployed",
+    declared: [...said.literal, ...Object.keys(limits).map((field) => `its ${field} limit`)],
+    written: said.bound,
+    unwritten: said.unset,
+    provide: [
+      "var.region: the region it runs in",
+      ...(inward.length ? ["var.subnetwork: a subnetwork of that region with Private Google Access"] : []),
+      ...(predicted.length ? [`var.project_number: the number of its project, which is in the address of ${listed(predicted)}`] : []),
+      ...callees.filter((c) => !c.beside).map((c) => `the service "${c.name}", which is "${c.bundle}" there, in the same project and region: make it before you apply this`),
+      ...said.secrets,
+    ],
+    tail: [
+      ...(kind === "job"
+        ? [`Applying this makes the job and does not run it: \`gcloud run jobs execute ${name}\` does.`]
+        : port.expose === "edge"
+          ? ["Anyone may call it (expose = \"edge\"). To let only the accounts that are granted", "roles/run.invoker on it call it, remove invoker_iam_disabled."]
+          : [
+            "It is reached from inside the project's network alone (expose = \"cluster\"), by the accounts that",
+            `are granted roles/run.invoker on it. Its declared callers: ${callers.length ? listed(callers) : "none"}.`,
+          ]),
+      "",
+      ...comesTo(inward.length
+        ? ["Cloud Run answers 403 to a call that carries no ID token, so its program sends one of this", `account's with each call of ${listed(inward)}:`, TOKENS]
+        : []),
+      ...comesTo(callsOutside(bundle)
+        ? inward.length ? ["It calls hosts outside (outside = \"any\"), and all that it sends leaves by that subnetwork, so its", "network needs a way out, such as a Cloud NAT gateway."] : []
+        : ["Nothing here keeps its program from hosts outside, and cluster.toml does not say that it calls any", "(ADR-0078 §10)."]),
+      ...(needsRoot(bundle)
+        ? ["It needs root (needsRoot), and it starts as the user that its image names: one that names another", "user than root does not have it there (ADR-0078 §11)."]
+        : ["It starts as the user that its image names. Nothing here takes root's rights from an image that", "names none (ADR-0078 §11)."]),
+    ],
+  });
+  return terraformText(header, blocks);
+}

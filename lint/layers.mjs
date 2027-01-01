@@ -99,6 +99,10 @@ export const LAYERS = Object.freeze({
   // How a workload is held to what its bundle declares (ADR-0074 §4). `inspect`
   // asks it of a plan, and the kubernetes driver of a manifest.
   "cli/lib/cluster/bundle-start.mjs": "core/declaration",
+  // What a file that `cluster lower` writes says of its bundle: the image, what
+  // pins it, and where each part came from (ADR-0074 §7). Two drivers write
+  // such files, and a driver imports only core and itself.
+  "cli/lib/cluster/lowered-file.mjs": "core/declaration",
   "cli/lib/cluster/names.mjs": "core/declaration",
   "cli/lib/cluster/lockfile.mjs": "core/declaration",
   // Where a command finds the declaration and its lock (ADR-0026).
@@ -298,6 +302,10 @@ export const LAYERS = Object.freeze({
   // command, its args and env values, and the escape that writes a value as
   // declared.
   "cli/lib/cluster/kubelet-values.mjs": "driver/kubernetes",
+  // Cloud Run: a bundle as the Terraform of its service or job (ADR-0070 §2),
+  // and that language, written as Terraform reads it.
+  "cli/lib/cluster/emit-cloud-run.mjs": "driver/cloud-run",
+  "cli/lib/cluster/terraform-text.mjs": "driver/cloud-run",
 
   // ── features ───────────────────────────────────────────────────────────
   "src/routes/mcp.ts": "feature/mcp-gateway",
