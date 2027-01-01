@@ -1080,22 +1080,13 @@ const GATEWAY_STARTS = {
     const variables = (service) => Object.fromEntries((service?.environment ?? []).map((e) => [e.slice(0, e.indexOf("=")), e.slice(e.indexOf("=") + 1)]));
     return { args: edge.command, environment: variables(edge), dialled: variables(caller).GATEWAY_URL };
   },
-  kubernetes: (toml) => inDir(toml, async (dir) => {
-    const { written } = await lowerDir({ root: dir, env: "kubernetes" });
-    const started = Object.fromEntries(written.map((file) => [file, objectsIn(readFileSync(join(dir, file), "utf8")).find(({ kind }) => kind === "Deployment").spec.template.spec.containers[0]]));
-    const variables = (container) => Object.fromEntries((container?.env ?? []).map(({ name, value }) => [name, value]));
-    return { args: started["edge.yaml"].args, environment: variables(started["edge.yaml"]), dialled: variables(started["caller.yaml"]).GATEWAY_URL };
-  }),
 };
-
-/** The placement row of bundle `name` by `kind`, in an environment of that name. */
-const placedBy = (kind, name) => [[kind, kind, ...(kind === "compose" ? [] : [`${name}.yaml`])]];
 
 test("each placement that starts the gateway's host gives it the name a connection declared into it is dialled by (ADR-0075 §18)", async () => {
   assert.deepEqual(Object.keys(GATEWAY_STARTS), [...GATEWAY_PLACEMENTS]);
   for (const kind of GATEWAY_PLACEMENTS) {
-    const caller = api({ name: "caller", placed: placedBy(kind, "caller"), env: [["GATEWAY_URL", "gateway"]] });
-    const toml = [HEAD, gateway({ placed: placedBy(kind, "edge") }), caller, connection("caller", "gateway", [[kind, "edge", "http"]])].join("");
+    const caller = api({ name: "caller", placed: [[kind, kind]], env: [["GATEWAY_URL", "gateway"]] });
+    const toml = [HEAD, gateway({ placed: [[kind, kind]] }), caller, connection("caller", "gateway", [[kind, "edge", "http"]])].join("");
     const { environment, dialled } = await GATEWAY_STARTS[kind](toml);
     assert.equal(environment[GATEWAY_BINDINGS.names], new URL(dialled).hostname, kind);
   }
@@ -1104,7 +1095,7 @@ test("each placement that starts the gateway's host gives it the name a connecti
 test("each placement that starts the gateway's host gives it the authority of the address of each binding that leaves it (ADR-0075 §18)", async () => {
   assert.deepEqual(Object.keys(GATEWAY_STARTS), [...GATEWAY_PLACEMENTS]);
   for (const kind of GATEWAY_PLACEMENTS) {
-    const toml = [HEAD, gateway({ env: [["API", "api"]], placed: placedBy(kind, "edge") }), api({ placed: placedBy(kind, "api") }), connection("edge", "api", [[kind, "api", "http"]])].join("");
+    const toml = [HEAD, gateway({ env: [["API", "api"]], placed: [[kind, kind]] }), api(), connection("edge", "api", [[kind, "api", "http"]])].join("");
     const { args, environment } = await GATEWAY_STARTS[kind](toml);
     const flags = addressFlags(args);
     assert.deepEqual(flags.map((f) => f.service), [`${GATEWAY_WORKER}.API`], kind);

@@ -247,13 +247,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
   const { driverNotes, levelNotes } = await import("../lib/cluster/k8s-privileges.mjs");
   const { cluster, lock: resolved } = await readResolvedCluster(root);
   const lock = resolved ?? {};
-  // What the gateway serves is written with its bundle, by cluster.toml as it is now,
-  // whatever gateway/ holds (ADR-0090 §4).
-  const { placementFor, secretBorne, secretReads } = await import("../lib/cluster/connections.mjs");
-  const { gatewayHost } = await import("../lib/cluster/gateway-host.mjs");
-  const { servedGateway } = await import("../lib/cluster/generate.mjs");
-  const served = placementFor(gatewayHost(cluster), env) === "kubernetes" ? await servedGateway(root, { cluster, lock: resolved }) : undefined;
-  const lowering = { cluster, lock, env, served, readManifest: (path) => readFileSync(resolve(root, path), "utf8") };
+  const lowering = { cluster, lock, env, readManifest: (path) => readFileSync(resolve(root, path), "utf8") };
   const { files, applies, checked, references, unreferenced, unread, startNotes, edgePorts, levels, drivers, published, images: manifests } = lowerK8s(lowering);
   // A microvm bundle's connection into a kubernetes bundle, dialled at the
   // target Service's node port through LLO's broker (cloister-55424e).
@@ -270,6 +264,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
   // What the containers' own strings say about the graph, and what could not
   // be read. cluster.toml may already account for two of them: a connection
   // whose address it says is in a secret, and a variable it says reads one.
+  const { secretBorne, secretReads } = await import("../lib/cluster/connections.mjs");
   const inSecret = secretBorne(cluster.bundles, env);
   const reads = secretReads(cluster.bundles, env);
   const found = {
@@ -320,7 +315,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
     );
   }
   writeUnder(out, writes);
-  return { bridged, published, files: files.map((f) => f.path), run: run.map((f) => f.path), applies, checked, ...found, notes, lacks: served?.notes ?? [] };
+  return { bridged, published, files: files.map((f) => f.path), run: run.map((f) => f.path), applies, checked, ...found, notes };
 }
 
 /** What a refusal ends the command with: 2 when it was called wrongly, else 1. */
@@ -460,8 +455,6 @@ export async function main(argv, deps = {}) {
       // What the containers' own env, args and command say about the graph, whom
       // the manifests admit to each edge port, and which of them name a level.
       for (const note of written.notes) for (const line of noteLines(note)) log(line);
-      // What the cluster lacks that the gateway written here runs, as `generate` says it.
-      for (const lack of written.lacks) errLog(`cloister cluster k8s: ${lack}`);
       for (const e of written.bridged) {
         log(
           `cloister cluster k8s: bridged: ${e.dialer === e.from ? e.from : `${e.from} (a Worker inside ${e.dialer})`} → ${e.to}.${e.port} through host 127.0.0.1:${e.hostPort} ` +

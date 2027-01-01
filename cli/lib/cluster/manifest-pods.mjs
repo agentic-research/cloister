@@ -3,13 +3,11 @@
 // cli/lib/cluster/manifest-pods.mjs — the pods a manifest's objects run
 // (ADR-0070 §2).
 //
-// `cluster k8s` copies an operator's manifest, and checks what it says of its
-// pods: the images they run or have as volumes (ADR-0083 §5), the addresses
+// `cluster k8s` copies an operator's manifest unchanged, and checks what it says
+// of its pods: the images they run or have as volumes (ADR-0083 §5), the addresses
 // they are told (manifest-addresses.mjs), what they call and who calls them
 // (manifest-policies.mjs), and what they keep and ask for (k8s-privileges.mjs).
 // Each check reads the pods here, so none passes over one that another reads.
-
-import { posix } from "node:path";
 
 import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
 import { isObject } from "./manifest-objects.mjs";
@@ -20,14 +18,13 @@ const POD_TEMPLATE = Object.freeze(["spec", "template", "spec"]);
  * The objects that carry a pod spec, where it is, and the `resource` that each
  * is at the API server. Data, so a workload kind this does not know is an entry
  * to add, and an unknown one is simply not read: nothing is checked of its pods,
- * and nothing is assumed about them. One that `renewsPods` makes its pods anew once
- * its template has changed, where its operator has not told it to wait.
+ * and nothing is assumed about them.
  */
 export const WORKLOADS = Object.freeze([
   { group: "", kind: "Pod", resource: "pods", path: ["spec"] },
-  { group: "apps", kind: "Deployment", resource: "deployments", path: POD_TEMPLATE, renewsPods: true },
-  { group: "apps", kind: "StatefulSet", resource: "statefulsets", path: POD_TEMPLATE, renewsPods: true },
-  { group: "apps", kind: "DaemonSet", resource: "daemonsets", path: POD_TEMPLATE, renewsPods: true },
+  { group: "apps", kind: "Deployment", resource: "deployments", path: POD_TEMPLATE },
+  { group: "apps", kind: "StatefulSet", resource: "statefulsets", path: POD_TEMPLATE },
+  { group: "apps", kind: "DaemonSet", resource: "daemonsets", path: POD_TEMPLATE },
   { group: "apps", kind: "ReplicaSet", resource: "replicasets", path: POD_TEMPLATE },
   { group: "", kind: "ReplicationController", resource: "replicationcontrollers", path: POD_TEMPLATE },
   { group: "batch", kind: "Job", resource: "jobs", path: POD_TEMPLATE },
@@ -67,20 +64,6 @@ export function podsIn(objects) {
     });
   }
   return pods;
-}
-
-/**
- * What `container` of a pod that `podsIn` gives has at `path`: the mount, and the
- * volume it is of, by its `name`. Undefined where nothing is there. A path may end in a
- * slash. A StatefulSet's pod is given the set's own claim (`claimed`) before a volume of
- * the same name.
- */
-export function mountedAt({ object, spec }, container, path) {
-  const mount = list(container.spec.volumeMounts).find((one) => posix.resolve("/", String(ownMember(one, "mountPath"))) === path);
-  if (mount === undefined) return undefined;
-  const name = ownMember(mount, "name");
-  const claimed = list(ownMember(object.spec, "volumeClaimTemplates")).some((one) => ownMember(ownMember(one, "metadata"), "name") === name);
-  return { mount, name, claimed, volume: claimed ? undefined : list(spec.volumes).find((one) => ownMember(one, "name") === name) };
 }
 
 /**

@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { bundle, declared, gatewayBundle, lowered } from "../fixtures/kubernetes-cluster.mjs";
+import { bundle, declared, lowered } from "../fixtures/kubernetes-cluster.mjs";
 import { editYaml, objectIn, objectsIn } from "../fixtures/parsed.mjs";
 
 /** What `cluster k8s` makes of `bundles`, from the manifests `cluster lower` writes, each changed by its `edit`, and of these `extra` files beside them. */
@@ -128,18 +128,6 @@ test("no program is given a right by which it could change what holds it there, 
     [NAMESPACE, 1, '"patch", "delete" on "namespaces"; "patch" on "*/status"'], [POLICIES, 1, '"patch", "delete" on "networkpolicies"'],
     [[QUOTAS, ADDRESS, TAKEN], 1, '"patch" on "*/status"'], [MORE, 2, '"bind", "escalate" on "roles"; "bind" on "clusterroles"'],
   ));
-});
-
-test("a program in the gateway's bundle is given no right to change what the gateway serves, and another bundle's may change its own ConfigMaps", async () => {
-  const may = (rules, of) => saidOf([of], { app: holding(role(...rules), binding()) });
-  const configMaps = (...verbs) => rule("", "configmaps", verbs);
-  const SERVES = "change what the gateway serves";
-  for (const verb of ["update", "patch", "delete", "deletecollection"]) {
-    assert.deepEqual(await may([configMaps("get", verb)], gatewayBundle("app")), lets([SERVES, 0, `"${verb}" on "configmaps"`]), verb);
-    assert.deepEqual(await may([configMaps("get", verb)], bundle("app")), [], verb);
-  }
-  assert.deepEqual(await may([configMaps("get", "list", "watch", "create")], gatewayBundle("app")), [], "what it makes beside that, and reads, is its own");
-  assert.deepEqual(await may([rule("*", "configmaps", "*")], gatewayBundle("app")), lets([SERVES, 0, '"*" on "configmaps"']));
 });
 
 test("a rule gives what the API server takes it to give: an exact name, in lower case, or a star alone", async () => {

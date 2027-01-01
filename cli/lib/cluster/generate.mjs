@@ -91,22 +91,6 @@ export async function renderGateway(cluster, generatedBackends, { template = GAT
 }
 
 /**
- * What the gateway of the cluster directory `root` serves by its `cluster` and its
- * `lock`, as `readResolvedCluster` reads them: the texts of its two files, as
- * `generateClusterArtifacts` writes them, their digest, and what the operator is told
- * that the cluster lacks (`notes`).
- *
- * @param {string} root
- * @param {{cluster: object, lock: object | null}} read
- * @returns {Promise<{gateway: string, gatewayConfig: string | null, digest: string, notes: string[]}>}
- */
-export async function servedGateway(root, { cluster, lock }) {
-  const generatedBackends = await lockedGeneratedBackends(lock ?? {}, clusterFiles(root).lock);
-  const rendered = await renderedFrom(root, () => renderGateway(cluster, generatedBackends, { warn: () => {} }));
-  return { ...rendered, digest: servedDigest(rendered), notes: lackedBy(cluster, rendered.gateway) };
-}
-
-/**
  * Write, or with `check` only compare, what a cluster directory runs from:
  * canonical cluster.toml, the gateway's declaration (gateway/gateway.json,
  * ADR-0090), the workerd config of the bundle that runs the gateway
@@ -243,13 +227,13 @@ function staleConfig(root, lock, rendered) {
  */
 export async function gatewayDrift(root) {
   try {
-    const { cluster, lock } = await lockedCluster(root);
-    const { gateway, gatewayConfig, digest, notes } = await servedGateway(root, { cluster, lock });
+    const { cluster, lock, generatedBackends } = await lockedCluster(root);
+    const { gateway, gatewayConfig } = await renderedFrom(root, () => renderGateway(cluster, generatedBackends, { warn: () => {} }));
     const host = gatewayHost(cluster);
     return {
       stale: [staleDeclaration(root, lock, gateway), staleConfig(root, lock, gatewayConfig)].filter((problem) => problem !== null),
-      notes,
-      served: host === null ? null : { bundle: host.name, digest },
+      notes: lackedBy(cluster, gateway),
+      served: host === null ? null : { bundle: host.name, digest: servedDigest({ gateway, gatewayConfig }) },
     };
   } catch (error) {
     if (error instanceof ClusterGenerationError) return { stale: [error.message], notes: [], served: null };

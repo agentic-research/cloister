@@ -59,7 +59,6 @@ import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
 import { dialerOf, placedConnections, placedEnvRows } from "./hosts.mjs";
 import { securityContext } from "./k8s-privileges.mjs";
-import { loweredGateway } from "./manifest-gateway.mjs";
 import { loweredState } from "./manifest-state.mjs";
 import { isApiServer } from "./outside.mjs";
 import { needsRoot, rightsOf } from "./privileges.mjs";
@@ -435,8 +434,6 @@ function admitted(callers, bridges, kept) {
  * One kubernetes-placed bundle as a manifest: a Deployment and a Service, or
  * a Job when the bundle runs to completion, the claim that holds the state it
  * declares, and a NetworkPolicy that opens its ports with `expose = "edge"`.
- * The gateway's has what the gateway serves, by a ConfigMap that `cluster k8s`
- * writes.
  *
  * @param {object} bundle a validated bundle (the zod shape)
  * @param {{bundles: Array, connections: Array, env: string, lock?: object, declared: object}} cluster the
@@ -458,9 +455,6 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
   const labels = () => ({ [LABEL]: name });
   const metadata = () => ({ name, namespace: name, labels: labels() });
   const state = loweredState(bundle, { namespace: name, labels: labels() });
-  const gateway = loweredGateway(bundle);
-  const volumeMounts = [state, gateway].flatMap(({ container: given }) => given.volumeMounts ?? []);
-  const volumes = [state, gateway].flatMap(({ pod: given }) => given.volumes ?? []);
 
   const container = {
     name,
@@ -469,11 +463,11 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
     ...(ports.length ? { ports: ports.map((p) => ({ name: p.name, containerPort: p.listen })) } : {}),
     ...(rows.length ? { env: rows } : {}),
     ...(resources.limits ? { resources } : {}),
-    ...(volumeMounts.length ? { volumeMounts } : {}),
+    ...state.container,
     securityContext: securityContext({ root: needsRoot(bundle), rights: rightsOf(bundle, env) }, "kubernetes"),
   };
   const calls = apiCalls(name, { byName, connections, env });
-  const pod = { automountServiceAccountToken: calls.length > 0, containers: [container], ...state.pod, ...(volumes.length ? { volumes } : {}) };
+  const pod = { automountServiceAccountToken: calls.length > 0, containers: [container], ...state.pod };
   const objects = [...state.objects];
   if (job) {
     objects.push({
@@ -528,7 +522,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
     name, env, external, source, literal, bound, secrets, inside, pinnedBy, resources,
     what: [...new Set(objects.map(({ kind }) => `a ${kind}`))].join(", ").replace(/, (?=[^,]*$)/, () => " and "),
     tail: [
-      ...state.lines, ...gateway.lines, ...rightsLines(bundle), "", ...tokenLines(calls, "kubernetes"), "",
+      ...state.lines, ...rightsLines(bundle), "", ...tokenLines(calls, "kubernetes"), "",
       ...admitted(callers, bridges, kept), ...(edge.length ? ["", ...opened(policy, edge.map((p) => p.name), kept)] : []),
     ],
   });

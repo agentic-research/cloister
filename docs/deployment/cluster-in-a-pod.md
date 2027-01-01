@@ -117,9 +117,9 @@ declares it: a Deployment and a Service on Kubernetes (a Job instead, for
 a bundle declared `runs = "job"`), with a claim for
 [the state it declares](#a-bundles-state-on-kubernetes), or a Knative Service.
 It never overwrites a manifest that exists. `cluster k8s` holds each manifest to
-the declared ports and connections, copies it, and adds its namespace, its
-NetworkPolicies and, for a bundle placed `kubernetes`, a ResourceQuota. Beside
-[the gateway's](#the-gateway-on-kubernetes) it writes what that serves. It reads a manifest as `kubectl` does, a list of any kind and a
+the declared ports and connections, copies it unchanged, and adds its
+namespace, its NetworkPolicies and, for a bundle placed `kubernetes`, a
+ResourceQuota. It reads a manifest as `kubectl` does, a list of any kind and a
 `<<` merge included, and refuses what it cannot read alike, by
 its line. Beside them it writes `apply.sh`, which
 applies each directory, `leftovers.sh`, which lists the bundles on the cluster
@@ -470,57 +470,6 @@ delete what it ran as before. When it leaves `knative`, delete its Knative
 Service before you apply the new directory: Knative keeps a core Service of the
 same name, and takes yours back.
 
-#### The gateway on Kubernetes
-
-The bundle that runs the gateway is placed as any other is, by a row of its
-`[[bundles.placements]]`:
-
-```toml
-[[bundles.placements]]
-env = "prod"
-kind = "kubernetes"
-manifest = "cloister-router.yaml"
-```
-
-No registry holds its image, which `task image` builds from this repository.
-Push it to one that your cluster pulls from, write its name there as the
-bundle's `image`, and run `cloister cluster resolve`, which pins it. On kind,
-`kind load docker-image cloister:0.1.0 --name <cluster>` gives it to the node,
-and no registry is needed.
-
-`cluster k8s` writes what the gateway serves from `cluster.toml` as it is now,
-beside its manifest: one ConfigMap, `cloister-gateway`, which `cluster lower`
-has the gateway's container mount at `/etc/cloister`. You don't run
-`cluster generate` first. The gateway reads it once, as it starts, so the copy
-of its manifest says in an annotation of its pods which it is. After an edit of
-a route, two commands bring the new files and a pod that serves them:
-
-```sh
-cloister cluster k8s --env prod --out k8s
-sh k8s/apply.sh --context <context>
-```
-
-One pod at a time has the gateway's state, so it is away for a second or two
-while one ends and the next starts. Where nothing that it serves has changed,
-its pod stays. `kubectl diff -f k8s/cloister-router -n cloister-router` shows an
-edit before it is applied. To go back, undo the edit in `cluster.toml` and apply
-that: `kubectl rollout undo` brings an earlier pod back, and not what it served.
-
-A configuration value is an env row of the gateway's bundle, and a secret has
-its name in a `[[bundles.placements.secrets]]` row, as another bundle's has. Its
-port is `expose = "edge"`, and what leads callers there from outside the cluster
-is yours to add to the manifest, such as an Ingress. The gateway answers to its
-Service's name and to an address; any other name, such as that Ingress's host,
-goes in the env row `ALLOWED_HOSTS`.
-
-What a bundle needs that Kubernetes does not give is refused by name, such as a
-workspace, or a port that is served on loopback alone. This repository's own
-gateway dials bundles that need both, so its cluster is not placed there whole.
-And an edge between two bundles there is held by a NetworkPolicy: a connection
-that asks for more, as the gateway's to notme does here
-(`minStrength = "capability"`), is refused until it asks for `"policy"`
-([ADR-0070](../adr/0070-placements-and-channel-strength.md) §3).
-
 ## Where inputs run (ADR-0030 §A5, ADR-0089 §5)
 
 Per ADR-0030, `cluster.toml [inputs.*]` blocks carry an optional
@@ -647,15 +596,9 @@ task smoke:compose-serves -- agent-cluster   # a scaffold of a recipe
 For podman, `task image:load ENGINE=podman` loads the image, which is built in
 Docker all the same, and `task smoke:compose-serves -- podman` runs the check.
 
-`task smoke:lowered-gateway` places the same gateway on a new kind cluster, with
-an authority of its own in notme's place, and edits what it serves there: a
-route that is taken out is served no more by the pod that the next apply starts,
-which has the state of the one before it. It needs kind 0.32 or newer, kubectl,
-Docker and the gateway's image.
-
-CI runs both on every pull request, the first for this repository's cluster on
-both engines and for a scaffold of each recipe that declares an input. The gate
-(`task lint`) starts no container. It runs the code the image's build makes, beside a stand-in
+CI runs it on every pull request, for this repository's cluster on both engines
+and for a scaffold of each recipe that declares an input. The gate (`task lint`)
+starts no container. It runs the code the image's build makes, beside a stand-in
 for each server the gateway's host dials, and asks that gateway what it answers
 with a lease and with none (`gen/test/emit-workerd-code.test.mjs`).
 

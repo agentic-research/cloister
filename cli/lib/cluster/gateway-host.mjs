@@ -16,9 +16,8 @@
 // one whose own Worker is named GATEWAY_WORKER, the Worker config.capnp, the
 // template, runs the built code as. `runsGateway` (hosts.mjs) says which, for
 // the graph too: its config is the one the rails read. The parser holds it to
-// what that needs (`assertGatewayHost`). The compose placement mounts the
-// directory (emit-compose.mjs), and the Kubernetes one a ConfigMap of its two
-// files (manifest-gateway.mjs). This module reads only cluster.toml: the
+// what that needs (`assertGatewayHost`), and the compose placement mounts the
+// directory (emit-compose.mjs). This module reads only cluster.toml: the
 // template is the workerd driver's (gateway-config.mjs), and the render
 // refuses a template whose built Worker has another name, so the two cannot
 // drift apart.
@@ -67,11 +66,12 @@ export const GATEWAY_BINDINGS = Object.freeze({
 });
 
 /**
- * The placements that give the gateway's host its directory at GATEWAY_MOUNT.
- * A microVM guest's root file system will carry it when the gateway runs as
- * one, and Knative is not given the state that the gateway keeps (ADR-0090 §4).
+ * The placements that give the gateway's host its directory at
+ * GATEWAY_MOUNT. The Kubernetes lowering will give it by a ConfigMap, and a
+ * microVM guest's root file system will carry the directory when the gateway
+ * runs as one (ADR-0090 §4).
  */
-export const GATEWAY_PLACEMENTS = Object.freeze(["compose", "kubernetes"]);
+export const GATEWAY_PLACEMENTS = Object.freeze(["compose"]);
 
 const CITE = "ADR-0090 §4";
 
@@ -161,7 +161,7 @@ export function assertGatewayHost(cluster) {
     if (GATEWAY_PLACEMENTS.includes(kind)) continue;
     throw new Error(
       `${name} runs the gateway's Worker, and ${says}, which does not give it its gateway/ directory at ` +
-        `${GATEWAY_MOUNT}: only ${GATEWAY_PLACEMENTS.map((k) => `"${k}"`).join(" and ")} do, and its workerd ` +
+        `${GATEWAY_MOUNT}: only ${GATEWAY_PLACEMENTS.map((k) => `"${k}"`).join(" and ")} does, and its workerd ` +
         `would stop at start, with no config to serve (${CITE})`,
     );
   }

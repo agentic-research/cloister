@@ -14,9 +14,8 @@
 // declares that it calls that server, and nowhere else (manifest-tokens.mjs). A
 // manifest holds no object that is the whole cluster's (manifest-scope.mjs), and lets
 // no program undo what holds it (manifest-rights.mjs). What it starts its bundle with
-// (manifest-starts.mjs), the state it gives that (manifest-state.mjs) and what the
-// gateway serves (manifest-gateway.mjs) are the bundle's, and `holdManifests` refuses
-// each of them with the rest, all at once.
+// (manifest-starts.mjs) and the state it gives that (manifest-state.mjs) are the
+// bundle's, and `holdManifests` refuses either with the rest, all at once.
 //
 // A bundle may have pods that no manifest shows: a controller makes them, or its
 // own program does. So the Namespace that `cluster k8s` writes has the API server
@@ -28,7 +27,6 @@
 
 import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
 import { documentText, yamlNode } from "../yaml-text.mjs";
-import { GATEWAY_MOUNT } from "./gateway-host.mjs";
 import { metadataOf } from "./k8s-policies.mjs";
 import { otherWaysIn } from "./knative-routes.mjs";
 import { podsIn } from "./manifest-pods.mjs";
@@ -264,13 +262,11 @@ const ANEW = "A manifest that `cloister cluster lower` wrote is written anew onc
  * what is their node's, keep a right of root's that their bundle does not declare
  * (§12), or hold a token for the API server that it does not say it calls (§14), and
  * those that start their bundle with something else than it declares (ADR-0074 §4),
- * or do not give it its state as it declares that (ADR-0078 §4), or, where it is the
- * gateway's, what that serves (ADR-0090 §4). Each object, pod and container is named at
- * once, with what to write.
+ * or do not give it its state as it declares that (ADR-0078 §4). Each object, pod
+ * and container is named at once, with what to write.
  *
- * @param {Array<{name: string, kind: "kubernetes" | "knative", runsGateway: boolean, namespace: string, publishes?: string, root: boolean, rights: string[], callsApi: boolean,
+ * @param {Array<{name: string, kind: "kubernetes" | "knative", namespace: string, publishes?: string, root: boolean, rights: string[], callsApi: boolean,
  *   differs: ReturnType<typeof import("./manifest-starts.mjs").heldStart>["differs"], unkept: ReturnType<typeof import("./manifest-state.mjs").heldState>["differs"],
- *   unserved: ReturnType<typeof import("./manifest-gateway.mjs").heldGateway>["differs"],
  *   files: Array<{label: string, objects: Array<object>}>}>} bundles `namespace`:
  *   the bundle's, or "" where its Knative Service states none. `publishes`: the name
  *   of that Service, where its port has expose = "edge". `callsApi`: whether a
@@ -360,12 +356,6 @@ export function holdManifests(bundles, env) {
     ...problem(
       `a bundle is given its state at ${STATE_PATH}, by a claim of that state's name, and one pod at a time has the claim (ADR-0078 §4). These say otherwise:`,
       (objects, { unkept }) => unkept.filter((one) => one.objects === objects),
-      (_, instead) => [...instead, ANEW],
-    ),
-    ...problem(
-      `the gateway has what it serves at ${GATEWAY_MOUNT}, which this command writes from cluster.toml, and its pod is made anew once that ` +
-        "has changed (ADR-0090 §4). These say otherwise:",
-      (objects, { unserved }) => unserved.filter((one) => one.objects === objects),
       (_, instead) => [...instead, ANEW],
     ),
   ];

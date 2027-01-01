@@ -96,28 +96,6 @@ export function stringScalar(text, { quoted = false, key = false } = {}) {
 }
 
 /**
- * A text that a file holds line by line, so that an edit of one of its lines is
- * one line where two files are compared.
- */
-export class TextBlock {
-  /** @param {string} text */
-  constructor(text) {
-    this.text = text;
-  }
-}
-
-/**
- * The scalar of a `TextBlock`: a literal block, whose lines are lines of the
- * file, where every reader takes each character of it as itself. Otherwise it is
- * double-quoted, as any string is.
- */
-function blockScalar({ text }) {
-  const node = stringScalar(text, { quoted: true });
-  if (text.search(ESCAPED) === -1) node.type = Scalar.BLOCK_LITERAL;
-  return node;
-}
-
-/**
  * A comment's text as the `yaml` package takes it: one comment line per line
  * of each entry, broken wherever any reader breaks a line, so text with a line
  * break in it stays a comment. The package writes `#` before each line, and an
@@ -128,14 +106,12 @@ export function commentText(lines) {
 }
 
 /**
- * The node of plain data: a string (`stringScalar`, or a `TextBlock`), an
- * integer, a BigInt, a boolean, an array, or a plain object, its keys in order.
- * Anything else is refused, `null` and a number that is not a safe integer among
- * them.
+ * The node of plain data: a string (`stringScalar`), an integer, a BigInt, a
+ * boolean, an array, or a plain object, its keys in order. Anything else is
+ * refused, `null` and a number that is not a safe integer among them.
  */
 export function yamlNode(value) {
   if (typeof value === "string") return stringScalar(value);
-  if (value instanceof TextBlock) return blockScalar(value);
   if (typeof value === "boolean" || typeof value === "bigint") return new Scalar(value);
   if (typeof value === "number") {
     if (!Number.isSafeInteger(value)) throw new Error(`yaml-text: ${value} is not an integer a file writes exactly`);
@@ -170,9 +146,6 @@ export function documentText(header, contents) {
   return text.replace(ESCAPED, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
-/** Plain data as a message shows it: each line of its YAML, indented. */
-export const indentedYaml = (value) => documentText([], yamlNode(value)).trimEnd().replace(/^/gm, "  ");
-
 const READ = Object.freeze({ uniqueKeys: true, intAsBigInt: true });
 
 /** A document as plain data. An alias is refused: no file here writes one. */
@@ -195,9 +168,8 @@ export function readYamlDocuments(text, { version = "1.2" } = {}) {
   return [...parseAllDocuments(text, { version, ...READ })].map((doc) => plainData(doc, "not a YAML stream"));
 }
 
-/** The plain data a reader gives back for `value`: every integer a BigInt, and a `TextBlock` its text. */
+/** The plain data a reader gives back for `value`: every integer a BigInt. */
 export function asRead(value) {
-  if (value instanceof TextBlock) return value.text;
   if (typeof value === "number") return BigInt(value);
   if (Array.isArray(value)) return value.map(asRead);
   if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, asRead(v)]));

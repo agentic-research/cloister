@@ -151,10 +151,6 @@ whatever you declare, so once you have taken a connection out of `cluster.toml`,
 applying the directory again refuses it. It reads rendered YAML, not Helm
 charts.
 
-The bundle that runs the gateway may be one of them. What the gateway serves is
-then a ConfigMap that `cluster k8s` writes from `cluster.toml`. After you edit a
-route, write the directory again and apply it, and a new pod serves the edit.
-
 The policies that select a pod add up, so a `NetworkPolicy` in your manifest is
 read too, and one that admits a caller or a call you have not declared is
 refused. A caller that is no bundle, such as an ingress controller, reaches a

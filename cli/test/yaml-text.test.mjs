@@ -10,7 +10,7 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 
-import { TextBlock, YAML_VERSIONS, asRead, readYamlDocuments, yamlStreamText } from "../lib/yaml-text.mjs";
+import { YAML_VERSIONS, asRead, readYamlDocuments, yamlStreamText } from "../lib/yaml-text.mjs";
 import { AWKWARD } from "./fixtures/awkward-strings.mjs";
 
 /** No reader takes one of these as written: a line break to YAML 1.1, or a character Go's readers refuse. */
@@ -59,24 +59,6 @@ test("each object is a document of its own, and only the first carries the heade
   const text = yamlStreamText(["Written by a test.", "Do not edit."], [{ kind: "A" }, { kind: "B" }], "probe");
   assert.equal(text, "# Written by a test.\n# Do not edit.\n\nkind: A\n---\nkind: B\n");
   assert.deepEqual(readYamlDocuments(text), [{ kind: "A" }, { kind: "B" }]);
-});
-
-test("a file's text is written line by line where every reader reads it so, and in quotes where one would not", () => {
-  const AS_WRITTEN = [
-    "", "\n", "\n\n", "a\n", "a", "a\n\n\n", "  indented first\nthen not\n", "\n  a blank line first\n", "a\n \nb\n", "a  \n\tb\t\n", "---\n...\n# no comment\n",
-    '{\n  "routes": [\n    1\n  ]\n}\n', "$HOME and %TAG and !x and &a *a\n",
-  ];
-  const quoted = ["nul\u0000\n", "a\u0085b\n", "a\u2028b\n", "cr\rhere\n", "crlf\r\nhere\n", "\ufeffa\n"];
-  const objects = [...AS_WRITTEN, ...quoted, ...AWKWARD].map((text) => ({ data: { "a.txt": new TextBlock(text), after: 1 } }));
-  const text = yamlStreamText(["h"], objects, "probe");
-  for (const version of YAML_VERSIONS) {
-    assert.deepEqual(readYamlDocuments(text, { version }), objects.map(asRead), `YAML ${version}`);
-  }
-  assert.deepEqual(objects.map(asRead).map(({ data }) => data["a.txt"]), [...AS_WRITTEN, ...quoted, ...AWKWARD]);
-  assert.doesNotMatch(text, UNREADABLE);
-  const written = (one) => yamlStreamText([], [{ data: new TextBlock(one) }], "probe");
-  assert.equal(written("{\n  a\n\n}\n"), "data: |\n  {\n    a\n\n  }\n");
-  for (const one of quoted) assert.equal(written(one).split("\n").length, 2, JSON.stringify(one));
 });
 
 test("a header line is a comment wherever any reader breaks a line, and never content", () => {

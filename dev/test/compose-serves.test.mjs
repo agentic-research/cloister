@@ -11,8 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
-import { WORK, askedOf, declaredTools, heldEdges, madeAnewWith } from "../compose-serves.mjs";
-import { withAuthority } from "../real-gateway.mjs";
+import { WORK, askedOf, declaredTools, heldEdges, madeAnewWith, withAuthority } from "../compose-serves.mjs";
 import { COMPOSE_RUNTIMES } from "../../cli/commands/cluster.mjs";
 import { listRecipes } from "../../cli/commands/init.mjs";
 import { readCluster } from "../../cli/lib/cluster/cluster-directory.mjs";
