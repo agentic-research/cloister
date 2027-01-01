@@ -2,12 +2,13 @@
 # that is lowered, applied to a real kind cluster, and then exercised.
 #
 # Hand-written on purpose. Lowering reads only cluster.toml: no plan, and no
-# rendered workload. Two of the YAML files beside it are the operator's own,
+# rendered workload. Three of the YAML files beside it are the operator's own,
 # for `reader`: what a lowered manifest refers to and never holds. Its
 # placement row lists them. store.yaml is the operator's too, and is all of
-# `store`'s manifest: lowering writes none where there is one. The last,
-# ledger.yaml, is a Service cloister does not place: no row lists it, and the
-# smoke applies it as its owner would. Every image is one public test image
+# `store`'s manifest: lowering writes none where there is one. No row lists the
+# other two, and the smoke applies each as its owner would: ledger.yaml is a
+# Service cloister does not place, and keeper-volume.yaml the volume that
+# `keeper`'s claim takes. Every image is one public test image
 # from the Kubernetes project that can serve HTTP, open a TCP connection, or
 # do nothing, depending on its arguments.
 #
@@ -59,6 +60,10 @@
 #
 # values declares no connection: its arguments and variables are read back
 # from its process, and must be what this file declares.
+#
+# keeper declares none either, and a state. One of its pods is deleted, and then
+# its template changes, and what each wrote there must be there in the end, one
+# after the other (ADR-0078 §4).
 #
 # published needs root, and keeps root's rights over its container's files and
 # users. The image starts every other as root too, and it keeps none (ADR-0078
@@ -358,6 +363,27 @@ value = "$(FIRST) $$(FIRST) $$$(FIRST) $(KUBERNETES_SERVICE_HOST) $HOME 0X1F -_1
 env = "local"
 kind = "kubernetes"
 manifest = "values.yaml"
+
+# Its program writes the name of its pod five times a second, and goes on for
+# five seconds once it is told to stop. So two pods that had its state at once
+# would write in turns. Its volume is a directory of another user's, where the
+# program may write by its pod's group alone: its image starts it as root, and it
+# keeps none of root's rights.
+[[bundles]]
+name = "keeper"
+kind = "external"
+tier = "cluster"
+
+[bundles.external]
+image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+entryPoint = "/bin/sh"
+args = ["-c", "trap 'sleep 5; exit' TERM; while :; do echo \"$HOSTNAME\" >> /data/log; sleep 0.2; done & wait"]
+state = "kept"
+
+[[bundles.placements]]
+env = "local"
+kind = "kubernetes"
+manifest = "keeper.yaml"
 
 [[connections]]
 from = "caller"

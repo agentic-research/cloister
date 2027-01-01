@@ -1,0 +1,29 @@
+# The volume that keeper's claim takes, for the kind smoke (dev/lowered-kind.sh).
+#
+# Hand-written, and no placement row lists it: a PersistentVolume is in no
+# namespace, so it is the whole cluster's, and whoever runs the cluster applies it
+# apart (ADR-0078 §15). It names the claim, so no other takes it, and it has the
+# access mode that `cluster lower` gives the claim (§4).
+#
+# The smoke makes the directory, on the one node that a kind cluster has here.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: kept
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadWriteOncePod
+  claimRef:
+    namespace: keeper
+    name: kept
+  persistentVolumeReclaimPolicy: Retain
+  local:
+    path: /kept
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: Exists

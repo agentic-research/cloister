@@ -114,8 +114,9 @@ cloister cluster k8s --env prod --out k8s     # checked, with what holds each bu
 
 `cluster lower` writes each manifest from the bundle as `cluster.toml`
 declares it: a Deployment and a Service on Kubernetes (a Job instead, for
-a bundle declared `runs = "job"`), or a Knative Service. It never
-overwrites a manifest that exists. `cluster k8s` holds each manifest to
+a bundle declared `runs = "job"`), with a claim for
+[the state it declares](#a-bundles-state-on-kubernetes), or a Knative Service.
+It never overwrites a manifest that exists. `cluster k8s` holds each manifest to
 the declared ports and connections, copies it unchanged, and adds its
 namespace, its NetworkPolicies and, for a bundle placed `kubernetes`, a
 ResourceQuota. It reads a manifest as `kubectl` does, a list of any kind and a
@@ -454,8 +455,8 @@ apply in another namespace with the namespace it left
 on where the bundle was placed:
 
 - **`kubernetes`:** its namespace, which is the bundle's own:
-  `kubectl delete namespace cart`. A volume its manifest claims goes too where
-  `kubectl get pv` gives it the reclaim policy `Delete`.
+  `kubectl delete namespace cart`. A volume its manifest claims, as for its
+  state, goes too where `kubectl get pv` gives it the reclaim policy `Delete`.
 - **`knative`:** its Knative Service, its policy, and whatever else its manifest
   held, since other bundles may be in the namespace:
   `kubectl delete -n shop service.serving.knative.dev/cart networkpolicy/cloister-calls-cart`.
@@ -789,11 +790,70 @@ state stays, and the command says where, for you to keep or remove
 ([ADR-0071](../adr/0071-who-owns-a-running-workload.md)). A cluster is known by
 its name, so take it down before you change that.
 
+### A bundle's state on Kubernetes
+
+A bundle placed `kubernetes` keeps the state it declares in a claim
+(`PersistentVolumeClaim`) of that name, in its own namespace:
+
+```toml
+[bundles.external]
+image = "docker.io/library/postgres:17"
+needsRoot = true
+state = "orders"
+
+[[bundles.external.env]]
+name = "PGDATA"
+value = "/data/pgdata"
+```
+
+`cluster lower` writes the claim, and a Deployment or Job whose container has it
+at `/data`
+([ADR-0078](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)
+§4). Of the claim, know this:
+
+- **How much it asks for is yours to write.** It says 1 GiB, and how much a
+  bundle keeps differs by environment. You may ask for more later where the
+  storage class lets a claim grow (`allowVolumeExpansion`), and never for less.
+- **It begins empty.** Docker and podman fill a new volume with what the image
+  has at that path. A new volume's root directory is root's, and the pod's group
+  may write there. So a program that is strict about who owns its directory
+  wants one of its own beneath `/data`, as `PGDATA` is above.
+- **One pod at a time has it** (`ReadWriteOncePod`), so that no two processes
+  write one store. Each pod ends before the next one starts, and the bundle
+  doesn't answer in between.
+- **It goes with its namespace.** What it kept is deleted too, where
+  `kubectl get pv` gives the volume the reclaim policy `Delete`.
+
+Where you declare a state for a bundle whose manifest exists, `cluster k8s`
+refuses the manifest and prints what to write in it. If you have not edited the
+manifest, delete it and run `cluster lower` again. The bundle is then changed in
+place.
+
+A bundle that you rename has another namespace, and its claim there begins
+empty. A claim also keeps the access mode it was made with. In both cases, give
+its volume to the new claim. Have the cluster keep the volume, delete the old
+claim with the pods that have it, and name the new one in the volume:
+
+```sh
+VOLUME=$(kubectl get persistentvolumeclaim orders -n db -o jsonpath='{.spec.volumeName}')
+kubectl patch persistentvolume "$VOLUME" -p '{"spec": {"persistentVolumeReclaimPolicy": "Retain"}}'
+kubectl delete namespace db
+kubectl patch persistentvolume "$VOLUME" -p '{"spec": {"accessModes": ["ReadWriteOncePod"], "claimRef": {"namespace": "store", "name": "orders", "uid": null, "resourceVersion": null}}}'
+sh k8s/apply.sh --context <context>
+```
+
+Here bundle `db` is now called `store`. A disk that is there already is given to
+a bundle in the same way: apply a PersistentVolume for it, apart from these
+manifests, with that access mode and a `claimRef` that names the claim.
+
+Knative and Cloud Run keep no state for a bundle yet, so `cluster.toml` is
+refused where it places one that declares a state there.
+
 ### Why `/data`
 
 `/data` is where every placement gives a bundle its declared state: compose
-mounts the volume there, and ley-line-open mounts a microVM guest's state
-there. Three files say the gateway keeps its store at `/data`, and each is
+mounts the volume there, a pod its claim, and ley-line-open a microVM guest's
+state. Three files say the gateway keeps its store at `/data`, and each is
 held to it:
 
 - [`cluster.toml`](../../cluster.toml): the gateway declares `state`. Lint

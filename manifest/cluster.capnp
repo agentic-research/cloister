@@ -661,14 +661,17 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a proces
   # anywhere else ends with the run.
   #
   # The value names the state, not the bundle: renaming the bundle keeps its
-  # state, and a new name starts empty. A perTenant bundle keeps one per
-  # tenant, "<state>-<tenant>". A name is a DNS-1123 label, which a compose
-  # volume, a guest state namespace and a Kubernetes claim all admit, and two
-  # bundles never name one state. Empty means the bundle keeps none.
+  # state, but on Kubernetes, where a claim is in a namespace of the bundle's
+  # name. A new name starts empty. A perTenant bundle keeps one per tenant,
+  # "<state>-<tenant>". A name is a DNS-1123 label, which a compose volume, a
+  # guest state namespace and a Kubernetes claim all admit, and two bundles
+  # never name one state. Empty means the bundle keeps none.
   #
   # Every placement gives it or refuses by name: compose mounts a named volume
-  # there; a microvm or process plan is refused until the pinned ley-line-open
-  # can give a guest its state (ley-line-open#600); kubernetes, knative and
+  # there, and kubernetes a claim of its name, which one pod at a time has. How
+  # much that claim asks for is its manifest's to say, since it differs by
+  # environment. A microvm or process plan is refused until the pinned
+  # ley-line-open can give a guest its state (ley-line-open#600). knative and
   # cloudRun are refused when cluster.toml is parsed.
   state @11 :Text $Traits.doc("The name of the state the bundle keeps across runs. Every placement gives it at /data or refuses the bundle. Empty means it keeps none.");
 

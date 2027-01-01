@@ -11,8 +11,8 @@
 // Two programs that write one store at once corrupt it, so one pod at a time has the
 // claim. By the access mode ReadWriteOncePod the cluster holds that itself, whoever
 // makes a pod. By another mode two pods may have it, and then what makes the bundle's
-// pods has to hold it. A StatefulSet does: it makes its next pod once the last is
-// gone. A Deployment does not wait for that.
+// pods has to make each once the last is gone. A StatefulSet does, and so does a Job
+// whose podReplacementPolicy is Failed. A Deployment does not wait for that.
 
 import { posix } from "node:path";
 
@@ -24,6 +24,7 @@ import { STATE_PATH, stateName } from "./state.mjs";
 
 const CLAIM = Object.freeze({ group: "", kind: "PersistentVolumeClaim" });
 const DEPLOYMENT = Object.freeze({ group: "apps", kind: "Deployment" });
+const JOB = Object.freeze({ group: "batch", kind: "Job" });
 const POD = Object.freeze({ group: "", kind: "Pod" });
 const STATEFUL_SET = Object.freeze({ group: "apps", kind: "StatefulSet" });
 
@@ -118,7 +119,11 @@ function atStatePath({ object, spec }, container) {
 }
 
 /** Whether `object` has one pod at most, and makes the next only once the last is gone. */
-const hasOnePod = (object) => isObject(object, POD) || (isObject(object, STATEFUL_SET) && (ownMember(object.spec, "replicas") ?? 1) <= 1);
+function hasOnePod(object) {
+  const given = (field) => ownMember(object.spec, field);
+  return isObject(object, POD) || (isObject(object, STATEFUL_SET) && (given("replicas") ?? 1) <= 1) ||
+    (isObject(object, JOB) && given("podReplacementPolicy") === "Failed" && (given("parallelism") ?? 1) <= 1);
+}
 
 /**
  * Whether a Deployment of one pod ends it before the next one is ready. It does by
@@ -178,8 +183,9 @@ export function heldState(bundle, { env, pods, files }) {
   for (const { file, modes } of found.filter((one) => !one.modes.includes(ONE_POD))) {
     differ(
       file.objects, `claim ${quoted(state)} has accessModes [${modes.join(", ")}], by which two pods may have it at once, and ${workload} may run two`,
-      `Write accessModes: [${ONE_POD}] in claim ${quoted(state)}. One that is on the cluster keeps the mode it was made with. There, let a StatefulSet of ` +
-        `one replica run the pod, which makes its next once the last is gone, and delete ${workload} before you apply that, since both would run.`,
+      `Write accessModes: [${ONE_POD}] in claim ${quoted(state)}. One that is on the cluster keeps the mode it was made with. For that one, have a StatefulSet of ` +
+        "one replica run the pod, or a Job with podReplacementPolicy: Failed: each makes its next pod once the last is gone. " +
+        `Delete ${workload} before you apply what replaces it, since both would run.`,
     );
   }
   if (found.length === 0 && claim === state) {

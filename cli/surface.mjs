@@ -599,6 +599,7 @@ export const COMMANDS = [
       "arguments, variables and limits, and whether it runs to completion. One that is missing or differs is refused by its name. What a manifest adds is its " +
       "operator's. The bundle is the manifest's only workload, or of several the one that has the bundle's name or the one its placement row " +
       "gives (name), and of that one's containers the only one, or the one the row names (container). " +
+      "The state that a kubernetes bundle declares is a claim of its name, which that container has at /data and one pod at a time has (ADR-0078 §4). A manifest that gives it another, or none, is refused, with what to write. " +
       "For both kinds, the in-cluster addresses in each container's " +
       "environment (resolved through envFrom, env, valueFrom and variable " +
       "references, for a ConfigMap or Secret that any manifest read in this run " +
@@ -619,7 +620,7 @@ export const COMMANDS = [
       "declared connection that neither a value nor a NetworkPolicy of the manifest names, or a port " +
       "with expose = \"edge\" at which the " +
       "manifest admits only the declared callers, a Namespace of a kubernetes bundle that asks for no " +
-      "level, what a manifest does not show of a bundle's start, a command or arguments that only the manifest states, " +
+      "level, what a manifest does not show of a bundle's start or of its state, a command or arguments that only the manifest states, " +
       "or what a manifest says to a driver of the cluster's for a volume (csi, volumeAttributes) (unknown). --fail-on refuses the " +
       "kinds it names, before anything is written. ADR-0069 §1, ADR-0070 §2-4. With --locked, an image that a container runs or a pod has " +
       "as a volume is refused where it has no digest, or is its bundle's by another digest, before anything is written. " +
@@ -678,7 +679,8 @@ export const COMMANDS = [
       "file the row lists in extraManifests, which is the operator's. On kubernetes: " +
       "a Deployment and a Service, or a Job when the bundle has runs = \"job\", and where it has " +
       "a port with expose = \"edge\" a NetworkPolicy that admits every source to it, for you to " +
-      "narrow. On knative: " +
+      "narrow. The state that a bundle there declares is a claim of its name, which its container has at /data " +
+      "and one pod at a time has (ADR-0078 §4): write in it how much this environment needs. On knative: " +
       "a Knative Service. A port is dialled on the number its placement row gives " +
       "([[bundles.placements.ports]]) and listened on at the bundle's own number, so a " +
       "Knative Service is dialled on 80 and a Kubernetes Service maps port to targetPort. " +

@@ -90,6 +90,7 @@ const MANIFEST_SCOPE = "cli/test/cluster/manifest-scope.test.mjs";
 const MANIFEST_RIGHTS = "cli/test/cluster/manifest-rights.test.mjs";
 const KNATIVE_ROUTES = "cli/test/cluster/knative-routes.test.mjs";
 const MANIFEST_STARTS = "cli/test/cluster/manifest-starts.test.mjs";
+const MANIFEST_STATE = "cli/test/cluster/manifest-state.test.mjs";
 const STATE = "cli/test/cluster/state.test.mjs";
 const WORKSPACE = "cli/test/cluster/workspace.test.mjs";
 const NO_DEV_MODE = "lint/test/no-dev-mode.test.mjs";
@@ -442,7 +443,7 @@ export const GUARANTEES = Object.freeze([
       },
       kubernetes: {
         checks: [
-          STATE_REFUSED,
+          test(MANIFEST_STATE, "a manifest that does not give its bundle the state it declares is refused, with what to write"),
           WORKSPACE_REFUSED,
           NOT_STATED,
           DECLARED_LATER,
