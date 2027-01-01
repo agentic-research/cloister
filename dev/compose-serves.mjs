@@ -38,7 +38,9 @@
 //      cluster.toml changes it; and each container, once it is killed, the
 //      gateway last. Each bundle serves through the gateway as it did: a
 //      gateway that went on running finds it where it is now, and so does one
-//      that was started while it was gone (ADR-0075 §24)
+//      that was started while it was gone (ADR-0075 §24). And the gateway
+//      alone, once a route is taken out of cluster.toml: it serves that one
+//      no more (ADR-0090 §4)
 //
 // A recipe whose gateway reaches no notme admits no call whatever key it is
 // given (ADR-0053), so it is checked as far as 4.
@@ -445,19 +447,20 @@ async function main(argv) {
     check(lists(again), `each was killed and started again, the gateway last, and it lists ${names(again).length} of the ${wanted.length} tools`);
     allRun("once each was killed and started again");
 
-    // A route of the gateway's own is in no file that compose reads.
-    const moving = parseToml(readFileSync(join(dir, "cluster.toml"), "utf8"));
-    const relay = moving.routes.find(({ serviceBindingProxy: proxied }) => proxied?.binding === "NOTME");
-    if (relay) {
-      relay.path = relay.serviceBindingProxy.stripPrefix = "/moved";
-      writeFileSync(join(dir, "cluster.toml"), stringifyToml(moving));
-      cloister("cluster", "generate", "--dir", dir);
-      const before = containers();
-      await up();
-      madeAnew(before, [hostName], "`cloister cluster up` with a route of the gateway's moved in cluster.toml");
-      const moved = await until(30_000, () => page("/moved/internal/ca-bundle"), ({ status }) => status === 200);
-      check(moved.text === pinned.bundle, `the gateway serves that route where it is now (${moved.status})`);
-    }
+    // The gateway's routes are in no file that compose reads.
+    const edited = parseToml(readFileSync(join(dir, "cluster.toml"), "utf8"));
+    const registry = edited.routes.find(({ kind }) => kind === "wellKnownMcpRegistry");
+    const servers = `${registry.path}/v0.1/servers`;
+    const was = await page(servers);
+    edited.routes = edited.routes.filter((route) => route !== registry);
+    writeFileSync(join(dir, "cluster.toml"), stringifyToml(edited));
+    cloister("cluster", "generate", "--dir", dir);
+    const withIt = containers();
+    await up();
+    madeAnew(withIt, [hostName], "`cloister cluster up` with a route taken out of cluster.toml");
+    await until(60_000, () => page("/health"), ({ status }) => status === 200);
+    const is = await page(servers);
+    check(was.status === 200 && is.status === 404, `the gateway answers ${servers} with ${was.status}, and with ${is.status} once its route is taken out`);
   }
 
   let called = false;

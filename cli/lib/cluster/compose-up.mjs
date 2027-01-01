@@ -41,8 +41,11 @@
 //   - `cloister.image`: the image as the compose file names it;
 //   - `cloister.image.digest`: the content address that ran;
 //   - `cloister.image.by`: `pinned` (the compose file's digest) or `id` (the
-//     engine's image ID). Neither changes between runs of the same image, so
-//     the record never makes compose recreate a container.
+//     engine's image ID);
+//   - `cloister.gateway.digest`, on the gateway's: the digest of what it serves
+//     (ADR-0090 §4).
+// None changes between runs of the same image and the same gateway/, so the
+// record makes compose recreate a container only where what it runs has changed.
 // The next `up` reads them back, prints each digest that moved, and removes
 // the tag the previous local build ran under.
 //

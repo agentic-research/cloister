@@ -72,14 +72,14 @@ and listed, and the render refuses a key source the helper reads when the host
 declares none (ADR-0019, amended 2026-12-23).
 
 Each half records the template's digest, and the gateway refuses to start when
-they differ. It also binds `CLOISTER_AUTHORITIES` from the environment: the
-authority of each address the placement gives a binding, which every request
-through that binding names, since workerd sends a request's URL authority as its
-`Host` (`addressed`, `src/core-env.ts`). The placement sets it with the
-addresses (`hostStart`), and the gateway refuses to start without it (ADR-0075
-§18). Beside it the placement sets `CLOISTER_NAMES`, the name the gateway's host
-has on its network, which a declared connection into the gateway dials, or the
-empty text where it is reached by an address alone.
+they differ. Beside each address the placement sets two variables (`hostStart`,
+ADR-0075 §18): `CLOISTER_AUTHORITIES`, the authority a request through each
+binding names (`addressed`, `src/core-env.ts`), without which the gateway
+refuses to start, and `CLOISTER_NAMES`, the name its host has on its network, or
+the empty text where an address alone reaches it. The gateway reads `gateway/`
+once, as it starts: so a placement records the digest of both files
+(`servedDigest`) where its platform makes the gateway anew once that changes, as
+`cluster up` does in a label of its container (ADR-0090 §4).
 
 ## Inputs wire by capability, not by hand
 
