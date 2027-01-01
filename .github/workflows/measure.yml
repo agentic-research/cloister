@@ -6,6 +6,31 @@ name: measure
 permissions:
   contents: read
 jobs:
+  knative:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-knative
+      run: |
+        SECONDS=0
+        task smoke:lowered-knative
+        echo "took $SECONDS s"
   kind:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -27,14 +52,11 @@ jobs:
     - name: Dependencies
       run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
     - name: smoke:lowered-kind
-      run: 'SECONDS=0
-
+      run: |
+        SECONDS=0
         task smoke:lowered-kind
-
         echo "took $SECONDS s"
-
-        '
-  newest:
+  drafted:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -54,121 +76,8 @@ jobs:
         repo-token: ${{ secrets.GITHUB_TOKEN }}
     - name: Dependencies
       run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: files
+    - name: smoke:lowered-drafted
       run: |
-        mkdir -p /tmp/s5
-        cat > /tmp/s5/guide5.sh <<'END_OF_FILE'
-        # The guide's own commands for moving a state, taken out of the Markdown and run: a renamed bundle, and a claim made with another mode.
-        set +e
-        ROOT=$1; T=/tmp/g; mkdir -p $T; K="kubectl --context kind-known"; C="node $ROOT/bin/cloister.mjs"
-        kubectl config use-context kind-known > /dev/null
-        say() { echo; echo "== $*"; }
-        indent() { sed 's/^/  /' | cut -c1-420; }
-        for n in 1 2 3; do docker pull -q docker.io/library/postgres:17 > /dev/null 2>&1 && break; sleep 3; done
-        kind load docker-image --name known docker.io/library/postgres:17 > /dev/null 2>&1
-        node - "$ROOT" > $T/fences.json <<'JS'
-        const { readFileSync } = require("node:fs");
-        const root = process.argv[2];
-        const text = readFileSync(`${root}/docs/deployment/cluster-in-a-pod.md`, "utf8");
-        const part = text.slice(text.indexOf("### A bundle's state on Kubernetes"), text.indexOf("### Why `/data`"));
-        console.log(JSON.stringify([...part.matchAll(/```(toml|sh)\n([\s\S]*?)```/g)].map((m) => ({ of: m[1], text: m[2] }))));
-        JS
-        node -e 'const f = JSON.parse(require("fs").readFileSync("/tmp/g/fences.json")); console.log(f.map((x) => x.of + " " + x.text.split("\n").length).join(", ")); require("fs").writeFileSync("/tmp/g/facet.toml", f.find((x) => x.of === "toml").text); require("fs").writeFileSync("/tmp/g/move.sh", f.find((x) => x.of === "sh").text);'
-        declare_as() { # <bundle> <the state's other name>
-          { printf '[metadata]\nname = "shop"\nversion = "0.0.1"\n\n[[bundles]]\nname = "%s"\nkind = "external"\ntier = "cluster"\n\n' "$1"; cat $T/facet.toml
-            printf '\n[[bundles.external.env]]\nname = "POSTGRES_HOST_AUTH_METHOD"\nvalue = "trust"\n\n[[bundles.ports]]\nname = "sql"\nport = 5432\nappProtocol = "art.postgres"\nexpose = "cluster"\n\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "%s.yaml"\n' "$1"; } > $T/shop/cluster.toml
-        }
-        render() { rm -rf $T/shop/k8s; (cd $T/shop && $C cluster lower --env local > $T/said 2>&1; echo "  lower $?"; $C cluster k8s --env local --out k8s --fail-on unknown > $T/said 2>&1; echo "  k8s $?"; grep "say otherwise\|has accessModes\|Write accessModes" $T/said | indent); }
-        ready() { $K -n "$1" rollout status "$2" --timeout=90s 2>&1 | tail -1 | indent; for n in $(seq 60); do $K -n "$1" exec "$2" -- pg_isready -q -h 127.0.0.1 2>/dev/null && return; sleep 1; done; echo "  $1 does not answer"; $K -n "$1" get pods,pvc 2>&1 | indent; }
-        sql() { $K -n "$1" exec "$2" -- psql -qAt -U postgres -h 127.0.0.1 -c "$3" 2>&1 | indent; }
-        mkdir -p $T/shop
-        say "the guide's bundle, and a row"
-        declare_as db; render; sh $T/shop/k8s/apply.sh --context kind-known > /dev/null 2>&1; ready db deploy/db; sql db deploy/db "create table kept (note text); insert into kept values ('from db')"
-        say "the bundle renamed, and the guide's commands as they are written"
-        rm $T/shop/db.yaml; declare_as store; render
-        sed 's/<context>/kind-known/' $T/move.sh > $T/shop/move.sh; cat $T/shop/move.sh | indent
-        (cd $T/shop && bash -e move.sh 2>&1 | indent); ready store deploy/store; sql store deploy/store "select * from kept"
-        $K get persistentvolume --no-headers 2>&1 | indent
-        say "a claim made with another mode, in the same namespace"
-        $K create namespace old > /dev/null; printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: orders, namespace: old}\nspec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}\n---\napiVersion: v1\nkind: Pod\nmetadata: {name: first, namespace: old}\nspec: {containers: [{name: db, image: "docker.io/library/postgres:17", env: [{name: PGDATA, value: /data/pgdata}, {name: POSTGRES_HOST_AUTH_METHOD, value: trust}], volumeMounts: [{name: files, mountPath: /data}]}], volumes: [{name: files, persistentVolumeClaim: {claimName: orders}}]}\n' | $K apply -f - 2>&1 | indent
-        $K -n old wait --for=condition=Ready pod/first --timeout=90s 2>&1 | indent; for n in $(seq 60); do $K -n old exec first -- pg_isready -q -h 127.0.0.1 2>/dev/null && break; sleep 1; done; sql old first "create table kept (note text); insert into kept values ('by the other mode')"
-        rm $T/shop/store.yaml; sed 's/name = "store"/name = "old"/; s/store.yaml/old.yaml/' $T/shop/cluster.toml > $T/next; cp $T/next $T/shop/cluster.toml; render
-        sed 's/<context>/kind-known/; s/delete namespace db/delete pod\/first persistentvolumeclaim\/orders -n old/; s/-n db/-n old/; s/"namespace": "store"/"namespace": "old"/' $T/move.sh > $T/shop/move.sh; cat $T/shop/move.sh | indent
-        (cd $T/shop && bash -e move.sh 2>&1 | indent); ready old deploy/old; sql old deploy/old "select * from kept"; $K -n old get persistentvolumeclaim --no-headers 2>&1 | indent
-        true
-        END_OF_FILE
-    - name: cluster
-      run: |
-        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-    - name: guide
-      run: |
-        bash /tmp/s5/guide5.sh "$PWD"
-  oldest:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: files
-      run: |
-        mkdir -p /tmp/s5
-        cat > /tmp/s5/guide5.sh <<'END_OF_FILE'
-        # The guide's own commands for moving a state, taken out of the Markdown and run: a renamed bundle, and a claim made with another mode.
-        set +e
-        ROOT=$1; T=/tmp/g; mkdir -p $T; K="kubectl --context kind-known"; C="node $ROOT/bin/cloister.mjs"
-        kubectl config use-context kind-known > /dev/null
-        say() { echo; echo "== $*"; }
-        indent() { sed 's/^/  /' | cut -c1-420; }
-        for n in 1 2 3; do docker pull -q docker.io/library/postgres:17 > /dev/null 2>&1 && break; sleep 3; done
-        kind load docker-image --name known docker.io/library/postgres:17 > /dev/null 2>&1
-        node - "$ROOT" > $T/fences.json <<'JS'
-        const { readFileSync } = require("node:fs");
-        const root = process.argv[2];
-        const text = readFileSync(`${root}/docs/deployment/cluster-in-a-pod.md`, "utf8");
-        const part = text.slice(text.indexOf("### A bundle's state on Kubernetes"), text.indexOf("### Why `/data`"));
-        console.log(JSON.stringify([...part.matchAll(/```(toml|sh)\n([\s\S]*?)```/g)].map((m) => ({ of: m[1], text: m[2] }))));
-        JS
-        node -e 'const f = JSON.parse(require("fs").readFileSync("/tmp/g/fences.json")); console.log(f.map((x) => x.of + " " + x.text.split("\n").length).join(", ")); require("fs").writeFileSync("/tmp/g/facet.toml", f.find((x) => x.of === "toml").text); require("fs").writeFileSync("/tmp/g/move.sh", f.find((x) => x.of === "sh").text);'
-        declare_as() { # <bundle> <the state's other name>
-          { printf '[metadata]\nname = "shop"\nversion = "0.0.1"\n\n[[bundles]]\nname = "%s"\nkind = "external"\ntier = "cluster"\n\n' "$1"; cat $T/facet.toml
-            printf '\n[[bundles.external.env]]\nname = "POSTGRES_HOST_AUTH_METHOD"\nvalue = "trust"\n\n[[bundles.ports]]\nname = "sql"\nport = 5432\nappProtocol = "art.postgres"\nexpose = "cluster"\n\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "%s.yaml"\n' "$1"; } > $T/shop/cluster.toml
-        }
-        render() { rm -rf $T/shop/k8s; (cd $T/shop && $C cluster lower --env local > $T/said 2>&1; echo "  lower $?"; $C cluster k8s --env local --out k8s --fail-on unknown > $T/said 2>&1; echo "  k8s $?"; grep "say otherwise\|has accessModes\|Write accessModes" $T/said | indent); }
-        ready() { $K -n "$1" rollout status "$2" --timeout=90s 2>&1 | tail -1 | indent; for n in $(seq 60); do $K -n "$1" exec "$2" -- pg_isready -q -h 127.0.0.1 2>/dev/null && return; sleep 1; done; echo "  $1 does not answer"; $K -n "$1" get pods,pvc 2>&1 | indent; }
-        sql() { $K -n "$1" exec "$2" -- psql -qAt -U postgres -h 127.0.0.1 -c "$3" 2>&1 | indent; }
-        mkdir -p $T/shop
-        say "the guide's bundle, and a row"
-        declare_as db; render; sh $T/shop/k8s/apply.sh --context kind-known > /dev/null 2>&1; ready db deploy/db; sql db deploy/db "create table kept (note text); insert into kept values ('from db')"
-        say "the bundle renamed, and the guide's commands as they are written"
-        rm $T/shop/db.yaml; declare_as store; render
-        sed 's/<context>/kind-known/' $T/move.sh > $T/shop/move.sh; cat $T/shop/move.sh | indent
-        (cd $T/shop && bash -e move.sh 2>&1 | indent); ready store deploy/store; sql store deploy/store "select * from kept"
-        $K get persistentvolume --no-headers 2>&1 | indent
-        say "a claim made with another mode, in the same namespace"
-        $K create namespace old > /dev/null; printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: orders, namespace: old}\nspec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}\n---\napiVersion: v1\nkind: Pod\nmetadata: {name: first, namespace: old}\nspec: {containers: [{name: db, image: "docker.io/library/postgres:17", env: [{name: PGDATA, value: /data/pgdata}, {name: POSTGRES_HOST_AUTH_METHOD, value: trust}], volumeMounts: [{name: files, mountPath: /data}]}], volumes: [{name: files, persistentVolumeClaim: {claimName: orders}}]}\n' | $K apply -f - 2>&1 | indent
-        $K -n old wait --for=condition=Ready pod/first --timeout=90s 2>&1 | indent; for n in $(seq 60); do $K -n old exec first -- pg_isready -q -h 127.0.0.1 2>/dev/null && break; sleep 1; done; sql old first "create table kept (note text); insert into kept values ('by the other mode')"
-        rm $T/shop/store.yaml; sed 's/name = "store"/name = "old"/; s/store.yaml/old.yaml/' $T/shop/cluster.toml > $T/next; cp $T/next $T/shop/cluster.toml; render
-        sed 's/<context>/kind-known/; s/delete namespace db/delete pod\/first persistentvolumeclaim\/orders -n old/; s/-n db/-n old/; s/"namespace": "store"/"namespace": "old"/' $T/move.sh > $T/shop/move.sh; cat $T/shop/move.sh | indent
-        (cd $T/shop && bash -e move.sh 2>&1 | indent); ready old deploy/old; sql old deploy/old "select * from kept"; $K -n old get persistentvolumeclaim --no-headers 2>&1 | indent
-        true
-        END_OF_FILE
-    - name: cluster
-      run: |
-        kind create cluster --name known --wait 150s --image kindest/node:v1.32.2 > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-    - name: guide
-      run: |
-        bash /tmp/s5/guide5.sh "$PWD"
+        SECONDS=0
+        task smoke:lowered-drafted
+        echo "took $SECONDS s"

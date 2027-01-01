@@ -149,16 +149,15 @@ const following = (text, write) => editYaml(text, (docs) => {
 });
 
 test("what a refusal of a state says to write is what cluster lower writes, and is taken", async () => {
+  // But for the claim's label, which is its operator's to give it.
+  const unlabelled = (text) => { const docs = objectsIn(text); delete claimIn(docs).metadata.labels; return docs; };
+  const anew = unlabelled((await declared([db()], [])).manifests.db);
   for (const [what, [options]] of Object.entries(OTHERWISE)) {
     const { text, write } = await said(options);
-    await takes(what, { file: following(text, write) });
+    const file = following(text, write);
+    await takes(what, { file });
+    assert.deepEqual(unlabelled(file), anew, what);
   }
-  // All of it, for a manifest that has none: what `cluster lower` would write, but for the claim's label.
-  const { text, write } = await said(NO_STATE);
-  const docs = objectsIn(following(text, write));
-  const anew = objectsIn((await declared([db()], [])).manifests.db);
-  delete claimIn(anew).metadata.labels;
-  assert.deepEqual(docs, anew);
 });
 
 test("a mount is read as a cluster reads it: with a slash at its end, or of a directory in the volume", async () => {
@@ -223,14 +222,16 @@ test("one pod at a time has a state: by its claim's mode, or by what makes the p
 });
 
 test("a state may be the claim that a StatefulSet makes for its pod, by the name that it gives that", async () => {
+  const making = (name) => ({ volumeClaimTemplates: [{ metadata: { name }, spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: "1Gi" } } } }] });
   const own = (fields = {}) => (docs) => {
     take(docs, claimIn(docs));
-    as("StatefulSet", { volumeClaimTemplates: [{ metadata: { name: "state" }, spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: "1Gi" } } } }], ...fields })(docs);
+    as("StatefulSet", { ...making("state"), ...fields })(docs);
   };
-  await takes("its first pod's", { before: {}, now: { state: "state-db-0" }, edit: own() });
+  await takes("its first pod's", { now: { state: "state-db-0" }, edit: own() });
   // Each of its pods has a claim of its own.
   await takes("of three", { now: { state: "state-db-0" }, edit: own({ replicas: 3 }) });
   await takes("numbered from another", { now: { state: "state-db-5" }, edit: own({ ordinals: { start: 5 } }) });
+  await takes("a claim that the set does not make, beside one that it does", { edit: as("StatefulSet", making("cache")) });
   assert.deepEqual((await said({ edit: own() })).refused, ['StatefulSet "db" container "db" has claim "state-db-0" at /data, and "db" declares state "orders"']);
 });
 
@@ -251,7 +252,12 @@ test("where a manifest does not say which container is the bundle, its state is 
 });
 
 test("a claim that a bundle does not declare is its operator's", async () => {
-  await takes("a claim beside it", { before: {}, now: { state: "" }, edit: (docs) => { delete workloadIn(docs).spec.strategy; claimIn(docs).spec.accessModes = ["ReadWriteMany"]; } });
+  await takes("where it declares no state", { now: { state: "" }, edit: (docs) => { delete workloadIn(docs).spec.strategy; claimIn(docs).spec.accessModes = ["ReadWriteMany"]; } });
+  await takes("beside its state", { edit: (docs) => {
+    docs.push({ ...structuredClone(claimIn(docs)), metadata: { name: "cache", namespace: "db" }, spec: { accessModes: ["ReadWriteMany"], resources: { requests: { storage: "1Gi" } } } });
+    podIn(docs).volumes.push({ name: "cache", persistentVolumeClaim: { claimName: "cache" } });
+    containerIn(docs).volumeMounts.push({ name: "cache", mountPath: "/cache" });
+  } });
 });
 
 test("cluster lower and cluster k8s, on files: a state that is declared later is refused until the manifest gives it, in a file of its own too", async (t) => {

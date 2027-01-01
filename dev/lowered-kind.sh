@@ -336,9 +336,10 @@ must_keep() { # <bundle> <pod or deployment/name> <its rights> <what the attempt
   [ "$said" = "$expected" ] || fail "$1's program may do otherwise as root than cluster.toml says: \"$said\", not \"$expected\""
   echo "ok: $1 — $said"
 }
-# The pods in a bundle's namespace, by name.
-pods_of() { # <bundle>
-  k get pods -n "$1" -o jsonpath='{.items[*].metadata.name}'
+# The name of the pod that a bundle was given last. One that has ended may be
+# listed beside it for a while.
+last_pod() { # <bundle>
+  k get pods -n "$1" --sort-by=.metadata.creationTimestamp -o name | tail -n 1 | cut -d / -f 2
 }
 # Whether a bundle's program holds a token for the cluster's API server. Kubernetes
 # puts its account's at this path in each container of a pod whose manifest does
@@ -783,13 +784,13 @@ if [ "$SCENARIO" != "knative" ]; then
     k rollout status deployment/keeper -n keeper --timeout=180s
     must_keep keeper deployment/keeper "$NO_RIGHTS" refused
     must_hold keeper deployment/keeper "no token"
-    wrote="$(pods_of keeper)"
+    wrote="$(last_pod keeper)"
     k delete pod "$wrote" -n keeper
     k rollout status deployment/keeper -n keeper --timeout=180s
-    wrote+=$'\n'"$(pods_of keeper)"
+    wrote+=$'\n'"$(last_pod keeper)"
     k rollout restart deployment/keeper -n keeper
     k rollout status deployment/keeper -n keeper --timeout=180s
-    wrote+=$'\n'"$(pods_of keeper)"
+    wrote+=$'\n'"$(last_pod keeper)"
     for _ in $(seq 1 15); do
       said="$(k exec -n keeper deployment/keeper -- uniq /data/log 2>&1)" || true
       [ "$said" = "$wrote" ] && break

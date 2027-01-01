@@ -831,8 +831,9 @@ place.
 
 A bundle that you rename has another namespace, and its claim there begins
 empty. A claim also keeps the access mode it was made with. In both cases, give
-its volume to the new claim. Have the cluster keep the volume, delete the old
-claim with the pods that have it, and name the new one in the volume:
+its volume to the new claim. First have the cluster keep the volume. Then
+delete the old claim, with the pods that have it, and name the new one in the
+volume:
 
 ```sh
 VOLUME=$(kubectl get persistentvolumeclaim orders -n db -o jsonpath='{.spec.volumeName}')

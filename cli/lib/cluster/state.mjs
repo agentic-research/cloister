@@ -13,7 +13,7 @@
 // placement is refused here, when cluster.toml is parsed (assertStates).
 //
 // The name is the state's, not the bundle's: renaming the bundle keeps its
-// state, but on Kubernetes, where a bundle's claim is in a namespace of the
+// state, except on Kubernetes, where its claim is in a namespace of the
 // bundle's name. A new name starts empty. A perTenant bundle keeps one per
 // tenant, "<state>-<tenant>" (tenantStateName).
 //

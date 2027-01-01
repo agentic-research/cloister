@@ -108,8 +108,7 @@ function atStatePath({ object, spec }, container) {
   if (mount === undefined) return { has: "nothing" };
   const volume = ownMember(mount, "name");
   // A set's own claim is mounted by the name of its template, before a volume of that name.
-  const templates = isObject(object, STATEFUL_SET) ? list(ownMember(object.spec, "volumeClaimTemplates")) : [];
-  const own = templates.some((one) => within(one, "metadata", "name") === volume);
+  const own = list(ownMember(object.spec, "volumeClaimTemplates")).some((one) => within(one, "metadata", "name") === volume);
   const source = ownMember(list(spec.volumes).find((one) => ownMember(one, "name") === volume), "persistentVolumeClaim");
   const claim = own ? `${volume}-${object.metadata?.name}-${within(object.spec, "ordinals", "start") ?? 0}` : ownMember(source, "claimName");
   return {
@@ -188,7 +187,7 @@ export function heldState(bundle, { env, pods, files }) {
         `Delete ${workload} before you apply what replaces it, since both would run.`,
     );
   }
-  if (found.length === 0 && claim === state) {
+  if (found.length === 0) {
     notes.push({
       kind: "unknown",
       text: `${quoted(bundle.name)}: claim ${quoted(state)}, its state, is in none of its files, so whether one pod at a time has it is not read`,

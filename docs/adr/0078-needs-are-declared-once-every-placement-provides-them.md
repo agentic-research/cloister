@@ -232,12 +232,12 @@ placement gives it at `/data`, or refuses by name (§2):
 `/data` because that is where ley-line-open mounts a guest's state, so a
 bundle's image reads its state at one path whatever places it.
 
-The name is the state's, not the bundle's: renaming a bundle keeps its state
-(but on Kubernetes: below).
-It is a DNS-1123 label, which a compose volume, a ley-line-open namespace and
-a Kubernetes claim all admit. One state is kept by one bundle: two processes
-writing one SQLite store corrupt it, and ley-line-open admits one guest per
-namespace. A `perTenant` bundle keeps one per tenant, `<state>-<tenant>`.
+The name is the state's, not the bundle's: renaming a bundle keeps its state,
+except on Kubernetes (below). It is a DNS-1123 label, which a compose volume, a
+ley-line-open namespace and a Kubernetes claim all admit. One state is kept by
+one bundle: two processes writing one SQLite store corrupt it, and ley-line-open
+admits one guest per namespace. A `perTenant` bundle keeps one per tenant,
+`<state>-<tenant>`.
 
 `[storage]` is retired. The parser refuses it, and names, for each store the
 retired rule gave, the line that keeps it: `state = "cloister-do"` for the

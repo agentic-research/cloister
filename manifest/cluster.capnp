@@ -661,8 +661,8 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a proces
   # anywhere else ends with the run.
   #
   # The value names the state, not the bundle: renaming the bundle keeps its
-  # state, but on Kubernetes, where a claim is in a namespace of the bundle's
-  # name. A new name starts empty. A perTenant bundle keeps one per tenant,
+  # state, except on Kubernetes, where its claim is in a namespace of the
+  # bundle's name. A new name starts empty. A perTenant bundle keeps one per tenant,
   # "<state>-<tenant>". A name is a DNS-1123 label, which a compose volume, a
   # guest state namespace and a Kubernetes claim all admit, and two bundles
   # never name one state. Empty means the bundle keeps none.
