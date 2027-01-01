@@ -74,9 +74,9 @@
 //   SSL_CERT_FILE and SSL_CERT_DIR, each as this shell holds it, when it is
 //   set and not empty. The gateway asks for an https:// URL through
 //   config.capnp's "internet", which checks the server's certificate against
-//   the ones the place workerd runs in trusts (ADR-0013, amended
-//   2026-12-20). workerd reads those as it starts, where systems keep them or
-//   else where these two variables say (CERTIFICATE_VARIABLES,
+//   the ones the place workerd runs in trusts (ADR-0013, amended 2026-12-20
+//   and 2027-01-01). workerd reads those as it starts, where systems keep them
+//   or else where these two variables say (CERTIFICATE_VARIABLES,
 //   cli/lib/cluster/trusted-certificates.mjs), and has no flag for either.
 //   The image names its file by the first (apko.yaml). A host that keeps its
 //   certificates elsewhere says so by the same two, to every program that

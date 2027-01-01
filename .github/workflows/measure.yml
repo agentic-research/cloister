@@ -1,111 +1,308 @@
 name: measure
-on:
+'on':
   push:
     branches:
-      - claude/measure-default-cluster
+    - claude/measure-default-cluster
 permissions:
   contents: read
 jobs:
-  knative:
+  newest:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: "22"
-      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-        with:
-          install: false
-          node-version-file: false
-          cache: true
-          save-cache: false
-      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-        with:
-          version: 3.55.0
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Dependencies
-        run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-      - name: smoke:lowered-knative
-        run: |
-          SECONDS=0
-          task smoke:lowered-knative
-          echo "took $SECONDS s"
-  kind:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: files
+      run: |
+        mkdir -p /tmp/s5
+        cat > /tmp/s5/names2.sh <<'END_OF_FILE'
+        # What two releases of workerd do on Kubernetes with the name of a Service that the config gives an external service: the one this tree pins, and the one before.
+        set +e
+        ROOT=$1; T=/tmp/n; mkdir -p $T/image $T/npm; K="kubectl --context kind-known"
+        kubectl config use-context kind-known > /dev/null
+        say() { echo; echo "== $*"; }
+        indent() { sed 's/^/  /' | cut -c1-260; }
+        cp $ROOT/node_modules/.pnpm/@cloudflare+workerd-linux-64@*/node_modules/@cloudflare/workerd-linux-64/bin/workerd $T/image/workerd-now
+        (cd $T/npm && npm pack --silent @cloudflare/workerd-linux-64@1.20260511.1 > name && echo "sha512-$(openssl dgst -sha512 -binary "$(cat name)" | base64 -w0)" > got && tar -xzf "$(cat name)")
+        [ "$(cat $T/npm/got)" = "sha512-5ZV6SHjU7WSsb9pRPSssckLJgDI5xemv7XpKWM023hMv9Q3jb4ZpkZEeIOGt2Q46E4/fcxfnXeQbL1nukDIpLg==" ] || { echo "another tarball"; exit 1; }
+        cp $T/npm/package/bin/workerd $T/image/workerd-before
+        $T/image/workerd-now --version | indent; $T/image/workerd-before --version | indent
+        cat > $T/image/config.capnp <<'CAPNP'
+        using Workerd = import "/workerd/workerd.capnp";
+        const config :Workerd.Config = (
+          sockets = [( name = "http", address = "*:8080", http = (), service = "main" )],
+          services = [
+            ( name = "main", worker = ( compatibilityDate = "2025-01-01", bindings = [( name = "PEER", service = "peer" )],
+              modules = [( name = "main.js", esModule = embed "main.js" )] ) ),
+            ( name = "peer", external = ( http = () ) ),
+          ],
+        );
+        CAPNP
+        cat > $T/image/main.js <<'JS'
+        // ?n=<calls> makes that many at once, and says how many were answered.
+        const one = async (env) => { const r = await env.PEER.fetch("http://peer/hostname"); return `${r.status} ${await r.text()}`; };
+        export default { async fetch(request, env) {
+          const n = Number(new URL(request.url).searchParams.get("n") ?? 1);
+          try { const said = await Promise.all(Array.from({ length: n }, () => one(env))); return new Response(n === 1 ? said[0] : `${said.length} answered`); }
+          catch (e) { return new Response(`error: ${e.message.slice(0, 110)}`); }
+        } };
+        JS
+        printf 'FROM docker.io/library/debian:stable-slim\nCOPY workerd-now workerd-before /usr/bin/\nCOPY config.capnp main.js /\n' > $T/image/Dockerfile
+        for n in 1 2 3; do docker build -q -t names:2 $T/image > $T/build.log 2>&1 && break; sleep 3; done; tail -1 $T/build.log | indent
+        AGN=registry.k8s.io/e2e-test-images/agnhost:2.53
+        for n in 1 2 3; do docker pull -q $AGN > /dev/null 2>&1 && break; sleep 3; done
+        kind load docker-image --name known names:2 2>&1 | indent; kind load docker-image --name known $AGN > /dev/null 2>&1
+        docker exec known-control-plane crictl images 2>/dev/null | grep "names " | indent
+        pod() { # <now|before>
+          cat <<YAML
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: $1, namespace: w}
+        spec:
+          replicas: 1
+          strategy: {type: Recreate}
+          selector: {matchLabels: {app: $1}}
+          template:
+            metadata: {labels: {app: $1}}
+            spec:
+              terminationGracePeriodSeconds: 1
+              containers:
+                - name: w
+                  image: "names:2"
+                  imagePullPolicy: Never
+                  command: ["/usr/bin/workerd-$1", "serve", "--external-addr=peer=$2", "/config.capnp"]
+        ---
+        YAML
+        }
+        NAME=peer.peer.svc.cluster.local
+        service() { # <address, or None>
+          printf 'apiVersion: v1\nkind: Service\nmetadata: {name: peer, namespace: peer}\nspec: {clusterIP: %s, selector: {app: peer}, ports: [{name: http, port: 8080, targetPort: 8080}]}\n' "$1" | $K apply -f - 2>&1 | indent; }
+        cat > $T/watch.sh <<'WATCH'
+        # <seconds> <pod address> <name>: asks it every 100 ms, and says when its answer changes, and how often each was given.
+        end=$((SECONDS + $1)); from=$(date +%s%N); last=; declare -A n
+        while [ $SECONDS -lt $end ]; do
+          t=$(( ($(date +%s%N) - from) / 1000000 )); out=$(curl -s --max-time 5 "http://$2:8080/" | tr -d '\n' | head -c 150); [ -n "$out" ] || out="no answer in 5 s, or refused"
+          n["$out"]=$(( ${n["$out"]:-0} + 1 ))
+          if [ "$out" != "$last" ]; then echo "$3 at $t ms: $out"; last=$out; fi
+          sleep 0.1
+        done
+        for k in "${!n[@]}"; do echo "$3 in all ${n[$k]} x $k"; done
+        WATCH
+        docker cp $T/watch.sh known-control-plane:/watch.sh > /dev/null 2>&1
+        ip() { $K -n w get pods -l app=$1 --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1:].status.podIP}'; }
+        watching() { # <seconds>: both at once, in the background; `said` prints what they saw
+          for d in now before; do docker exec known-control-plane bash /watch.sh "$1" "$(ip $d)" $d > $T/$d.said 2>&1 & done; }
+        said() { wait; cat $T/now.said $T/before.said | indent; }
+        lookups() { # what the pinned one's pod asked the name servers since the mark
+          $K -n kube-system logs -l k8s-app=kube-dns --tail=-1 --since-time="$1" 2>/dev/null | grep "$(ip "$2"):" | sed -E 's/.*"(A+) IN ([^ ]+) .*" ([A-Z]+) .*/\1 \2 \3/' | sort | uniq -c | indent; }
+        $K create namespace w > /dev/null; $K create namespace peer > /dev/null
+        # The name servers write down each question.
+        $K -n kube-system get configmap coredns -o json | sed 's/\.:53 {\\n/.:53 {\\n    log\\n/' | $K apply -f - > /dev/null 2>&1
+        $K -n kube-system rollout restart deployment/coredns > /dev/null; $K -n kube-system rollout status deployment/coredns --timeout=90s 2>&1 | tail -1 | indent
+        echo "  lines of their config that say so: $($K -n kube-system get configmap coredns -o jsonpath="{.data.Corefile}" | grep -c "^    log$")"
+        $K -n peer create deployment peer --image=$AGN -- /agnhost netexec --http-port=8080 > /dev/null 2>&1; $K -n peer rollout status deployment/peer --timeout=90s 2>&1 | tail -1 | indent
+        say "started before the Service is there, which is made after 5 s"
+        { pod now $NAME:8080; pod before $NAME:8080; } | $K apply -f - 2>&1 | indent
+        for d in now before; do $K -n w rollout status deployment/$d --timeout=60s 2>&1 | tail -1 | indent; done
+        if $K -n w get pods 2>&1 | grep -q "ErrImage\|ImagePull\|CrashLoop"; then $K -n w describe pods 2>&1 | grep -i "fail\|back-off" | head -3 | indent; $K -n w logs deploy/now | tail -3; exit 1; fi
+        watching 45; sleep 5; service 10.96.77.1; said
+        say "the Service made anew, at another address, after 5 s"
+        $K -n w rollout restart deployment/before > /dev/null; $K -n w rollout status deployment/before --timeout=60s 2>&1 | tail -1 | indent
+        watching 50; sleep 5; $K -n peer delete service peer > /dev/null; service 10.96.77.2; said
+        say "how many questions 20 calls are, one after the other, and then 20 at once"
+        mark() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+        sleep 2; m=$(mark); docker exec known-control-plane bash -c "for n in \$(seq 20); do curl -s --max-time 5 http://$(ip now):8080/ > /dev/null; done"; sleep 1; lookups "$m" now
+        sleep 2; m=$(mark); docker exec known-control-plane curl -s --max-time 9 "http://$(ip now):8080/?n=20" | indent; sleep 1; lookups "$m" now
+        say "the peer's pod replaced, behind one address, after 5 s"
+        $K -n w rollout restart deployment/before > /dev/null; $K -n w rollout status deployment/before --timeout=60s 2>&1 | tail -1 | indent
+        watching 40; sleep 5; $K -n peer rollout restart deployment/peer > /dev/null; $K -n peer rollout status deployment/peer --timeout=90s 2>&1 | tail -1 | indent; said
+        say "a Service with no address of its own: its name is its pod's address, and the pod is replaced after 5 s"
+        $K -n peer delete service peer > /dev/null; service None; sleep 31
+        $K -n w rollout restart deployment/now deployment/before > /dev/null; for d in now before; do $K -n w rollout status deployment/$d --timeout=60s 2>&1 | tail -1 | indent; done
+        watching 60; sleep 5; $K -n peer delete pod -l app=peer --grace-period=1 > /dev/null; said
+        say "no name server answers for 20 s, from the 5th"
+        $K -n peer delete service peer > /dev/null; service 10.96.77.3; sleep 31
+        $K -n w rollout restart deployment/now deployment/before > /dev/null; for d in now before; do $K -n w rollout status deployment/$d --timeout=60s 2>&1 | tail -1 | indent; done
+        watching 60; sleep 5; $K -n kube-system scale deployment/coredns --replicas=0 > /dev/null; sleep 20; $K -n kube-system scale deployment/coredns --replicas=2 > /dev/null; said
+        say "started while no name server answers, which one does after 10 s"
+        $K -n kube-system scale deployment/coredns --replicas=0 > /dev/null; $K -n kube-system wait --for=delete pod -l k8s-app=kube-dns --timeout=60s > /dev/null 2>&1
+        $K -n w rollout restart deployment/now deployment/before > /dev/null; for d in now before; do $K -n w rollout status deployment/$d --timeout=60s 2>&1 | tail -1 | indent; done
+        watching 60; sleep 10; $K -n kube-system scale deployment/coredns --replicas=2 > /dev/null; said
+        say "the node started again"
+        docker restart known-control-plane > /dev/null; for n in $(seq 60); do $K get --raw /readyz > /dev/null 2>&1 && break; sleep 2; done; $K -n kube-system rollout status deployment/coredns --timeout=120s 2>&1 | tail -1 | indent; sleep 30
+        watching 5; said
+        $K -n w get pods 2>&1 | indent
+        say "what a pod is told of names"
+        $K -n w exec deploy/now -- cat /etc/resolv.conf 2>&1 | indent
+        true
+        END_OF_FILE
+    - name: cluster
+      run: |
+        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+    - name: names
+      run: |
+        bash /tmp/s5/names2.sh "$PWD"
+  oldest:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: "22"
-      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-        with:
-          install: false
-          node-version-file: false
-          cache: true
-          save-cache: false
-      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-        with:
-          version: 3.55.0
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Dependencies
-        run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-      - name: smoke:lowered-kind
-        run: |
-          SECONDS=0
-          task smoke:lowered-kind
-          echo "took $SECONDS s"
-  drafted:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: "22"
-      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-        with:
-          install: false
-          node-version-file: false
-          cache: true
-          save-cache: false
-      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-        with:
-          version: 3.55.0
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Dependencies
-        run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-      - name: smoke:lowered-drafted
-        run: |
-          SECONDS=0
-          task smoke:lowered-drafted
-          echo "took $SECONDS s"
-  hold:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: "22"
-      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-        with:
-          install: false
-          node-version-file: false
-          cache: true
-          save-cache: false
-      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-        with:
-          version: 3.55.0
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Dependencies
-        run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-      - name: smoke:compose-hold
-        run: |
-          SECONDS=0
-          task smoke:compose-hold
-          echo "took $SECONDS s"
-          systemctl --user start podman.socket
-          task smoke:compose-hold -- podman
-          echo "took $SECONDS s"
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: files
+      run: |
+        mkdir -p /tmp/s5
+        cat > /tmp/s5/names2.sh <<'END_OF_FILE'
+        # What two releases of workerd do on Kubernetes with the name of a Service that the config gives an external service: the one this tree pins, and the one before.
+        set +e
+        ROOT=$1; T=/tmp/n; mkdir -p $T/image $T/npm; K="kubectl --context kind-known"
+        kubectl config use-context kind-known > /dev/null
+        say() { echo; echo "== $*"; }
+        indent() { sed 's/^/  /' | cut -c1-260; }
+        cp $ROOT/node_modules/.pnpm/@cloudflare+workerd-linux-64@*/node_modules/@cloudflare/workerd-linux-64/bin/workerd $T/image/workerd-now
+        (cd $T/npm && npm pack --silent @cloudflare/workerd-linux-64@1.20260511.1 > name && echo "sha512-$(openssl dgst -sha512 -binary "$(cat name)" | base64 -w0)" > got && tar -xzf "$(cat name)")
+        [ "$(cat $T/npm/got)" = "sha512-5ZV6SHjU7WSsb9pRPSssckLJgDI5xemv7XpKWM023hMv9Q3jb4ZpkZEeIOGt2Q46E4/fcxfnXeQbL1nukDIpLg==" ] || { echo "another tarball"; exit 1; }
+        cp $T/npm/package/bin/workerd $T/image/workerd-before
+        $T/image/workerd-now --version | indent; $T/image/workerd-before --version | indent
+        cat > $T/image/config.capnp <<'CAPNP'
+        using Workerd = import "/workerd/workerd.capnp";
+        const config :Workerd.Config = (
+          sockets = [( name = "http", address = "*:8080", http = (), service = "main" )],
+          services = [
+            ( name = "main", worker = ( compatibilityDate = "2025-01-01", bindings = [( name = "PEER", service = "peer" )],
+              modules = [( name = "main.js", esModule = embed "main.js" )] ) ),
+            ( name = "peer", external = ( http = () ) ),
+          ],
+        );
+        CAPNP
+        cat > $T/image/main.js <<'JS'
+        // ?n=<calls> makes that many at once, and says how many were answered.
+        const one = async (env) => { const r = await env.PEER.fetch("http://peer/hostname"); return `${r.status} ${await r.text()}`; };
+        export default { async fetch(request, env) {
+          const n = Number(new URL(request.url).searchParams.get("n") ?? 1);
+          try { const said = await Promise.all(Array.from({ length: n }, () => one(env))); return new Response(n === 1 ? said[0] : `${said.length} answered`); }
+          catch (e) { return new Response(`error: ${e.message.slice(0, 110)}`); }
+        } };
+        JS
+        printf 'FROM docker.io/library/debian:stable-slim\nCOPY workerd-now workerd-before /usr/bin/\nCOPY config.capnp main.js /\n' > $T/image/Dockerfile
+        for n in 1 2 3; do docker build -q -t names:2 $T/image > $T/build.log 2>&1 && break; sleep 3; done; tail -1 $T/build.log | indent
+        AGN=registry.k8s.io/e2e-test-images/agnhost:2.53
+        for n in 1 2 3; do docker pull -q $AGN > /dev/null 2>&1 && break; sleep 3; done
+        kind load docker-image --name known names:2 2>&1 | indent; kind load docker-image --name known $AGN > /dev/null 2>&1
+        docker exec known-control-plane crictl images 2>/dev/null | grep "names " | indent
+        pod() { # <now|before>
+          cat <<YAML
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: $1, namespace: w}
+        spec:
+          replicas: 1
+          strategy: {type: Recreate}
+          selector: {matchLabels: {app: $1}}
+          template:
+            metadata: {labels: {app: $1}}
+            spec:
+              terminationGracePeriodSeconds: 1
+              containers:
+                - name: w
+                  image: "names:2"
+                  imagePullPolicy: Never
+                  command: ["/usr/bin/workerd-$1", "serve", "--external-addr=peer=$2", "/config.capnp"]
+        ---
+        YAML
+        }
+        NAME=peer.peer.svc.cluster.local
+        service() { # <address, or None>
+          printf 'apiVersion: v1\nkind: Service\nmetadata: {name: peer, namespace: peer}\nspec: {clusterIP: %s, selector: {app: peer}, ports: [{name: http, port: 8080, targetPort: 8080}]}\n' "$1" | $K apply -f - 2>&1 | indent; }
+        cat > $T/watch.sh <<'WATCH'
+        # <seconds> <pod address> <name>: asks it every 100 ms, and says when its answer changes, and how often each was given.
+        end=$((SECONDS + $1)); from=$(date +%s%N); last=; declare -A n
+        while [ $SECONDS -lt $end ]; do
+          t=$(( ($(date +%s%N) - from) / 1000000 )); out=$(curl -s --max-time 5 "http://$2:8080/" | tr -d '\n' | head -c 150); [ -n "$out" ] || out="no answer in 5 s, or refused"
+          n["$out"]=$(( ${n["$out"]:-0} + 1 ))
+          if [ "$out" != "$last" ]; then echo "$3 at $t ms: $out"; last=$out; fi
+          sleep 0.1
+        done
+        for k in "${!n[@]}"; do echo "$3 in all ${n[$k]} x $k"; done
+        WATCH
+        docker cp $T/watch.sh known-control-plane:/watch.sh > /dev/null 2>&1
+        ip() { $K -n w get pods -l app=$1 --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1:].status.podIP}'; }
+        watching() { # <seconds>: both at once, in the background; `said` prints what they saw
+          for d in now before; do docker exec known-control-plane bash /watch.sh "$1" "$(ip $d)" $d > $T/$d.said 2>&1 & done; }
+        said() { wait; cat $T/now.said $T/before.said | indent; }
+        lookups() { # what the pinned one's pod asked the name servers since the mark
+          $K -n kube-system logs -l k8s-app=kube-dns --tail=-1 --since-time="$1" 2>/dev/null | grep "$(ip "$2"):" | sed -E 's/.*"(A+) IN ([^ ]+) .*" ([A-Z]+) .*/\1 \2 \3/' | sort | uniq -c | indent; }
+        $K create namespace w > /dev/null; $K create namespace peer > /dev/null
+        # The name servers write down each question.
+        $K -n kube-system get configmap coredns -o json | sed 's/\.:53 {\\n/.:53 {\\n    log\\n/' | $K apply -f - > /dev/null 2>&1
+        $K -n kube-system rollout restart deployment/coredns > /dev/null; $K -n kube-system rollout status deployment/coredns --timeout=90s 2>&1 | tail -1 | indent
+        echo "  lines of their config that say so: $($K -n kube-system get configmap coredns -o jsonpath="{.data.Corefile}" | grep -c "^    log$")"
+        $K -n peer create deployment peer --image=$AGN -- /agnhost netexec --http-port=8080 > /dev/null 2>&1; $K -n peer rollout status deployment/peer --timeout=90s 2>&1 | tail -1 | indent
+        say "started before the Service is there, which is made after 5 s"
+        { pod now $NAME:8080; pod before $NAME:8080; } | $K apply -f - 2>&1 | indent
+        for d in now before; do $K -n w rollout status deployment/$d --timeout=60s 2>&1 | tail -1 | indent; done
+        if $K -n w get pods 2>&1 | grep -q "ErrImage\|ImagePull\|CrashLoop"; then $K -n w describe pods 2>&1 | grep -i "fail\|back-off" | head -3 | indent; $K -n w logs deploy/now | tail -3; exit 1; fi
+        watching 45; sleep 5; service 10.96.77.1; said
+        say "the Service made anew, at another address, after 5 s"
+        $K -n w rollout restart deployment/before > /dev/null; $K -n w rollout status deployment/before --timeout=60s 2>&1 | tail -1 | indent
+        watching 50; sleep 5; $K -n peer delete service peer > /dev/null; service 10.96.77.2; said
+        say "how many questions 20 calls are, one after the other, and then 20 at once"
+        mark() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+        sleep 2; m=$(mark); docker exec known-control-plane bash -c "for n in \$(seq 20); do curl -s --max-time 5 http://$(ip now):8080/ > /dev/null; done"; sleep 1; lookups "$m" now
+        sleep 2; m=$(mark); docker exec known-control-plane curl -s --max-time 9 "http://$(ip now):8080/?n=20" | indent; sleep 1; lookups "$m" now
+        say "the peer's pod replaced, behind one address, after 5 s"
+        $K -n w rollout restart deployment/before > /dev/null; $K -n w rollout status deployment/before --timeout=60s 2>&1 | tail -1 | indent
+        watching 40; sleep 5; $K -n peer rollout restart deployment/peer > /dev/null; $K -n peer rollout status deployment/peer --timeout=90s 2>&1 | tail -1 | indent; said
+        say "a Service with no address of its own: its name is its pod's address, and the pod is replaced after 5 s"
+        $K -n peer delete service peer > /dev/null; service None; sleep 31
+        $K -n w rollout restart deployment/now deployment/before > /dev/null; for d in now before; do $K -n w rollout status deployment/$d --timeout=60s 2>&1 | tail -1 | indent; done
+        watching 60; sleep 5; $K -n peer delete pod -l app=peer --grace-period=1 > /dev/null; said
+        say "no name server answers for 20 s, from the 5th"
+        $K -n peer delete service peer > /dev/null; service 10.96.77.3; sleep 31
+        $K -n w rollout restart deployment/now deployment/before > /dev/null; for d in now before; do $K -n w rollout status deployment/$d --timeout=60s 2>&1 | tail -1 | indent; done
+        watching 60; sleep 5; $K -n kube-system scale deployment/coredns --replicas=0 > /dev/null; sleep 20; $K -n kube-system scale deployment/coredns --replicas=2 > /dev/null; said
+        say "started while no name server answers, which one does after 10 s"
+        $K -n kube-system scale deployment/coredns --replicas=0 > /dev/null; $K -n kube-system wait --for=delete pod -l k8s-app=kube-dns --timeout=60s > /dev/null 2>&1
+        $K -n w rollout restart deployment/now deployment/before > /dev/null; for d in now before; do $K -n w rollout status deployment/$d --timeout=60s 2>&1 | tail -1 | indent; done
+        watching 60; sleep 10; $K -n kube-system scale deployment/coredns --replicas=2 > /dev/null; said
+        say "the node started again"
+        docker restart known-control-plane > /dev/null; for n in $(seq 60); do $K get --raw /readyz > /dev/null 2>&1 && break; sleep 2; done; $K -n kube-system rollout status deployment/coredns --timeout=120s 2>&1 | tail -1 | indent; sleep 30
+        watching 5; said
+        $K -n w get pods 2>&1 | indent
+        say "what a pod is told of names"
+        $K -n w exec deploy/now -- cat /etc/resolv.conf 2>&1 | indent
+        true
+        END_OF_FILE
+    - name: cluster
+      run: |
+        kind create cluster --name known --wait 150s --image kindest/node:v1.32.2 > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+    - name: names
+      run: |
+        bash /tmp/s5/names2.sh "$PWD"

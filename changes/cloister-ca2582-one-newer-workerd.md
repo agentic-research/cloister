@@ -31,6 +31,9 @@
   2027-01-01).
 - **A `<file>.vault` beside an env file is no longer refused.** This wrangler
   reads no encrypted vault, whatever `DOTENV_KEY` holds.
+- **`cloister inspect` carries no copy of wrangler's config schema.** The gate
+  holds the keys it reads of a wrangler config to that schema instead
+  ([ADR-0073](docs/adr/0073-resource-facts-are-imported-never-granted.md) §6).
 - The zod with an advisory and no fix (GHSA-mrhx-c7xc-m3w5) went with the old
   pool. Four of the five overrides in `pnpm-workspace.yaml` replaced nothing any
   more and are gone, and `lint/test/dependency-security.test.mjs` refuses one
