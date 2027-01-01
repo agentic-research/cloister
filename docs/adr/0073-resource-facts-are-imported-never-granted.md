@@ -342,11 +342,6 @@ them back:
   its protocol (`http1` or `h2c`), so the protocol is read, not taken by
   convention. With no port declared it is served on 8080 over `http1`, which
   the draft says was assumed, as for Cloud Run.
-
-  *Amended 2027-01-01:* a Kubernetes Service has one more address, its longer
-  name with the root's dot at its end. A Knative Service has not. Its ingress
-  finds it by the name a request states, and answered a request that stated one
-  with the dot 404 (Serving 1.24.0 with Kourier).
 - **Exposure may be one key of a map the entry reads**: here the
   `networking.knative.dev/visibility` label. `cluster-local` sorts as cluster.
   No value sorts as edge: with no label, the cluster's own default decides,

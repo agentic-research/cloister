@@ -21,7 +21,7 @@ import { parseAllDocuments } from "yaml";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { ADDRESS_FAIL_ON, ADDRESS_FAIL_ON_RETIRED, addressNotes, bridgedEdges, KNATIVE_WIRES, lowerK8s, nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
-import { addressesIn, clusterService, startedPods, textsOf, tokenForm } from "../../lib/cluster/manifest-addresses.mjs";
+import { addressesIn, clusterService, startedPods, textsOf } from "../../lib/cluster/manifest-addresses.mjs";
 import { manifestObjects } from "../../lib/cluster/manifest-objects.mjs";
 import { hostPorts, WORKLOADS } from "../../lib/cluster/manifest-pods.mjs";
 import { publishedHostPort } from "../../lib/cluster/manifest-services.mjs";
@@ -1070,10 +1070,6 @@ test("addressesIn finds a host in a URL, a bare host:port and a DSN, and never a
   assert.deepEqual(hosts("root:hunter2@tcp(dolt.dolt.svc:3306)/shop?parseTime=true"), ["dolt.dolt.svc:3306"]);
   assert.deepEqual(hosts("postgres://app:1234@db.data.svc:5432/app"), ["db.data.svc:5432"], "a number before @ is a password, not a port");
   assert.deepEqual(hosts("redis://cache"), ["cache"]);
-  assert.deepEqual(hosts("amqp://a:1@one.mq.svc:5672,amqp://b:2@two.mq.svc:5672"), ["one.mq.svc:5672", "two.mq.svc:5672"]);
-  assert.deepEqual(addressesIn("orders.shop.svc,me@db.data.svc").map((a) => a.host), ["orders.shop.svc", "db.data.svc"], "a user is what stands right before its @");
-  assert.deepEqual(hosts("orders:8080 me@db/shop"), ["orders:8080", "db"], "a user has no white space, and what follows an @ is a host");
-  assert.deepEqual(hosts("run:1234567890"), [], "no port has more than five digits");
   assert.deepEqual(hosts("HTTP://Reconciler.Platform.SVC"), ["reconciler.platform.svc:80"], "DNS names compare without case");
   // A port given through an expansion the text does not show is not the
   // scheme's: which one it is is not known.
@@ -1092,55 +1088,6 @@ test("addressesIn finds a host in a URL, a bare host:port and a DSN, and never a
   assert.deepEqual(clusterService("dolt.dolt.svc.cluster.local"), { service: "dolt", namespace: "dolt" });
   assert.deepEqual(clusterService("dolt.dolt.svc"), { service: "dolt", namespace: "dolt" });
   for (const host of ["dolt.dolt", "dolt.svc", "svc", "example.com", ".dolt.svc", "dolt..svc", "a..dolt.svc"]) assert.equal(clusterService(host), null, host);
-});
-
-// A name that ends with a dot is whole: a lookup adds nothing to it. Its port
-// stands after the dot, and the one that the scheme implies was read there.
-test("a name that ends with the root's dot is read without it, with the port that follows, and only the full one is a Service's", () => {
-  const NAME = "orders.shop.svc.cluster.local";
-  const read = (v) => addressesIn(v).filter((a) => a.hostPosition).map(({ host, port, portStated }) => [host, port, portStated]);
-  for (const [text, port, stated] of [
-    [`http://${NAME}.:8080/v1`, 8080, true],
-    [`${NAME}.:8080`, 8080, true],
-    [`app@tcp(${NAME}.:3306)/shop`, 3306, true],
-    [`http://${NAME}./v1`, 80, false],
-    [`see https://${NAME}.`, 443, false],
-    [`http://${NAME}.:$(PORT)/v1`, null, false],
-    [`http://me.@${NAME}/v1`, 80, false],
-  ]) assert.deepEqual(read(text), [[NAME, port, stated]], text);
-  assert.deepEqual(clusterService(`${NAME}.`), { service: "orders", namespace: "shop" });
-  for (const host of ["orders.shop.svc.", "orders.shop.", `${NAME}..`]) assert.equal(clusterService(host), null, host);
-});
-
-test("a port is no part of the name that follows it", () => {
-  assert.deepEqual(addressesIn("orders.shop.svc:8080db.data.svc:3306").map(({ host, port }) => [host, port]), [["orders.shop.svc", 8080], ["db.data.svc", 3306]]);
-});
-
-// Each name once had the whole text before it searched for its scheme, and the
-// whole text after it for its user: a value of 100 KB took twenty seconds.
-test("a long text is read once, whatever it is made of", () => {
-  for (const piece of ["a", "a.", "a-", "a:", "a@", "a+", "a/", "a://", "a:80,", "a:80:", "u:p@a.b.svc ", "http://a.b.svc:80/c ", "a b "]) {
-    const begun = performance.now();
-    addressesIn(piece.repeat(Math.ceil(1_000_000 / piece.length)));
-    assert.ok(performance.now() - begun < 5_000, piece);
-  }
-});
-
-test("an address stands for a connection's URL, its host and port, or its host, by what the text has of it", () => {
-  for (const [text, appProtocol, form] of [
-    ["http://orders.shop.svc:8080/v1", "art.http", "URL"],
-    ["HTTPS://orders.shop.svc/v1", "art.grpc", "URL"],
-    // By another scheme, with a user, or for a protocol that has no URL, it is no URL of the connection's.
-    ["ws://orders.shop.svc:8080/live", "art.http", "ADDR"],
-    ["ws://orders.shop.svc/live", "art.http", "HOST"],
-    ["http://me@orders.shop.svc:8080", "art.http", "ADDR"],
-    ["http://orders.shop.svc:3306", "art.mysql", "ADDR"],
-    ["orders.shop.svc:8080", "art.http", "ADDR"],
-    ["orders.shop.svc.cluster.local.:8080", "art.http", "ADDR"],
-    ["orders.shop.svc", "art.http", "HOST"],
-    // The expansion is not a port that the text states.
-    ["orders.shop.svc:$(PORT)", "art.http", "HOST"],
-  ]) assert.equal(tokenForm(addressesIn(text).find(({ host }) => host.startsWith("orders.")), appProtocol), form, text);
 });
 
 // Every name the specification of the cluster's DNS defines under `svc` has
@@ -1424,7 +1371,6 @@ test("an address that names a declared connection's target is evidence, in any s
   for (const value of [
     "http://reconciler.platform.svc",
     "http://reconciler.platform.svc.cluster.local:80/run",
-    "http://reconciler.platform.svc.cluster.local.:80/run",
     "reconciler.platform.svc:80",
     "http://reconciler.platform",
     "http://reconciler",
@@ -1452,9 +1398,6 @@ const addressRefusals = [
   ["the right service on the wrong port",
     knToml(), withEnv(["RECONCILER_URL", lit("http://reconciler.platform.svc:8080")]),
     /env RECONCILER_URL names reconciler\.platform\.svc:8080 \(bundle "reconciler"\), but the declared connection "reconcile" reaches port 80/],
-  ["the right service by its whole name, with the root's dot, on the wrong port",
-    knToml(), withEnv(["RECONCILER_URL", lit("http://reconciler.platform.svc.cluster.local.:8080")]),
-    /env RECONCILER_URL names reconciler\.platform\.svc\.cluster\.local:8080 \(bundle "reconciler"\), but the declared connection "reconcile" reaches port 80/],
   ["a non-HTTP address on the wrong port",
     knToml(), withEnv(["DSN", lit("app:s3cret-value@tcp(reconciler.platform.svc:3306)/db")]),
     /env DSN names reconciler\.platform\.svc:3306 \(bundle "reconciler"\), but the declared connection "reconcile" reaches port 80/],

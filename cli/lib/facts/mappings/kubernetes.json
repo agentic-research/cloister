@@ -197,7 +197,6 @@
         ],
         "hosts": [
           "{name}.{metadata.namespace}.svc.cluster.local",
-          "{name}.{metadata.namespace}.svc.cluster.local.",
           "{name}.{metadata.namespace}.svc"
         ],
         "standsFor": {

@@ -572,21 +572,6 @@ test("a Knative Service is read as a workload placed knative, and answers at its
   assert.match(draftCluster(importFacts(doc), { env: "prod" }).toml, /name = "server"\nkind = "external"[\s\S]*?env = "prod"\nkind = "knative"/);
 });
 
-// Knative's ingress finds a Service by the name a request states, and answered
-// one that states the dot 404 (Serving 1.24.0 with Kourier). A Kubernetes
-// Service is found by the lookup alone, so it answers by either.
-test("a Knative Service has no address that ends with the root's dot, as a Kubernetes Service has", () => {
-  const kindOf = (doc, host) => {
-    const configured = configOf(doc).find((r) => r.address === "kubernetes_job_v1.probe").expressions.spec[0].template[0].spec[0].container[0];
-    configured.env[0].value = { constant_value: `http://${host}/v1` };
-    const planned = one(one(one(resourcesOf(doc).find((r) => r.address === "kubernetes_job_v1.probe").values.spec).template).spec).container[0];
-    planned.env[0].value = `http://${host}/v1`;
-    return workload(doc, "probe", "Kubernetes jobs").bundle.run.env[0].kind;
-  };
-  const NAME = "server.shop.svc.cluster.local";
-  assert.deepEqual([kindOf(withKnativeServer(), NAME), kindOf(withKnativeServer(), `${NAME}.`), kindOf(plan(), `${NAME}.`)], ["workload", "constant", "workload"]);
-});
-
 test("a Knative Service with no port is served on 8080 over http1, and the draft says that was assumed", () => {
   const doc = withKnativeServer((o) => { for (const c of o.spec.template.spec.containers) delete c.ports; });
   assert.deepEqual(workload(doc, "server", "Knative services").bundle.ports, [{ name: "http1", port: 8080, appProtocol: "art.http", assumed: true }]);

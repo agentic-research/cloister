@@ -25,7 +25,7 @@ import { ADDRESS_FORMS, URL_SCHEMES, addressTokens, connectionToken, envSource, 
 import { placedEnvRows } from "./hosts.mjs";
 import { securityContext, withheldFromRoot } from "./k8s-privileges.mjs";
 import { LIMIT_FIELDS } from "./limits.mjs";
-import { addressesIn, oneUrl, tokenForm } from "./manifest-addresses.mjs";
+import { addressesIn, oneUrl } from "./manifest-addresses.mjs";
 import { hostBindings } from "./worker-connections.mjs";
 
 const list = (value) => (Array.isArray(value) ? value : []);
@@ -102,6 +102,18 @@ function unshownIn(texts, what) {
   return unshown === undefined ? undefined : `kubelet expands $(${unshown}) in its ${what}, and no manifest here shows what ${unshown} holds`;
 }
 
+/**
+ * The form of an address token (ADR-0078 §5) that stands for `address`, one of
+ * `text`'s (`addressesIn`), in the text a bundle declares: its URL, where `text` has
+ * that and the connection's protocol does too, else its host, with the port that
+ * `text` gives it, if any.
+ */
+function formIn(text, { host, port, scheme }, { appProtocol }) {
+  const written = text.toLowerCase();
+  if (Object.hasOwn(URL_SCHEMES, appProtocol) && written.includes(`${scheme}://${host}`)) return "URL";
+  return written.includes(`${host}:${port}`) ? "ADDR" : "HOST";
+}
+
 /** What a form of an address gives, in words. */
 const GIVES = Object.freeze({ URL: "address", ADDR: "address", HOST: "host", PORT: "port" });
 
@@ -167,7 +179,7 @@ export function heldStart(bundle, { cluster, lock, env, pods, reaches, dialled, 
     const named = new Set(declared.flatMap((text) => addressTokens(text).tokens.map((token) => token.connection)));
     return texts.flatMap(({ value = "" }) => addressesIn(value).flatMap((address) => reaches(address)
       .filter((c) => c.from === bundle.name && !named.has(c.name))
-      .map(({ name }) => `  bundle ${quoted(bundle.name)}, connection "${name}": ${connectionToken(tokenForm(address, connectionOf(name).appProtocol), name)}`)));
+      .map(({ name }) => `  bundle ${quoted(bundle.name)}, connection "${name}": ${connectionToken(formIn(value, address, connectionOf(name)), name)}`)));
   };
 
   const holdImage = () => {

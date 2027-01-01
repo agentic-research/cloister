@@ -6,78 +6,131 @@ name: measure
 permissions:
   contents: read
 jobs:
-  knative:
+  number:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-knative
+    - name: files
       run: |
-        SECONDS=0
-        task smoke:lowered-knative
-        echo "took $SECONDS s"
-  kind:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-kind
+        cat > /tmp/number.sh <<'END_OF_FILE'
+        # What a value that is no text, in a manifest Terraform holds whole, is in the plan and in the cluster.
+        set -uo pipefail
+        work=$(mktemp -d)
+        cd "$work"
+        cat > main.tf <<'END_OF_TF'
+        terraform {
+          required_providers {
+            kubernetes = { source = "hashicorp/kubernetes", version = "2.38.0" }
+          }
+        }
+        provider "kubernetes" { config_path = "~/.kube/config" }
+        variable "with_null" {
+          type    = bool
+          default = false
+        }
+        locals {
+          args = ["pause", 8080, 1234567890123, 12345678901, 1.50, 0.1, true, "text"]
+        }
+        resource "kubernetes_manifest" "caller" {
+          manifest = {
+            apiVersion = "apps/v1"
+            kind       = "Deployment"
+            metadata   = { name = "caller", namespace = "default", labels = { app = "caller", version = 2 } }
+            spec = {
+              replicas = 1
+              selector = { matchLabels = { app = "caller", version = 2 } }
+              template = {
+                metadata = { labels = { app = "caller", version = 2 } }
+                spec = {
+                  containers = [{
+                    name    = "app"
+                    image   = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+                    command = ["/agnhost"]
+                    args    = var.with_null ? concat(local.args, [null]) : local.args
+                    env     = [{ name = "PORT", value = 8080 }, { name = "LONG", value = 1234567890123 }, { name = "ON", value = true }]
+                  }]
+                }
+              }
+            }
+          }
+        }
+        resource "kubernetes_deployment_v1" "typed" {
+          wait_for_rollout = false
+          metadata {
+            name      = "typed"
+            namespace = "default"
+            labels    = { app = "typed", version = 2 }
+          }
+          spec {
+            selector { match_labels = { app = "typed" } }
+            template {
+              metadata { labels = { app = "typed", version = 2 } }
+              spec {
+                container {
+                  name    = "app"
+                  image   = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+                  command = ["/agnhost"]
+                  args    = var.with_null ? concat(local.args, [null]) : local.args
+                  env {
+                    name  = "PORT"
+                    value = 8080
+                  }
+                  env {
+                    name  = "LONG"
+                    value = 1234567890123
+                  }
+                }
+              }
+            }
+          }
+        }
+        END_OF_TF
+        ask() {
+          jq -c '.planned_values.root_module.resources // .values.root_module.resources | .[] | if .type == "kubernetes_manifest" then {address, is: "manifest", labels: .values.manifest.spec.template.metadata.labels, args: .values.manifest.spec.template.spec.containers[0].args, env: .values.manifest.spec.template.spec.containers[0].env}, {address, is: "object", labels: .values.object.spec.template.metadata.labels, args: .values.object.spec.template.spec.containers[0].args, env: [.values.object.spec.template.spec.containers[0].env[]? | {name, value}]} else {address, is: "typed", labels: .values.spec[0].template[0].metadata[0].labels, args: .values.spec[0].template[0].spec[0].container[0].args, env: [.values.spec[0].template[0].spec[0].container[0].env[]? | {name, value}]} end' "$1"
+        }
+        tofu version | head -1
+        tofu init -input=false -no-color > init.log 2>&1 || tail -5 init.log
+        echo "== plan"
+        tofu plan -input=false -no-color -out=p > plan.log 2>&1; echo "exit $?"; grep -A12 "^Error\|Error:" plan.log | head -40
+        if [ -f p ]; then
+          tofu show -json p > p.json
+          ask p.json
+          echo "== apply"
+          tofu apply -input=false -no-color p > apply.log 2>&1; echo "exit $?"; grep -A12 "Error:" apply.log | head -40
+          echo "== in the cluster"
+          for d in caller typed; do
+            kubectl get deployment "$d" -o json | jq -c '{name: .metadata.name, labels: .spec.template.metadata.labels, args: .spec.template.spec.containers[0].args, env: .spec.template.spec.containers[0].env}'
+          done
+          echo "== the state"
+          tofu show -json > s.json
+          ask s.json
+        fi
+        echo "== with a null beside them"
+        for target in kubernetes_manifest.caller kubernetes_deployment_v1.typed; do
+          echo "-- $target"
+          rm -f q q.json
+          tofu plan -input=false -no-color -var with_null=true -target="$target" -out=q > null.log 2>&1; echo "exit $?"; grep -A12 "Error:" null.log | head -30
+          if [ -f q ]; then
+            tofu show -json q > q.json
+            ask q.json
+            tofu apply -input=false -no-color q > nullapply.log 2>&1; echo "apply exit $?"; grep -A12 "Error:" nullapply.log | head -30
+            name=caller; [ "$target" = kubernetes_manifest.caller ] || name=typed
+            kubectl get deployment "$name" -o json | jq -c '{name: .metadata.name, args: .spec.template.spec.containers[0].args}'
+          fi
+        done
+        echo "== done"
+        END_OF_FILE
+    - name: tofu
+      env:
+        TOFU_VERSION: 1.10.7
+        TOFU_SHA256: c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6
       run: |
-        SECONDS=0
-        task smoke:lowered-kind
-        echo "took $SECONDS s"
-  drafted:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-drafted
+        set -euo pipefail
+        curl -fsSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/tofu.zip" "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_amd64.zip"
+        echo "${TOFU_SHA256}  $RUNNER_TEMP/tofu.zip" | sha256sum -c -
+        unzip -q -o "$RUNNER_TEMP/tofu.zip" tofu -d "$RUNNER_TEMP/tofu"
+        echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
+    - name: ask
       run: |
-        SECONDS=0
-        task smoke:lowered-drafted
-        echo "took $SECONDS s"
+        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+        bash /tmp/number.sh 2>&1

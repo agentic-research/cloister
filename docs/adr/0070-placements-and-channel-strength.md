@@ -394,14 +394,6 @@ what makes an edge.
   count only where the value puts them in host position (after a scheme or an
   `@`, or before a `:port`), and a bare name only in the source's own
   namespace.
-
-  *Amended 2027-01-01:* a name may end with the root's dot, after which a
-  lookup adds nothing to it (`orders.shop.svc.cluster.local.:8080`). It names
-  the same Service, and its port is the one after the dot. That port was not
-  read before, and the one the scheme implies was taken for it: a manifest that
-  dialled the declared port by such a name was refused, and one that dialled
-  another was taken. Whether a Knative Service answers to such a name is for its
-  ingress to say (ADR-0073), and `cluster k8s` does not.
 - An address that resolves to another bundle needs a declared connection to it
   in that env. Its port, when stated or implied by `http`/`https`, must be one
   a declared connection reaches. Otherwise the build fails by name.
