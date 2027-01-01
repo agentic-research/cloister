@@ -19,6 +19,7 @@ import { parse as parseToml } from "smol-toml";
 
 import { emitK8sDir, graphDir, lowerDir } from "../../commands/cluster.mjs";
 import { main as inspectMain } from "../../commands/inspect.mjs";
+import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { KUBERNETES_MAPPING, KUBERNETES_OBJECT_SPECS, KUBERNETES_SPEC, readsHeldObject } from "../../lib/facts/cloudflare.mjs";
 import { draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
@@ -102,6 +103,23 @@ test("a Service that matches no workload, or two, stands for neither: an edge is
   const empty = plan();
   find(empty, "kubernetes_service_v1.server").values.spec[0].selector = {};
   assert.deepEqual(named(empty, "probe", "Kubernetes jobs").dials, []);
+});
+
+test("a program whose address has its namespace's name by a reference dials the Service, and no namespace", async () => {
+  // Planned of "http://${kubernetes_service_v1.server.metadata[0].name}.${kubernetes_namespace_v1.shop.metadata[0].name}.svc.cluster.local:8080".
+  const doc = plan();
+  const shop = "kubernetes_namespace_v1.shop";
+  const [url] = doc.configuration.root_module.resources.find((r) => r.address === "kubernetes_deployment_v1.caller")
+    .expressions.spec[0].template[0].spec[0].container[0].env;
+  url.value.references = [...url.value.references.filter((r) => !r.endsWith(".namespace")), `${shop}.metadata[0].name`, `${shop}.metadata[0]`, `${shop}.metadata`, shop];
+  const said = async (of) => {
+    const draft = draftCluster(importFacts(of), { env: "prod" });
+    const report = buildReport(importFacts(of), await parseTomlToCluster(draft.toml), { env: "prod" });
+    return { notes: draft.notes, toml: draft.toml, findings: report.findings, dials: named(of, "caller", "Kubernetes deployments").dials };
+  };
+  const before = await said(plan());
+  assert.deepEqual(before.dials.map((d) => d.to), ["server"]);
+  assert.deepEqual(await said(doc), before);
 });
 
 test("a Service in another namespace does not stand for a workload in this one", () => {

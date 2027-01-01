@@ -85,7 +85,10 @@ known until apply.
   or job, a Kubernetes Deployment with its Service, a Knative Service.
 - An **edge** is found two ways, both exact: a string the workload is started
   with holds another node's address, or the configuration says a value is
-  taken from another node.
+  taken from another node. *Amended 2027-01-01:* a value taken from a namespace
+  makes none. An address in a cluster has its Service's namespace in it, and
+  nothing answers at the namespace itself. A mapping says which resources are so
+  (`report.dialled`).
 - **Who may call** is read from access rows (an invoker IAM member), and
   **who can reach** from the exposure setting (Cloud Run `ingress`).
 
