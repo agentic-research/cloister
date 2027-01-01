@@ -196,8 +196,7 @@ export function bridgedConnections(bundles, connections, env) {
   const out = [];
   for (const c of placedConnections({ bundles, connections })) {
     const t = c.targets.find((x) => x.env === env);
-    // What is no bundle has no node port.
-    if (t && isBundleTarget(t) && isBridged(kindOf(c.from), kindOf(t.bundle))) {
+    if (t && isBridged(kindOf(c.from), kindOf(t.bundle))) {
       out.push({ connection: c.name, from: c.from, dialer: dialerOf(c, byName), to: t.bundle, port: t.port });
     }
   }
@@ -1001,7 +1000,7 @@ function assertUnplacedTarget(c, t, tw, bundles, byName) {
   }
   // `cluster k8s` places a kubernetes bundle in a namespace named after it,
   // and only that bundle's manifest puts a Service there.
-  const owner = isServiceTarget(t) ? bundles.find((b) => b.name === s.namespace && placementFor(b, t.env) === "kubernetes") : undefined;
+  const owner = bundles.find((b) => b.name === s.namespace && placementFor(b, t.env) === "kubernetes");
   if (owner) {
     throw new Error(
       `${tw}: namespace "${s.namespace}" is bundle "${owner.name}"'s own: \`cluster k8s\` places a kubernetes bundle in ` +

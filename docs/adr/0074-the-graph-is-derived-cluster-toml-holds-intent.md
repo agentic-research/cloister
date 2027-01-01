@@ -168,9 +168,9 @@ pointed to it. Now, with `--env`:
   anything of that name had counted as the bundle: a Kubernetes Service, a
   namespace, a database. None of them runs anything, so only a workload counts
   now. A connection to a bundle whose workload is not in the inputs says so, and
-  who a caller runs as is read from its workload alone. A dial to a database
-  that has a bundle's name still counts as one to the bundle, until a target can
-  name a database ([ADR-0069](0069-declared-connections.md) §1).
+  who a caller runs as is read from its workload alone. Nor is a dial to a
+  database that has a bundle's name one to the bundle: a target may name a
+  database that Cloud SQL runs ([ADR-0069](0069-declared-connections.md) §1).
 - **An environment `cluster.toml` places nothing in is unchecked.** No bundle
   has a row for it and no connection a target, so no workload could be
   matched to one. The report says so, instead of listing every workload as

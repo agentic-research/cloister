@@ -16,7 +16,7 @@ import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { clusterGraph, renderGraph } from "../../lib/cluster/graph.mjs";
 import { knativeWorkload, kubernetesWorkload } from "../../lib/cluster/emit-workload.mjs";
-import { NO_SERVICE, serviceOf, toLabel } from "../../lib/cluster/connections.mjs";
+import { NO_CLOUD_SQL, NO_SERVICE, serviceOf, toLabel } from "../../lib/cluster/connections.mjs";
 import { declaredOutput } from "../../lib/output-format.mjs";
 
 const bundle = (name, { kind = "kubernetes", env = "", ports = "", at = "local" } = {}) => `
@@ -66,7 +66,7 @@ function envOf(text) {
 test("a target that names a Service is parsed as one, with no bundle and no port name", async () => {
   const cluster = await parseTomlToCluster(toml());
   assert.deepEqual(cluster.connections, [
-    { from: "app", name: "ledger", appProtocol: "art.http", minStrength: "", targets: [{ env: "local", bundle: "", port: "", kubernetesService: ledger }] },
+    { from: "app", name: "ledger", appProtocol: "art.http", minStrength: "", targets: [{ env: "local", bundle: "", port: "", kubernetesService: ledger, cloudSql: NO_CLOUD_SQL }] },
   ]);
   assert.deepEqual(serviceOf(cluster.connections[0].targets[0]), ledger);
 });
@@ -105,7 +105,7 @@ test("cluster graph shows the edge as none, to a Service with no tier, and says 
     '1 edge for env "local": 0 capability, 0 policy, 1 none',
     "",
     'app → Service "ledger" in namespace "ops", port 8080   [none]   connection "ledger"',
-    "  role:    unplaced, to a Service cloister does not place, which has no tier",
+    "  role:    unplaced, to what cloister does not place, which has no tier",
     '  carried: kubernetes → Service "ledger" in namespace "ops", port 8080, at its cluster DNS name ledger.ops.svc.cluster.local',
     '  held by: Service "ledger" in namespace "ops" is no bundle, so no NetworkPolicy cloister writes says who may reach it, which is up to policies cluster.toml does not state',
     "",
@@ -133,14 +133,14 @@ test("a bundle edge carries an empty service in the graph's JSON", async () => {
 const COMPOSE_PLACEMENT = { app: { kind: "compose", at: "compose" }, connection: { at: "compose" } };
 for (const [what, args, message] of [
   ["a bundle and a Service in one target", { connection: { extra: 'bundle = "app"\nport = "http"\n' } },
-    /connection "ledger" \(from "app"\) env "local": the target names bundle "app" and port "http" as well as a kubernetesService\. A target is a bundle's port or a Service cloister does not place, exactly one of the two/],
+    /connection "ledger" \(from "app"\) env "local": the target names bundle "app" and port "http" as well as a kubernetesService\. A target is a bundle's port, a Service cloister does not place \(kubernetesService\) or a database Cloud SQL runs \(cloudSql\), and exactly one of them/],
   ["a Service name that is not a DNS label", { connection: { name: "Ledger" } },
     /kubernetesService name "Ledger" contains "L" \(allowed: a-z, 0-9, hyphen\)\. A Service's name is a DNS label/],
   ["a Service name of 64 characters", { connection: { name: "l".repeat(64) } }, /kubernetesService name "l{64}" is 64 characters \(at most 63\)/],
   ["a namespace that is not a DNS label", { connection: { namespace: "ops_1" } }, /kubernetesService namespace "ops_1" contains "_"/],
   ["a Service with no namespace", { connection: { namespace: "" } }, /kubernetesService namespace "" is empty\. A Service's namespace is a DNS label/],
-  ["port 0", { connection: { port: 0 } }, /kubernetesService port must be 1-65535, the Service port a caller dials \(got 0\)/],
-  ["a port past 65535", { connection: { port: 65536 } }, /kubernetesService port must be 1-65535, the Service port a caller dials \(got 65536\)/],
+  ["port 0", { connection: { port: 0 } }, /kubernetesService port must be 1-65535, the port a caller dials \(got 0\)/],
+  ["a port past 65535", { connection: { port: 65536 } }, /kubernetesService port must be 1-65535, the port a caller dials \(got 65536\)/],
   ["a caller placed compose", COMPOSE_PLACEMENT,
     /Service "ledger" in namespace "ops" is dialled at its cluster DNS name, which is answered inside the cluster, and "app" is placed "compose" for env "compose"\. Only a bundle placed kubernetes or knative may dial a Service cloister does not place/],
   ["a caller placed microvm", { app: { kind: "microvm" } }, /"app" is placed "microvm" for env "local"\. Only a bundle placed kubernetes or knative may dial/],
@@ -156,7 +156,7 @@ for (const [what, args, message] of [
 
 test("cluster.toml refuses a target that names neither a bundle nor a Service", async () => {
   const none = HEAD + bundle("app") + '\n[[connections]]\nfrom = "app"\nname = "ledger"\nappProtocol = "art.http"\n\n[[connections.targets]]\nenv = "local"\n';
-  await assert.rejects(parseTomlToCluster(none), /env "local": the target names no bundle\. Name a bundle and its port, or a Service cloister does not place \(kubernetesService\)/);
+  await assert.rejects(parseTomlToCluster(none), /env "local": the target names no bundle\. Name a bundle and its port, a Service cloister does not place \(kubernetesService\) or a database Cloud SQL runs \(cloudSql\)/);
 });
 
 test("cluster.toml refuses two connections to one Service port as a duplicate edge", async () => {

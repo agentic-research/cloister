@@ -197,7 +197,7 @@ export const DialSchema: z.ZodType<Dial> = z.lazy(() =>
     section: z.string().default(""),
     /** How the address was found. */
     by: DialBasisSchema.default("address"),
-    /** Where: an env name, an argument, or the configuration path. */
+    /** Where: an env name, its arguments, the list of Cloud SQL instances (volumes, annotations), or the configuration path. */
     where: z.string().default(""),
   }).strict());
 
@@ -338,7 +338,7 @@ export const DialRefSchema: z.ZodType<DialRef> = z.lazy(() =>
     where: z.string().default(""),
     /** The Service dialled by its cluster DNS name, when cluster.toml names it as a target cloister does not place. Its port is 0 when the text gives none. */
     service: ServiceRefSchema,
-    /** The database dialled, when it is one that Cloud SQL runs and the inputs give its connection name. Its port is 0: what a program is given of an instance seldom holds one. */
+    /** The database dialled, when it is one that Cloud SQL runs and the inputs give its connection name. Its port is 0, since none is read of such a dial. */
     cloudSql: CloudSqlRefSchema,
   }).strict());
 

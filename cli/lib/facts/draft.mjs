@@ -41,7 +41,7 @@ import { LIMIT_FIELDS, limitValue } from "../cluster/limits.mjs";
 import { clusterNameProblem, dnsLabelProblem } from "../cluster/names.mjs";
 import { addressesIn } from "../cluster/manifest-addresses.mjs";
 import { printedLine } from "../printed-text.mjs";
-import { connectionNameOf, draftedConnection, engineAmong, instanceCalled, instanceOf } from "./cloud-sql.mjs";
+import { connectionNameOf, draftedConnection, instanceCalled, instanceOf } from "./cloud-sql.mjs";
 import { draftedTexts } from "./drafted-texts.mjs";
 import { AFTER_APPLY, SENSITIVE } from "./facts.mjs";
 import { sectionsOf } from "./report.mjs";
@@ -125,9 +125,9 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
   const unnamed = clusterNameProblem(name);
   if (unnamed !== null) throw new DraftChoiceError(`--name ${name}: a cluster's name must be one compose takes, and ${JSON.stringify(name)} ${unnamed}`);
   const notes = imported.partial ? [`${imported.partial}. What it leaves out is not drafted`] : [];
-  const resources = sectionsOf(imported.facts, imported.kind, { withRun: true, registry: imported.registry, containers: chosen })
-    .flatMap((section) => section.resources.map((r) => ({ ...r, section: section.title })));
-  const workloads = resources.filter((r) => r.bundle);
+  const workloads = sectionsOf(imported.facts, imported.kind, { withRun: true, registry: imported.registry, containers: chosen })
+    .flatMap((section) => section.resources.map((r) => ({ ...r, section: section.title })))
+    .filter((r) => r.bundle);
 
   // The same name is the same thing (ADR-0074 §4). Two workloads with one
   // name resolve to neither, so neither is drafted.
@@ -375,12 +375,14 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
 
   const connections = [];
   for (const w of drafted.values()) {
-    for (const dial of w.dials) {
+    // A connection to a bundle has its bundle's name, whatever else has it. One
+    // to a database takes its name where nothing has that.
+    for (const dial of w.dials.toSorted((a, b) => Number(a.instance !== undefined) - Number(b.instance !== undefined))) {
       const how = dial.by === "address" ? dial.where : `referenced by configuration in ${dial.where}`;
       if (dial.instance) {
         const from = nameOf(w.name);
         const { connection, not } = draftedConnection(dial.instance, {
-          from, env, kind: w.bundle.placement, engine: engineAmong(resources, dial.instance), taken: connections.filter((c) => c.from === from).map((c) => c.name),
+          from, env, kind: w.bundle.placement, engine: dial.engine ?? null, taken: connections.filter((c) => c.from === from).map((c) => c.name),
         });
         if (not) notes.push(`${from} → ${instanceCalled(dial.instance)} (${how}) is not drafted: ${not}`);
         else connections.push(connection);

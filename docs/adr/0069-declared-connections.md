@@ -141,6 +141,7 @@ The service reads `DATABASE_ADDR` and dials it. That is its whole contract.
 In the shipped `cluster.toml` bundles are `[[bundles]]` rows, so ports are
 `[[bundles.ports]]` inside one. The first slice declares only the `bundle`
 target kind; `cloudSql` / `cloudRun` arrive as appended fields.
+*(`cloudSql` has, on 2027-01-01: below.)*
 
 #### Amendment (2026-12-08): a target may be a Kubernetes Service cloister does not place
 
@@ -222,6 +223,102 @@ operator applies a Service in a namespace nothing of cloister's is in, and
 `caller` reaches it at the address `cluster lower` wrote. A pod with no
 declared connection reaches it too, as `cluster graph` says the edge is
 `none`.
+
+#### Amendment (2027-01-01): a target may be a database that Cloud SQL runs
+
+The system of this section's example has its database in a container on a local
+cluster, and in Cloud SQL in Google Cloud. The container is a bundle. The
+instance had no word in `cluster.toml`, so such a system could not be declared
+as it runs, and `inspect` called its program's dial to the instance undeclared
+with nothing to declare it by. The `cloudSql` target is built:
+
+```toml
+[[connections]]
+from        = "orders"
+name        = "orders-db"
+appProtocol = "art.postgres"
+[[connections.targets]]
+env    = "local"
+bundle = "postgres"
+port   = "sql"
+[[connections.targets]]
+env = "prod"
+[connections.targets.cloudSql]
+instance = "example-project:us-central1:orders"
+port     = 5432
+```
+
+A row for each environment says what answers there, and nothing else of the
+bundle differs for it: its texts name the connection, as
+`${CLOISTER_CONNECTION_HOST_orders-db}`
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §5).
+
+1. **A row names exactly one of a bundle's port, a `kubernetesService` and a
+   `cloudSql`.** An instance is named by its connection name, the "Connection
+   name of the Cloud SQL instance used in connection strings" ([Cloud SQL's
+   API](https://docs.cloud.google.com/sql/docs/postgres/admin-api/rest/v1/instances)):
+   its project, its region and its ID, with a colon between each two. It is a
+   table and not the one text of the example above, since a program is given a
+   port too, and an instance has no port row that names one.
+2. **Only a bundle placed `cloudRun` in that env may name one.** How its program
+   reaches the instance is in its deployment, which cloister reads and does not
+   write: at an address, or by a socket that Cloud Run puts in its container.
+   Cloister gives a bundle placed anywhere else each address it dials, and a
+   connection name is not one.
+3. **The connection speaks a database's wire.** `art.postgres` joins the labels
+   beside `art.mysql` ([ADR-0030](0030-multi-workerd-tenant-isolation.md) §A4),
+   and a connection to SQL Server has a vendor's. What an instance runs is not
+   declared. The inputs say it, and `inspect` holds it to the wire (§3).
+4. **The edge's strength is `none`, and its role `unplaced`**, as for a Service
+   cloister does not place. Who else reaches the instance is up to settings in
+   Google Cloud that `cluster.toml` does not state.
+5. **What reads it.** `cluster graph` names the instance, and `--json` gives it
+   as `cloudSql`, with `to` empty. Compose, `cluster lower` and `cluster k8s`
+   write nothing for it: no bundle they place may name one. `inspect` finds it
+   in what a program is given: an address that the inputs give the instance, the
+   directory of its socket (`/cloudsql/<connection name>`), its connection name,
+   where the inputs or `cluster.toml` have that name, or the list of the
+   instances whose sockets Cloud Run puts in the program's container. A plan's
+   reference to the instance is one too, since the value may be known only after
+   apply.
+6. **An instance is known by its project and its ID.** The ID is "used to
+   uniquely identify your instance within the project" ([instance
+   settings](https://docs.cloud.google.com/sql/docs/postgres/instance-settings)),
+   so its region is compared where the inputs give one. A plan that makes an
+   instance gives its project and what it runs, and neither its connection name
+   nor an address. It gives the ID unless that is computed, and the region only
+   where the configuration states one (OpenTofu 1.10.7 with version 6.50.0 of
+   Google's provider). A dial to an instance whose ID is not known may be the
+   declared one, and the report says that it may.
+7. **What is no workload is no bundle.** A plan names databases and queues too,
+   and a dial to one that has a bundle's name counted as a dial to the bundle.
+   It is a dial to what it names now, and is declared by a target that names
+   that. Where no target can yet, for a queue, or for a database that a bundle
+   placed elsewhere dials, the finding says so.
+8. **A draft writes it** where the inputs give the whole of the instance's name
+   and what it runs: a connection named after its ID, at the port Google's
+   guides give
+   ([PostgreSQL](https://docs.cloud.google.com/sql/docs/postgres/connect-run),
+   [MySQL](https://docs.cloud.google.com/sql/docs/mysql/connect-run)), and that
+   connection's token where a text has the instance's address. Else a note says
+   why not, and what to write.
+
+Cloud Run's own API has this edge the same way round. It is the caller's, and it
+names each instance by its connection name: in its first version an annotation
+of the revision "sets Cloud SQL connections"
+([RevisionTemplate](https://docs.cloud.google.com/run/docs/reference/rest/v1/RevisionTemplate)),
+and in its second a volume has "A list of Cloud SQL instance connection names"
+([Volume](https://docs.cloud.google.com/run/docs/reference/rest/v2/Volume)).
+
+Not here: the same target for a bundle placed `kubernetes` or `knative`, which
+cloister would have to give an address, and which needs `outside = "any"`
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §10);
+a `cloudRun` target, a service cloister does not place; and §3's `database` and
+`branch`.
+
+Two plans that OpenTofu rendered of one configuration hold the reading
+(`test/fixtures/terraform/google-database.tf`): the first one, before its
+databases are made, and one after.
 
 ### 2. Rules
 
@@ -422,6 +519,11 @@ and it is the same whatever answers. The **engine** is a property of the
 target, and the two are checked against each other: a target whose engine does
 not speak the connection's wire fails the build.
 
+*Amended 2027-01-01:* of a database that Cloud SQL runs, `cluster.toml` does not
+say the engine, so the build has nothing to check. The inputs say it, and
+`inspect` reports the connection as `contradicted` where the two differ (§1,
+amendment of that date).
+
 ```toml
 [[connections]]
 from        = "orders"
@@ -537,8 +639,8 @@ port. §4's single `port` still limits the native tier only.
 | §1 `ports[]` and `[[connections]]` (list form) | built: schema, build-time checks, lowering to §6 grants (#283), Kubernetes lowering (#284), `cluster up` (#287) |
 | `expose = "edge"` | in progress (`cloister-991e65`). An interim host relay in `cluster up` will be replaced by LLO's publish channel (`ley-line-open-797917`, `cloister-79bdeb`). |
 | §1 `[bundles.*.env]` and connection-derived env | not built (`cloister-2af426`); needs LLO v0.30.0's byte-exact env channel |
-| §2 per-env targets beyond `bundle` (`cloudRun`, `cloudSql`) | not built. Discovery from Terraform is researched in `docs/research/iac-graphs-as-cloister-input-2026-11-11.md`. |
-| §3 engine/wire check, `database`/`branch` | not built |
+| §2 per-env targets beyond `bundle` (`cloudRun`, `cloudSql`) | not built. Discovery from Terraform is researched in `docs/research/iac-graphs-as-cloister-input-2026-11-11.md`. *Since: a Kubernetes Service (2026-12-08) and `cloudSql` (2027-01-01), §1.* |
+| §3 engine/wire check, `database`/`branch` | not built. *Since 2027-01-01 `inspect` makes the check, of a database Cloud SQL runs (§1).* |
 | Brokered connections across placements | `cloister-55424e`, on LLO Slice 1 |
 
 ## Rails shipped with the implementation

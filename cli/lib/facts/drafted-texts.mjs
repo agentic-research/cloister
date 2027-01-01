@@ -63,18 +63,19 @@ export function draftedTexts({ run, env, called, connectionTo, connectionToInsta
 
   /**
    * The same of a database `text` names otherwise (`instancesIn`). Its socket's
-   * directory is what its client is given as a host, and nothing stands for its
-   * connection name.
+   * directory is what a client is given as a host. Nothing stands for the
+   * socket in it, by its own name there, nor for the database's connection name.
    */
-  const databaseStandsFor = ({ instance, at, end, socket }) => (socket
-    ? byConnection({ scheme: null, isUrl: false, portStated: false, port: null, at, end }, instanceCalled(instance), connectionToInstance(instance))
-    : { stays: `the connection name of ${instanceCalled(instance)}, which is no address` });
+  const databaseStandsFor = (text, { instance, at, end, socket }) => {
+    const whose = instanceCalled(instance);
+    if (!socket) return { stays: `the connection name of ${whose}, which is no address` };
+    if (text[end] === "/") return { stays: `the path of a socket of ${whose}, which is no host` };
+    return byConnection({ scheme: null, isUrl: false, portStated: false, port: null, at, end }, whose, connectionToInstance(instance));
+  };
 
   /** `text` as a bundle declares it, the tokens in that, and why each address that stays does. */
   const read = (text) => {
-    const databases = run.instancesIn(text);
-    const addresses = addressesIn(text).filter(({ at }) => !databases.some((d) => d.at <= at && at < d.end));
-    const found = [...databases.map(databaseStandsFor), ...addresses.flatMap((address) => standsFor(address) ?? [])];
+    const found = [...run.instancesIn(text).map((named) => databaseStandsFor(text, named)), ...addressesIn(text).flatMap((address) => standsFor(address) ?? [])];
     const tokens = found.filter(({ stays }) => stays === undefined).sort((a, b) => a.at - b.at);
     let value = "";
     let from = 0;

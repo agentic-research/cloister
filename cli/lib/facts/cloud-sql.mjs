@@ -59,8 +59,9 @@ export const connectionNameOf = ({ project, region, id }) => (project && region 
 export function instanceCalled(instance) {
   const name = connectionNameOf(instance);
   if (name !== "") return instanceLabel(name);
-  const where = instance.project === "" ? "" : ` of project "${instance.project}"`;
-  return instance.id === "" ? `a Cloud SQL instance${where} whose ID these inputs do not give` : `${instanceLabel(instance.id)}${where}`;
+  const { project, id } = instance;
+  if (id === "") return `a Cloud SQL instance${project === "" ? "" : ` of project "${project}"`} whose ${project === "" ? "project and ID" : "ID"} these inputs do not give`;
+  return project === "" ? `${instanceLabel(id)}, whose project these inputs do not give` : `${instanceLabel(id)} of project "${project}"`;
 }
 
 /** Whether two are one instance, or null where the inputs do not give enough to say. */
@@ -71,9 +72,6 @@ export function sameInstance(a, b) {
 
 /** The connection names of the instances among `facts`, where the inputs give all of one. */
 export const connectionNames = (facts) => facts.map(instanceOf).filter((instance) => instance !== null).map(connectionNameOf).filter((name) => name !== "");
-
-/** What `instance` runs (`engineOf`), by the one of a report's resources that is it. Null where none is, or its version is not given. */
-export const engineAmong = (resources, instance) => resources.find((r) => r.instance && sameInstance(r.instance, instance))?.engine ?? null;
 
 /**
  * The instances `text` names, as `{instance, at, end, socket}`: each whose
@@ -110,7 +108,8 @@ export function instanceAt(host, addressed) {
  * `{connection}`, or as `{not}`, why there is none and what to write by hand.
  *
  * `from` is the bundle, placed `kind` in `env`, `engine` what the instance runs
- * (`engineAmong`), and `taken` the names of the connections `from` has.
+ * (`engineOf`), null where these inputs do not have it, and `taken` the names of
+ * the connections `from` has.
  */
 export function draftedConnection(instance, { from, env, kind, engine, taken }) {
   // The parser takes such a target of no other placement yet.

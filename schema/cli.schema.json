@@ -106,7 +106,7 @@
       "properties": {
         "section": { "type": "string", "description": "The report section of the resource that dials." },
         "by": { "$ref": "#/$defs/DialBasis", "description": "How the address was found." },
-        "where": { "type": "string", "description": "Where: an env name, an argument, or the configuration path." }
+        "where": { "type": "string", "description": "Where: an env name, its arguments, the list of Cloud SQL instances (volumes, annotations), or the configuration path." }
       },
       "required": ["section", "by", "where"],
       "additionalProperties": false
@@ -196,7 +196,7 @@
         "by": { "$ref": "#/$defs/DialBasis" },
         "where": { "type": "string" },
         "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service dialled by its cluster DNS name, when cluster.toml names it as a target cloister does not place. Its port is 0 when the text gives none." },
-        "cloudSql": { "$ref": "#/$defs/CloudSqlRef", "description": "The database dialled, when it is one that Cloud SQL runs and the inputs give its connection name. Its port is 0: what a program is given of an instance seldom holds one." }
+        "cloudSql": { "$ref": "#/$defs/CloudSqlRef", "description": "The database dialled, when it is one that Cloud SQL runs and the inputs give its connection name. Its port is 0, since none is read of such a dial." }
       },
       "required": ["from", "to", "section", "by", "where", "service", "cloudSql"],
       "additionalProperties": false

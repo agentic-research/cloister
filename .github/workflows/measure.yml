@@ -1,38 +1,83 @@
-{
-  "name": "measure",
-  "on": {
-    "push": {
-      "branches": [
-        "claude/measure-default-cluster"
-      ]
-    }
-  },
-  "permissions": {
-    "contents": "read"
-  },
-  "concurrency": {
-    "group": "measure",
-    "cancel-in-progress": true
-  },
-  "jobs": {
-    "sql": {
-      "runs-on": "ubuntu-latest",
-      "timeout-minutes": 10,
-      "env": {
-        "CHECKPOINT_DISABLE": "1"
-      },
-      "steps": [
-        {
-          "name": "OpenTofu 1.10.7, by the digest CI pins",
-          "run": "curl -fsSL --retry 3 --retry-all-errors -o /tmp/tofu.zip https://github.com/opentofu/opentofu/releases/download/v1.10.7/tofu_1.10.7_linux_amd64.zip\necho \"c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6  /tmp/tofu.zip\" | sha256sum -c -\nmkdir -p /tmp/tofu && unzip -q -o /tmp/tofu.zip tofu -d /tmp/tofu && sudo install /tmp/tofu/tofu /usr/local/bin/tofu\n"
-        },
-        {
-          "name": "The two plans",
-          "shell": "bash -e {0}",
-          "working-directory": "/tmp",
-          "run": "set +e -u\nmkdir -p first made\ncat > first/main.tf <<'TF'\nterraform {\n  required_providers {\n    google = { source = \"hashicorp/google\", version = \"6.50.0\" }\n  }\n}\n\nprovider \"google\" {\n  project      = \"example-project\"\n  region       = \"us-central1\"\n  access_token = \"placeholder\"\n}\n\n# Programs on Cloud Run and the databases that Cloud SQL runs for them, in each\n# way a program is given one (ADR-0069 \u00a71, amendment of 2027-01-01). Two plans\n# of it are read by `cloister inspect`: the first one, and one after the\n# databases \"orders\" and \"ledger\" were made. Neither asks Google Cloud\n# anything: `tofu plan -refresh=false`, the second with a state that has the\n# two, whose addresses are made up.\n\nresource \"google_sql_database_instance\" \"orders\" {\n  name             = \"orders\"\n  database_version = \"POSTGRES_17\"\n  settings {\n    tier = \"db-f1-micro\"\n    ip_configuration {\n      ipv4_enabled    = false\n      private_network = \"projects/example-project/global/networks/default\"\n    }\n  }\n}\n\n# It states its region, so the first plan gives the whole of its name.\nresource \"google_sql_database_instance\" \"ledger\" {\n  name             = \"ledger\"\n  region           = \"us-central1\"\n  database_version = \"MYSQL_8_0\"\n  settings {\n    tier = \"db-f1-micro\"\n    ip_configuration {\n      ipv4_enabled    = false\n      private_network = \"projects/example-project/global/networks/default\"\n    }\n  }\n}\n\n# An instance's name ends in what is made with it, so a plan does not give it.\nresource \"terraform_data\" \"suffix\" {\n  input = \"x\"\n}\n\nresource \"google_sql_database_instance\" \"scratch\" {\n  name             = \"scratch-${terraform_data.suffix.id}\"\n  database_version = \"POSTGRES_17\"\n  settings {\n    tier = \"db-f1-micro\"\n  }\n}\n\n# At its private address, with the port apart.\nresource \"google_cloud_run_v2_service\" \"api\" {\n  name     = \"api\"\n  location = \"us-central1\"\n  ingress  = \"INGRESS_TRAFFIC_INTERNAL_ONLY\"\n  template {\n    containers {\n      image = \"example.com/api:1\"\n      env {\n        name  = \"DB_HOST\"\n        value = google_sql_database_instance.orders.private_ip_address\n      }\n      env {\n        name  = \"DB_PORT\"\n        value = \"5432\"\n      }\n    }\n  }\n}\n\n# At the socket that Cloud Run puts in its container.\nresource \"google_cloud_run_v2_service\" \"admin\" {\n  name     = \"admin\"\n  location = \"us-central1\"\n  ingress  = \"INGRESS_TRAFFIC_INTERNAL_ONLY\"\n  template {\n    containers {\n      image = \"example.com/admin:1\"\n      args  = [\"--listen=8080\"]\n      env {\n        name  = \"DB_HOST\"\n        value = \"/cloudsql/${google_sql_database_instance.orders.connection_name}\"\n      }\n      volume_mounts {\n        name       = \"cloudsql\"\n        mount_path = \"/cloudsql\"\n      }\n    }\n    volumes {\n      name = \"cloudsql\"\n      cloud_sql_instance {\n        instances = [google_sql_database_instance.orders.connection_name]\n      }\n    }\n  }\n}\n\n# Inside a longer text, with its port.\nresource \"google_cloud_run_v2_service\" \"books\" {\n  name     = \"books\"\n  location = \"us-central1\"\n  ingress  = \"INGRESS_TRAFFIC_INTERNAL_ONLY\"\n  template {\n    containers {\n      image = \"example.com/books:1\"\n      env {\n        name  = \"LEDGER_DSN\"\n        value = \"app@tcp(${google_sql_database_instance.ledger.private_ip_address}:3306)/books\"\n      }\n    }\n  }\n}\n\n# By its connection name, as a library that dials it itself takes it.\nresource \"google_cloud_run_v2_service\" \"trial\" {\n  name     = \"trial\"\n  location = \"us-central1\"\n  ingress  = \"INGRESS_TRAFFIC_INTERNAL_ONLY\"\n  template {\n    containers {\n      image = \"example.com/trial:1\"\n      env {\n        name  = \"INSTANCE_CONNECTION_NAME\"\n        value = google_sql_database_instance.scratch.connection_name\n      }\n    }\n  }\n}\n\n# One that another configuration makes, by the text of its name.\nresource \"google_cloud_run_v2_job\" \"report\" {\n  name     = \"report\"\n  location = \"us-central1\"\n  template {\n    template {\n      containers {\n        image = \"example.com/report:1\"\n        args  = [\"--from=host=/cloudsql/example-project:us-central1:archive user=report\"]\n        volume_mounts {\n          name       = \"cloudsql\"\n          mount_path = \"/cloudsql\"\n        }\n      }\n      volumes {\n        name = \"cloudsql\"\n        cloud_sql_instance {\n          instances = [\"example-project:us-central1:archive\"]\n        }\n      }\n    }\n  }\n}\n\n# Two, in the annotation that Cloud Run's first API reads.\nresource \"google_cloud_run_service\" \"older\" {\n  name     = \"older\"\n  location = \"us-central1\"\n  template {\n    metadata {\n      annotations = {\n        \"run.googleapis.com/cloudsql-instances\" = \"example-project:us-central1:archive,${google_sql_database_instance.orders.connection_name}\"\n      }\n    }\n    spec {\n      containers {\n        image = \"example.com/older:1\"\n      }\n    }\n  }\n}\nTF\ncp first/main.tf made/main.tf\ncat > made/terraform.tfstate <<'JSON'\n{\n \"version\": 4,\n \"terraform_version\": \"1.10.7\",\n \"serial\": 1,\n \"lineage\": \"00000000-0000-0000-0000-000000000001\",\n \"outputs\": {},\n \"resources\": [\n  {\n   \"mode\": \"managed\",\n   \"type\": \"google_sql_database_instance\",\n   \"name\": \"orders\",\n   \"provider\": \"provider[\\\"registry.opentofu.org/hashicorp/google\\\"]\",\n   \"instances\": [\n    {\n     \"schema_version\": 0,\n     \"sensitive_attributes\": [],\n     \"attributes\": {\n      \"id\": \"orders\",\n      \"name\": \"orders\",\n      \"project\": \"example-project\",\n      \"region\": \"us-central1\",\n      \"database_version\": \"POSTGRES_17\",\n      \"connection_name\": \"example-project:us-central1:orders\",\n      \"private_ip_address\": \"10.20.0.3\",\n      \"public_ip_address\": \"\",\n      \"first_ip_address\": \"10.20.0.3\",\n      \"dns_name\": \"\",\n      \"ip_address\": [\n       {\n        \"ip_address\": \"10.20.0.3\",\n        \"time_to_retire\": \"\",\n        \"type\": \"PRIVATE\"\n       }\n      ],\n      \"deletion_protection\": true,\n      \"instance_type\": \"CLOUD_SQL_INSTANCE\",\n      \"settings\": [\n       {\n        \"tier\": \"db-f1-micro\",\n        \"activation_policy\": \"ALWAYS\",\n        \"availability_type\": \"ZONAL\",\n        \"disk_autoresize\": true,\n        \"disk_size\": 10,\n        \"disk_type\": \"PD_SSD\",\n        \"pricing_plan\": \"PER_USE\",\n        \"ip_configuration\": [\n         {\n          \"ipv4_enabled\": false,\n          \"private_network\": \"projects/example-project/global/networks/default\"\n         }\n        ]\n       }\n      ]\n     }\n    }\n   ]\n  },\n  {\n   \"mode\": \"managed\",\n   \"type\": \"google_sql_database_instance\",\n   \"name\": \"ledger\",\n   \"provider\": \"provider[\\\"registry.opentofu.org/hashicorp/google\\\"]\",\n   \"instances\": [\n    {\n     \"schema_version\": 0,\n     \"sensitive_attributes\": [],\n     \"attributes\": {\n      \"id\": \"ledger\",\n      \"name\": \"ledger\",\n      \"project\": \"example-project\",\n      \"region\": \"us-central1\",\n      \"database_version\": \"MYSQL_8_0\",\n      \"connection_name\": \"example-project:us-central1:ledger\",\n      \"private_ip_address\": \"10.20.0.4\",\n      \"public_ip_address\": \"\",\n      \"first_ip_address\": \"10.20.0.4\",\n      \"dns_name\": \"\",\n      \"ip_address\": [\n       {\n        \"ip_address\": \"10.20.0.4\",\n        \"time_to_retire\": \"\",\n        \"type\": \"PRIVATE\"\n       }\n      ],\n      \"deletion_protection\": true,\n      \"instance_type\": \"CLOUD_SQL_INSTANCE\",\n      \"settings\": [\n       {\n        \"tier\": \"db-f1-micro\",\n        \"activation_policy\": \"ALWAYS\",\n        \"availability_type\": \"ZONAL\",\n        \"disk_autoresize\": true,\n        \"disk_size\": 10,\n        \"disk_type\": \"PD_SSD\",\n        \"pricing_plan\": \"PER_USE\",\n        \"ip_configuration\": [\n         {\n          \"ipv4_enabled\": false,\n          \"private_network\": \"projects/example-project/global/networks/default\"\n         }\n        ]\n       }\n      ]\n     }\n    }\n   ]\n  }\n ]\n}\nJSON\n\nfor d in first made; do\n  cd \"$d\"\n  tofu init -input=false -no-color > init.txt 2>&1; echo \"== $d init: exit $?\"\n  tofu plan -refresh=false -input=false -no-color -out=p > out.txt 2>&1; echo \"== $d plan: exit $?\"\n  grep -m 6 -i \"error\\|warning\\|Plan:\\|must be replaced\\|updated in-place\" out.txt\n  tofu show -json p > p.json; echo \"show: exit $?\"\n  cd ..\ndone\nfor d in first made; do\n  echo \"== begin $d\"\n  gzip -9 -n < \"$d/p.json\" | base64 -w 200\n  echo \"== end $d\"\ndone\n"
-        }
-      ]
-    }
-  }
-}
+name: measure
+'on':
+  push:
+    branches:
+    - claude/measure-default-cluster
+permissions:
+  contents: read
+jobs:
+  knative:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-knative
+      run: |
+        SECONDS=0
+        task smoke:lowered-knative
+        echo "took $SECONDS s"
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-kind
+      run: |
+        SECONDS=0
+        task smoke:lowered-kind
+        echo "took $SECONDS s"
+  drafted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-drafted
+      run: |
+        SECONDS=0
+        task smoke:lowered-drafted
+        echo "took $SECONDS s"
