@@ -52,20 +52,23 @@ function shownOf(doc, address) {
   return { values, sensitive, unknown: doc.resource_changes?.find((c) => c.address === address).change.after_unknown };
 }
 
+/** The row of `doc` that gives "caller" the variable `name`. */
+const givenIn = (doc, name) => shownOf(doc, "google_cloud_run_v2_service.caller").values.template[0].containers[0].env.find((row) => row.name === name);
+
 const IMAGE = "us-docker.pkg.dev/example-project/shop/app:1";
 const at443 = { ports: [{ name: "http", port: 443 }] };
-/** A cluster placed on Cloud Run: what each bundle declares, and which bundles each calls. */
+/** A cluster placed on Cloud Run: what each bundle declares, what it is `called` there where that is another name, and which bundles each calls. */
 function clusterOf(bundles, calls) {
   return parseTomlToCluster(stringifyToml({
     metadata: { name: "shop", version: "1.0.0" },
-    bundles: Object.entries(bundles).map(([name, { env = {}, ...external }]) => ({
+    bundles: Object.entries(bundles).map(([name, { env = {}, called, ...external }]) => ({
       name,
       kind: "external",
       tier: "cluster",
       description: name,
       external: { image: IMAGE, ...external, env: Object.entries(env).map(([variable, row]) => ({ name: variable, ...row })) },
       ...(external.runs === "job" ? {} : { ports: [{ name: "http", port: 8080, appProtocol: "art.http", expose: "cluster" }] }),
-      placements: [{ env: "prod", kind: "cloudRun", ...(external.runs === "job" ? {} : at443) }],
+      placements: [{ env: "prod", kind: "cloudRun", ...(called ? { name: called } : {}), ...(external.runs === "job" ? {} : at443) }],
     })),
     connections: Object.entries(calls).flatMap(([from, tos]) => tos.map((to) => ({ from, name: to, appProtocol: "art.http", targets: [{ env: "prod", bundle: to, port: "http" }] }))),
   }));
@@ -189,6 +192,13 @@ test("where a plan shows no project's number, what it does not show is said, and
   assert.deepEqual(edges["nightly → server"], ["unknown", `"nightly" dials ${may("server").replace(", which", () => " (env SERVER), which")}`]);
   // The configuration takes one address from the service itself, which says more than the one that may be its.
   assert.deepEqual(edges["caller → server"], ["evidenced", "env BY_URI"]);
+  // One that two variables and an argument name is listed once, where it is dialled first.
+  const dialled = dialsOf(report, "caller").filter(([to]) => to.name === "server" && to.region === "us-central1" && to.project.number === "123456789012");
+  assert.deepEqual(dialled.map(([, where]) => where), ["env BY_DATA"]);
+  // An address whose number the configuration was given as an empty text is nobody's.
+  const empty = unread(ADDRESSES.plan());
+  givenIn(empty, "BY_DATA").value = "https://server-.us-central1.run.app";
+  assert.deepEqual(variablesOf(check(empty, cluster), "caller").BY_DATA, unwhole("server"));
 
   // A state has each service's own addresses, with its project's number in one, so it needs no project looked up.
   assert.deepEqual(variablesOf(check(unread(ADDRESSES.state()), cluster), "caller"), {
@@ -228,6 +238,11 @@ test("a dial to another service of the bundle's name is not the bundle's, and is
     "unknown",
     `"caller" dials ${service("server", { of: "the project whose number is 555555555555" })} (env UNKNOWN_PROJECT), which may be "server": these inputs do not give the number of project "example-project"`,
   ]);
+  // The bundle's name is the one it has there.
+  const renamed = await clusterOf({ api: { called: "server" }, nightly: { runs: "job", env: { SERVER: { connection: "api" } } } }, { nightly: ["api"] });
+  assert.deepEqual(connectionsOf(check(unread(ADDRESSES.plan()), renamed)), {
+    "nightly → api": ["unknown", `"nightly" dials ${service("server", { of: NUMBER })} (env SERVER), which may be "api": these inputs do not give the number of project "example-project"`],
+  });
 });
 
 test("a service whose region or project these inputs do not give may be the one that an address names", async () => {
@@ -246,6 +261,16 @@ test("a service whose region or project these inputs do not give may be the one 
   // A project may be given by its number, and is then that project all the same.
   assert.deepEqual(of(({ values }) => { values.project = "123456789012"; }), reached("server"));
   assert.deepEqual(of(({ values }) => { values.project = "210987654321"; }), another(service("server"), service("server", { of: 'project "other-project"' })));
+  // One whose region is not given is another all the same where its project is.
+  assert.deepEqual(of(({ values }) => { Object.assign(values, { location: "global", project: "other-project" }); }), another(service("server"), 'the Cloud Run service "server" of project "other-project"'));
+  const region = ADDRESSES.plan();
+  shownOf(region, "google_cloud_run_v2_service.server").values.location = "global";
+  givenIn(region, "BY_DATA").value = "https://server-123456789012..run.app";
+  assert.deepEqual(variablesOf(check(region, cluster), "caller").BY_DATA, unwhole("server"));
+  // So is what the inputs call by the bundle's name and is no service.
+  const job = without(ADDRESSES.plan(), "google_cloud_run_v2_service.server");
+  shownOf(job, "google_cloud_run_v2_job.nightly").values.name = "server";
+  assert.deepEqual(variablesOf(check(job, cluster), "caller").BY_DATA, another(service("server"), '"server" (Cloud Run jobs)'));
 
   // Two services whose projects are not given are not in one for that.
   const state = unread(ADDRESSES.state());
@@ -302,6 +327,7 @@ test("a data source is read where a mapping names its type, from what a plan has
   const both = [["data.google_project.other", "other-project", "210987654321"], ["data.google_project.this", "example-project", "123456789012"]];
   for (const [document, doc] of Object.entries(ADDRESSES)) assert.deepEqual(looked(doc()), both, document);
   // In a module too, and what no mapping names is neither read nor counted as left out: it is not this configuration's.
+  // Nor is a service that it looked up one of its own.
   for (const document of ["plan", "state"]) {
     const doc = ADDRESSES[document]();
     const module = document === "plan" ? doc.prior_state.values.root_module : doc.values.root_module;
@@ -309,11 +335,19 @@ test("a data source is read where a mapping names its type, from what a plan has
     module.resources = module.resources.filter((r) => r !== other);
     other.address = "module.names.data.google_project.other";
     module.child_modules = [{ address: "module.names", resources: [other] }];
-    module.resources.push({ ...self, address: "data.google_secret_manager_secret.pin", type: "google_secret_manager_secret", values: { id: "projects/example-project/secrets/pin" } });
+    module.resources.push(
+      { ...self, address: "data.google_secret_manager_secret.pin", type: "google_secret_manager_secret", values: { id: "projects/example-project/secrets/pin" } },
+      { ...self, address: "data.google_cloud_run_v2_service.ledger", type: "google_cloud_run_v2_service", values: { name: "ledger", location: "us-central1", project: "example-project" } },
+    );
     const { facts, skipped } = importFacts(doc);
-    assert.deepEqual(facts.filter((f) => f.attrs.number !== undefined).map((f) => f.address).sort(), ["data.google_project.this", "module.names.data.google_project.other"], document);
+    assert.deepEqual(facts.map((f) => f.address).filter((address) => address.includes("data.")).sort(), ["data.google_project.this", "module.names.data.google_project.other"], document);
     assert.deepEqual(skipped, {}, document);
   }
+  // A plan has what there was before it beside what it looked up, and no resource is read there.
+  const later = ADDRESSES.later();
+  const was = { address: "google_project.was", mode: "managed", type: "google_project", name: "was", values: { project_id: "was-project", number: "444444444444" }, sensitive_values: {} };
+  later.prior_state.values.root_module.resources.push(was);
+  assert.ok(!importFacts(later).facts.some(({ address }) => address === was.address));
   // One the document marks sensitive is withheld, as any attribute is.
   const marked = ADDRESSES.plan();
   for (const r of marked.prior_state.values.root_module.resources) r.sensitive_values = { number: true };
@@ -460,6 +494,8 @@ test("a mapping that says a type is a project, or a Cloud Run service, says wher
     [(e) => { e.report.cloudRun.name = "name"; }, /google_cloud_run_v2_service\.report cloudRun.*"?name"?/],
     [(e) => { e.report.cloudRun.project = "location"; }, `mapping: ${SERVICE}.report cloudRun project "location" is not in its "ids" list`],
     [(e) => { e.report.cloudRun.region = "project"; }, `mapping: ${SERVICE}.report cloudRun region "project" is not in its "read" list`],
+    // A list of texts is no object.
+    [(e) => { e.read.push("urls.host"); }, /urls\.host"? is not a nested attribute/],
   ]) refused(SERVICE, edit, message);
   // An attribute that the provider types as a list of one object is walked into, and no further than it goes.
   for (const [path, message] of [

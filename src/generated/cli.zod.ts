@@ -327,7 +327,7 @@ export interface BindingRef {
   target: string;
 }
 
-/** A Cloud Run service, as an address that says which one it is names it: <name>-<project number>.<region>.run.app. */
+/** A Cloud Run service, as an address of it gives it: <name>-<project number>.<region>.run.app. Empty when a dial is to anything else. */
 export const CloudRunRefSchema: z.ZodType<CloudRunRef> = z.lazy(() =>
   z.object({
     name: z.string().default(""),
@@ -349,7 +349,7 @@ export interface CloudRunRef {
 export const DialRefSchema: z.ZodType<DialRef> = z.lazy(() =>
   z.object({
     from: z.string().default(""),
-    /** The workload, or the other resource, dialled; empty when it is a Service cloister does not place (service), a database that is not in the inputs (cloudSql), or a service that they do not show to be one of theirs (cloudRun). */
+    /** The workload, or the other resource, dialled; empty when it is a Service cloister does not place (service), a database that is not in the inputs (cloudSql), or a Cloud Run service that they do not show to be one of theirs (cloudRun). */
     to: z.string().default(""),
     section: z.string().default(""),
     by: DialBasisSchema.default("address"),
@@ -358,7 +358,7 @@ export const DialRefSchema: z.ZodType<DialRef> = z.lazy(() =>
     service: ServiceRefSchema,
     /** The database dialled, when it is one that Cloud SQL runs and the inputs give its connection name. Its port is 0, since none is read of such a dial. */
     cloudSql: CloudSqlRefSchema,
-    /** The service dialled, when the workload is given an address of it that says which one it is, and the inputs do not show that it is one of theirs. */
+    /** The Cloud Run service dialled, when its address says which one it is and the inputs do not show it to be one of theirs. */
     cloudRun: CloudRunRefSchema,
   }).strict());
 

@@ -53,7 +53,7 @@ export function cloudRunOf(fact, projects) {
 }
 
 /** The host of a service's address that can be predicted, or "" where the inputs do not show all it is made of. */
-export const cloudRunHost = ({ name, region, project }) => (name && region && project.number ? predictedHost(name, project.number, region).join("") : "");
+export const cloudRunHost = ({ name, region, project }) => ([name, project.number, region].every(Boolean) ? predictedHost(name, project.number, region).join("") : "");
 
 /** Whether two are one service, or null where the inputs do not show enough to say. */
 export function sameCloudRun(a, b) {

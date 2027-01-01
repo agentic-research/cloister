@@ -1341,7 +1341,7 @@ own in.
 |---|---|
 | Read a rendered Terraform plan or state | built (ADR-0073) |
 | Cloud Run services and jobs, their containers, env, args and ports | built; v1 services (`google_cloud_run_service`) too, their ingress from the `run.googleapis.com/ingress` annotation |
-| A Cloud Run service dialled at any URL it answers on (`urls`) | built, in a state document: a plan does not know a service's URLs until apply |
+| A Cloud Run service dialled at any URL it answers on (`urls`) | built, in a state document: a plan does not know a service's URLs until apply, but for the one that can be predicted (§4, amendment of 2027-01-01) |
 | A bundle drafted from one container: the only one, or the one that serves where the platform says (amendment of 2026-11-26) | built |
 | A container the operator names, where the inputs do not say which is a workload's main one (`inspect --draft --container`, amendment of 2026-12-03) | built |
 | Edges from addresses and from configuration references | built for Cloud Run |
@@ -1368,6 +1368,7 @@ own in.
 | §4 A secret's name and key per environment (`[[bundles.placements.secrets]]`, amendment of 2026-12-05) | built: lowered for Kubernetes, Knative and Cloud Run, and held by `inspect --env`, through one function (`secretIn`) |
 | §4 A variable that is a secret in one environment alone (`[[bundles.placements.secrets]]`, amendment of 2026-12-31) | built: lowered for Kubernetes, Knative and Cloud Run, and read by `cluster k8s` and `inspect --env`, through one function (`envSource`) |
 | §4 A variable held to what a document shows of it: its secret, wherever the name is taken from, an empty text, and the port that the platform sets (amendment of 2027-01-01) | built (`inspect --env`, `inspect --draft`); held over a state that the provider wrote in CI (`task smoke:lowered-cloud-run`) |
+| §4 Which Cloud Run service an address is of, in a plan made before the service is, and a project's ID and number (amendment of 2027-01-01) | built (`inspect`, `cli/lib/facts/cloud-run.mjs`), over recorded documents |
 | §4 What a manifest starts its bundle with, held to `cluster.toml` (amendment of 2027-01-01) | built (`cluster k8s`), by the comparison `inspect --env` makes (`bundle-start.mjs`) |
 | §4 A secret of the gateway's host under compose, from compose's environment (amendment of 2026-12-09) | built: written `${VARIABLE:?…}` and named in the file's header; any other bundle's secret row is refused. Run against a real engine (`task smoke:compose-up-images`) |
 | §4 A run on this host reads a secret from the variable compose reads (amendment of 2026-12-19) | built: `task serve:local` reads it from its shell and stops without it; `task cluster:dev` stops at a row compose refuses and names each secret row of the gateway's host, which `wrangler dev` reads from `.env.local`, the one file the launcher names it (ADR-0042, amended 2026-12-22) |
