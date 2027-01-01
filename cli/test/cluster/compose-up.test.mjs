@@ -461,7 +461,7 @@ test("up asks compose what it is about to replace of the files it starts it with
   // Its router serves a port on loopback alone, so a relay of the gateway's
   // image holds the network namespace router joins.
   const relayed = 'args = ["serve", "${CLOISTER_ADDR_http}"]\n\n[[bundles.ports]]\nname = "http"\nport = 8080\nappProtocol = "art.http"\nexpose = "cluster"\nloopbackOnly = true\n';
-  const root = await clusterDir("cloister:0.1.0", { extra: `${relayed}${READS_A_SECRET}` });
+  const root = await clusterDir("cloister:0.1.0", { extra: `workspace = "write"\n${relayed}${READS_A_SECRET}` });
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = join(root, "cluster.compose.yaml");
   const run = async (containers) => {
@@ -473,12 +473,14 @@ test("up asks compose what it is about to replace of the files it starts it with
         assert.deepEqual([bin, ...args], ["docker", "compose", "-p", "shop", "-f", file, "-f", override, "config", "--hash", "*"]);
         asked.push({ override, runs: parseYaml(readFileSync(override, "utf8")).services["router.http"].image, cwd: options.cwd, env: options.env });
       }
+      if (args[0] === "info") return { status: 0, stdout: rootless, stderr: "" };
+      if (args.at(-1) === "config") return { status: 0, stdout: JSON.stringify(readCompose(readFileSync(file, "utf8"), { env: options.env })), stderr: "" };
       return e.exec(bin, args);
     };
     const { spawn, seen } = fakeCompose(0);
     const env = { SHOP_RECEIPT_KEY: "not-a-secret" };
     const code = await composeUp({ root, file, compose: ["docker", "compose"], detach: true }, { exec, spawn, log: () => {}, errLog: () => {}, env });
-    assert.deepEqual([code, seen.env], [0, env]);
+    assert.deepEqual([code, seen.env], [0, { ...env, CLOISTER_WORKSPACE_USER: "0:0" }]);
     return { asked, seen, left: e.left() };
   };
   const relay = container("router.http");

@@ -277,6 +277,12 @@ async function main(argv) {
     }
   }
 
+  /** The CA bundle the gateway relays of its notme, asked for until it is given; null where the declaration relays none. */
+  const caBundle = (declaration) => {
+    const relay = declaration.routes.find(({ kind }) => kind.serviceBindingProxy?.binding === "NOTME");
+    return relay ? until(30_000, () => page(`${relay.path}/internal/ca-bundle`), ({ status }) => status === 200) : null;
+  };
+
   /** Start the cluster as its files declare it, and give the gateway's declaration. */
   async function asDeclared() {
     mkdirSync(workspace, { mode: 0o700 });
@@ -294,11 +300,8 @@ async function main(argv) {
     say(`${recipe ? `recipe ${recipe}` : "this checkout's cluster"}, as it is declared, by ${ENGINE}`);
     await up();
     const declaration = JSON.parse(readFileSync(join(dir, "gateway/gateway.json"), "utf8"));
-    const relay = declaration.routes.find(({ kind }) => kind.serviceBindingProxy?.binding === "NOTME");
-    if (relay) {
-      const bundle = await until(30_000, () => page(`${relay.path}/internal/ca-bundle`), ({ status }) => status === 200);
-      check(bundle.status === 200 && Object.keys(JSON.parse(bundle.text).keys ?? {}).length > 0, `the gateway relays the CA bundle of the cluster's own notme (${bundle.status} ${bundle.text.slice(0, 120)})`);
-    }
+    const bundle = await caBundle(declaration);
+    if (bundle) check(bundle.status === 200 && Object.keys(JSON.parse(bundle.text).keys ?? {}).length > 0, `the gateway relays the CA bundle of the cluster's own notme (${bundle.status} ${bundle.text.slice(0, 120)})`);
     for (const { ok, line } of await answersWithNoLease(GATEWAY, declaration)) check(ok, line);
     allRun("with the cluster as it is declared");
     cloister("cluster", "down", "--dir", dir);
@@ -393,10 +396,15 @@ async function main(argv) {
     madeAnew(started, [], "`cloister cluster up` with nothing changed");
 
     const bound = envRowsOf(cluster.bundles.find(({ name }) => name === hostName));
-    /** Hold the bundle `name` to what the last of its tools does through the gateway, once it has started. */
+    /** Hold the bundle `name` to what the last of its tools does through the gateway, and notme to its CA bundle, once it has started. */
     const serves = async (name, when) => {
       const edge = edges.find(({ to }) => to === name);
       const binding = bound.find(({ connection }) => edge !== undefined && connection === edge.connection)?.name;
+      if (binding === "NOTME") {
+        const bundle = await caBundle(declaration);
+        if (bundle) check(bundle.text === pinned.bundle, `${when}: the gateway relays its CA bundle (${bundle.status})`);
+        return;
+      }
       if (!(binding in WORK)) return;
       const { ok, line } = await until(30_000, () => does(WORK[binding].at(-1)), (answer) => answer.ok);
       check(ok, `${when}: ${line}`);
@@ -414,10 +422,11 @@ async function main(argv) {
     madeAnew(unchanged, dials, `\`cloister cluster up\` with ${dials.join(", ")} changed in cluster.toml`);
     for (const name of dials) await serves(name, `${name} was changed and started again`);
 
-    // Each container in turn, and one of its bundle's tools once `cluster up`
-    // has started what was killed. The gateway is started again while the
-    // container is gone, so it has nothing kept of it, neither what the
-    // upstream lists nor its notme's page, and no address. It is killed last.
+    // Each container in turn, and what its bundle does through the gateway once
+    // `cluster up` has started what was killed. The gateway is started again
+    // while the container is gone, so it has nothing kept of it, neither what
+    // the upstream lists nor its notme's page, and no address. It is killed
+    // last.
     for (const service of [...Object.keys(services).filter((name) => name !== hostName), hostName]) {
       engine("kill", containers().get(service)[0].Id);
       if (service !== hostName) {

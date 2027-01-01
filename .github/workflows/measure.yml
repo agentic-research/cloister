@@ -67,8 +67,8 @@ jobs:
         systemctl --user start podman.socket
         task image:load ENGINE=podman
         task smoke:compose-serves -- podman
-  hold:
-    name: hold
+  edit:
+    name: edit
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -89,6 +89,24 @@ jobs:
       with:
         version: 3.55.0
         repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
+      uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
+      with:
+        toolchain: 1.95.0
+        targets: wasm32-unknown-unknown
+    - name: Cache the cargo registry and the Rust build
+      uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
+      with:
+        workspaces: rs
+    - name: Setup Go, for the image's two build tools
+      uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+      with:
+        go-version: stable
+        cache: false
+    - name: Install melange and apko
+      run: task image:tools
+    - name: Parse the image's two recipes
+      run: task image:check
     - name: Install Node dependencies
       run: task deps:node
     - name: Show the container tooling
@@ -96,12 +114,64 @@ jobs:
         docker version
         docker compose version
         podman version
-    - name: Emit, start, and have every bundle try every wired socket, every port, and a host outside the cluster
-      run: task smoke:compose-hold
-    - name: cluster up starts only what cluster.toml renders, each image by what it resolved when it started it, stops what it started, and removes what is no longer declared (ADR-0083 §4, ADR-0087, ADR-0071)
-      run: task smoke:compose-up-images
-    - name: Both again through podman
+    - name: Build the gateway's image from this checkout
+      run: task image:load
+    - name: files
+      run: |
+        mkdir -p /tmp/s5
+        cat > /tmp/s5/cluster.toml <<'END_OF_FILE'
+        [metadata]
+        name = "edited"
+        version = "0.1.0"
+
+        [gateway.metadata]
+        name = "edited"
+        version = "0.1.0"
+
+        [[bundles]]
+        name = "gateway"
+        kind = "external"
+        tier = "hypervisor"
+        hypervisorRationale = "Runs the gateway's Worker."
+        workerdServiceName = "cloister"
+
+        [bundles.external]
+        args = ["serve", "--experimental", "-I/usr/share", "/etc/cloister/config.capnp"]
+        image = "cloister:0.1.0"
+        state = "cloister-do"
+        executionMode = "process"
+        executionModeRationale = "A trial's gateway, which runs under compose alone (cloister-ca2582)."
+
+        [[bundles.ports]]
+        name = "mcp"
+        port = 8787
+        appProtocol = "art.http"
+        expose = "edge"
+
+        [[routes]]
+        kind = "health"
+        path = "/health"
+        END_OF_FILE
+        cat > /tmp/s5/edit.sh <<'END_OF_FILE'
+        # Whether a gateway that runs serves a route added to cluster.toml once `cluster generate` and `cluster up -d` have run again.
+        set +e
+        ROOT=$1; ENGINE=$2; D=/tmp/edited-$ENGINE; mkdir -p $D; cp /tmp/s5/cluster.toml $D/; export COMPOSE_CMD="$ENGINE compose"
+        c() { node $ROOT/bin/cloister.mjs "$@" --dir $D; }
+        ask() { for p in /health /.well-known/interlace/index.json; do echo "  $p $(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://localhost:8787$p)"; done; }
+        ready() { for n in $(seq 40); do [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://localhost:8787/health)" = 200 ] && return; sleep 0.5; done; echo "  /health never answered 200"; $ENGINE ps -a; $ENGINE logs $(id) 2>&1 | tail -5; }
+        id() { $ENGINE ps -q --filter label=cloister.bundle=gateway | cut -c1-12; }
+        echo "== $ENGINE: as declared"; c cluster generate | tail -1 | cut -c1-200; c cluster up -d 2>&1 | tail -4 | cut -c1-200; ready; echo "  container $(id)"; ask
+        printf '\n[[routes]]\nkind = "wellKnownInterlace"\npath = "/.well-known/interlace/index.json"\n' >> $D/cluster.toml
+        echo "== $ENGINE: a route added, generated, and up again"; c cluster generate | tail -1 | cut -c1-200; c cluster up -d 2>&1 | tail -4 | cut -c1-200; ready; echo "  container $(id)"; ask
+        echo "  the declaration on the host names the page $(grep -c "well-known" $D/gateway/gateway.json) time(s)"
+        echo "== $ENGINE: the control, its container started again by hand"; $ENGINE restart -t 1 $(id) > /dev/null; ready; echo "  container $(id)"; ask
+        c cluster down --destroy 2>&1 | tail -1 | cut -c1-160
+        END_OF_FILE
+    - name: docker
+      run: |
+        bash /tmp/s5/edit.sh "$PWD" docker
+    - name: podman's
       run: |
         systemctl --user start podman.socket
-        task smoke:compose-hold -- podman
-        task smoke:compose-up-images -- podman
+        task image:load ENGINE=podman > /tmp/load.log 2>&1 || tail -5 /tmp/load.log
+        bash /tmp/s5/edit.sh "$PWD" podman

@@ -17,7 +17,8 @@ finds the peer where it is then.
 
 **Upgrade.** Run `cloister cluster generate` in each cluster directory. An
 image of your own that runs a Worker (a bundle with a `workerdServiceName`)
-needs workerd 1.20261014.1 or later for the same.
+needs workerd 1.20261014.1 or later. With an older one it loses a peer that
+moves until it is started again itself.
 
 A program other than workerd that looks a name up once and keeps the address
 loses its peer in the same way. It is to look the name up each time it
