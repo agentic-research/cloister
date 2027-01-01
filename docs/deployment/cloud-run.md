@@ -157,8 +157,13 @@ variable "subnetwork" {
 }
 ```
 
-A header names `var.project_number` as well where an address has it: of two
-services that call each other, or of one that you describe elsewhere.
+Where an address has the number of your project in it, the file looks the
+project up (`data "google_project"`): of two services that call each other, or
+of one that you describe elsewhere. That takes the Cloud Resource Manager API,
+[enabled](https://docs.cloud.google.com/apis/docs/getting-started#enabling_apis)
+for your project, and the right `resourcemanager.projects.get`, which Cloud
+Run's Admin and Developer roles
+[have](https://docs.cloud.google.com/run/docs/reference/iam/roles).
 
 Make each secret and its version before you apply. Cloister writes the secret's
 name and never a value.
@@ -177,9 +182,8 @@ terraform apply plan.out
 
 `inspect` holds the plan to `cluster.toml`: each image, argument, variable and
 limit, who calls what, and who may. On a first plan it says `unknown` of an
-address that Google has yet to give, and of one that has `var.project_number` in
-it, since the plan does not show whose number that is. Once the plan is applied,
-the state shows both, and `inspect` reads it the same way: `terraform show -json`
+address that Google has yet to give. Once the plan is applied, the state has
+those addresses, and `inspect` reads it the same way: `terraform show -json`
 with no file prints it. Keep both out of git, since each can hold values of your
 configuration.
 

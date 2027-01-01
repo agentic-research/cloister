@@ -2,7 +2,7 @@
 //
 // dev/google-stand-in.mjs — stands in for the parts of Google's API that Terraform's
 // provider asks when it makes a Cloud Run service or job, the account it runs as, and who
-// may call it or read a secret (dev/lowered-cloud-run.mjs). It makes nothing and needs no
+// may call it or read a secret, and when it looks a project up (dev/lowered-cloud-run.mjs). It makes nothing and needs no
 // account: it keeps what it is sent, and answers as if it had made it.
 //
 // The provider reaches it by the API's own names, as an operator's reaches Google: this is
@@ -18,11 +18,17 @@
 import { createServer as createProxy } from "node:http";
 import { createServer } from "node:https";
 
-/** The names of Google's API this answers to. The last says whose a token is, which some releases of the provider ask as they start. */
-export const HOSTS = Object.freeze(["iam.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com", "openidconnect.googleapis.com"]);
+/**
+ * The names of Google's API this answers to. The fourth says whose a token is,
+ * which some releases of the provider ask as they start, and the last two what
+ * a project is, and who pays for it.
+ */
+export const HOSTS = Object.freeze([
+  "iam.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com", "openidconnect.googleapis.com", "cloudresourcemanager.googleapis.com", "cloudbilling.googleapis.com",
+]);
 
 /** The number of each project, which is in the address that Google says it gives a service. */
-export const PROJECT_NUMBER = "123456789012";
+const PROJECT_NUMBER = "123456789012";
 
 export const READS_SECRETS = "roles/secretmanager.secretAccessor";
 
@@ -61,6 +67,10 @@ function googleHolding(services) {
   function answerTo({ method, path, query, body }) {
     const name = path.replace(/^\/v[12]\//, "");
     if (name === "userinfo") return [200, { sub: "1", email: "operator@example.com" }];
+    const [, projectId, bill] = /^projects\/([^/:]+)(\/billingInfo)?$/.exec(name) ?? [];
+    if (method === "GET" && projectId) {
+      return [200, bill ? { name, projectId, billingEnabled: false } : { projectId, projectNumber: PROJECT_NUMBER, name: projectId, lifecycleState: "ACTIVE" }];
+    }
     const asked = /^(.*):(get|set)IamPolicy$/.exec(name);
     if (asked) {
       const [, object, verb] = asked;

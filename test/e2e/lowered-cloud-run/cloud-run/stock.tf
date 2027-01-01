@@ -10,7 +10,7 @@
 # For you to provide:
 #   - var.region: the region it runs in
 #   - var.subnetwork: a subnetwork of that region with Private Google Access
-#   - var.project_number: the number of its project, which is in the address of "prices"
+#   - the right to read its project, by the Cloud Resource Manager API: the project's number is in the address of "prices"
 #
 # It is reached from inside the project's network alone (expose = "cluster"), by the accounts that
 # are granted roles/run.invoker on it. Its declared callers: "prices".
@@ -24,6 +24,9 @@
 #
 # It starts as the user that its image names. Nothing here takes root's rights from an image that
 # names none (ADR-0078 §11).
+
+# Its number is in the address of "prices".
+data "google_project" "stock" {}
 
 resource "google_service_account" "stock" {
   account_id   = "stock-cloud-run"
@@ -58,7 +61,7 @@ resource "google_cloud_run_v2_service" "stock" {
 
       env {
         name  = "PRICES"
-        value = "prices-${var.project_number}.${var.region}.run.app:443"
+        value = "prices-${data.google_project.stock.number}.${var.region}.run.app:443"
       }
     }
   }
