@@ -1,83 +1,107 @@
 name: measure
-'on':
+on:
   push:
-    branches:
-    - claude/measure-default-cluster
+    branches: [claude/measure-default-cluster]
 permissions:
   contents: read
+concurrency:
+  group: measure
+  cancel-in-progress: true
 jobs:
-  knative:
+  partial:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    env:
+      TOFU_SHA256: c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-knative
-      run: |
-        SECONDS=0
-        task smoke:lowered-knative
-        echo "took $SECONDS s"
-  kind:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-kind
-      run: |
-        SECONDS=0
-        task smoke:lowered-kind
-        echo "took $SECONDS s"
-  drafted:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-drafted
-      run: |
-        SECONDS=0
-        task smoke:lowered-drafted
-        echo "took $SECONDS s"
+      - name: the tools
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir tofu-1.10.7
+          curl -fsSL --retry 3 --retry-all-errors -o tofu.zip https://github.com/opentofu/opentofu/releases/download/v1.10.7/tofu_1.10.7_linux_amd64.zip
+          echo "$TOFU_SHA256  tofu.zip" | sha256sum -c -
+          unzip -q tofu.zip tofu -d tofu-1.10.7
+          for v in 1.5.7 1.17.3; do
+            mkdir "terraform-$v"
+            curl -fsSLO --retry 3 --retry-all-errors "https://releases.hashicorp.com/terraform/$v/terraform_${v}_linux_amd64.zip"
+            curl -fsSL --retry 3 --retry-all-errors "https://releases.hashicorp.com/terraform/$v/terraform_${v}_SHA256SUMS" | grep "_linux_amd64.zip" | sha256sum -c -
+            unzip -q "terraform_${v}_linux_amd64.zip" terraform -d "terraform-$v"
+          done
+      - name: partial
+        run: |
+          set -u
+          cd "$RUNNER_TEMP"
+          mkdir -p w
+          cat > w/main.tf <<'TF'
+          variable "ok" {
+            type    = bool
+            default = true
+          }
+          variable "command" {
+            type    = string
+            default = "true"
+          }
+          resource "terraform_data" "first" {
+            input = "first"
+          }
+          resource "terraform_data" "second" {
+            input = "second"
+            lifecycle {
+              precondition {
+                condition     = var.ok
+                error_message = "refused on purpose"
+              }
+            }
+          }
+          resource "terraform_data" "third" {
+            input = terraform_data.second.output
+          }
+          resource "terraform_data" "fourth" {
+            provisioner "local-exec" {
+              command = var.command
+            }
+          }
+          resource "terraform_data" "none" {
+            count = 0
+            input = "none"
+          }
+          TF
+          ask='{keys: keys, format_version, errored, applyable, complete,
+            planned: [.planned_values.root_module.resources[]?.address],
+            changes: [.resource_changes[]? | {(.address): .change.actions}],
+            configured: [.configuration.root_module.resources[]? | {(.address): (has("count_expression"))}],
+            values: [.values.root_module.resources[]? | {address, tainted}]}'
+          plan() {
+            rm -f p
+            "$tool" plan -input=false -no-color -out=p "$@" > out.txt 2>&1
+            echo "== $name plan $*: exit $?"
+            grep -m 3 -i "error\|warning\|changes" out.txt
+            "$tool" show -json p > p.json 2> err.txt
+            echo "show: exit $?"
+            head -2 err.txt
+            jq -c "$ask" p.json
+          }
+          for name in tofu-1.10.7 terraform-1.5.7 terraform-1.17.3; do
+            tool="$RUNNER_TEMP/$name/${name%%-*}"
+            rm -rf d
+            cp -r w d
+            cd d || exit 1
+            "$tool" version | head -1
+            "$tool" init -input=false -no-color > init.txt 2>&1
+            echo "init: exit $?"
+            plan
+            plan -var ok=false
+            plan -target=terraform_data.first
+            "$tool" apply -auto-approve -input=false -no-color -var command=false > apply.txt 2>&1
+            echo "== $name apply with a provisioner that fails: exit $?"
+            "$tool" show -json > s.json
+            jq -c "$ask" s.json
+            plan
+            "$tool" apply -auto-approve -input=false -no-color > apply.txt 2>&1
+            echo "== $name apply: exit $?"
+            plan
+            plan -refresh-only
+            plan -destroy
+            cd ..
+          done

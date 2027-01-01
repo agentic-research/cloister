@@ -51,34 +51,34 @@ const KINDS = {
 };
 const one = (x) => (Array.isArray(x) ? x[0] : x);
 
-/** The object a typed resource describes, as Kubernetes writes it. */
-function objectOf(resource) {
+/** The object a typed resource describes, as Kubernetes writes it. Which secret a variable is read from is in its configuration alone. */
+function objectOf(resource, configured) {
   const [apiVersion, kind] = KINDS[resource.type];
   const values = resource.values;
   const meta = one(values.metadata);
   const object = { apiVersion, kind, metadata: { name: meta.name, ...(meta.namespace ? { namespace: meta.namespace } : {}) } };
   const spec = one(values.spec);
   if (kind === "Service") {
-    object.spec = { type: spec.type, selector: spec.selector, ports: spec.port.map((p) => ({ name: p.name, port: p.port, targetPort: Number(p.target_port) })) };
+    object.spec = { type: spec.type, selector: spec.selector };
   } else if (spec?.template) {
     const template = one(spec.template);
     const pod = one(template.spec);
+    const rows = one(one(one(configured.spec).template).spec).container;
     object.spec = {
-      ...(kind === "Job" ? {} : { selector: { matchLabels: one(spec.selector).match_labels } }),
       template: {
         metadata: { labels: one(template.metadata).labels },
         spec: {
-          containers: pod.container.map((c) => ({
+          containers: pod.container.map((c, i) => ({
             name: c.name,
             image: c.image,
             ...(c.args ? { args: c.args } : {}),
             ...(c.command ? { command: c.command } : {}),
             env: c.env.map((e) => {
-              const ref = one(one(e.value_from)?.secret_key_ref);
+              const ref = one(one(rows[i].env.find((row) => row.name.constant_value === e.name).value_from)?.secret_key_ref);
               return {
                 name: e.name,
                 ...(e.value !== null ? { value: e.value } : {}),
-                ...(ref ? { valueFrom: { secretKeyRef: { name: ref.name, key: ref.key } } } : {}),
+                ...(ref ? { valueFrom: { secretKeyRef: { name: ref.name.constant_value, key: ref.key.constant_value } } } : {}),
               };
             }),
             ports: c.port.map((p) => ({ name: p.name, containerPort: p.container_port })),
@@ -129,7 +129,7 @@ function asManifests(doc, addresses = resourcesOf(doc).filter((r) => KINDS[r.typ
     const address = renamed.get(r.address);
     resourcesOf(doc)[i] = {
       address, mode: "managed", type: "kubernetes_manifest", name: address.split(".")[1], provider_name: r.provider_name,
-      schema_version: 1, values: { manifest: objectOf(r) }, sensitive_values: { manifest: {} },
+      schema_version: 1, values: { manifest: objectOf(r, manifestConfigOf(doc, r.address).expressions) }, sensitive_values: { manifest: {} },
     };
   }
   for (const r of configOf(doc)) if (!renamed.has(r.address)) renameReferences(r.expressions, renamed);
@@ -239,10 +239,14 @@ test("a limit a manifest gives as a number is not read as one exact quantity: un
 
 // ── a value is read in the type the cluster is given it in ───────────────────
 
-// What a server's manifest writes in another type than Kubernetes takes, and
-// what the cluster is given, as OpenTofu 1.10.7 and the provider (2.38.0)
-// render a plan and its state: `manifest` keeps the one, and `object`, the
-// provider's own copy, has the other.
+// What OpenTofu 1.10.7 and the provider's 2.38.0 rendered of
+// kubernetes-manifest.tf with a cluster: a plan, and the state after it.
+// `manifest` keeps what the configuration writes, and `object`, the
+// provider's own copy, has what the cluster is given.
+const recorded = (kind) => JSON.parse(readFileSync(here(`../../../test/fixtures/terraform/kubernetes-manifest-${kind}.show.json`), "utf8"));
+
+// The like for the server of the plan above: written in another type than
+// Kubernetes takes, and as the cluster is given it.
 const WRITTEN = {
   command: ["/agnhost", 2],
   args: ["serve", 8080, 1234567890123, 1.5, true],
@@ -287,25 +291,25 @@ function asState(doc) {
 }
 
 test("a value in a manifest is read as the cluster is given it, in the type that its provider's copy of the object has", () => {
-  const forms = {
-    "a Deployment behind a Service": [() => asManifests(plan()), [SERVER, SERVICE], "Kubernetes deployments"],
-    "a Knative Service": [() => withKnativeServer(), ["kubernetes_manifest.server"], "Knative services"],
-  };
-  for (const [what, [base, addresses, section]] of Object.entries(forms)) {
-    for (const [document, as] of [["a plan", (doc) => doc], ["a state", asState]]) {
-      const copied = as(rewritten(base(), addresses, put(WRITTEN), put(GIVEN)));
-      const inText = as(rewritten(base(), addresses, put(GIVEN)));
-      const said = (doc) => {
-        const { bundle } = workload(doc, "server", section);
-        return { ...readout(doc), draft: draftCluster(importFacts(doc), { env: "prod" }), limits: bundle.limits, shown: [...bundle.run.shown.rows] };
-      };
-      assert.deepEqual(said(copied), said(inText), `${what} in ${document}`);
-      // Not only the same: what the cluster is given, and the Service still stands for its workload.
-      const { bundle } = workload(copied, "server", section);
-      assert.deepEqual([bundle.run.command, bundle.run.args, bundle.ports[0].port, bundle.limits.stated.cpu], [GIVEN.command, GIVEN.args, GIVEN.ports, GIVEN.cpu]);
-      assert.deepEqual([...bundle.run.shown.rows].map(([name, { text }]) => [name, text]), [["PORT", "8080"], ["VERBOSE", "false"], ["LISTEN", ":8080"]]);
-      assert.deepEqual(workload(copied, "probe", "Kubernetes jobs").dials.map((d) => d.to), ["server"], `${what} in ${document}`);
-    }
+  const SENSITIVE = { unknown: "its value is marked sensitive and was not read" };
+  for (const [kind, later] of [["plan", { unknown: "its value is known only after apply and was not read" }], ["state", { text: "after-apply" }]]) {
+    const doc = recorded(kind);
+    const read = (name, section) => {
+      const { dials, bundle: { run, ports, limits } } = workload(doc, name, section);
+      return { args: run.args, env: Object.fromEntries(run.shown.rows), ports: ports.map((p) => p.port), limits: limits.stated, dials: dials.map((d) => d.to) };
+    };
+    assert.deepEqual(read("server", "Kubernetes deployments"), {
+      args: ["pause", "8080", "1.23456789e+12", "1.5", "true"],
+      env: { PORT: { text: "8080" }, VERBOSE: { text: "false" }, PIN: SENSITIVE, LATER: later },
+      ports: [8080], limits: { cpu: "1", memory: "512Mi" }, dials: [],
+    }, kind);
+    assert.deepEqual(read("site", "Knative services"), { args: ["pause", "3000"], env: { WORKERS: { text: "4" } }, ports: [3000], limits: { cpu: "1" }, dials: [] }, kind);
+    // A selector's number is the label's text, so the Service stands for the server.
+    assert.deepEqual(read("probe", "Kubernetes jobs"), { args: ["pause", "2", "--next=http://server.shop.svc.cluster.local:80"], env: {}, ports: [], limits: {}, dials: ["server"] }, kind);
+    // Each is written in another type, and the value marked sensitive is in the copy with no marker.
+    const { values, sensitive_values: marks } = (doc.planned_values ?? doc.values).root_module.resources.find((r) => r.address === "kubernetes_manifest.server");
+    assert.deepEqual(containerIn(values.manifest).args, ["pause", 8080, 1234567890123, 1.5, true]);
+    assert.deepEqual([containerIn(marks.manifest).env[2].value, containerIn(values.object).env[2].value, containerIn(marks.object).env[2].value], [true, "190045", undefined]);
   }
 });
 
@@ -748,10 +752,9 @@ test("the vendored Kubernetes projection is reproducible from Kubernetes' OpenAP
 function withKnativeServer(change = () => {}) {
   const doc = plan();
   const server = resourcesOf(doc).find((r) => r.address === "kubernetes_deployment_v1.server");
-  const object = objectOf(server);
+  const object = objectOf(server, manifestConfigOf(doc, server.address).expressions);
   object.apiVersion = "serving.knative.dev/v1";
   object.kind = "Service";
-  delete object.spec.selector;
   // A Knative port's name is its protocol.
   for (const c of object.spec.template.spec.containers) c.ports = c.ports.map((p) => ({ ...p, name: "http1" }));
   change(object);

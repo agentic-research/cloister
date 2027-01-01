@@ -8,11 +8,7 @@
             "name": {},
             "proxied": {},
             "type": {},
-            "zone_id": {
-              "references": [
-                "var.cloudflare_zone_id"
-              ]
-            }
+            "zone_id": {}
           },
           "name": "a",
           "type": "cloudflare_dns_record"
@@ -23,11 +19,7 @@
             "name": {},
             "proxied": {},
             "type": {},
-            "zone_id": {
-              "references": [
-                "var.cloudflare_zone_id"
-              ]
-            }
+            "zone_id": {}
           },
           "name": "aaaa",
           "type": "cloudflare_dns_record"
@@ -38,11 +30,7 @@
             "name": {},
             "proxied": {},
             "type": {},
-            "zone_id": {
-              "references": [
-                "var.cloudflare_zone_id"
-              ]
-            }
+            "zone_id": {}
           },
           "name": "api_a",
           "type": "cloudflare_dns_record"
@@ -53,11 +41,7 @@
             "name": {},
             "proxied": {},
             "type": {},
-            "zone_id": {
-              "references": [
-                "var.cloudflare_zone_id"
-              ]
-            }
+            "zone_id": {}
           },
           "name": "api_aaaa",
           "type": "cloudflare_dns_record"
@@ -68,11 +52,7 @@
             "name": {},
             "proxied": {},
             "type": {},
-            "zone_id": {
-              "references": [
-                "var.cloudflare_zone_id"
-              ]
-            }
+            "zone_id": {}
           },
           "name": "npm_a",
           "type": "cloudflare_dns_record"
@@ -83,11 +63,7 @@
             "name": {},
             "proxied": {},
             "type": {},
-            "zone_id": {
-              "references": [
-                "var.cloudflare_zone_id"
-              ]
-            }
+            "zone_id": {}
           },
           "name": "npm_aaaa",
           "type": "cloudflare_dns_record"
@@ -95,16 +71,8 @@
         {
           "address": "cloudflare_r2_bucket.docs",
           "expressions": {
-            "account_id": {
-              "references": [
-                "var.cloudflare_account_id"
-              ]
-            },
-            "name": {
-              "references": [
-                "var.gcp_project"
-              ]
-            }
+            "account_id": {},
+            "name": {}
           },
           "name": "docs",
           "type": "cloudflare_r2_bucket"
@@ -112,16 +80,8 @@
         {
           "address": "cloudflare_r2_bucket.modules",
           "expressions": {
-            "account_id": {
-              "references": [
-                "var.cloudflare_account_id"
-              ]
-            },
-            "name": {
-              "references": [
-                "var.gcp_project"
-              ]
-            }
+            "account_id": {},
+            "name": {}
           },
           "name": "modules",
           "type": "cloudflare_r2_bucket"
@@ -129,16 +89,8 @@
         {
           "address": "cloudflare_r2_bucket.npm",
           "expressions": {
-            "account_id": {
-              "references": [
-                "var.cloudflare_account_id"
-              ]
-            },
-            "name": {
-              "references": [
-                "var.gcp_project"
-              ]
-            }
+            "account_id": {},
+            "name": {}
           },
           "name": "npm",
           "type": "cloudflare_r2_bucket"
@@ -146,16 +98,8 @@
         {
           "address": "cloudflare_r2_bucket.publishing",
           "expressions": {
-            "account_id": {
-              "references": [
-                "var.cloudflare_account_id"
-              ]
-            },
-            "name": {
-              "references": [
-                "var.gcp_project"
-              ]
-            }
+            "account_id": {},
+            "name": {}
           },
           "name": "publishing",
           "type": "cloudflare_r2_bucket"
@@ -163,16 +107,8 @@
         {
           "address": "cloudflare_r2_bucket.ticket_attachments",
           "expressions": {
-            "account_id": {
-              "references": [
-                "var.cloudflare_account_id"
-              ]
-            },
-            "name": {
-              "references": [
-                "var.gcp_project"
-              ]
-            }
+            "account_id": {},
+            "name": {}
           },
           "name": "ticket_attachments",
           "type": "cloudflare_r2_bucket"
@@ -180,16 +116,8 @@
         {
           "address": "cloudflare_worker.jsr_frontend",
           "expressions": {
-            "account_id": {
-              "references": [
-                "var.cloudflare_account_id"
-              ]
-            },
-            "name": {
-              "references": [
-                "var.gcp_project"
-              ]
-            }
+            "account_id": {},
+            "name": {}
           },
           "name": "jsr_frontend",
           "type": "cloudflare_worker"
@@ -197,11 +125,7 @@
         {
           "address": "cloudflare_worker_version.jsr_frontend",
           "expressions": {
-            "account_id": {
-              "references": [
-                "var.cloudflare_account_id"
-              ]
-            },
+            "account_id": {},
             "bindings": {
               "references": [
                 "var.gcp_project",
@@ -233,22 +157,14 @@
         {
           "address": "cloudflare_workers_route.jsr_api",
           "expressions": {
-            "pattern": {
-              "references": [
-                "local.api_domain"
-              ]
-            },
+            "pattern": {},
             "script": {
               "references": [
                 "cloudflare_workers_script.jsr_lb.script_name",
                 "cloudflare_workers_script.jsr_lb"
               ]
             },
-            "zone_id": {
-              "references": [
-                "var.cloudflare_zone_id"
-              ]
-            }
+            "zone_id": {}
           },
           "name": "jsr_api",
           "type": "cloudflare_workers_route"
@@ -256,22 +172,14 @@
         {
           "address": "cloudflare_workers_route.jsr_npm",
           "expressions": {
-            "pattern": {
-              "references": [
-                "local.npm_domain"
-              ]
-            },
+            "pattern": {},
             "script": {
               "references": [
                 "cloudflare_workers_script.jsr_lb.script_name",
                 "cloudflare_workers_script.jsr_lb"
               ]
             },
-            "zone_id": {
-              "references": [
-                "var.cloudflare_zone_id"
-              ]
-            }
+            "zone_id": {}
           },
           "name": "jsr_npm",
           "type": "cloudflare_workers_route"
@@ -279,22 +187,14 @@
         {
           "address": "cloudflare_workers_route.jsr_root",
           "expressions": {
-            "pattern": {
-              "references": [
-                "var.domain_name"
-              ]
-            },
+            "pattern": {},
             "script": {
               "references": [
                 "cloudflare_workers_script.jsr_lb.script_name",
                 "cloudflare_workers_script.jsr_lb"
               ]
             },
-            "zone_id": {
-              "references": [
-                "var.cloudflare_zone_id"
-              ]
-            }
+            "zone_id": {}
           },
           "name": "jsr_root",
           "type": "cloudflare_workers_route"
@@ -302,11 +202,7 @@
         {
           "address": "cloudflare_workers_script.jsr_lb",
           "expressions": {
-            "account_id": {
-              "references": [
-                "var.cloudflare_account_id"
-              ]
-            },
+            "account_id": {},
             "bindings": {
               "references": [
                 "local.worker_download_analytics_dataset",
@@ -323,11 +219,7 @@
               ]
             },
             "main_module": {},
-            "script_name": {
-              "references": [
-                "var.gcp_project"
-              ]
-            }
+            "script_name": {}
           },
           "name": "jsr_lb",
           "type": "cloudflare_workers_script"
@@ -335,19 +227,9 @@
         {
           "address": "google_cloud_run_service_iam_member.api_public_policy",
           "expressions": {
-            "location": {
-              "references": [
-                "google_cloud_run_v2_service.registry_api.location",
-                "google_cloud_run_v2_service.registry_api"
-              ]
-            },
+            "location": {},
             "member": {},
-            "project": {
-              "references": [
-                "google_cloud_run_v2_service.registry_api.project",
-                "google_cloud_run_v2_service.registry_api"
-              ]
-            },
+            "project": {},
             "role": {},
             "service": {
               "references": [
@@ -362,24 +244,9 @@
         {
           "address": "google_cloud_run_service_iam_member.task_dispatcher",
           "expressions": {
-            "location": {
-              "references": [
-                "google_cloud_run_v2_service.registry_api_tasks.location",
-                "google_cloud_run_v2_service.registry_api_tasks"
-              ]
-            },
-            "member": {
-              "references": [
-                "google_service_account.task_dispatcher.email",
-                "google_service_account.task_dispatcher"
-              ]
-            },
-            "project": {
-              "references": [
-                "google_cloud_run_v2_service.registry_api_tasks.project",
-                "google_cloud_run_v2_service.registry_api_tasks"
-              ]
-            },
+            "location": {},
+            "member": {},
+            "project": {},
             "role": {},
             "service": {
               "references": [
@@ -758,9 +625,6 @@
                     ]
                   }
                 ],
-                "scaling": [
-                  {}
-                ],
                 "service_account": {
                   "references": [
                     "google_service_account.registry_api.email",
@@ -787,11 +651,7 @@
           "address": "google_cloud_tasks_queue.email_delivery",
           "expressions": {
             "location": {},
-            "name": {
-              "references": [
-                "local.email_delivery_queue_name"
-              ]
-            }
+            "name": {}
           },
           "name": "email_delivery",
           "type": "google_cloud_tasks_queue"
@@ -800,11 +660,7 @@
           "address": "google_cloud_tasks_queue.npm_tarball_build_tasks",
           "expressions": {
             "location": {},
-            "name": {
-              "references": [
-                "local.npm_tarball_build_tasks_queue_name"
-              ]
-            }
+            "name": {}
           },
           "name": "npm_tarball_build_tasks",
           "type": "google_cloud_tasks_queue"
@@ -813,11 +669,7 @@
           "address": "google_cloud_tasks_queue.publishing_tasks",
           "expressions": {
             "location": {},
-            "name": {
-              "references": [
-                "local.publishing_tasks_queue_name"
-              ]
-            }
+            "name": {}
           },
           "name": "publishing_tasks",
           "type": "google_cloud_tasks_queue"

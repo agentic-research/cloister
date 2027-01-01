@@ -1,0 +1,898 @@
+{
+  "configuration": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "kubernetes_manifest.probe",
+          "expressions": {
+            "manifest": {}
+          },
+          "name": "probe",
+          "type": "kubernetes_manifest"
+        },
+        {
+          "address": "kubernetes_manifest.server",
+          "expressions": {
+            "manifest": {
+              "references": [
+                "var.pin",
+                "terraform_data.later.output",
+                "terraform_data.later"
+              ]
+            }
+          },
+          "name": "server",
+          "type": "kubernetes_manifest"
+        },
+        {
+          "address": "kubernetes_manifest.server_service",
+          "expressions": {
+            "manifest": {}
+          },
+          "name": "server_service",
+          "type": "kubernetes_manifest"
+        },
+        {
+          "address": "kubernetes_manifest.site",
+          "expressions": {
+            "manifest": {}
+          },
+          "name": "site",
+          "type": "kubernetes_manifest"
+        }
+      ]
+    }
+  },
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "kubernetes_manifest.probe",
+          "mode": "managed",
+          "name": "probe",
+          "provider_name": "registry.opentofu.org/hashicorp/kubernetes",
+          "sensitive_values": {
+            "manifest": {
+              "metadata": {},
+              "spec": {
+                "template": {
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          false,
+                          false,
+                          false
+                        ],
+                        "command": [
+                          false
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "object": {
+              "metadata": {},
+              "spec": {
+                "template": {
+                  "metadata": {
+                    "labels": {}
+                  },
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          false,
+                          false,
+                          false
+                        ],
+                        "command": [
+                          false
+                        ],
+                        "env": [],
+                        "ports": [],
+                        "resources": {
+                          "limits": {}
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "type": "kubernetes_manifest",
+          "values": {
+            "manifest": {
+              "apiVersion": "batch/v1",
+              "kind": "Job",
+              "metadata": {
+                "name": "probe",
+                "namespace": "shop"
+              },
+              "spec": {
+                "template": {
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          "pause",
+                          2,
+                          "--next=http://server.shop.svc.cluster.local:80"
+                        ],
+                        "command": [
+                          "/agnhost"
+                        ],
+                        "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
+                        "name": "probe"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "object": {
+              "apiVersion": "batch/v1",
+              "kind": "Job",
+              "metadata": {
+                "name": "probe",
+                "namespace": "shop"
+              },
+              "spec": {
+                "template": {
+                  "metadata": {},
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          "pause",
+                          "2",
+                          "--next=http://server.shop.svc.cluster.local:80"
+                        ],
+                        "command": [
+                          "/agnhost"
+                        ],
+                        "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
+                        "name": "probe",
+                        "resources": {}
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "address": "kubernetes_manifest.server",
+          "mode": "managed",
+          "name": "server",
+          "provider_name": "registry.opentofu.org/hashicorp/kubernetes",
+          "sensitive_values": {
+            "manifest": {
+              "metadata": {},
+              "spec": {
+                "template": {
+                  "metadata": {
+                    "labels": {}
+                  },
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          false,
+                          false,
+                          false,
+                          false,
+                          false
+                        ],
+                        "command": [
+                          false
+                        ],
+                        "env": [
+                          {},
+                          {},
+                          {
+                            "value": true
+                          },
+                          {}
+                        ],
+                        "ports": [
+                          {}
+                        ],
+                        "resources": {
+                          "limits": {}
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "object": {
+              "metadata": {},
+              "spec": {
+                "template": {
+                  "metadata": {
+                    "labels": {}
+                  },
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          false,
+                          false,
+                          false,
+                          false,
+                          false
+                        ],
+                        "command": [
+                          false
+                        ],
+                        "env": [
+                          {
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          }
+                        ],
+                        "ports": [
+                          {}
+                        ],
+                        "resources": {
+                          "limits": {}
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "type": "kubernetes_manifest",
+          "values": {
+            "manifest": {
+              "apiVersion": "apps/v1",
+              "kind": "Deployment",
+              "metadata": {
+                "name": "server",
+                "namespace": "shop"
+              },
+              "spec": {
+                "template": {
+                  "metadata": {
+                    "labels": {
+                      "app": "server",
+                      "version": 2
+                    }
+                  },
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          "pause",
+                          8080,
+                          1234567890123,
+                          1.5,
+                          true
+                        ],
+                        "command": [
+                          "/agnhost"
+                        ],
+                        "env": [
+                          {
+                            "name": "PORT",
+                            "value": 8080
+                          },
+                          {
+                            "name": "VERBOSE",
+                            "value": false
+                          },
+                          {
+                            "name": "PIN",
+                            "value": 190045
+                          },
+                          {
+                            "name": "LATER"
+                          }
+                        ],
+                        "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
+                        "name": "server",
+                        "ports": [
+                          {
+                            "containerPort": "8080",
+                            "name": "http"
+                          }
+                        ],
+                        "resources": {
+                          "limits": {
+                            "cpu": 1,
+                            "memory": "512Mi"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "object": {
+              "apiVersion": "apps/v1",
+              "kind": "Deployment",
+              "metadata": {
+                "name": "server",
+                "namespace": "shop"
+              },
+              "spec": {
+                "template": {
+                  "metadata": {
+                    "labels": {
+                      "app": "server",
+                      "version": "2"
+                    }
+                  },
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          "pause",
+                          "8080",
+                          "1.23456789e+12",
+                          "1.5",
+                          "true"
+                        ],
+                        "command": [
+                          "/agnhost"
+                        ],
+                        "env": [
+                          {
+                            "name": "PORT",
+                            "value": "8080",
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {
+                            "name": "VERBOSE",
+                            "value": "false",
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {
+                            "name": "PIN",
+                            "value": "190045",
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          },
+                          {
+                            "name": "LATER",
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          }
+                        ],
+                        "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
+                        "name": "server",
+                        "ports": [
+                          {
+                            "containerPort": 8080,
+                            "name": "http"
+                          }
+                        ],
+                        "resources": {
+                          "limits": {
+                            "cpu": "1",
+                            "memory": "512Mi"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "address": "kubernetes_manifest.server_service",
+          "mode": "managed",
+          "name": "server_service",
+          "provider_name": "registry.opentofu.org/hashicorp/kubernetes",
+          "sensitive_values": {
+            "manifest": {
+              "metadata": {},
+              "spec": {
+                "selector": {}
+              }
+            },
+            "object": {
+              "metadata": {},
+              "spec": {
+                "selector": {}
+              }
+            }
+          },
+          "type": "kubernetes_manifest",
+          "values": {
+            "manifest": {
+              "apiVersion": "v1",
+              "kind": "Service",
+              "metadata": {
+                "name": "server",
+                "namespace": "shop"
+              },
+              "spec": {
+                "selector": {
+                  "app": "server",
+                  "version": 2
+                }
+              }
+            },
+            "object": {
+              "apiVersion": "v1",
+              "kind": "Service",
+              "metadata": {
+                "name": "server",
+                "namespace": "shop"
+              },
+              "spec": {
+                "selector": {
+                  "app": "server",
+                  "version": "2"
+                }
+              }
+            }
+          }
+        },
+        {
+          "address": "kubernetes_manifest.site",
+          "mode": "managed",
+          "name": "site",
+          "provider_name": "registry.opentofu.org/hashicorp/kubernetes",
+          "sensitive_values": {
+            "manifest": {
+              "metadata": {},
+              "spec": {
+                "template": {
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          false,
+                          false
+                        ],
+                        "env": [
+                          {}
+                        ],
+                        "ports": [
+                          {}
+                        ],
+                        "resources": {
+                          "limits": {}
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "object": {
+              "metadata": {
+                "labels": {}
+              },
+              "spec": {
+                "template": {
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          false,
+                          false
+                        ],
+                        "command": [],
+                        "env": [
+                          {
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          }
+                        ],
+                        "ports": [
+                          {}
+                        ],
+                        "resources": {
+                          "limits": {}
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "type": "kubernetes_manifest",
+          "values": {
+            "manifest": {
+              "apiVersion": "serving.knative.dev/v1",
+              "kind": "Service",
+              "metadata": {
+                "name": "site",
+                "namespace": "shop"
+              },
+              "spec": {
+                "template": {
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          "pause",
+                          3000
+                        ],
+                        "env": [
+                          {
+                            "name": "WORKERS",
+                            "value": 4
+                          }
+                        ],
+                        "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
+                        "ports": [
+                          {
+                            "containerPort": "3000"
+                          }
+                        ],
+                        "resources": {
+                          "limits": {
+                            "cpu": 1
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "object": {
+              "apiVersion": "serving.knative.dev/v1",
+              "kind": "Service",
+              "metadata": {
+                "name": "site",
+                "namespace": "shop"
+              },
+              "spec": {
+                "template": {
+                  "spec": {
+                    "containers": [
+                      {
+                        "args": [
+                          "pause",
+                          "3000"
+                        ],
+                        "env": [
+                          {
+                            "name": "WORKERS",
+                            "value": "4",
+                            "valueFrom": {
+                              "secretKeyRef": {}
+                            }
+                          }
+                        ],
+                        "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
+                        "ports": [
+                          {
+                            "containerPort": 3000
+                          }
+                        ],
+                        "resources": {
+                          "limits": {
+                            "cpu": "1"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "kubernetes_manifest.probe",
+      "change": {
+        "after_unknown": {
+          "manifest": {
+            "metadata": {},
+            "spec": {
+              "template": {
+                "spec": {
+                  "containers": [
+                    {
+                      "args": [
+                        false,
+                        false,
+                        false
+                      ],
+                      "command": [
+                        false
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "object": {
+            "metadata": {},
+            "spec": {
+              "template": {
+                "metadata": {
+                  "labels": true
+                },
+                "spec": {
+                  "containers": [
+                    {
+                      "args": [
+                        false,
+                        false,
+                        false
+                      ],
+                      "command": [
+                        false
+                      ],
+                      "env": true,
+                      "ports": true,
+                      "resources": {
+                        "limits": true
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "mode": "managed",
+      "name": "probe",
+      "type": "kubernetes_manifest"
+    },
+    {
+      "address": "kubernetes_manifest.server",
+      "change": {
+        "after_unknown": {
+          "manifest": {
+            "metadata": {},
+            "spec": {
+              "template": {
+                "metadata": {
+                  "labels": {}
+                },
+                "spec": {
+                  "containers": [
+                    {
+                      "args": [
+                        false,
+                        false,
+                        false,
+                        false,
+                        false
+                      ],
+                      "command": [
+                        false
+                      ],
+                      "env": [
+                        {},
+                        {},
+                        {},
+                        {
+                          "value": true
+                        }
+                      ],
+                      "ports": [
+                        {}
+                      ],
+                      "resources": {
+                        "limits": {}
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "object": {
+            "metadata": {},
+            "spec": {
+              "template": {
+                "metadata": {
+                  "labels": {}
+                },
+                "spec": {
+                  "containers": [
+                    {
+                      "args": [
+                        false,
+                        false,
+                        false,
+                        false,
+                        false
+                      ],
+                      "command": [
+                        false
+                      ],
+                      "env": [
+                        {
+                          "valueFrom": {
+                            "secretKeyRef": {
+                              "key": true,
+                              "name": true
+                            }
+                          }
+                        },
+                        {
+                          "valueFrom": {
+                            "secretKeyRef": {
+                              "key": true,
+                              "name": true
+                            }
+                          }
+                        },
+                        {
+                          "valueFrom": {
+                            "secretKeyRef": {
+                              "key": true,
+                              "name": true
+                            }
+                          }
+                        },
+                        {
+                          "value": true,
+                          "valueFrom": {
+                            "secretKeyRef": {
+                              "key": true,
+                              "name": true
+                            }
+                          }
+                        }
+                      ],
+                      "ports": [
+                        {}
+                      ],
+                      "resources": {
+                        "limits": {}
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "mode": "managed",
+      "name": "server",
+      "type": "kubernetes_manifest"
+    },
+    {
+      "address": "kubernetes_manifest.server_service",
+      "change": {
+        "after_unknown": {
+          "manifest": {
+            "metadata": {},
+            "spec": {
+              "selector": {}
+            }
+          },
+          "object": {
+            "metadata": {},
+            "spec": {
+              "selector": {},
+              "type": true
+            }
+          }
+        }
+      },
+      "mode": "managed",
+      "name": "server_service",
+      "type": "kubernetes_manifest"
+    },
+    {
+      "address": "kubernetes_manifest.site",
+      "change": {
+        "after_unknown": {
+          "manifest": {
+            "metadata": {},
+            "spec": {
+              "template": {
+                "spec": {
+                  "containers": [
+                    {
+                      "args": [
+                        false,
+                        false
+                      ],
+                      "env": [
+                        {}
+                      ],
+                      "ports": [
+                        {}
+                      ],
+                      "resources": {
+                        "limits": {}
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "object": {
+            "metadata": {
+              "labels": true
+            },
+            "spec": {
+              "template": {
+                "spec": {
+                  "containers": [
+                    {
+                      "args": [
+                        false,
+                        false
+                      ],
+                      "command": true,
+                      "env": [
+                        {
+                          "valueFrom": {
+                            "secretKeyRef": {
+                              "key": true,
+                              "name": true
+                            }
+                          }
+                        }
+                      ],
+                      "name": true,
+                      "ports": [
+                        {
+                          "name": true
+                        }
+                      ],
+                      "resources": {
+                        "limits": {}
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "mode": "managed",
+      "name": "site",
+      "type": "kubernetes_manifest"
+    }
+  ]
+}

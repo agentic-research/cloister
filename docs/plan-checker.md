@@ -50,7 +50,7 @@ sample plan in this repository through both, and requires the same output.
 The sample is a rendered plan for a small Kubernetes app: a `server`, a
 `caller` that dials it, and a `probe` job that does too. It is
 `test/fixtures/terraform/kubernetes-plan.show.json`, rendered from
-`kubernetes-plan.tf` beside it.
+`kubernetes-plan.tf` beside it and trimmed to what the checker reads.
 
 ```sh
 cp test/fixtures/terraform/kubernetes-plan.show.json plan.json
