@@ -113,7 +113,9 @@ const FILES = Object.freeze({ "api.yaml": API, "web.yaml": WEB, "web-config.yaml
 async function lower(clusterToml = toml(), files = FILES) {
   const cluster = await parseTomlToCluster(clusterToml);
   return lowerK8s({
-    cluster,
+    cluster: cluster.metadata.name,
+    bundles: cluster.bundles.map(checkableBundle),
+    connections: cluster.connections,
     env: "local",
     readManifest: (path) => {
       if (!Object.hasOwn(files, path)) throw new Error(`ENOENT: no such file, open '${path}'`);
@@ -383,7 +385,7 @@ test("the node port a microvm bundle dials is read from whichever file holds the
   const files = { ...FILES, "api.yaml": yamlOf(deployment("api")), "api-service.yaml": yamlOf(nodePort) };
   const read = async (clusterToml) => {
     const cluster = await parseTomlToCluster(clusterToml);
-    return nodePortReader({ cluster, env: "local", readManifest: (path) => files[path] });
+    return nodePortReader({ bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local", readManifest: (path) => files[path] });
   };
   assert.equal((await read(toml({ api: { extra: ["api-service.yaml"] } })))("api", "http"), 30080);
   // A row that names no manifest has no Service to read, and says so.

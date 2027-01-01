@@ -65,20 +65,18 @@ import { yamlStreamText } from "../yaml-text.mjs";
 import { MANAGED_BY, POLICY_FILE, admits, assertLabelled, callsAny, defaultDeny, knativePods, mayCall } from "./k8s-policies.mjs";
 import { driverVolumes, GUESTS_ONLY, holdManifests, levelOf } from "./k8s-privileges.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_SERVICE, KNATIVE_VISIBILITY_LABEL, KNATIVE_WORKLOADS, isClusterLocal } from "./knative-routes.mjs";
-import { addressesIn, clusterService, configSources, startedPods, textsOf } from "./manifest-addresses.mjs";
+import { addressesIn, clusterService, configSources, containerStrings } from "./manifest-addresses.mjs";
 import { isObject, manifestObjects } from "./manifest-objects.mjs";
 import { hostPorts, podImages, podTemplates } from "./manifest-pods.mjs";
 import { holdCalls, holdCallers, namespacesCalled, refuseWritten } from "./manifest-policies.mjs";
 import { statedNamespace } from "./manifest-scope.mjs";
 import { SERVICE, publishedHostPort, servicesOf, wholeLabel } from "./manifest-services.mjs";
-import { heldStart } from "./manifest-starts.mjs";
 import { tokensIn } from "./manifest-tokens.mjs";
 import { callsOutside, isApiServer } from "./outside.mjs";
 import { needsRoot, rightsKept } from "./privileges.mjs";
 import { imageRefProblem, parseImageRef } from "../oci-artifact.mjs";
 import {
   bridgedConnections,
-  checkableBundle,
   isBridged,
   isExposed,
   isServiceTarget,
@@ -86,12 +84,9 @@ import {
   placementFor,
   joinable,
   manifestFiles,
-  normalizeConnections,
   placementManifests,
-  placementName,
   portsFor,
   refuseCrossPlacement,
-  serviceHost,
   serviceLabel,
 } from "./connections.mjs";
 import { dialerOf, placedConnections } from "./hosts.mjs";
@@ -247,16 +242,15 @@ function inspectManifest(bundle, files, reach) {
  *
  * @param {object} bundle
  * @param {ReturnType<typeof readFiles>} files the manifest, every file of it
- * @param {string} called what the bundle is called in this environment (`placementName`)
  */
-export function inspectKnative(bundle, files, called) {
+export function inspectKnative(bundle, files) {
   const objects = files.flatMap((f) => f.objects);
   const label = wholeLabel(bundle.name, files);
   const all = objects.filter((obj) => isObject(obj, KNATIVE_SERVICE));
   // One Knative Service is the bundle's, whatever it is called. A file with
   // several is one export of a whole stack, shared by the bundles in it: the
   // bundle's Service is then the one with its name, and nothing is guessed.
-  const services = all.length > 1 ? all.filter((obj) => obj.metadata?.name === called) : all;
+  const services = all.length > 1 ? all.filter((obj) => obj.metadata?.name === bundle.name) : all;
   if (services.length !== 1) {
     const core = objects.some((obj) => isObject(obj, SERVICE));
     const names = all.map((obj) => JSON.stringify(obj.metadata?.name ?? "<unnamed>")).join(", ");
@@ -264,7 +258,7 @@ export function inspectKnative(bundle, files, called) {
       `${label}: bundle "${bundle.name}" is placed "knative" and must declare exactly one Knative ` +
         `Service (serving.knative.dev; found ${all.length})` +
         (all.length === 0 && core ? `. It declares a core v1 Service: place it kind = "kubernetes"` : "") +
-        (all.length > 1 ? `. With several in one manifest, the one named "${called}" is used, and ` +
+        (all.length > 1 ? `. With several in one manifest, the one named "${bundle.name}" is used, and ` +
           `${services.length === 0 ? "none is" : "more than one is"} (found: ${names})` : ""),
     );
   }
@@ -363,24 +357,6 @@ export function inspectKnative(bundle, files, called) {
 }
 
 /**
- * The references one address makes (`reference` is all but the connections):
- * one for each bundle that declares a connection it reaches, in the order
- * they are declared. A connection is named by its bundle and its name, and a
- * host and a Worker inside it may each declare one of a name (ADR-0089 §4),
- * so a reference names the connections of one bundle: the source's own, or,
- * with `worker`, those of a Worker inside it.
- */
-function referencesOf(reference, reached) {
-  const by = new Map();
-  for (const e of reached) by.set(e.from, [...(by.get(e.from) ?? []), e.name]);
-  return [...by].map(([from, names]) => ({
-    ...reference,
-    connections: names,
-    ...(from === reference.bundle ? {} : { worker: from }),
-  }));
-}
-
-/**
  * Hold the addresses each handled bundle's containers are told to dial to the
  * declared connections (ADR-0070 §2, issue #311).
  *
@@ -428,125 +404,136 @@ function referencesOf(reference, reached) {
  *   containers dial it: `from`, or the host of a Worker inside one (`dialerOf`)
  * @param {Array<{name, from, dialer, service: {name, namespace, port}}>} serviceEdges
  *   this env's connections to a Service cloister does not place
- * @returns {{references: Array, unreferenced: Array, unread: Array, pods: Map<string, Array>,
- *            reaches: (bundle: string, address: object) => Array<{from: string, name: string}>,
- *            dialled: (from: string, name: string) => {host: string, number: number}}}
- *   `pods` is what each node's files run (`startedPods`), each with the objects of
- *   its file. `reaches` gives the declared connections that an address
- *   (`addressesIn`) reaches from a pod of `bundle`. `dialled` gives where
- *   connection `name` of bundle `from`, one of those, is dialled: the cluster DNS
- *   name of a Service that presents its port, and the number a peer dials there
  */
+/**
+ * The references one address makes (`reference` is all but the connections):
+ * one for each bundle that declares a connection it reaches, in the order
+ * they are declared. A connection is named by its bundle and its name, and a
+ * host and a Worker inside it may each declare one of a name (ADR-0089 §4),
+ * so a reference names the connections of one bundle: the source's own, or,
+ * with `worker`, those of a Worker inside it.
+ */
+function referencesOf(reference, reached) {
+  const by = new Map();
+  for (const e of reached) by.set(e.from, [...(by.get(e.from) ?? []), e.name]);
+  return [...by].map(([from, names]) => ({
+    ...reference,
+    connections: names,
+    ...(from === reference.bundle ? {} : { worker: from }),
+  }));
+}
+
 function checkAddresses(nodes, edges, serviceEdges, env) {
   const references = [];
   const unread = [];
   const seen = new Set();
-  const pods = new Map(nodes.map(({ name }) => [name, []]));
   // Where each bundle's manifest is applied: a kubernetes bundle in the
   // namespace named after it, a knative one in the namespace its Service
   // states. With none stated it is kubectl's current namespace, which nothing
   // here knows: a symbol stands for it, and equals only itself.
   const appliedIn = new Map(nodes.map((n) => [n.name, n.namespace !== "" ? n.namespace : Symbol(n.name)]));
   const sources = nodes.flatMap((n) => n.files.flatMap((f) => configSources(f.objects, appliedIn.get(n.name), f.path)));
-  const portOf = (edge) => nodes.find((n) => n.name === edge.to).ports.find((p) => p.name === edge.port)?.port;
-  /**
-   * What `address`, given to a pod of `source`, reaches: the declared
-   * connections (`edges`), and what a reference says it is (`target`). Or why it
-   * may not be given there (`problem`, which follows the address in a sentence).
-   * Or null, where it is the source's own, or names nothing that is read as an
-   * address of this cluster.
-   */
-  const reachedBy = (source, address) => {
+  const resolve = (source, address) => {
     const named = clusterService(address.host);
     const wanted = named ?? (address.hostPosition ? shortName(source, address.host) : null);
-    if (!wanted) return null;
-    const targets = nodes.filter((n) => n.namespace === wanted.namespace && n.services.some((s) => s.name === wanted.service));
-    if (targets.length > 1) {
-      return { problem: `, which is the Service of more than one bundle (${targets.map((t) => `"${t.name}"`).join(", ")})` };
-    }
-    const target = targets[0];
-    if (target?.name === source.name) return null;
-    if (!target) {
-      const owner = named ? nodes.find((n) => !n.knative && n.namespace === named.namespace) : undefined;
-      if (owner) {
-        const held = owner.services.map((s) => `"${s.name}"`);
-        return {
-          problem: `. Namespace "${named.namespace}" is bundle "${owner.name}"'s own, and ` +
-            (held.length === 0
-              ? `it holds no Service: "${owner.name}" exposes no port`
-              : held.length === 1 ? `the one Service in it is ${held[0]}` : `the Services in it are ${held.join(" and ")}`) +
-            `. A kubernetes bundle is reached only through a Service of its manifest (one namespace per bundle). ` +
-            `Correct the name, or make what it names a bundle of its own`,
-        };
-      }
-      // A Service cloister does not place, which a connection from this
-      // source declares (ADR-0069 §1, amendment of 2026-12-08).
-      const declared = serviceEdges.filter((e) => e.dialer === source.name && e.service.name === wanted.service && e.service.namespace === wanted.namespace);
-      if (declared.length > 0) {
-        const those = address.port === null ? declared : declared.filter((e) => e.service.port === address.port);
-        if (those.length > 0) return { edges: those, target: { to: null, service: { name: wanted.service, namespace: wanted.namespace } } };
-        return {
-          problem: ` (${serviceLabel(declared[0].service)}), but the declared ` +
-            `${declared.map((e) => `connection "${e.name}" reaches port ${e.service.port}`).join(" and ")}`,
-        };
-      }
-      // A cluster DNS name is in the cluster by its form, and nothing
-      // declares it. A short name that matches nothing may be a public
-      // host, and is not read as anything.
-      if (!named) return null;
-      return {
-        problem: `, which is no bundle placed here, and cluster.toml declares no connection from "${source.name}" ` +
-          `to it for env "${env}". If it is a Service cloister does not place, declare one, with a target for env ` +
-          `"${env}" of kubernetesService = { name = "${named.service}", namespace = "${named.namespace}", ` +
-          `port = ${address.port ?? "<the port it dials>"} } (ADR-0069 §1, amendment of 2026-12-08)`,
-      };
-    }
-    const declared = edges.filter((e) => e.dialer === source.name && e.to === target.name);
-    if (declared.length === 0) {
-      return {
-        problem: ` (bundle "${target.name}"), but cluster.toml declares no connection from ` +
-          `"${source.name}" to "${target.name}" for env "${env}"`,
-      };
-    }
-    // Each Service of a bundle may present other ports of it than the next.
-    const { name: service, lacks } = target.services.find((s) => s.name === wanted.service);
-    const there = declared.filter((e) => !lacks.has(e.port));
-    if (there.length === 0) {
-      const elsewhere = (port) => target.services.filter((s) => !s.lacks.has(port)).map((s) => `"${s.name}"`).join(" or ");
-      return {
-        problem: `, which is Service "${service}" of bundle "${target.name}", and no declared connection reaches a port it presents: ` +
-          declared.map((e) => `connection "${e.name}" reaches port "${e.port}", which Service ${elsewhere(e.port)} presents, and Service "${service}" ${lacks.get(e.port)}`).join("; "),
-      };
-    }
-    const those = address.port === null ? there : there.filter((e) => portOf(e) === address.port);
-    if (those.length > 0) return { edges: those, target: { to: target.name } };
-    // A Knative Service is dialled on 80. It also answers on 443, over
-    // TLS, where the cluster's Knative has internal encryption turned on.
-    // So an https address to it names the same Service and the same
-    // connection. Whether 443 answers is a setting of the cluster, which
-    // no manifest shows: it is accepted, and said, never assumed to work.
-    if (target.knative === true && TLS_SCHEMES.includes(address.scheme) && address.port === KNATIVE_TLS_PORT) {
-      return { edges: there, target: { to: target.name, overTls: true } };
-    }
-    return {
-      problem: ` (bundle "${target.name}"), but the declared ` +
-        `${there.map((e) => `connection "${e.name}" reaches port ${portOf(e)}`).join(" and ")}`,
-    };
+    if (!wanted) return { named: null, wanted: null, targets: [] };
+    return { named, wanted, targets: nodes.filter((n) => n.namespace === wanted.namespace && n.services.some((s) => s.name === wanted.service)) };
   };
   // Each file is read by itself, so a message names the file a container is in.
   for (const { source, file } of nodes.flatMap((n) => n.files.map((f) => ({ source: n, file: f })))) {
-    const run = startedPods(file.objects, { namespace: appliedIn.get(source.name), sources });
-    pods.get(source.name).push(...run.map((pod) => ({ ...pod, objects: file.objects })));
-    const containers = run.flatMap((pod) => pod.containers);
-    unread.push(...containers.flatMap((c) => c.unread.map((u) => ({ bundle: source.name, ...u }))));
-    for (const { container, text: { where, value } } of containers.flatMap((c) => textsOf(c).map((one) => ({ container: c.name, text: one })))) {
+    const resolved = containerStrings(file.objects, { namespace: appliedIn.get(source.name), sources });
+    for (const u of resolved.unread) unread.push({ bundle: source.name, ...u });
+    for (const { container, where, value } of resolved.strings) {
       for (const address of addressesIn(value)) {
-        const found = reachedBy(source, address);
-        if (found === null) continue;
+        const { named, wanted, targets } = resolve(source, address);
         const shown = `${address.host}${address.port === null ? "" : `:${address.port}`}`;
-        if (found.problem) throw new Error(`${file.label}: container ${JSON.stringify(container)} ${where} names ${shown}${found.problem}`);
+        const from = `${file.label}: container ${JSON.stringify(container)} ${where} names ${shown}`;
+        if (targets.length > 1) {
+          throw new Error(`${from}, which is the Service of more than one bundle (${targets.map((t) => `"${t.name}"`).join(", ")})`);
+        }
+        const target = targets[0];
+        if (target?.name === source.name) continue;
         const key = [source.name, container, where, shown].join("\u0000");
-        if (!seen.has(key)) references.push(...referencesOf({ bundle: source.name, container, where, address: shown, ...found.target }, found.edges));
+        if (!target) {
+          if (named) {
+            const owner = nodes.find((n) => !n.knative && n.namespace === named.namespace);
+            if (owner) {
+              const held = owner.services.map((s) => `"${s.name}"`);
+              throw new Error(
+                `${from}. Namespace "${named.namespace}" is bundle "${owner.name}"'s own, and ` +
+                  (held.length === 0
+                    ? `it holds no Service: "${owner.name}" exposes no port`
+                    : held.length === 1 ? `the one Service in it is ${held[0]}` : `the Services in it are ${held.join(" and ")}`) +
+                  `. A kubernetes bundle is reached only through a Service of its manifest (one namespace per bundle). ` +
+                  `Correct the name, or make what it names a bundle of its own`,
+              );
+            }
+          }
+          // A Service cloister does not place, which a connection from this
+          // source declares (ADR-0069 §1, amendment of 2026-12-08).
+          const declared = wanted === null ? [] : serviceEdges.filter(
+            (e) => e.dialer === source.name && e.service.name === wanted.service && e.service.namespace === wanted.namespace,
+          );
+          if (declared.length > 0) {
+            const reached = address.port === null ? declared : declared.filter((e) => e.service.port === address.port);
+            if (reached.length === 0) {
+              throw new Error(
+                `${from} (${serviceLabel(declared[0].service)}), but the declared ` +
+                  `${declared.map((e) => `connection "${e.name}" reaches port ${e.service.port}`).join(" and ")}`,
+              );
+            }
+            const service = { name: wanted.service, namespace: wanted.namespace };
+            if (!seen.has(key)) references.push(...referencesOf({ bundle: source.name, container, where, address: shown, to: null, service }, reached));
+            seen.add(key);
+            continue;
+          }
+          // A cluster DNS name is in the cluster by its form, and nothing
+          // declares it. A short name that matches nothing may be a public
+          // host, and is not read as anything.
+          if (named) {
+            throw new Error(
+              `${from}, which is no bundle placed here, and cluster.toml declares no connection from "${source.name}" ` +
+                `to it for env "${env}". If it is a Service cloister does not place, declare one, with a target for env ` +
+                `"${env}" of kubernetesService = { name = "${named.service}", namespace = "${named.namespace}", ` +
+                `port = ${address.port ?? "<the port it dials>"} } (ADR-0069 §1, amendment of 2026-12-08)`,
+            );
+          }
+          seen.add(key);
+          continue;
+        }
+        const declared = edges.filter((e) => e.dialer === source.name && e.to === target.name);
+        if (declared.length === 0) {
+          throw new Error(
+            `${from} (bundle "${target.name}"), but cluster.toml declares no connection from ` +
+              `"${source.name}" to "${target.name}" for env "${env}"`,
+          );
+        }
+        // Each Service of a bundle may present other ports of it than the next.
+        const { name: service, lacks } = target.services.find((s) => s.name === wanted.service);
+        const there = declared.filter((e) => !lacks.has(e.port));
+        if (there.length === 0) {
+          const elsewhere = (port) => target.services.filter((s) => !s.lacks.has(port)).map((s) => `"${s.name}"`).join(" or ");
+          throw new Error(
+            `${from}, which is Service "${service}" of bundle "${target.name}", and no declared connection reaches a port it presents: ` +
+              declared.map((e) => `connection "${e.name}" reaches port "${e.port}", which Service ${elsewhere(e.port)} presents, and Service "${service}" ${lacks.get(e.port)}`).join("; "),
+          );
+        }
+        const portOf = (edge) => target.ports.find((p) => p.name === edge.port)?.port;
+        let reached = address.port === null ? there : there.filter((e) => portOf(e) === address.port);
+        // A Knative Service is dialled on 80. It also answers on 443, over
+        // TLS, where the cluster's Knative has internal encryption turned on.
+        // So an https address to it names the same Service and the same
+        // connection. Whether 443 answers is a setting of the cluster, which
+        // no manifest shows: it is accepted, and said, never assumed to work.
+        const overTls = reached.length === 0 && target.knative === true && TLS_SCHEMES.includes(address.scheme) && address.port === KNATIVE_TLS_PORT;
+        if (overTls) reached = there;
+        if (reached.length === 0) {
+          throw new Error(
+            `${from} (bundle "${target.name}"), but the declared ` +
+              `${there.map((e) => `connection "${e.name}" reaches port ${portOf(e)}`).join(" and ")}`,
+          );
+        }
+        if (!seen.has(key)) references.push(...referencesOf({ bundle: source.name, container, where, address: shown, to: target.name, ...(overTls ? { overTls: true } : {}) }, reached));
         seen.add(key);
       }
     }
@@ -556,16 +543,7 @@ function checkAddresses(nodes, edges, serviceEdges, env) {
     ...edges.filter((e) => !named.has(`${e.from}\u0000${e.name}`)).map((e) => ({ name: e.name, from: e.from, to: e.to })),
     ...serviceEdges.filter((e) => !named.has(`${e.from}\u0000${e.name}`)).map((e) => ({ name: e.name, from: e.from, to: null, service: e.service })),
   ];
-  return {
-    references, unreferenced, unread, pods,
-    reaches: (bundle, address) => reachedBy(nodes.find((n) => n.name === bundle), address)?.edges ?? [],
-    dialled: (from, name) => {
-      const { service, to, port } = [...edges, ...serviceEdges].find((e) => e.from === from && e.name === name);
-      if (service !== undefined) return { host: serviceHost(service), number: service.port };
-      const { services, namespace } = nodes.find((n) => n.name === to);
-      return { host: serviceHost({ name: services.find((s) => !s.lacks.has(port)).name, namespace }), number: portOf({ to, port }) };
-    },
-  };
+  return { references, unreferenced, unread };
 }
 
 /** `<service>.<namespace>`, or a bare `<service>` in the source's own namespace; else null. */
@@ -593,12 +571,13 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  * knative-placed one.
  *
  * @param {object} opts
- * @param {object} opts.cluster the parsed cluster.toml, whose name is a label on each policy
- * @param {object} [opts.lock] the parsed cluster.lock.toml, which pins what a bundle runs
+ * @param {string} opts.cluster  the cluster's name, a label on each policy
+ * @param {Array} opts.bundles   checkable bundles (name, ports, placements, executionMode)
+ * @param {Array} opts.connections normalized connections
  * @param {string} opts.env
  * @param {(path: string) => string} opts.readManifest reads a cluster-dir-relative path
  * @returns {{files: Array<{path: string, content: string}>, applies: Array, checked: Array,
- *            references: Array, unreferenced: Array, unread: Array, startNotes: Array<{kind: "unknown" | "evidenced", text: string, more: string}>,
+ *            references: Array, unreferenced: Array, unread: Array,
  *            edgePorts: Parameters<typeof import("./manifest-policies.mjs").edgeNotes>[0],
  *            published: Array<{bundle: string, port: string, hostPort: number}>, images: Array,
  *            drivers: Parameters<typeof import("./k8s-privileges.mjs").driverNotes>[0]}}
@@ -614,9 +593,7 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  *   and out of it. `references`, `unreferenced` and
  *   `unread` are what the containers' own strings say about the graph, and
  *   what of it could not be read (see checkAddresses; `addressNotes` turns
- *   them into the notes `cluster k8s` prints). `startNotes` says what of a
- *   manifest's start of its bundle could not be held to cluster.toml, and what it
- *   withholds (`heldStart`, manifest-starts.mjs). `edgePorts` is each port
+ *   them into the notes `cluster k8s` prints). `edgePorts` is each port
  *   with `expose = "edge"`, but for one a microvm bundle dials, with the callers
  *   its bundle's manifest admits to it (`edgeNotes`, manifest-policies.mjs), and
  *   `published` each node port that a Service states for such a port. `images`
@@ -624,11 +601,8 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  *   `drivers` is each volume that a driver of the cluster's makes of what the
  *   manifest says to it (`driverNotes`, k8s-privileges.mjs).
  */
-export function lowerK8s({ cluster: parsed, lock = {}, env, readManifest }) {
-  const cluster = parsed.metadata.name;
+export function lowerK8s({ cluster, bundles: declared, connections: all, env, readManifest }) {
   assertLabelled({ cluster, env });
-  const declared = parsed.bundles.map(checkableBundle);
-  const all = normalizeConnections(parsed.connections ?? []);
   // An edge inside one host is a binding in that host's workerd config: it
   // has no address in a manifest, and no policy admits it (ADR-0089 §4).
   const connections = placedConnections({ bundles: declared, connections: all });
@@ -704,7 +678,7 @@ export function lowerK8s({ cluster: parsed, lock = {}, env, readManifest }) {
 
   const ownFiles = new Map();
   const checked = knative.map((b) => {
-    const { files: own, ...found } = inspectKnative(b, manifests.get(b.name), placementName(b, env));
+    const { files: own, ...found } = inspectKnative(b, manifests.get(b.name));
     ownFiles.set(b.name, own);
     return {
       bundle: b.name,
@@ -965,22 +939,18 @@ export function lowerK8s({ cluster: parsed, lock = {}, env, readManifest }) {
       content: yamlDocs([callsOf(b)]),
     });
   }
-  // What each bundle's manifest asks for, what its pods keep and hold, and what it
-  // starts, held to what the bundle declares. Its program answers a port that a
-  // Service carries where that sends it, and any other at the number the bundle gives it.
-  const startNotes = [];
+  // What each bundle's manifest asks for, and what its pods keep and hold, held to
+  // what it declares. Its program answers a port that a Service carries where that
+  // sends it, and any other at the number the bundle gives it.
   holdManifests([...placed, ...knative].map((b) => {
+    const files = ownFiles.get(b.name) ?? manifests.get(b.name);
     const info = inspected.get(b.name);
     const ports = b.ports.filter((p) => !isSocketPort(p)).flatMap((p) => (info?.podPorts.has(p.name) ? info.numbersIn(p.name) : [p.listen]));
     const { namespace = b.name, service } = checked.find((k) => k.bundle === b.name) ?? {};
-    const needs = { root: needsRoot(b), rights: rightsKept({ root: needsRoot(b), ports }) };
-    const { differs, notes } = heldStart(parsed.bundles.find(({ name }) => name === b.name), {
-      cluster: parsed, lock, env, needs, pods: found.pods.get(b.name), reaches: (address) => found.reaches(b.name, address), dialled: found.dialled,
-    });
-    startNotes.push(...notes);
     return {
-      name: b.name, kind: placementFor(b, env), namespace, publishes: b.ports.some((p) => p.expose === "edge") ? service : undefined, ...needs, differs,
-      callsApi: serviceEdges.some((e) => e.dialer === b.name && isApiServer(e.service)), files: ownFiles.get(b.name) ?? manifests.get(b.name),
+      name: b.name, kind: placementFor(b, env), namespace, publishes: b.ports.some((p) => p.expose === "edge") ? service : undefined,
+      root: needsRoot(b), rights: rightsKept({ root: needsRoot(b), ports }),
+      callsApi: serviceEdges.some((e) => e.dialer === b.name && isApiServer(e.service)), files,
     };
   }), env);
   // Where each written directory is applied: a kubernetes bundle in the
@@ -996,7 +966,7 @@ export function lowerK8s({ cluster: parsed, lock = {}, env, readManifest }) {
   const published = placed.flatMap((b) => inspected.get(b.name).nodePorts.map((p) => ({ bundle: b.name, ...p })));
   return {
     files, applies, checked, references: [...found.references, ...named], unreferenced: found.unreferenced.filter((c) => !isNamed(c)),
-    unread: found.unread, startNotes, edgePorts, levels, drivers, published, images,
+    unread: found.unread, edgePorts, levels, drivers, published, images,
   };
 }
 
@@ -1004,8 +974,7 @@ export function lowerK8s({ cluster: parsed, lock = {}, env, readManifest }) {
  * The kinds of note `cluster k8s --fail-on` may name: `unknown`, `inspect`'s
  * word for the same thing. There is no `contradicted` here: what contradicts
  * a declaration (an undeclared edge between two placed bundles, a port no
- * connection reaches, a start that is not its bundle's) fails the build without
- * being asked.
+ * connection reaches) fails the build without being asked.
  */
 export const ADDRESS_FAIL_ON = Object.freeze(["unknown"]);
 
@@ -1151,9 +1120,8 @@ export function lockedManifestProblems({ manifests, decided }) {
  *
  * @returns {(target: string, port: string) => number}
  */
-export function nodePortReader({ cluster, env, readManifest }) {
-  const bundles = cluster.bundles.map(checkableBundle);
-  const bridged = bridgedConnections(bundles, normalizeConnections(cluster.connections ?? []), env);
+export function nodePortReader({ bundles, connections, env, readManifest }) {
+  const bridged = bridgedConnections(bundles, connections, env);
   return (targetName, portName) => {
     const target = bundles.find((b) => b.name === targetName);
     const paths = placementManifests(target, env);
@@ -1174,8 +1142,7 @@ export function nodePortReader({ cluster, env, readManifest }) {
  *
  * @returns {Array<{connection: string, from: string, to: string, port: string, hostPort: number}>}
  */
-export function bridgedEdges({ cluster, env, readManifest }) {
-  const hostPort = nodePortReader({ cluster, env, readManifest });
-  return bridgedConnections(cluster.bundles.map(checkableBundle), normalizeConnections(cluster.connections ?? []), env)
-    .map((e) => ({ ...e, hostPort: hostPort(e.to, e.port) }));
+export function bridgedEdges({ bundles, connections, env, readManifest }) {
+  const hostPort = nodePortReader({ bundles, connections, env, readManifest });
+  return bridgedConnections(bundles, connections, env).map((e) => ({ ...e, hostPort: hostPort(e.to, e.port) }));
 }

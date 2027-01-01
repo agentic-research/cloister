@@ -935,10 +935,7 @@ each serve where it is. memcached's names a user of its own and serves without
 it.
 
 A manifest that an operator wrote, or that was lowered before this amendment, is
-held to the same (§12). *Added 2027-01-01:* one that keeps back what `needsRoot`
-asks for is taken, since that loosens nothing, and `cluster k8s` prints what it
-keeps back and the `securityContext` that gives it
-([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4).
+held to the same (§12).
 
 **What is not held yet.** `inspect` does not compare what a plan says of it.
 

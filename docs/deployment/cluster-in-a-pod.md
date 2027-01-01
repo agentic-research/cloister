@@ -126,34 +126,6 @@ applies anything. The
 [CLI reference](../reference/cli.md#cloister-cluster-k8s) says what
 `cluster k8s` checks and refuses.
 
-A manifest states what its bundle is started with, as `cluster.toml` declares
-it: the image, the command and arguments, each variable and each limit. After
-you change one of them, `cluster k8s` refuses the manifest until it says the
-same, and names each difference. Write it there, or, where you have not edited
-the manifest, delete it and run `cluster lower` again. So too once
-`cluster resolve` has moved an image's digest.
-
-What you add to a manifest is yours: another variable, a limit where the bundle
-declares none, a sidecar. Where it runs several workloads or several containers,
-say in its placement row which is the bundle:
-
-```toml
-[[bundles.placements]]
-env = "prod"
-kind = "kubernetes"
-manifest = "orders.yaml"
-name = "orders-api"     # the workload, where the manifest runs several
-container = "app"       # its container, where that runs several
-```
-
-What differs by environment has a name in `cluster.toml`. A secret has a
-`[[bundles.placements.secrets]]` row, and an address the name of its connection,
-`${CLOISTER_CONNECTION_ADDR_<connection>}`. Where your manifest holds one that
-`cluster.toml` has otherwise, the refusal prints what to write there. A text
-that is to differ for another reason, such as a log level, is not the bundle's:
-take its row out of `cluster.toml`, and state it in each manifest
-([ADR-0074](../adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4).
-
 A bundle placed `kubernetes` is every pod its manifest runs, a Job or a second
 Deployment too. One placed `knative` is its Knative Service's pods, so `cluster
 k8s` refuses another workload in its manifest: make that a bundle of its own,

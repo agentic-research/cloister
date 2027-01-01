@@ -6,78 +6,207 @@ name: measure
 permissions:
   contents: read
 jobs:
-  knative:
+  newest:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-knative
+    - name: files
       run: |
-        SECONDS=0
-        task smoke:lowered-knative
-        echo "took $SECONDS s"
-  kind:
+        cat > /tmp/quota.sh <<'END_OF_FILE'
+        # What a quota of no pod for the cluster's own two priorities holds, and how it is asked.
+        set +e
+        K="kubectl --context kind-known"
+        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
+        say() { echo; echo "== $*"; }
+        indent() { sed 's/^/  /' | cut -c1-420; }
+        $K version 2>/dev/null | indent
+        for n in 1 2 3; do docker pull -q $IMAGE > /dev/null && break; sleep 3; done
+        kind load docker-image --name known $IMAGE > /dev/null 2>&1 || true
+        # pod <namespace> <name> <the spec's other fields, flow text>
+        pod() {
+          printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: "%s", namespace: "%s"}\nspec: {%srestartPolicy: Never, terminationGracePeriodSeconds: 1, containers: [{name: app, image: "%s", args: ["pause"]}]}\n' "$2" "$1" "$3" "$IMAGE"
+        }
+        quota() {
+          printf 'apiVersion: v1\nkind: ResourceQuota\nmetadata: {name: cloister-priority, namespace: "%s"}\nspec:\n  hard: {pods: "0"}\n  scopeSelector:\n    matchExpressions:\n      - {scopeName: PriorityClass, operator: In, values: [system-cluster-critical, system-node-critical]}\n' "$1"
+        }
+        space() { $K create namespace "$1" > /dev/null; $K label namespace "$1" pod-security.kubernetes.io/enforce=baseline > /dev/null; }
+        say "the API's own words of a quota's scope"
+        for f in resourcequota.spec.scopeSelector.matchExpressions.scopeName resourcequota.spec.hard; do
+          echo "-- $f"; $K explain "$f" 2>&1 | sed -n '/DESCRIPTION/,$p' | tail -n +2 | tr -s ' \n' ' ' | fold -w 400 | indent; echo
+        done
+        space held; quota held | $K apply -f - 2>&1 | indent; sleep 6
+        say "asked without being made (--dry-run=server), several at once"
+        { pod held a "priorityClassName: system-node-critical, "; echo ---; pod held b ""; echo ---; pod held c "priorityClassName: system-cluster-critical, "; } |
+          $K create --dry-run=server -o name -f - 2>&1 | indent
+        echo "-- by the numbers alone"; pod held n "priority: 2000001000, " | $K create --dry-run=server -f - 2>&1 | indent
+        echo "-- a pod that the level refuses too"; pod held l "priorityClassName: system-node-critical, hostNetwork: true, " | $K create --dry-run=server -f - 2>&1 | indent
+        say "beside a quota of the operator's own, of two pods"
+        printf 'apiVersion: v1\nkind: ResourceQuota\nmetadata: {name: mine, namespace: held}\nspec: {hard: {pods: "2"}}\n' | $K apply -f - 2>&1 | indent; sleep 4
+        for n in one two three; do pod held $n "" | $K create -f - 2>&1 | indent; done
+        pod held four "priorityClassName: system-node-critical, " | $K create -f - 2>&1 | indent
+        $K -n held get resourcequota -o custom-columns=NAME:.metadata.name,HARD:.status.hard.pods,USED:.status.used.pods 2>&1 | indent
+        say "a pod that was there before the quota"
+        space late; pod late first "priorityClassName: system-node-critical, " | $K create -f - 2>&1 | indent
+        $K -n late wait --for=condition=Ready pod/first --timeout=90s 2>&1 | indent
+        quota late | $K apply -f - 2>&1 | indent; sleep 6
+        echo "  it is $($K -n late get pod first -o jsonpath='{.status.phase} deleted={.metadata.deletionTimestamp}'), the quota uses $($K -n late get resourcequota cloister-priority -o jsonpath='{.status.used.pods} of {.status.hard.pods}')"
+        pod late second "priorityClassName: system-node-critical, " | $K create -f - 2>&1 | indent
+        pod late plain "" | $K create -f - 2>&1 | indent
+        say "one directory applied as it is written: a namespace, a workload and then the quota"
+        rm -rf /tmp/dir; mkdir -p /tmp/dir
+        printf 'apiVersion: v1\nkind: Namespace\nmetadata: {name: order, labels: {pod-security.kubernetes.io/enforce: baseline}}\n' > /tmp/dir/00-namespace.yaml
+        printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: d, namespace: order}\nspec: {selector: {matchLabels: {app: d}}, template: {metadata: {labels: {app: d}}, spec: {containers: [{name: app, image: "%s", args: ["pause"]}]}}}\n' "$IMAGE" > /tmp/dir/10-d.yaml
+        quota order > /tmp/dir/20-resourcequota.yaml
+        $K apply -n order -f /tmp/dir 2>&1 | indent
+        $K -n order rollout status deployment/d --timeout=90s 2>&1 | tail -1 | indent
+        echo "-- applied again"; $K apply -n order -f /tmp/dir 2>&1 | indent
+        pod order late "priorityClassName: system-cluster-critical, " | $K create -f - 2>&1 | indent
+        say "a class that is the default of every pod"
+        printf 'apiVersion: scheduling.k8s.io/v1\nkind: PriorityClass\nmetadata: {name: usual}\nvalue: 100\nglobalDefault: true\n' | $K create -f - 2>&1 | indent; sleep 2
+        pod order usual "" | $K create -f - 2>&1 | indent
+        echo "  its class: $($K -n order get pod usual -o jsonpath='{.spec.priorityClassName} {.spec.priority}')"
+        say "what a workload of another kind is told"
+        printf 'apiVersion: batch/v1\nkind: Job\nmetadata: {name: j, namespace: order}\nspec: {backoffLimit: 0, template: {spec: {restartPolicy: Never, priorityClassName: system-cluster-critical, containers: [{name: app, image: "%s", args: ["pause"]}]}}}\n' "$IMAGE" | $K create -f - 2>&1 | indent
+        sleep 6; $K -n order get events --field-selector involvedObject.name=j -o jsonpath='{range .items[*]}{.reason}{" "}{.message}{"\n"}{end}' 2>&1 | indent
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+        bash /tmp/quota.sh
+  older:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-kind
+    - name: files
       run: |
-        SECONDS=0
-        task smoke:lowered-kind
-        echo "took $SECONDS s"
-  drafted:
+        cat > /tmp/quota.sh <<'END_OF_FILE'
+        # What a quota of no pod for the cluster's own two priorities holds, and how it is asked.
+        set +e
+        K="kubectl --context kind-known"
+        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
+        say() { echo; echo "== $*"; }
+        indent() { sed 's/^/  /' | cut -c1-420; }
+        $K version 2>/dev/null | indent
+        for n in 1 2 3; do docker pull -q $IMAGE > /dev/null && break; sleep 3; done
+        kind load docker-image --name known $IMAGE > /dev/null 2>&1 || true
+        # pod <namespace> <name> <the spec's other fields, flow text>
+        pod() {
+          printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: "%s", namespace: "%s"}\nspec: {%srestartPolicy: Never, terminationGracePeriodSeconds: 1, containers: [{name: app, image: "%s", args: ["pause"]}]}\n' "$2" "$1" "$3" "$IMAGE"
+        }
+        quota() {
+          printf 'apiVersion: v1\nkind: ResourceQuota\nmetadata: {name: cloister-priority, namespace: "%s"}\nspec:\n  hard: {pods: "0"}\n  scopeSelector:\n    matchExpressions:\n      - {scopeName: PriorityClass, operator: In, values: [system-cluster-critical, system-node-critical]}\n' "$1"
+        }
+        space() { $K create namespace "$1" > /dev/null; $K label namespace "$1" pod-security.kubernetes.io/enforce=baseline > /dev/null; }
+        say "the API's own words of a quota's scope"
+        for f in resourcequota.spec.scopeSelector.matchExpressions.scopeName resourcequota.spec.hard; do
+          echo "-- $f"; $K explain "$f" 2>&1 | sed -n '/DESCRIPTION/,$p' | tail -n +2 | tr -s ' \n' ' ' | fold -w 400 | indent; echo
+        done
+        space held; quota held | $K apply -f - 2>&1 | indent; sleep 6
+        say "asked without being made (--dry-run=server), several at once"
+        { pod held a "priorityClassName: system-node-critical, "; echo ---; pod held b ""; echo ---; pod held c "priorityClassName: system-cluster-critical, "; } |
+          $K create --dry-run=server -o name -f - 2>&1 | indent
+        echo "-- by the numbers alone"; pod held n "priority: 2000001000, " | $K create --dry-run=server -f - 2>&1 | indent
+        echo "-- a pod that the level refuses too"; pod held l "priorityClassName: system-node-critical, hostNetwork: true, " | $K create --dry-run=server -f - 2>&1 | indent
+        say "beside a quota of the operator's own, of two pods"
+        printf 'apiVersion: v1\nkind: ResourceQuota\nmetadata: {name: mine, namespace: held}\nspec: {hard: {pods: "2"}}\n' | $K apply -f - 2>&1 | indent; sleep 4
+        for n in one two three; do pod held $n "" | $K create -f - 2>&1 | indent; done
+        pod held four "priorityClassName: system-node-critical, " | $K create -f - 2>&1 | indent
+        $K -n held get resourcequota -o custom-columns=NAME:.metadata.name,HARD:.status.hard.pods,USED:.status.used.pods 2>&1 | indent
+        say "a pod that was there before the quota"
+        space late; pod late first "priorityClassName: system-node-critical, " | $K create -f - 2>&1 | indent
+        $K -n late wait --for=condition=Ready pod/first --timeout=90s 2>&1 | indent
+        quota late | $K apply -f - 2>&1 | indent; sleep 6
+        echo "  it is $($K -n late get pod first -o jsonpath='{.status.phase} deleted={.metadata.deletionTimestamp}'), the quota uses $($K -n late get resourcequota cloister-priority -o jsonpath='{.status.used.pods} of {.status.hard.pods}')"
+        pod late second "priorityClassName: system-node-critical, " | $K create -f - 2>&1 | indent
+        pod late plain "" | $K create -f - 2>&1 | indent
+        say "one directory applied as it is written: a namespace, a workload and then the quota"
+        rm -rf /tmp/dir; mkdir -p /tmp/dir
+        printf 'apiVersion: v1\nkind: Namespace\nmetadata: {name: order, labels: {pod-security.kubernetes.io/enforce: baseline}}\n' > /tmp/dir/00-namespace.yaml
+        printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: d, namespace: order}\nspec: {selector: {matchLabels: {app: d}}, template: {metadata: {labels: {app: d}}, spec: {containers: [{name: app, image: "%s", args: ["pause"]}]}}}\n' "$IMAGE" > /tmp/dir/10-d.yaml
+        quota order > /tmp/dir/20-resourcequota.yaml
+        $K apply -n order -f /tmp/dir 2>&1 | indent
+        $K -n order rollout status deployment/d --timeout=90s 2>&1 | tail -1 | indent
+        echo "-- applied again"; $K apply -n order -f /tmp/dir 2>&1 | indent
+        pod order late "priorityClassName: system-cluster-critical, " | $K create -f - 2>&1 | indent
+        say "a class that is the default of every pod"
+        printf 'apiVersion: scheduling.k8s.io/v1\nkind: PriorityClass\nmetadata: {name: usual}\nvalue: 100\nglobalDefault: true\n' | $K create -f - 2>&1 | indent; sleep 2
+        pod order usual "" | $K create -f - 2>&1 | indent
+        echo "  its class: $($K -n order get pod usual -o jsonpath='{.spec.priorityClassName} {.spec.priority}')"
+        say "what a workload of another kind is told"
+        printf 'apiVersion: batch/v1\nkind: Job\nmetadata: {name: j, namespace: order}\nspec: {backoffLimit: 0, template: {spec: {restartPolicy: Never, priorityClassName: system-cluster-critical, containers: [{name: app, image: "%s", args: ["pause"]}]}}}\n' "$IMAGE" | $K create -f - 2>&1 | indent
+        sleep 6; $K -n order get events --field-selector involvedObject.name=j -o jsonpath='{range .items[*]}{.reason}{" "}{.message}{"\n"}{end}' 2>&1 | indent
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        kind create cluster --name known --wait 150s --image kindest/node:v1.34.0 > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+        bash /tmp/quota.sh
+  oldest:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-drafted
+    - name: files
       run: |
-        SECONDS=0
-        task smoke:lowered-drafted
-        echo "took $SECONDS s"
+        cat > /tmp/quota.sh <<'END_OF_FILE'
+        # What a quota of no pod for the cluster's own two priorities holds, and how it is asked.
+        set +e
+        K="kubectl --context kind-known"
+        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
+        say() { echo; echo "== $*"; }
+        indent() { sed 's/^/  /' | cut -c1-420; }
+        $K version 2>/dev/null | indent
+        for n in 1 2 3; do docker pull -q $IMAGE > /dev/null && break; sleep 3; done
+        kind load docker-image --name known $IMAGE > /dev/null 2>&1 || true
+        # pod <namespace> <name> <the spec's other fields, flow text>
+        pod() {
+          printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: "%s", namespace: "%s"}\nspec: {%srestartPolicy: Never, terminationGracePeriodSeconds: 1, containers: [{name: app, image: "%s", args: ["pause"]}]}\n' "$2" "$1" "$3" "$IMAGE"
+        }
+        quota() {
+          printf 'apiVersion: v1\nkind: ResourceQuota\nmetadata: {name: cloister-priority, namespace: "%s"}\nspec:\n  hard: {pods: "0"}\n  scopeSelector:\n    matchExpressions:\n      - {scopeName: PriorityClass, operator: In, values: [system-cluster-critical, system-node-critical]}\n' "$1"
+        }
+        space() { $K create namespace "$1" > /dev/null; $K label namespace "$1" pod-security.kubernetes.io/enforce=baseline > /dev/null; }
+        say "the API's own words of a quota's scope"
+        for f in resourcequota.spec.scopeSelector.matchExpressions.scopeName resourcequota.spec.hard; do
+          echo "-- $f"; $K explain "$f" 2>&1 | sed -n '/DESCRIPTION/,$p' | tail -n +2 | tr -s ' \n' ' ' | fold -w 400 | indent; echo
+        done
+        space held; quota held | $K apply -f - 2>&1 | indent; sleep 6
+        say "asked without being made (--dry-run=server), several at once"
+        { pod held a "priorityClassName: system-node-critical, "; echo ---; pod held b ""; echo ---; pod held c "priorityClassName: system-cluster-critical, "; } |
+          $K create --dry-run=server -o name -f - 2>&1 | indent
+        echo "-- by the numbers alone"; pod held n "priority: 2000001000, " | $K create --dry-run=server -f - 2>&1 | indent
+        echo "-- a pod that the level refuses too"; pod held l "priorityClassName: system-node-critical, hostNetwork: true, " | $K create --dry-run=server -f - 2>&1 | indent
+        say "beside a quota of the operator's own, of two pods"
+        printf 'apiVersion: v1\nkind: ResourceQuota\nmetadata: {name: mine, namespace: held}\nspec: {hard: {pods: "2"}}\n' | $K apply -f - 2>&1 | indent; sleep 4
+        for n in one two three; do pod held $n "" | $K create -f - 2>&1 | indent; done
+        pod held four "priorityClassName: system-node-critical, " | $K create -f - 2>&1 | indent
+        $K -n held get resourcequota -o custom-columns=NAME:.metadata.name,HARD:.status.hard.pods,USED:.status.used.pods 2>&1 | indent
+        say "a pod that was there before the quota"
+        space late; pod late first "priorityClassName: system-node-critical, " | $K create -f - 2>&1 | indent
+        $K -n late wait --for=condition=Ready pod/first --timeout=90s 2>&1 | indent
+        quota late | $K apply -f - 2>&1 | indent; sleep 6
+        echo "  it is $($K -n late get pod first -o jsonpath='{.status.phase} deleted={.metadata.deletionTimestamp}'), the quota uses $($K -n late get resourcequota cloister-priority -o jsonpath='{.status.used.pods} of {.status.hard.pods}')"
+        pod late second "priorityClassName: system-node-critical, " | $K create -f - 2>&1 | indent
+        pod late plain "" | $K create -f - 2>&1 | indent
+        say "one directory applied as it is written: a namespace, a workload and then the quota"
+        rm -rf /tmp/dir; mkdir -p /tmp/dir
+        printf 'apiVersion: v1\nkind: Namespace\nmetadata: {name: order, labels: {pod-security.kubernetes.io/enforce: baseline}}\n' > /tmp/dir/00-namespace.yaml
+        printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: d, namespace: order}\nspec: {selector: {matchLabels: {app: d}}, template: {metadata: {labels: {app: d}}, spec: {containers: [{name: app, image: "%s", args: ["pause"]}]}}}\n' "$IMAGE" > /tmp/dir/10-d.yaml
+        quota order > /tmp/dir/20-resourcequota.yaml
+        $K apply -n order -f /tmp/dir 2>&1 | indent
+        $K -n order rollout status deployment/d --timeout=90s 2>&1 | tail -1 | indent
+        echo "-- applied again"; $K apply -n order -f /tmp/dir 2>&1 | indent
+        pod order late "priorityClassName: system-cluster-critical, " | $K create -f - 2>&1 | indent
+        say "a class that is the default of every pod"
+        printf 'apiVersion: scheduling.k8s.io/v1\nkind: PriorityClass\nmetadata: {name: usual}\nvalue: 100\nglobalDefault: true\n' | $K create -f - 2>&1 | indent; sleep 2
+        pod order usual "" | $K create -f - 2>&1 | indent
+        echo "  its class: $($K -n order get pod usual -o jsonpath='{.spec.priorityClassName} {.spec.priority}')"
+        say "what a workload of another kind is told"
+        printf 'apiVersion: batch/v1\nkind: Job\nmetadata: {name: j, namespace: order}\nspec: {backoffLimit: 0, template: {spec: {restartPolicy: Never, priorityClassName: system-cluster-critical, containers: [{name: app, image: "%s", args: ["pause"]}]}}}\n' "$IMAGE" | $K create -f - 2>&1 | indent
+        sleep 6; $K -n order get events --field-selector involvedObject.name=j -o jsonpath='{range .items[*]}{.reason}{" "}{.message}{"\n"}{end}' 2>&1 | indent
+        true
+        END_OF_FILE
+    - name: ask
+      run: |
+        kind create cluster --name known --wait 150s --image kindest/node:v1.32.2 > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+        bash /tmp/quota.sh

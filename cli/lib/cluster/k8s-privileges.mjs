@@ -30,7 +30,7 @@ import { podsIn } from "./manifest-pods.mjs";
 import { rightsIn } from "./manifest-rights.mjs";
 import { clusterWide } from "./manifest-scope.mjs";
 import { tokensIn } from "./manifest-tokens.mjs";
-import { FIRST_OPEN_PORT, LOW_PORTS, rightsKept } from "./privileges.mjs";
+import { FIRST_OPEN_PORT, LOW_PORTS } from "./privileges.mjs";
 
 const list = (v) => (Array.isArray(v) ? v : []);
 const quoted = (value) => JSON.stringify(value);
@@ -77,29 +77,6 @@ export function securityContext({ root, rights }, kind) {
   };
 }
 
-/** The rights a container's `securityContext` gives its program, and those it takes. */
-const rightsStated = (spec) => ["add", "drop"].map((key) => list(ownMember(ownMember(ownMember(spec, "securityContext"), "capabilities"), key)));
-
-/**
- * What the manifest of a program that needs root (`needsRoot`, ADR-0078 §11) does
- * not give it, in words: to start as user 0, and each of root's rights over files
- * and users. Which user an image names is not shown, so one that states no user is
- * said too.
- *
- * @param {ReturnType<typeof podsIn>[number]} pod
- * @param {{spec: object}} container the one of its containers that runs the program
- * @returns {string[]}
- */
-export function withheldFromRoot({ spec: pod }, { spec }) {
-  const [added, dropped] = rightsStated(spec);
-  const lost = rightsKept({ root: true, ports: [] }).filter((right) => !added.includes(right) && (dropped.includes("ALL") || dropped.includes(right)));
-  const user = ownMember(ownMember(spec, "securityContext"), "runAsUser") ?? ownMember(ownMember(pod, "securityContext"), "runAsUser");
-  return [
-    ...(user === 0 ? [] : ["does not say that it starts as user 0 (runAsUser)"]),
-    ...(lost.length === 0 ? [] : [`drops ${lost.join(", ")} (capabilities)`]),
-  ];
-}
-
 /**
  * Each container of `objects` that keeps a right which is none of `rights`, may
  * gain one, or has nothing that filters its system calls.
@@ -110,7 +87,7 @@ export function withheldFromRoot({ spec: pod }, { spec }) {
  */
 const keptUndeclared = (objects, { rights }) => podsIn(objects).flatMap(({ workload, spec: pod, containers }) => containers.flatMap(({ name, spec }) => {
   const own = ownMember(spec, "securityContext");
-  const [added, dropped] = rightsStated(spec);
+  const [added, dropped] = ["add", "drop"].map((key) => list(ownMember(ownMember(own, "capabilities"), key)));
   const undeclared = (those) => those.filter((right) => !rights.includes(right));
   const left = dropped.includes("ALL") ? [] : undeclared(RUNTIME_RIGHTS).filter((right) => !dropped.includes(right));
   const more = undeclared(added);
@@ -238,12 +215,11 @@ const askedOfNode = (objects, { kind }) => podsIn(objects).flatMap((pod) => [
  * what holds it (ADR-0078 §15), those by which callers from outside reach a Knative
  * bundle otherwise than its port says (ADR-0070 §2), and those whose pods ask for
  * what is their node's, keep a right of root's that their bundle does not declare
- * (§12), or hold a token for the API server that it does not say it calls (§14), and
- * those that start their bundle with something else than it declares (ADR-0074 §4).
+ * (§12), or hold a token for the API server that it does not say it calls (§14).
  * Each object, pod and container is named at once, with what to write.
  *
  * @param {Array<{name: string, kind: "kubernetes" | "knative", namespace: string, publishes?: string, root: boolean, rights: string[], callsApi: boolean,
- *   differs: ReturnType<typeof import("./manifest-starts.mjs").heldStart>["differs"], files: Array<{label: string, objects: Array<object>}>}>} bundles `namespace`:
+ *   files: Array<{label: string, objects: Array<object>}>}>} bundles `namespace`:
  *   the bundle's, or "" where its Knative Service states none. `publishes`: the name
  *   of that Service, where its port has expose = "edge". `callsApi`: whether a
  *   connection of the bundle's names the cluster's API server
@@ -315,19 +291,6 @@ export function holdManifests(bundles, env) {
         `Where a bundle's program does call that server, declare it: a connection from the bundle, with a target for env "${env}" of ` +
           `kubernetesService = { name = "kubernetes", namespace = "default", port = 443 } (ADR-0069 §1), and outside = "any" in its ` +
           "[bundles.external] (ADR-0078 §10).",
-      ],
-    ),
-    ...problem(
-      "a workload is started with what its bundle declares, in every environment (ADR-0074 §4). These are not:",
-      (objects, { differs }) => differs.filter((one) => one.objects === objects),
-      (_, instead) => [
-        "Write each in its manifest as cluster.toml has it, or correct cluster.toml, which says it for every environment. A manifest that " +
-          "`cloister cluster lower` wrote is written anew once it is removed.",
-        ...(instead.length === 0 ? [] : [
-          "What differs by environment has a name in cluster.toml: a secret, in a row of its bundle's placement (ADR-0074 §4), and an " +
-            "address, by its connection (ADR-0078 §5). For these that is:",
-        ]),
-        ...instead,
       ],
     ),
   ];

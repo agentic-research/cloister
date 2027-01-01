@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { stringify } from "smol-toml";
 
-import { placementFor } from "../../lib/cluster/connections.mjs";
+import { checkableBundle, normalizeConnections, placementFor } from "../../lib/cluster/connections.mjs";
 import { lowerK8s } from "../../lib/cluster/emit-k8s.mjs";
 import { knativeWorkload, kubernetesWorkload } from "../../lib/cluster/emit-workload.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
@@ -53,12 +53,9 @@ export const nodePort = (name) => (docs) => {
 /** What a policy that `cluster k8s` writes for a bundle's calls admits at port 53 of any address, where names are looked up. */
 export const NAMES = { ports: [{ protocol: "UDP", port: 53 }, { protocol: "TCP", port: 53 }] };
 
-/** A cluster of `bundles` and `connections`, parsed. */
-export const parsed = (bundles, connections = []) => parseTomlToCluster(stringify({ metadata: { name: CLUSTER, version: "0.0.1" }, bundles, connections }));
-
-/** The same, and the manifests `cluster lower` writes for it, by bundle. */
-export async function declared(bundles, connections) {
-  const cluster = await parsed(bundles, connections);
+/** A cluster of `bundles` and `connections`, parsed, and the manifests `cluster lower` writes for it, by bundle. */
+export async function declared(bundles, connections = []) {
+  const cluster = await parseTomlToCluster(stringify({ metadata: { name: CLUSTER, version: "0.0.1" }, bundles, connections }));
   const opts = { bundles: cluster.bundles, connections: cluster.connections, env: ENV, declared: cluster };
   const placed = cluster.bundles.filter((b) => ["kubernetes", "knative"].includes(placementFor(b, ENV)));
   const manifests = Object.fromEntries(placed.map((b) => [b.name, placementFor(b, ENV) === "knative" ? knativeWorkload(b, opts) : kubernetesWorkload(b, opts)]));
@@ -66,7 +63,10 @@ export async function declared(bundles, connections) {
 }
 
 /** What `cluster k8s` makes of a cluster and its manifests, as `declared` gives the two (`lowerK8s`). */
-export const lowered = ({ cluster, manifests }) => lowerK8s({ cluster, env: ENV, readManifest: (path) => manifests[path.replace(/\.yaml$/, "")] });
+export const lowered = ({ cluster, manifests }) => lowerK8s({
+  cluster: cluster.metadata.name, bundles: cluster.bundles.map(checkableBundle), connections: normalizeConnections(cluster.connections), env: ENV,
+  readManifest: (path) => manifests[path.replace(/\.yaml$/, "")],
+});
 
 /**
  * What `cluster k8s` writes for a cluster, from the manifests `cluster lower`
