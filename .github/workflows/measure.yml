@@ -40,7 +40,7 @@ jobs:
               replicas = "1"
               selector = { matchLabels = { app = "literal", version = 2 } }
               template = {
-                metadata = { labels = { app = "literal", version = 2, none = null } }
+                metadata = { labels = { app = "literal", version = 2 } }
                 spec = {
                   containers = [{
                     name      = "app"
@@ -88,7 +88,7 @@ jobs:
           }
         }
         END_OF_TF
-        shown='def c: .spec.template.spec.containers[0]; {labels: (.metadata.labels // null), selector: (.spec.selector // null), replicas: (.spec.replicas // null), template: (.spec.template.metadata.labels // null), args: (.spec.template | if . then .spec.containers[0].args else null end), env: (.spec.template | if . then [.spec.containers[0].env[]? | {name, value}] else null end), ports: (if .spec.ports then [.spec.ports[] | {port, targetPort}] else [(.spec.template.spec.containers[0].ports // [])[] | {name, containerPort}] end), limits: (.spec.template | if . then .spec.containers[0].resources.limits else null end)}'
+        shown='{labels: (.metadata.labels // null), selector: (.spec.selector // null), replicas: (.spec.replicas // null), template: (.spec.template.metadata.labels // null), args: (.spec.template | if . then .spec.containers[0].args else null end), env: (.spec.template | if . then [.spec.containers[0].env[]? | {name, value}] else null end), ports: (if .spec.ports then [.spec.ports[] | {port, targetPort}] else [(.spec.template.spec.containers[0].ports // [])[] | {name, containerPort}] end), limits: (.spec.template | if . then .spec.containers[0].resources.limits else null end)}'
         ask() {
           jq -c "(.planned_values.root_module.resources // .values.root_module.resources)[] | {address, is: \"manifest\"} + (.values.manifest | $shown), {address, is: \"object\"} + (.values.object | $shown)" "$1"
         }
@@ -104,11 +104,23 @@ jobs:
         tofu apply -input=false -no-color p > apply.log 2>&1; echo "exit $?"; grep -A12 "Error:" apply.log | head -40
         echo "== in the cluster"
         for what in deployment/literal service/literal services.serving.knative.dev/kn; do
-          kubectl get "$what" -o json | jq -c "{what: \"$what\"} + $shown"
+          kubectl get "$what" -o json | jq -c "{what: \"$what\"} + ($shown)"
         done
         echo "== the state"
         tofu show -json > s.json
         ask s.json
+        echo "== someone changes the cluster's own objects"
+        kubectl set env deployment/literal PORT- OTHER=another > /dev/null
+        kubectl patch deployment literal --type=json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/args/1","value":"9090"}]' > /dev/null
+        kubectl get deployment/literal -o json | jq -c "{what: \"deployment/literal\"} + ($shown)"
+        echo "== the state, refreshed"
+        tofu apply -refresh-only -auto-approve -input=false -no-color > refresh.log 2>&1; echo "exit $?"
+        tofu show -json > r.json
+        ask r.json | grep deployment
+        echo "== a plan over it"
+        tofu plan -input=false -no-color -out=q > plan2.log 2>&1; echo "exit $?"
+        tofu show -json q > q.json
+        ask q.json | grep deployment
         echo "== done"
         END_OF_FILE
     - name: tofu
