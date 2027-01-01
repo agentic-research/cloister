@@ -30,7 +30,7 @@ jobs:
           done
       - name: partial
         run: |
-          set -u
+          set +e -u
           cd "$RUNNER_TEMP"
           mkdir -p w
           cat > w/main.tf <<'TF'
