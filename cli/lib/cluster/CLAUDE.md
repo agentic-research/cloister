@@ -136,9 +136,9 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   container of the gateway's image that serves `relay.capnp`, and a microVM's
   runner by itself. The relay has the port's number, so under compose the
   program is told another (`relayedPorts`, `cli/lib/cluster/connections.mjs`).
-  A container that keeps what is another's no more, the namespace of its relay
-  or the address its workerd looked up as it started, is stopped by `cluster up`
-  (`leftBehind`, `compose-containers.mjs`, ADR-0075 §23).
+  `cluster up` stops a container whose relay has another namespace by now
+  (`leftBehind`, `compose-containers.mjs`), and no Worker's host: workerd looks
+  a peer's name up when it dials it (ADR-0075 §24).
 - **A run starts from its bundle's image and the state its bundle declares**
   (ADR-0078 §8). Compose starts a container that has ended again as it was left,
   so `cluster up` removes each that has, and compose makes a new one

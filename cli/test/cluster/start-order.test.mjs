@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// ADR-0075 §23, ADR-0070 §4: what waits for others is started after them, on
-// each placement that starts what it runs in an order of its own.
+// ADR-0070 §4: what waits for others is started after them, where a placement
+// starts what it runs in an order of its own.
 //
 // Run with: node --test cli/test/cluster/start-order.test.mjs
 

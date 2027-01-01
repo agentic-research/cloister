@@ -73,7 +73,7 @@ type Bundle struct {
 	Tier Tier `json:"tier"`
 	// The credential bindings this bundle may hold, by binding name. Empty means it holds none. A cluster-tier bundle must leave it empty.
 	HoldsCredential []string `json:"holdsCredential"`
-	// The name of this bundle's Worker in its host's workerd config. Set on an external bundle whose image runs workerd, and required on a bundle of kind 'workerd'. Empty for a bundle that runs no Worker.
+	// The name of this bundle's Worker in its host's workerd config. Set on an external bundle whose image runs workerd (1.20261014.1 or later), and required on a bundle of kind 'workerd'. Empty for a bundle that runs no Worker.
 	WorkerdServiceName string `json:"workerdServiceName"`
 	// Why this bundle is hypervisor tier. Required when tier is 'hypervisor'.
 	HypervisorRationale string `json:"hypervisorRationale"`

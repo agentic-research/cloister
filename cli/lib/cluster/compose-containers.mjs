@@ -11,10 +11,9 @@
 // one. A declared state is in a named volume, or a directory of the host's,
 // and stays.
 //
-// A container that runs is left running, but for one that keeps what another
-// had when it was started, and has no more, or will not have once compose has
-// made that one anew: the network namespace it joined (ADR-0091 §3), or the
-// address its workerd looked up (ADR-0075 §23) (`leftBehind`). And but for a
+// A container that runs is left running, but for one that joined another's
+// network namespace, once that is the other's no more, or will not be when
+// compose has made the other anew (ADR-0091 §3, `leftBehind`). And but for a
 // stray: one of a service the file no longer names, since its bundle has left
 // cluster.toml or needs no relay now, or one that another compose than Docker
 // Compose made (ADR-0009). Docker Compose leaves either running, under the name
@@ -108,33 +107,9 @@ export const servicesLeft = (rows, services) =>
   services.filter((service) => rows.some((row) => isCloisters(row) && isComposes(row) && labelsOf(row)[SERVICE_LABEL] === service));
 /** The order containers are removed in: podman removes none whose network namespace another has joined. */
 const joinedFirst = (a, b) => Number(joinedId(a) === null) - Number(joinedId(b) === null);
-/** What a container may keep of another's from when it was started, and where that is decided. */
-const NAMESPACE = { kept: "whose network namespace it joined", adr: "ADR-0091 §3" };
-const ADDRESS = { kept: "whose address it looks up once, as it starts", adr: "ADR-0075 §23" };
 
-/**
- * What a container of cloister's that runs keeps of others: the network
- * namespace of the one it joined, and the address of each its service is
- * started after. `other` is undefined where that one is not there, and `gone`
- * says so.
- *
- * @param {object} row
- * @param {object[]} rows the project's containers (projectContainers)
- * @param {Array<{service: string, after: string[]}>} services the file's (composeServices)
- * @returns {Array<{other: object | undefined, gone: string, kept: string, adr: string}>}
- */
-function keptOf(row, rows, services) {
-  if (!row.State.Running || !isCloisters(row)) return [];
-  const joined = joinedId(row);
-  const after = services.find(({ service }) => service === labelsOf(row)[SERVICE_LABEL])?.after ?? [];
-  return [
-    ...(joined === null ? [] : [{ other: rows.find(({ Id }) => Id === joined), gone: "the container whose network namespace it joined is gone", ...NAMESPACE }]),
-    ...after.flatMap((name) => {
-      const found = rows.filter((one) => isCloisters(one) && labelsOf(one)[SERVICE_LABEL] === name);
-      return (found.length === 0 ? [undefined] : found).map((other) => ({ other, gone: `${name}, ${ADDRESS.kept}, has no container`, ...ADDRESS }));
-    }),
-  ];
-}
+/** Whether a container of cloister's runs in the network namespace of another, which it joined as it was started. */
+const hasJoined = (row) => row.State.Running && isCloisters(row) && joinedId(row) !== null;
 
 /**
  * The hash compose gives each service as the run's files say it, by the
@@ -154,59 +129,42 @@ async function serviceHashes(compose) {
 }
 
 /**
- * The running containers that keep what is another's no more, or that nothing
- * shows still is, or that will not be. Compose leaves each as it is, since it
- * runs as declared.
- *
- * - A container that joins another's network namespace joins the one the other
- *   has at that moment, and a container has a new one each time it is started
- *   (ADR-0091 §3).
- * - workerd looks up each name on its command line once, as it starts, and a
- *   container that is started again may have another address (ADR-0075 §23).
+ * The running containers that joined another's network namespace, where that is
+ * the other's no more, or nothing shows that it is, or it will not be. Compose
+ * leaves each as it is, since it runs as declared. But a container joins the
+ * namespace the other has at that moment, and the other has a new one each time
+ * it is started (ADR-0091 §3).
  *
  * Where the other is not what the run's files say, compose is about to replace
- * it, and what keeps something of it goes first: podman removes no container
- * whose network namespace another has joined, and `compose up` stops the one
- * that holds it, and fails. One that is left behind is made anew itself, and so
- * is what keeps something of it.
+ * it, and what joined it goes first: podman removes no container whose network
+ * namespace another has joined, and `compose up` stops the one that holds it,
+ * and fails.
  *
  * One an operator added to the cluster's project is not among them.
  *
  * @param {object[]} rows the project's containers (projectContainers)
- * @param {Array<{service: string, after: string[]}>} services the file's (composeServices)
  * @param {Map<string, string> | null} hashes each service's, as the run's files say it (serviceHashes)
  * @param {string[]} [stopping] the ids of those that are stopped anyway, for compose to make anew
- * @returns {Array<{id: string, service: string, why: string}>} each after the ones that are the reason
+ * @returns {Array<{id: string, service: string, why: string}>}
  */
-export function leftBehind(rows, services, hashes, stopping = []) {
-  const going = new Set(stopping);
-  const why = (/** @type {object} */ row, /** @type {{other: object | undefined, gone: string, kept: string}} */ { other, gone, kept }) => {
-    if (other === undefined) return gone;
+export function leftBehind(rows, hashes, stopping = []) {
+  const why = (/** @type {object} */ row) => {
+    const other = rows.find(({ Id }) => Id === joinedId(row));
+    if (other === undefined) return "the container whose network namespace it joined is gone";
     const service = labelsOf(other)[SERVICE_LABEL];
-    const name = `${service}, ${kept},`;
+    const name = `${service}, whose network namespace it joined,`;
     if (!other.State.Running) return `${name} has ended`;
-    if (going.has(other.Id)) return `${name} is stopped, and made anew`;
+    if (stopping.includes(other.Id)) return `${name} is stopped, and made anew`;
     const [first, then] = [startedAt(other), startedAt(row)];
     if (first === null || then === null || first === then) return `the engine does not say whether ${name} was started after it`;
     if (first > then) return `${name} was started after it`;
     if (hashes === null) return `compose does not say whether ${name} is what this run starts`;
     return hashes.get(service) === labelsOf(other)[CONFIG_HASH_LABEL] ? null : `${name} is not what this run starts, and is replaced`;
   };
-  const behind = [];
-  for (let found = true; found; ) {
-    found = false;
-    for (const row of rows.filter(({ Id }) => !going.has(Id))) {
-      const [reason] = keptOf(row, rows, services).flatMap((one) => {
-        const said = why(row, one);
-        return said === null ? [] : [`${said} (${one.adr})`];
-      });
-      if (reason === undefined) continue;
-      going.add(row.Id);
-      behind.push({ id: row.Id, service: labelsOf(row)[SERVICE_LABEL], why: reason });
-      found = true;
-    }
-  }
-  return behind;
+  return rows.filter((row) => hasJoined(row) && !stopping.includes(row.Id)).flatMap((row) => {
+    const said = why(row);
+    return said === null ? [] : [{ id: row.Id, service: labelsOf(row)[SERVICE_LABEL], why: `${said} (ADR-0091 §3)` }];
+  });
 }
 
 /** How a container that does not run ended, and whether it failed. */
@@ -388,19 +346,18 @@ export function endedRuns(rows, services) {
  * not what they were. Then remove each that does not run (endedRuns), with its
  * anonymous volumes. What the engine knows of a container goes with it, so `up`
  * says how each ended, and prints the end of the log of one that failed.
- * Compose is asked only of a cluster in which one container that runs keeps
- * something of another.
+ * Compose is asked only of a cluster in which one container that runs has
+ * joined another.
  *
  * @param {object[]} rows the project's containers (projectContainers)
- * @param {Array<{service: string, after: string[]}>} services the file's (composeServices)
+ * @param {Array<{service: string}>} services the file's (composeServices)
  * @param {string[]} networks the ones that go (strayNetworks)
  * @param {{exec: Function, compose: (args: string[]) => Promise<{status: number, stdout: string}>, engine: string, project: string, log: (line: string) => void}} run
  * @returns {Promise<string[]>} why nothing may start: empty when it may
  */
 export async function clearLastRun(rows, services, networks, { exec, compose, engine, project, log }) {
   const moved = runningOn(rows, networks);
-  const asked = rows.some((row) => keptOf(row, rows, services).length > 0);
-  const behind = leftBehind(rows, services, asked ? await serviceHashes(compose) : null, moved.map(({ id }) => id));
+  const behind = leftBehind(rows, rows.some(hasJoined) ? await serviceHashes(compose) : null, moved.map(({ id }) => id));
   if (moved.length > 0) log(`cloister cluster up: stopping what runs on a network cluster.compose.yaml no longer names (ADR-0071): ${moved.map(({ service }) => service).join(", ")}`);
   for (const { service, why } of behind) log(`cloister cluster up: stopping ${service}: ${why}`);
   const stopping = [...moved, ...behind].map(({ id }) => id);

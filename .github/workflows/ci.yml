@@ -520,7 +520,7 @@ jobs:
   # does not serve, or a file it is not given (ADR-0075 §19). It then dials
   # what each held edge reaches from every other bundle's network namespace,
   # and changes, then kills, what the gateway dials, and starts it again with
-  # `cluster up` (ADR-0091, ADR-0075 §23). A scaffold of each recipe that
+  # `cluster up` (ADR-0091, ADR-0075 §24). A scaffold of each recipe that
   # declares an input is started the same way, and this checkout's cluster by
   # podman too.
   compose-serves:
@@ -606,7 +606,7 @@ jobs:
       - name: The default cluster again through podman
         # As in the compose-hold job. Podman gives a container that is made
         # anew another address, where docker gives it the old one again, so what
-        # keeps an old address shows here (ADR-0075 §23).
+        # keeps an old address shows here (ADR-0075 §24).
         run: |
           systemctl --user start podman.socket
           task image:load ENGINE=podman

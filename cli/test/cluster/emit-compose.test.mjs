@@ -956,48 +956,18 @@ test("emitCompose: the gateway's connection to a socket is a unix: address", () 
 
 // ── emitCompose: a port a program serves on loopback alone (ADR-0091) ──
 
-/** What each service of the file is started after, by its name, where it names one. */
-const startedAfter = (yaml) => Object.fromEntries(Object.entries(readCompose(yaml).services).flatMap(([name, { depends_on: after }]) => (after === undefined ? [] : [[name, after]])));
-
-test("emitCompose: the host of a Worker is started after each service that answers to a name its workerd is given, and no other service waits (ADR-0075 §23)", () => {
-  // `web` dials `db` too, and its program looks names up as it is written to.
-  const edges = [["gw", "web"], ["gw", "tool"], ["gw", "db"], ["web", "db"], ["gw", "inner"]];
-  const cluster = asHosted(asGateway(onLoopback(httpCluster({ gw: 8787, web: 8080, tool: 7532, db: 9000, inner: 9001 }, edges), "tool", [["http", 7532]]), "gw"), "inner", "gw");
-  const yaml = emitCompose(cluster);
-  // The relay presents the bundle's port, and answers to its name. A Worker
-  // inside the host's workerd is reached by no address.
-  assert.deepEqual(startedAfter(yaml), { gw: ["db", "tool.http", "web"] });
-  assert.match(serviceBlock(yaml, "gw"), /^    # Started after these, whose names its workerd looks up once, as it starts \(ADR-0075 §23\)\.\n    depends_on:\n      - db\n      - tool\.http\n      - web\n/m);
-  // Two connections to one bundle are one name.
-  const twice = asGateway(httpCluster({ gw: 8787, web: 8080 }, [["gw", "web"]]), "gw");
-  twice.connections.push({ ...twice.connections[0], name: "again" });
-  twice.bundles[0].kind.external.env.push({ ...twice.bundles[0].kind.external.env[0], name: "AGAIN", connection: "again" });
-  assert.deepEqual(startedAfter(emitCompose(twice)), { gw: ["web"] });
-  // One reached by its socket's path, and none at all.
-  assert.deepEqual(startedAfter(emitCompose(asGateway(socketCluster({ gw: "/run/s/gw/gw.sock", target: "/run/s/target/t.sock" }, [["gw", "target"]]), "gw"))), {});
-  assert.deepEqual(startedAfter(emitCompose(asGateway(httpCluster({ gw: 8787, web: 8080 }, []), "gw"))), {});
-});
-
-test("emitCompose: hosts whose Workers dial one another by name are refused, since neither can be started first; a socket's path waits for nothing (ADR-0075 §23)", () => {
+test("emitCompose: no service waits for another, and hosts whose Workers dial one another by name are written (ADR-0075 §24)", () => {
+  const cluster = asGateway(onLoopback(httpCluster({ api: 8080, gw: 8787, tool: 7532 }, [["gw", "api"], ["api", "gw"], ["gw", "tool"]]), "tool", [["http", 7532]]), "gw");
   // `api` is a workerd of its own.
-  const both = (edges) => {
-    const cluster = asGateway(httpCluster({ api: 8080, gw: 8787, web: 9000 }, edges), "gw");
-    const api = cluster.bundles.find(({ name }) => name === "api");
-    api.workerdServiceName = "api";
-    api.kind.external.args = ["serve", "config.capnp"];
-    return cluster;
-  };
-  assert.deepEqual(startedAfter(emitCompose(both([["gw", "api"], ["api", "web"]]))), { api: ["web"], gw: ["api"] });
-  // `web` is no host of a Worker, so it may dial one that dials it.
-  assert.deepEqual(startedAfter(emitCompose(both([["gw", "web"], ["web", "gw"]]))), { gw: ["web"] });
-  const round = both([["gw", "api"], ["api", "gw"]]);
-  assert.throws(() => emitCompose(round), new Error(
-    "emit-compose: api → gw → api: each of these is started after the next, whose name its workerd looks up once, as it starts, so there is no order to start them in (ADR-0075 §23). " +
-      "A port served on a unix socket (`socket` on its [[bundles.ports]] row) is dialled by its path, and is waited for by nothing",
-  ));
-  const [port] = round.bundles.find(({ name }) => name === "gw").ports;
-  Object.assign(port, { port: 0, socket: "/run/s/gw/gw.sock" });
-  assert.deepEqual(startedAfter(emitCompose(round)), { gw: ["api"] });
+  const api = cluster.bundles.find(({ name }) => name === "api");
+  api.workerdServiceName = "api";
+  api.kind.external.args = ["serve", "config.capnp"];
+  const yaml = emitCompose(cluster);
+  assert.deepEqual(Object.entries(readCompose(yaml).services).filter(([, service]) => "depends_on" in service), []);
+  const addresses = (service) => commandOf(yaml, service).filter((arg) => arg.startsWith("--external-addr="));
+  assert.deepEqual([addresses("gw"), addresses("api")], [
+    ["--external-addr=cloister.API_URL=api:8080", "--external-addr=cloister.TOOL_URL=tool:7532"], ["--external-addr=api.GW_URL=gw:8787"],
+  ]);
 });
 
 test("emitCompose: a relay presents a port its program serves on loopback alone, and holds the bundle's network namespace", () => {

@@ -1588,6 +1588,9 @@ published schema offers neither field.
 
 ### 23. Amendment (2026-12-31): a Worker's host is started after what it dials
 
+*Since 2027-01-01 the host's workerd looks a name up when it dials it, and
+points 1, 2 and 4 of this section are withdrawn (§24).*
+
 **What was wrong.** Compose gives workerd the address of each peer on its
 command line (§14), and for a peer on a network the address is a name, which
 compose's DNS answers. workerd looks the name up once, as it starts, and dials
@@ -1672,6 +1675,78 @@ starts the cluster again each time. What was changed or killed is made anew,
 with what has something of it and nothing else, and a tool of each answers
 through the gateway.
 
+### 24. Amendment (2027-01-01): a Worker's host finds a peer where it is now
+
+**What changed beneath.** §23 rests on a workerd that looks a peer's name up
+once, as it starts. A later one looks it up when it makes a connection. Of the
+201 releases on npm from the one pinned then to the newest, 1.20261014.1 is the
+first that finds a name that came after its own start, and 1.20261013.1 the last
+that does not. The image pins 1.20261217.1 since the same day
+([ADR-0001](0001-workerd-mcp-gateway.md), amended 2027-01-01).
+
+Both were asked side by side, each call a tenth of a second after the one
+before, on an engine's own network (Docker 29.4.2, podman 5.7.0) and on
+Kubernetes 1.37.0 and 1.32.2:
+
+| What happened | 1.20260511.1 | 1.20261217.1 |
+|---|---|---|
+| The peer came 5 s after the host had started | never found, in 20 to 40 s of calls | found by the first call that could reach it |
+| The peer was made anew at another address | not found again, in 35 to 55 s of calls | found by the first call that could reach it |
+| The same, where the old address was another container's that never answers | each call waited on that one | found by the first call that could reach it |
+| The host started while no name server of the cluster answered | never found | found once one answered |
+
+An engine's name server may let its answer be kept: Docker's says ten minutes.
+This workerd keeps none past the connection it was for.
+
+**What is decided.**
+
+1. **A Worker's host is started in no order, as every other service is.** The
+   compose file says nothing of it in `depends_on`. A call to a peer that is not
+   there yet fails at once and says why, and the next one finds it once it is
+   there.
+2. **`cluster up` leaves the host running while a peer of it is made anew.**
+   What is made anew with another is what joined its network namespace, and
+   nothing else (ADR-0091 §3, `leftBehind`).
+3. **Hosts whose Workers dial one another by name are no longer refused.** There
+   is no order to start them in, and none is needed.
+
+So points 1, 2 and 4 of §23 are withdrawn, and so is what they cost: the gateway
+no longer stops while one of its peers is replaced, nor stays down where that
+peer cannot be started. An `up` that changes nothing still leaves it running.
+
+**What it asks of an image.** A Worker's host that is not the gateway runs the
+workerd of an image of its operator's. It has to be 1.20261014.1 or later. One
+that runs an older workerd finds a peer only where it was when the host started,
+and is started again by hand after the peer.
+
+**What is not held yet.**
+
+- A name with two addresses, the first of which takes no connection and refuses
+  none. workerd waits for that one, and does not try the other. (Where the first
+  refuses, it does.) No placement gives a name two addresses: a bundle's port
+  has one container to answer for it, and on Kubernetes one Service.
+- A program that is no workerd, as §23 says of it.
+
+**Rejected.**
+
+- *Keeping the order and the restart for a host of an older workerd.* Nothing
+  tells cloister which workerd an image runs, so every host would pay for it,
+  the gateway too.
+- *Starting the gateway after its peers all the same, so that its first calls do
+  not fail.* `depends_on` waits for a container to be started and not for its
+  program to answer, so the first calls could fail as before.
+
+**What holds it.** `cli/test/cluster/emit-compose.test.mjs` holds that no
+service waits for another, and `cli/test/cluster/compose-containers.test.mjs`
+and `cli/test/cluster/compose-up.test.mjs` that `up` leaves the gateway running
+whatever becomes of its peers. On running containers the `compose-serves` CI job
+does it with this repository's cluster, on Docker and on podman. It changes
+every bundle the gateway dials while the gateway runs. Then it kills each
+container in turn, starts the gateway again while that one is gone, and starts
+the cluster again. What was changed or killed is made anew, with what joined its
+network namespace and nothing else, and a tool of each answers through the
+gateway that was left running.
+
 ## Consequences
 
 - The system cloister runs as appears in its own graph. When this was
@@ -1701,8 +1776,9 @@ through the gateway.
   dials, which the placement gives with the address, so a peer that routes or
   admits by `Host` reads its own name. The gateway's image no longer starts
   without the variable that carries it, so a host started by hand sets it.
-- Since §23 a `cluster up` that makes a peer of the gateway's anew makes the
-  gateway anew too, after it.
+- Since §24 the gateway goes on running while a peer of it is made anew, and
+  finds the peer where it is then. (Since §23 it had been made anew too, after
+  the peer.)
 
 ## Status
 
@@ -1715,7 +1791,7 @@ through the gateway.
 | Holding this repository's own HTTP wires | implemented (ADR-0091): a relay presents mache's loopback port, so mache is in no namespace but its own, and each of the gateway's three edges is `capability`. Checked against running containers in CI, by the `compose-serves` job |
 | This repository's cluster, started from the images it pins | implemented (§19): the `compose-serves` job starts it, and holds what its gateway lists to the declaration |
 | Joining a network namespace, declared | retired (ADR-0091 §4): `sharesNetworkOf` (§8) is refused, and each bundle has a namespace of its own. No bundle joins one by its name, and a cluster the name rule applied to is refused when it is parsed (§16) |
-| How the gateway finds its other backends under compose | implemented (§14): compose gives each connection's address on workerd's command line, and the gateway is started after each peer it dials by name, and made anew with it (§23). Run under compose in CI (§19) |
+| How the gateway finds its other backends under compose | implemented (§14): compose gives each connection's address on workerd's command line, and the gateway's workerd looks a name up when it dials it (§24). Run under compose in CI (§19) |
 | How a Worker's host finds the bundles outside it, in every placement | implemented (§15): compose, the Kubernetes and Knative lowering and the microVM plan each give a binding's address on workerd's command line, through one function, and `inspect --env` holds each flag. Not run in a cluster or a microVM in CI |
 | One name per gateway connection, bound | implemented (§13): Inv 16 holds every Worker, the hypervisor tier included |
 | The gateway's bindings lowered from its connections | implemented (§14): generated from `cluster.toml` into the gateway's config, `gateway/config.capnp` (ADR-0090), with no address in it; Inv 16 reads that config. `task cluster:dev` does not use it yet |

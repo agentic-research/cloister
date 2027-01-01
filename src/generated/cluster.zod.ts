@@ -50,7 +50,7 @@ export const BundleSchema: z.ZodType<Bundle> = z.lazy(() =>
     tier: TierSchema.default("hypervisor"),
     /** The credential bindings this bundle may hold, by binding name. Empty means it holds none. A cluster-tier bundle must leave it empty. */
     holdsCredential: z.array(z.string()).readonly().default([]),
-    /** The name of this bundle's Worker in its host's workerd config. Set on an external bundle whose image runs workerd, and required on a bundle of kind 'workerd'. Empty for a bundle that runs no Worker. */
+    /** The name of this bundle's Worker in its host's workerd config. Set on an external bundle whose image runs workerd (1.20261014.1 or later), and required on a bundle of kind 'workerd'. Empty for a bundle that runs no Worker. */
     workerdServiceName: z.string().default(""),
     /** Why this bundle is hypervisor tier. Required when tier is 'hypervisor'. */
     hypervisorRationale: z.string().default(""),

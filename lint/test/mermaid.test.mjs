@@ -39,6 +39,34 @@ test("a sequence diagram is parsed too, not only a flowchart", async () => {
   assert.deepEqual(await lintMarkdown(doc("sequenceDiagram", "    A->>B: hello")), []);
 });
 
+/** One small diagram of each kind, by the word it begins with. */
+const KINDS = {
+  graph: ["graph TD", "    A[<b>a</b>] --> B"],
+  flowchart: ["flowchart LR", '    A["a & b"] -->|"x < y"| B{"b"}', '    click A "https://example.com" _blank'],
+  sequenceDiagram: ["sequenceDiagram", "    participant A as <b>A</b>", "    A->>B: x<br/>y", "    Note over A,B: z"],
+  classDiagram: ["classDiagram", "    class A {", "      +run(x) bool", "    }", "    A <|-- B : is", '    note for A "a note"'],
+  "stateDiagram-v2": ["stateDiagram-v2", "    [*] --> Still", "    Still --> Moving : goes"],
+  erDiagram: ["erDiagram", "    CUSTOMER ||--o{ ORDER : places"],
+  gantt: ["gantt", "    dateFormat YYYY-MM-DD", "    section One", "    A task :a1, 2026-01-01, 30d"],
+  pie: ["pie title Pets", '    "Dogs" : 386'],
+  gitGraph: ["gitGraph", "    commit", "    branch develop", "    commit"],
+  journey: ["journey", "    section Work", "      Tea: 5: Me"],
+  mindmap: ["mindmap", "  root((a))", "    b"],
+  timeline: ["timeline", "    2002 : a : b"],
+  quadrantChart: ["quadrantChart", "    x-axis Low --> High", "    A: [0.3, 0.6]"],
+  requirementDiagram: ["requirementDiagram", "    requirement r {", "      id: 1", "    }"],
+  C4Context: ["C4Context", '    Person(a, "A", "a person")'],
+};
+
+test("a diagram of any of these kinds is parsed with no browser and no stand-in of one, and a label is read as it is written", async () => {
+  for (const [kind, lines] of Object.entries(KINDS)) {
+    assert.deepEqual((await lintMarkdown(doc(...lines))).filter((error) => error.includes("does not parse")), [], kind);
+  }
+  assert.deepEqual(["window", "document"].filter((name) => name in globalThis), []);
+  const [error] = await lintMarkdown(doc("mindmap", "  root((a))", "  <b>two</b> </i>"));
+  assert.match(error, /no parent could be found for \("<b>two<\/b> <\/i>"\)/i);
+});
+
 test("what parses and still draws wrongly on GitHub is reported", async () => {
   // mermaid invents an empty node for an edge to a name never declared.
   assert.match((await lintMarkdown(doc("graph TB", '    A["a"] --> GHOST')))[0], /undeclared node `GHOST`/);

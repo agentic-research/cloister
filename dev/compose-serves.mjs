@@ -32,12 +32,13 @@
 //   7. an address of each edge the graph says is held (`cloister cluster
 //      graph`) answers its caller, and answers in no other bundle's network
 //      namespace
-//   8. `cloister cluster up` makes anew what is no longer as it was and what
-//      keeps something of that from when it was started, its network namespace
-//      or its address, and nothing else (ADR-0091 §3, ADR-0075 §23): nothing,
+//   8. `cloister cluster up` makes anew what is no longer as it was, and what
+//      joined its network namespace (ADR-0091 §3), and nothing else: nothing,
 //      where nothing has changed; each bundle the gateway dials, once
 //      cluster.toml changes it; and each container, once it is killed, the
-//      gateway last. Each bundle serves through the gateway as it did
+//      gateway last. Each bundle serves through the gateway as it did: a
+//      gateway that went on running finds it where it is now, and so does one
+//      that was started while it was gone (ADR-0075 §24)
 //
 // A recipe whose gateway reaches no notme admits no call whatever key it is
 // given (ADR-0053), so it is checked as far as 4.
@@ -170,21 +171,9 @@ export function heldEdges(declared) {
   });
 }
 
-/**
- * `names` and each service of a compose file that keeps something of theirs
- * from when it was started: one in the network namespace of another, and one
- * started after another, whose address it looked up.
- */
-export function madeAnewWith(names, services) {
-  const found = new Set(names);
-  // A Set is walked through what is added to it on the way.
-  for (const name of found) {
-    for (const [service, { network_mode: joins, depends_on: after = [] }] of Object.entries(services)) {
-      if (joins === `service:${name}` || after.includes(name)) found.add(service);
-    }
-  }
-  return [...found].sort();
-}
+/** `names`, and each service of a compose file that joins the network namespace of one of them. */
+export const madeAnewWith = (names, services) =>
+  Object.keys(services).filter((service) => names.includes(service) || names.some((name) => services[service].network_mode === `service:${name}`)).sort();
 
 /** What the script is asked to run: a recipe, or none, on the engine named before it, or on docker. */
 export function askedOf(argv) {
@@ -249,7 +238,7 @@ async function main(argv) {
 
   /**
    * Hold what has been made anew, or started again, since the engine said
-   * `before` to the services of `names` and what keeps something of theirs.
+   * `before` to the services of `names` and what joins one's network namespace.
    */
   function madeAnew(before, names, when) {
     const now = containers();
@@ -413,8 +402,8 @@ async function main(argv) {
       check(ok, `${when}: ${line}`);
     };
 
-    // What cluster.toml changes is made anew while the gateway runs. On podman
-    // its name has another address then.
+    // What cluster.toml changes is made anew while the gateway goes on running.
+    // On podman its name has another address then.
     const dials = edges.filter(({ callers }) => callers.includes(hostName)).map(({ to }) => to);
     const changing = parseToml(readFileSync(join(dir, "cluster.toml"), "utf8"));
     for (const { external } of changing.bundles.filter(({ name }) => dials.includes(name))) external.env = [...(external.env ?? []), { name: "COMPOSE_SERVES", value: "changed" }];
@@ -426,12 +415,17 @@ async function main(argv) {
     for (const name of dials) await serves(name, `${name} was changed and started again`);
 
     // Each container in turn, and one of its bundle's tools once `cluster up`
-    // has started what was killed. The gateway keeps what an upstream lists
-    // for a minute, and its notme's page for longer. It is killed last: started
-    // again, it has nothing kept, and asks every peer for both.
+    // has started what was killed. The gateway is started again while the
+    // container is gone, so it has nothing kept of it, neither what the
+    // upstream lists nor its notme's page, and no address. It is killed last.
     for (const service of [...Object.keys(services).filter((name) => name !== hostName), hostName]) {
+      engine("kill", containers().get(service)[0].Id);
+      if (service !== hostName) {
+        engine("restart", "-t", "1", containers().get(hostName)[0].Id);
+        const health = await until(60_000, () => page("/health"), ({ status }) => status === 200);
+        check(health.status === 200, `the gateway, started again while ${service} is gone, answers /health with ${health.status}`);
+      }
       const before = containers();
-      engine("kill", before.get(service)[0].Id);
       await up();
       madeAnew(before, [service], `\`cloister cluster up\` with ${service} killed`);
       const bundle = services[service].labels.find((label) => label.startsWith("cloister.bundle=")).slice("cloister.bundle=".length);
