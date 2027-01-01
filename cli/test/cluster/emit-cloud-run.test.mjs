@@ -102,10 +102,17 @@ test("each header asks for what its file uses, and the example's main.tf gives t
   assert.deepEqual(givenIn(main), askedFor(await lowered(t)));
 });
 
-test("the guide's cluster is lowered as the page has it, for Cloud Run and for kind, and its module declares what those files ask for", async (t) => {
+/** The blocks of the guide, in the order it has them. */
+function guide() {
   const page = readFileSync(new URL("../../../docs/deployment/cloud-run.md", import.meta.url), "utf8");
-  const [cluster, onKind] = codeBlocks(page, "toml");
-  const [module] = codeBlocks(page, "hcl");
+  const [cluster, onKind, connection, variable, databaseOnKind, ...others] = codeBlocks(page, "toml");
+  const [module, databases, ...more] = codeBlocks(page, "hcl");
+  assert.deepEqual([others, more], [[], []], "a block that no test here reads");
+  return { cluster, onKind, connection, variable, databaseOnKind, module, databases };
+}
+
+test("the guide's cluster is lowered as the page has it, for Cloud Run and for kind, and its module declares what those files ask for", async (t) => {
+  const { cluster, onKind, module } = guide();
   const root = testDirectory(t, "emit-cloud-run-guide-");
   writeFileSync(join(root, "cluster.toml"), cluster);
   const files = await loweredIn(root);
@@ -118,6 +125,29 @@ test("the guide's cluster is lowered as the page has it, for Cloud Run and for k
     for (const { targets } of doc.connections) targets.push({ ...added.connections.targets[0] });
   }));
   assert.deepEqual((await lowerDir({ root, env: "local" })).written, [added.bundles.placements[0].manifest, "kind/web.yaml"]);
+});
+
+test("the guide's database is given to its bundle as the page has it, on Cloud Run where the module says and on kind as a bundle", async (t) => {
+  const { cluster, onKind, connection, variable, databaseOnKind, module, databases } = guide();
+  const root = testDirectory(t, "emit-cloud-run-guide-");
+  const withDatabase = editToml(cluster, (doc) => {
+    bundleIn(doc, "orders").external.env.push(...parseToml(variable).bundles.external.env);
+    doc.connections.push(...parseToml(connection).connections);
+  });
+  writeFileSync(join(root, "cluster.toml"), withDatabase);
+  const files = await loweredIn(root);
+  assert.deepEqual(givenIn(readTerraform(`${module}\n\n${databases}`)), askedFor(files));
+  assert.equal(variables(containerIn(files.orders)).DB_HOST, ref(addressOfDatabase("your-project:us-central1:orders")));
+
+  writeFileSync(join(root, "cluster.toml"), editToml(withDatabase, (doc) => {
+    bundleIn(doc, "orders").placements.push(...parseToml(onKind).bundles.placements);
+    doc.bundles.push(bundleIn(parseToml(TOML), "postgres"));
+    doc.connections.at(-1).targets.push(...parseToml(databaseOnKind).connections.targets);
+  }));
+  const { written } = await lowerDir({ root, env: "local" });
+  assert.deepEqual(written, ["kind/orders.yaml", "kind/postgres.yaml"]);
+  const { spec } = objectsIn(readFileSync(join(root, written[0]), "utf8")).find((o) => o.kind === "Deployment").spec.template;
+  assert.equal(spec.containers[0].env.find((row) => row.name === "DB_HOST").value, "postgres.postgres.svc.cluster.local");
 });
 
 test("the example holds every awkward string a program can be given, and each text in it is written as cluster.toml declares it", async (t) => {

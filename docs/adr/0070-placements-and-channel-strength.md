@@ -972,7 +972,7 @@ from.
 | its image | the image by its digest ([ADR-0083](0083-every-placement-runs-images-by-digest-resolved-for-you.md)), without a tag: Cloud Run takes one "with a tag" or "with an exact digest" ([deploying](https://docs.cloud.google.com/run/docs/deploying)) |
 | its entry point, arguments and variables | the same, character for character |
 | a secret | its name and version in Secret Manager, and `roles/secretmanager.secretAccessor` on it for the bundle's account. Never a value |
-| a connection | the target's address, and `roles/run.invoker` on the target for the bundle's account |
+| a connection | the target's address, and `roles/run.invoker` on the target for the bundle's account. Of a database, the address alone (below) |
 | its limits | the same, and `cpu_idle`: a service has a CPU only while it answers unless it is told otherwise, and giving it limits tells it otherwise |
 | its port | where its container listens, as `http1` or `h2c` by the port's `appProtocol` |
 | `expose = "cluster"` | `INGRESS_TRAFFIC_INTERNAL_ONLY` |
@@ -1060,30 +1060,75 @@ both connections and both variables in the first plan.
   labels, the organization or folder it is in, and its billing account. None of
   it is a credential.
 
+*Amended 2027-01-01:* **a database that Cloud SQL runs is dialled at its address
+in the operator's network.** A bundle with a connection to one
+([ADR-0069](0069-declared-connections.md) §1) was refused. Google recommends
+that an instance has a private address, and that a client connects to it
+directly there ([choosing how to
+connect](https://docs.cloud.google.com/sql/docs/postgres/connect-overview)). So
+the program dials a host and a port, as it does on kind, where the database is a
+container: `${CLOISTER_CONNECTION_HOST_orders-db}` and the other forms mean the
+same in both, whatever driver reads them.
+
+- *Its operator writes the address*, once for each instance, in a file of their
+  own:
+
+  ```hcl
+  locals {
+    cloud_sql_hosts = {
+      "example-project:us-central1:orders" = google_sql_database_instance.orders.private_ip_address
+    }
+  }
+  ```
+
+  The module may make the instance, as here, or look it up. The entry may also
+  be the address of a Private Service Connect endpoint, or a name that the
+  network answers. It is a local value, since no variable of the module can
+  refer to what the module makes. Where it is missing, OpenTofu and Terraform
+  refuse the plan and say which it is.
+- *The way there* is by a subnetwork of that network, which the operator names
+  as they do for a call from inside. What goes to a public address does not take
+  it (`PRIVATE_RANGES_ONLY`), unless the bundle also calls a service that is
+  reached from inside alone.
+- *Nothing is granted on the instance.* The role that Google has for connections
+  is "Not required for accessing an instance using IP addresses"
+  ([roles](https://docs.cloud.google.com/sql/docs/postgres/iam-roles)). The
+  database asks who connects: "you must authenticate as a database user"
+  ([overview](https://docs.cloud.google.com/sql/docs/postgres/connect-overview)).
+  A password for that is a secret of the bundle's. Nothing in the file encrypts
+  the connection either: of a direct one, "you're responsible for configuring
+  the SSL/TLS settings" (the same page).
+- *`inspect` finds the connection by that address*: on a first plan where the
+  instance is looked up, and once it is applied where the module makes it. An
+  endpoint's address or a name is `unknown`, unless the instance shows that name
+  as its own. An instance with a public address alone has an empty private one,
+  and the texts that hold it are `contradicted`.
+
 **What the file cannot give is refused by name:** a bundle that names a Worker,
-since a workerd dials its peers by plain HTTP; a connection to Cloud SQL, or to
-a bundle placed otherwise; a port that speaks no HTTP, more ports than one, or
-none; a local build, which no registry has; a name that Google does not take; a
-variable that Cloud Run sets itself, except a `PORT` that says the port it will;
-an empty argument, which the provider leaves out; and a text that is not in
-Unicode's composed form (NFC), which Terraform changes to it. A state, the
-workspace, an instance for each tenant and a `loopbackOnly` port were refused
-there already.
+since a workerd dials its peers by plain HTTP; a connection to a bundle placed
+otherwise; a port that speaks no HTTP, more ports than one, or none; a local
+build, which no registry has; a name that Google does not take; a variable that
+Cloud Run sets itself, except a `PORT` that says the port it will; an empty
+argument, which the provider leaves out; and a text that is not in Unicode's
+composed form (NFC), which Terraform changes to it. A state, the workspace, an
+instance for each tenant and a `loopbackOnly` port were refused there already.
 
 **The strength of its edges stays `none`** (§3). The file is its operator's once
 it is written, and a plan that grants the role to one caller does not show that
 nobody else has it (ADR-0074 §4).
 
 **Tried on 2027-01-01, with no Google Cloud project.**
-`test/e2e/lowered-cloud-run` has five services and two jobs. One service is made
-elsewhere, two call each other, and a job's arguments are the strings that a
-shell, YAML or Terraform reads as something else. OpenTofu 1.10.7 and Terraform
-1.17.3, each with releases 6.50.0 and 8.12.0 of the provider, applied what was
-written of it to a stand-in for Google's API. Each made everything in one apply,
-and a second plan had nothing to change. The API was sent what `cluster.toml`
-declares: each argument, variable, limit, port and secret, and the grants that
-its connections and secrets call for and no other, each before the service that
-needs it. This shows what Google is asked for, and not what Google makes of it.
+`test/e2e/lowered-cloud-run` has six services and two jobs. One service is made
+elsewhere, two call each other, one has a database that Cloud SQL runs, and a
+job's arguments are the strings that a shell, YAML or Terraform reads as
+something else. OpenTofu 1.10.7 and Terraform 1.17.3, each with releases 6.50.0
+and 8.12.0 of the provider, applied what was written of it to a stand-in for
+Google's API. Each made everything in one apply, and a second plan had nothing
+to change. The API was sent what `cluster.toml` declares: each argument,
+variable, limit, port and secret, the network that each leaves by, and the
+grants that its connections and secrets call for and no other, each before the
+service that needs it. This shows what Google is asked for, and not what Google
+makes of it.
 
 `cli/test/cluster/emit-cloud-run.test.mjs` holds each part of the file and each
 refusal, and has a row for every field that a bundle can declare. CI's
@@ -1099,7 +1144,11 @@ OpenTofu.
   would hold a credential beside the program, which is for
   [ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)'s
   boundary to decide;
-- a connection to Cloud SQL, or to a service that cloister does not place;
+- a connection to a service that cloister does not place, or to a database of
+  Cloud SQL's that has a public address alone. Cloud Run reaches that one by a
+  socket in the program's container ([connect from Cloud
+  Run](https://docs.cloud.google.com/sql/docs/postgres/connect-run)), which has
+  a path and no host;
 - a state, and a program that is a Worker.
 
 Rejected:
@@ -1109,6 +1158,9 @@ Rejected:
   address a text that is known once the other service is there.
 - **Ask the provider for the region** (`google_client_config`). It gives it, and
   the plan then holds the access token that it was made with.
+- **Look a database up in the written file**, as the project is. The plan that
+  makes the instance could not read it, and nothing in `cluster.toml` says which
+  of its addresses the program's network reaches.
 - **Leave the invoker check off for a service that is reached from inside**, so
   that no token is needed. Every workload of that network could call it.
 - **Refuse two bundles that call each other.** They run on Kubernetes, and their

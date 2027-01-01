@@ -236,6 +236,87 @@ guide](cluster-in-a-pod.md#kubernetes-and-knative) goes on from there. Each
 address is that cluster's own. The secret is the one that the bundle's variable
 names, the key `password` of a Secret `orders`, since no row says otherwise.
 
+## A database that Cloud SQL runs
+
+A connection names the instance, by the connection name that its Overview page
+in the Google Cloud console shows:
+
+```toml
+[[connections]]
+name = "orders-db"
+from = "orders"
+appProtocol = "art.postgres"
+
+[[connections.targets]]
+env = "prod"
+
+[connections.targets.cloudSql]
+instance = "your-project:us-central1:orders"
+port = 5432
+```
+
+A variable of `orders` takes its address:
+
+```toml
+[[bundles.external.env]]
+name = "DB_HOST"
+value = "${CLOISTER_CONNECTION_HOST_orders-db}"
+```
+
+The instance needs a private address in the network of `var.subnetwork`. Say
+which address that is in a file of yours, such as `cloud-run/main.tf`, once for
+each instance:
+
+```hcl
+data "google_sql_database_instance" "orders" {
+  name = "orders"
+}
+
+locals {
+  cloud_sql_hosts = {
+    "your-project:us-central1:orders" = data.google_sql_database_instance.orders.private_ip_address
+  }
+}
+```
+
+The lookup takes the Cloud SQL Admin API,
+[enabled](https://docs.cloud.google.com/apis/docs/getting-started#enabling_apis)
+for your project, and the right `cloudsql.instances.get`, which the Cloud SQL
+Viewer role [has](https://docs.cloud.google.com/sql/docs/postgres/iam-roles). If
+the same module makes the instance, leave the lookup out and write
+`google_sql_database_instance.orders.private_ip_address`.
+
+The address of a Private Service Connect endpoint does as well, and so does a
+name that the network answers. `inspect` says `unknown` of either where the plan
+does not show whose it is.
+
+The file gives the program the address and the way to it, and nothing more:
+
+- **It signs in as a user of the database.** A password is a secret, as
+  `DB_PASSWORD` is above. Nothing is granted to its account, since Google's role
+  for connections is ["Not required for accessing an instance using IP
+  addresses"](https://docs.cloud.google.com/sql/docs/postgres/iam-roles).
+- **It connects directly**, so TLS is for your program and the instance [to set
+  up](https://docs.cloud.google.com/sql/docs/postgres/connect-overview).
+
+Does the instance have a public address alone? Then its private one is empty,
+and `inspect` says that the variable's text differs from `cluster.toml`. Cloud
+Run reaches such an instance [by a
+socket](https://docs.cloud.google.com/sql/docs/postgres/connect-run), which
+cloister does not write yet: [describe that service
+yourself](#a-service-you-describe-yourself).
+
+On a kind cluster the database is a bundle of its own, which [keeps a
+`state`](cluster-in-a-pod.md#a-bundles-state-on-kubernetes). Give the connection
+a target there too:
+
+```toml
+[[connections.targets]]
+env = "local"
+bundle = "postgres"
+port = "sql"
+```
+
 ## A service you describe yourself
 
 - **In the same module.** Name its file in the bundle's row. `cluster lower`
@@ -247,8 +328,8 @@ names, the key `password` of a Secret `orders`, since no row says otherwise.
 
 ## What is not written yet
 
-A connection to a Cloud SQL database, or to a bundle that runs elsewhere; a
-`state`; a bundle that is a Worker, this repository's gateway among them. Each
-is refused by name, and then nothing is written.
+A connection to a bundle that runs elsewhere; a `state`; a bundle that is a
+Worker, this repository's gateway among them. Each is refused by name, and then
+nothing is written.
 [ADR-0070 §2](../adr/0070-placements-and-channel-strength.md#2-placement-is-declared-per-environment-beside-adr-0069s-targets)
 says why, and what else Cloud Run does not take.
