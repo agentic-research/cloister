@@ -67,6 +67,17 @@ test("an edge inside one workerd is unknown, as the service binding it is, when 
   assert.ok(renderReport(report).includes(`  unknown     workqueue → tool (connection "tool", env prod): ${reason}\n`));
 });
 
+test("an edge out of a hosted Worker is its host's to dial, and where neither is in the inputs both are named", () => {
+  const cluster = {
+    bundles: [host("edge", "edge"), hosted("tool", "tool-worker", "edge"), host("workqueue", "")],
+    connections: [connection("tool", "queue", "workqueue", "http")],
+  };
+  const report = buildReport(importFacts(googlePlan()), cluster);
+  assert.deepEqual(report.findings.filter((f) => f.connection).map((f) => [f.kind, f.reason]), [
+    ["unknown", 'no workload named "edge" in these inputs, the workload the Worker "tool" runs inside, and no Worker "tool-worker", the one "tool" runs as (pass --wrangler <file>)'],
+  ]);
+});
+
 test("a hosted Worker's env rows are read where its kind keeps them, and held to its Worker's bindings", () => {
   const cluster = {
     bundles: [

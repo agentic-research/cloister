@@ -43,6 +43,7 @@
       ]
     }
   },
+  "errored": false,
   "format_version": "1.2",
   "planned_values": {
     "root_module": {

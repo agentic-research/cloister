@@ -586,6 +586,20 @@ list. Terraform's own rendering of it is "(known after apply)".
   say what is unknown, and is refused rather than read as if nothing were. A
   deposed object's change (`deposed`) is the old object a replacement
   destroys, and is not read.
+- **A plan that failed is refused, and one that is not complete is said to be
+  so** (added 2027-01-01). A plan that failed is rendered too, with what could
+  be planned. Its `planned_values` and its changes agree, so nothing but its
+  `errored` says that there was more. What is missing would pass as not there,
+  so it is refused, in a check and a draft alike. Of a plan made with `-target`,
+  Terraform writes `complete: false`. Its operator chose what to leave out, so
+  it is read, and a finding says that the rest is not checked. That finding is
+  `unknown`, so a check with `--fail-on unknown` fails. *Measured* with a
+  resource whose precondition fails, and with `-target`: Terraform 1.17.3 writes
+  both, OpenTofu 1.10.7 and 1.13.14 write `errored` alone, and Terraform 1.5.7
+  writes neither. Nothing is concluded from a resource that the configuration
+  has and the plan does not. One that is turned off looks the same there:
+  OpenTofu's `enabled = false` is not in the document, nor is a `for_each` over
+  a literal set.
 - **What the configuration does not write is the provider's.** The one value
   known only after apply that is read as unstated is one the configuration
   does not write: the provider sets it, and a state document before apply
@@ -687,6 +701,7 @@ configuration they were rendered from
 | CRDs and entries a checkout supplies, for kinds cloister does not ship (third amendment of 2026-11-24) | built |
 | A value a plan knows only after apply, read from its changes, withheld and said (amendment of 2026-12-04) | built |
 | A value in an object held whole, read in the type its API is given (amendment of 2027-01-01) | built |
+| A plan that failed, refused; one that says it is not complete, said to be so (in the amendment of 2026-12-04) | built |
 | Other providers | not built |
 | Target resolution from facts; emitting a policy fragment | not built; each needs its own decision |
 
