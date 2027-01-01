@@ -43,14 +43,12 @@ import {
   serviceOf,
   toLabel,
 } from "../cluster/connections.mjs";
-import {
-  PATH_DIFFERS, compareCommand, compareHostStart, compareImage, compareLimits, compareRunning, compareVariable, unboundServices,
-} from "../cluster/bundle-start.mjs";
+import { PATH_DIFFERS, compareCommand, compareHostStart, compareImage, compareLimits, compareRunning, compareVariable } from "../cluster/bundle-start.mjs";
 import { dialerOf, envRowsOf, hostNameOf, hostOf, isHosted, placedEnvRows } from "../cluster/hosts.mjs";
 import { hostBindings } from "../cluster/worker-connections.mjs";
 import { UNWIRED_ADDRESS } from "../cluster/workerd-bindings.mjs";
 import { KUBELET_KINDS, kubeletExpand } from "../cluster/kubelet-values.mjs";
-import { addressesIn, clusterService, oneUrl, schemePort } from "../cluster/manifest-addresses.mjs";
+import { addressesIn, clusterService, schemePort } from "../cluster/manifest-addresses.mjs";
 import { LIMIT_FIELDS } from "../cluster/limits.mjs";
 import { decidedImage } from "../oci-artifact.mjs";
 import { printedLine } from "../printed-text.mjs";
@@ -524,10 +522,12 @@ function addressedBy(value, fact, facts, addressed) {
   return { target, path: whole.path };
 }
 
-/** `text` as one URL that holds no user or password (`oneUrl`), which is an address and a path alone; else null. */
+/** `text` as one URL that holds no user or password, with the path and query after its host; else null. */
 function wholeUrl(text) {
-  const whole = oneUrl(text);
-  return whole === null || whole.url.username || whole.url.password ? null : whole;
+  let url;
+  try { url = new URL(text); } catch { return null; }
+  if (url.username || url.password) return null;
+  return { url, path: `${url.pathname === "/" && !text.endsWith("/") ? "" : url.pathname}${url.search}` };
 }
 
 /**
@@ -1631,7 +1631,14 @@ function compareBindings(bindings, start, here, say) {
     else one("evidenced", { matched: `the address of ${calledHere(target, here.join)}${atPort(target)}, the target of ${named}` });
   }
   if (start.unread) return;
-  for (const { service, reason } of unboundServices(start.after, bindings)) say(service, "undeclared", { reason });
+  const services = new Set(bindings.map((r) => r.service));
+  for (const service of new Set(start.after.map((f) => f.service))) {
+    if (services.has(service)) continue;
+    say(service, "undeclared", {
+      reason: `it gives an address to the external service "${service}", which no binding of the bundle's Workers declares. A config generated ` +
+        "from cluster.toml defines no service of that name, and workerd stops at such a flag before it serves (ADR-0075 §14)",
+    });
+  }
 }
 
 /**

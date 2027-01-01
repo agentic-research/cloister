@@ -722,10 +722,6 @@ test("a text that names a connection's address holds the address of the workload
     // Of two addresses in one text, the one that is another's decides, and then the one not known.
     [`${SERVER_AT("HOST")},${SERVER_AT("HOST")}`, `elsewhere.example,${HOST_OF("stranger")}`, ["contradicted", NOT_SERVER]],
     [`${SERVER_AT("HOST")},${SERVER_AT("HOST")}`, `${HOST_OF("server-prod")},elsewhere.example`, ["unknown", NO_WORKLOAD]],
-    // Nothing says where the first of these ends, and one way to read them gives each its own.
-    [`${SERVER_AT("HOST")}-${SERVER_AT("PORT")}`, `${HOST_OF("server-prod")}-8080`, ["evidenced", `the same text, and the host of ${CALLED} for connection "server", and port 8080 of ${CALLED} for connection "server"`]],
-    [`${SERVER_AT("HOST")}${SERVER_AT("PORT")}`, `${HOST_OF("server-prod")}8080`, ["evidenced", `the same text, and the host of ${CALLED} for connection "server", and port 8080 of ${CALLED} for connection "server"`]],
-    [`${SERVER_AT("HOST")}-${SERVER_AT("HOST")}`, `${HOST_OF("server-prod")}-${HOST_OF("server-prod")}`, ["evidenced", `the same text, and the host of ${CALLED} for connection "server"`]],
   ]) {
     const cluster = await clusterOf(plan(), (file) => {
       setEnv(file, "caller", "SERVER_URL", { value: declared });

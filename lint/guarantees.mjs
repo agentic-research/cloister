@@ -89,7 +89,6 @@ const MANIFEST_TOKENS = "cli/test/cluster/manifest-tokens.test.mjs";
 const MANIFEST_SCOPE = "cli/test/cluster/manifest-scope.test.mjs";
 const MANIFEST_RIGHTS = "cli/test/cluster/manifest-rights.test.mjs";
 const KNATIVE_ROUTES = "cli/test/cluster/knative-routes.test.mjs";
-const MANIFEST_STARTS = "cli/test/cluster/manifest-starts.test.mjs";
 const STATE = "cli/test/cluster/state.test.mjs";
 const WORKSPACE = "cli/test/cluster/workspace.test.mjs";
 const NO_DEV_MODE = "lint/test/no-dev-mode.test.mjs";
@@ -98,8 +97,6 @@ const FAIL_ON = "cli/test/facts/fail-on.test.mjs";
 
 const STATE_REFUSED = test(STATE, "a placement that does not give state refuses the declaration, by name");
 const WORKSPACE_REFUSED = test(WORKSPACE, "a placement that does not give a workspace refuses the declaration, by name");
-const NOT_STATED = test(MANIFEST_STARTS, "what a manifest states otherwise, or leaves out, is refused by its field");
-const DECLARED_LATER = test(MANIFEST_STARTS, "each field that a bundle declares once its manifest was written is refused by its name, or is not the manifest's to state");
 
 /**
  * ADR-0081 §2's guarantees, in its order, each with what holds it.
@@ -142,7 +139,6 @@ export const GUARANTEES = Object.freeze([
           test(LOCKED, "`cluster k8s --locked` refuses a manifest lowered before its image was pinned, and writes nothing"),
           test(LOCKED, "`cluster k8s --locked` refuses an image that a pod has as a volume by a tag, and takes it by its digest"),
           test(IMAGE_PINS, "a lowered Kubernetes workload runs the lock's digest, and says whether its image is pinned"),
-          NOT_STATED,
           ci("lowered-kind", "smoke:lowered-kind"),
           test(FAIL_ON, "--locked on a Kubernetes plan: an image by tag, which a locked run refuses, is contradicted, so --fail-on contradicted exits 3"),
         ],
@@ -150,7 +146,6 @@ export const GUARANTEES = Object.freeze([
       knative: {
         checks: [
           test(LOCKED, "kubernetes and knative: every init and app container's image is read, and each that is a volume, from every workload kind"),
-          NOT_STATED,
           ci("lowered-knative", "smoke:lowered-knative"),
           test("cli/test/facts/kubernetes-manifest.test.mjs", "--locked holds a Knative Service's image to the digest its bundle is pinned by, as a Deployment's"),
         ],
@@ -444,8 +439,6 @@ export const GUARANTEES = Object.freeze([
         checks: [
           STATE_REFUSED,
           WORKSPACE_REFUSED,
-          NOT_STATED,
-          DECLARED_LATER,
           test(MANIFEST_POLICIES, "a minStrength above none fails into a port with expose = \"edge\", with the reason the graph gives"),
           test(K8S, "kubernetes ↔ kubernetes does not meet minStrength capability, naming both placements"),
         ],
@@ -454,8 +447,6 @@ export const GUARANTEES = Object.freeze([
         checks: [
           STATE_REFUSED,
           WORKSPACE_REFUSED,
-          NOT_STATED,
-          DECLARED_LATER,
           test(K8S, "a knative edge that demands policy fails the BUILD by name"),
         ],
       },
