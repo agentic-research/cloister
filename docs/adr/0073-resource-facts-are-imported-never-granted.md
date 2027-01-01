@@ -281,7 +281,9 @@ provider's typed resource:
 - **The mapping declares the resource under `objects`**: the attribute that
   holds the object, and the fields that say what it is (`by`: `apiVersion` and
   `kind`). The validator checks the attribute against the provider's schema:
-  it must exist, and the provider must leave it untyped.
+  it must exist, and the provider must leave it untyped. *Amended 2027-01-01:*
+  it also names the attribute that has the object as the provider gives it to
+  the API (below).
 - **Each kind it reads is a type of its own**, named
   `<resource type> <apiVersion> <kind>` (`kubernetes_manifest apps/v1 Deployment`).
   Its entry uses the object's own field names (`containers`, `containerPort`),
@@ -625,6 +627,39 @@ list. Terraform's own rendering of it is "(known after apply)".
   fresh OpenTofu 1.10.7 render, and a test holds a trimmed plan to read as the
   plan it came from.
 
+**Amendment (2027-01-01): a value in an object held whole is read in the type
+that its API is given.** The attribute that holds the object has no type, so a
+document keeps a value there as the configuration writes it. `value = 8080` is a
+number, where Kubernetes takes text, and the provider makes the text. The reader
+took text alone. It left such an argument out of its list, and such a value out
+of a Service's selector, and did not say so. A draft then had part of a command
+line, and a check found it the same as the workload's.
+
+Measured with OpenTofu 1.10.7, version 2.38.0 of the provider and a cluster:
+`manifest` keeps `8080`, `true`, `cpu = 1` and a port's `"8080"` as they are
+written. `object`, the provider's own copy, has `"8080"`, `"true"`, `"1"` and
+the number 8080, in the plan and in the state after it. The cluster had the
+same. (A Knative Service's `cpu` alone stayed the number 1 there, which is the
+same quantity.)
+
+- **The mapping names the copy** (`given`), beside the attribute that holds the
+  object, and the validator checks the one as it does the other. Where the two
+  have a value in different types, the copy's is read. So a text is the
+  provider's, never one that cloister makes: for 1234567890123 it was
+  `"1.23456789e+12"`, and that is what the program is started with.
+- **The markers are those of what is written.** The copy of a value marked
+  sensitive had no marker. A value that the copy marks is not read from it
+  either.
+- **In a state the copy is what the cluster answered**, where another item may
+  stand in the same place: a Deployment whose variable someone replaced had the
+  other variable there. So a list, or an object in one, is paired with the
+  copy's only where each value that both have in one type is equal. A number
+  that someone changed on the cluster is read as the cluster has it.
+- **What is still not of the type meant is not read, and that is said**: a
+  command or an argument list with an item that is not text, a variable's value,
+  and a port that is not a whole number. No default stands in for such a port. A
+  selector keeps the value, so its Service stands for no workload without it.
+
 ## What exists today
 
 | Part | State |
@@ -646,6 +681,7 @@ list. Terraform's own rendering of it is "(known after apply)".
 | Other built-in kinds held whole (an Ingress) | not built; each is an entry and a projection cloister ships, since a built-in kind has no CRD a checkout could supply |
 | CRDs and entries a checkout supplies, for kinds cloister does not ship (third amendment of 2026-11-24) | built |
 | A value a plan knows only after apply, read from its changes, withheld and said (amendment of 2026-12-04) | built |
+| A value in an object held whole, read in the type its API is given (amendment of 2027-01-01) | built |
 | Other providers | not built |
 | Target resolution from facts; emitting a policy fragment | not built; each needs its own decision |
 

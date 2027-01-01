@@ -276,7 +276,7 @@ that is the bundle there is held to it, field by field:
   CPU, `"512Mi"` and `"536870912"` the same memory, and `"1G"` is not
   `"1Gi"`. A limit the workload does not state is its platform's default,
   which the plan does not show, so one the bundle declares is `unknown`
-  there. So is one the plan gives as a number rather than text, or as a
+  there. So is one the plan shows only as a number, or as a
   quantity cloister refuses to declare, such as a fraction of a millicore
   ([ADR-0088](adr/0088-a-bundles-cpu-and-memory-are-declared-once-and-applied-exactly.md) §2
   says why each is refused).
@@ -290,6 +290,12 @@ and arguments from the whole list, and reads `$$` as one `$`. So
 is that address. A port an address gives that way is the one kubelet expands
 it to. Cloud Run expands no reference, so its values are compared as
 written.
+
+A `kubernetes_manifest` may write a value in another type than Kubernetes takes:
+`value = 8080`, `cpu = 1`, or `containerPort = "8080"`. The provider gives the
+cluster `"8080"`, `"1"` and the number 8080, and the plan, or the state, has
+them in the resource's `object`. Each is read from there. Where it has none, the
+value is not read, and the finding says so.
 
 A field that differs is `contradicted`, one the bundle does not declare is
 `undeclared`, and one the plan does not show exactly is `unknown`: a value
@@ -312,8 +318,8 @@ not written either. A limit is written however the plan sets it: a bundle has
 one limit for every environment, so one that gives another is `contradicted`
 when it is checked. A secret read at no key or version, and a command of more
 than one word with no arguments, are written, and the notes say why the check
-reports them `unknown`. A limit the plan withholds, gives as a number, or states
-in a form cloister refuses is not written, and the notes say why.
+reports them `unknown`. A limit the plan withholds, shows only as a number, or
+states in a form cloister refuses is not written, and the notes say why.
 
 ## Kinds cloister does not ship
 

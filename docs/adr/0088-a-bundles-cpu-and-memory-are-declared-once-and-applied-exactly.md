@@ -170,7 +170,10 @@ Field by field and exactly, as ADR-0074 §4 compares the rest:
   refuses, so the number the platform applies is not known. A JSON number is
   not read exactly, so a quantity is read only from its text. A workload that
   states no limit runs with its platform's default, which no input shows, so
-  it is not known to differ either.
+  it is not known to differ either. *Amended 2027-01-01:* where a
+  `kubernetes_manifest` writes a number and the document has the text that the
+  provider gives the cluster, that text is read
+  ([ADR-0073](0073-resource-facts-are-imported-never-granted.md)).
 - **Only the workload states it**: `undeclared`, as for any value the bundle
   does not hold.
 
