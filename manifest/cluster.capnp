@@ -286,9 +286,10 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # "kubernetes" | "knative" | "cloudRun" (forwarded: a manifest or a plan that
   # its operator owns describes the node, and cloister holds that to the
   # bundle). `cloister runtime plan` lowers microvm. `cloister cluster lower`
-  # writes a manifest for kubernetes and knative where there is none, and
-  # `cloister cluster k8s` holds each. cloudRun is CHECKED against a rendered
-  # plan by `cloister inspect` and never lowered: strength "none".
+  # writes a manifest for kubernetes and knative, and Terraform for cloudRun,
+  # where there is none (ADR-0070 §2, amendment of 2027-01-01). `cloister cluster
+  # k8s` holds each of the first two, and `cloister inspect` a plan of the third,
+  # whose edges have strength "none".
   # Any forwarded kind may be a connection end (ADR-0074 §6). compose is a
   # service in the compose file `cloister cluster generate` writes for env
   # "compose", so a row of that kind names no other env; its ports are
@@ -304,11 +305,15 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # placement is described by something other than YAML (a Terraform plan):
   # `cluster lower` and `cluster k8s` then refuse the row by name, and
   # `inspect` checks it against the plan (ADR-0070 §2 amendment 2026-11-19).
-  manifest @2 :Text $Traits.doc("Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'.");
+  # On cloudRun it is the Terraform file `cluster lower` writes, which nothing of
+  # cloister's reads, and a row with none is passed over: the operator's own
+  # configuration describes the service.
+  manifest @2 :Text $Traits.doc("Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative', or to the Terraform file 'cluster lower' writes, for 'cloudRun'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'.");
   # What is different about a port in this placement (ADR-0074 §7). A
   # bundle's port is what the process binds. Some placements put something in
-  # front of it: a Knative Service is dialled on 80 whatever its container
-  # listens on, and a Kubernetes Service may map any port to a targetPort. A
+  # front of it: a Knative Service is dialled on 80 and a Cloud Run service on
+  # 443 whatever its container listens on, and a Kubernetes Service may map any
+  # port to a targetPort. A
   # forwarded kind's row may say the number a peer dials and whether the port
   # can be reached from outside. A compose or microvm row may say only the
   # host port an edge port is published on (ADR-0069 §2, amendment

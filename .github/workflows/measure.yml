@@ -6,10 +6,10 @@ name: measure
 permissions:
   contents: read
 jobs:
-  cloudrun:
-    name: cloudrun
+  guide:
+    name: guide
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
       with:
@@ -32,43 +32,76 @@ jobs:
       run: pnpm install --frozen-lockfile
     - name: Install OpenTofu
       uses: ./.github/actions/opentofu
-    - name: Lower a cluster for Cloud Run, apply it, and hold what is made to cluster.toml
-      run: task smoke:lowered-cloud-run
-    - name: More
-      if: ${{ !cancelled() }}
+    - name: The guide
       shell: bash {0}
       run: |
-        # What the finished check leaves unprinted, and the same with another release of the provider and with Terraform.
+        # docs/deployment/cloud-run.md, by the letter: its two blocks as files, and each command it gives.
         set +e -u
-        python3 - <<'PY'
-        p = "dev/lowered-cloud-run.mjs"
-        t = open(p).read()
-        gone = "    rmSync(work, { recursive: true, force: true });\n"
-        assert t.count(gone) == 1
-        t = t.replace(gone, '    writeFileSync(join(work, "asked.json"), JSON.stringify(google?.asked ?? []));\n    console.log(`work ${work}`);\n')
-        open("dev/zz-measured.mjs", "w").write(t)
-        PY
-        dump() { # <name> <file>
-          echo "== begin $1"; gzip -9 -n < "$2" | base64 -w 200; echo "== end $1"
-        }
-        measured() { # <name>
-          node dev/zz-measured.mjs > "$RUNNER_TEMP/said-$1" 2>&1
-          echo "== $1 exit $?"
-          grep -v '^    | ' "$RUNNER_TEMP/said-$1" | grep -v '^work ' | tail -60
-          W=$(sed -n 's/^work //p' "$RUNNER_TEMP/said-$1")
-          for f in plan state asked; do if [ -f "$W/$f.json" ]; then dump "$1-$f" "$W/$f.json"; fi; done
-          dump "$1-said" "$RUNNER_TEMP/said-$1"
-        }
-        measured tofu-6.50.0
-        sed -i 's/version = "6.50.0"/version = "8.12.0"/' test/e2e/lowered-cloud-run/cloud-run/main.tf
-        measured tofu-8.12.0
+        HERE=$PWD
+        cat > "$RUNNER_TEMP/blocks.mjs" <<'EOF'
+        import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const [root, dir] = process.argv.slice(2);
+        const { codeBlocks } = await import(pathToFileURL(`${root}/lint/lib/markdown.mjs`));
+        const page = readFileSync(`${root}/docs/deployment/cloud-run.md`, "utf8");
+        mkdirSync(`${dir}/cloud-run`, { recursive: true });
+        writeFileSync(`${dir}/cluster.toml`, codeBlocks(page, "toml")[0]);
+        writeFileSync(`${dir}/cloud-run/main.tf`, codeBlocks(page, "hcl")[0]);
+        console.log(codeBlocks(page, "sh").join("\n----\n"));
+        EOF
+        cat > "$RUNNER_TEMP/stand.mjs" <<'EOF'
+        import { writeFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const [root, at] = process.argv.slice(2);
+        const { HOSTS, standIn } = await import(pathToFileURL(`${root}/dev/google-stand-in.mjs`));
+        const { testAuthority } = await import(pathToFileURL(`${root}/lint/lib/x509.mjs`));
+        const authority = testAuthority("guide");
+        writeFileSync(`${at}/authority.pem`, authority.certificate);
+        const google = await standIn(authority.issue([...HOSTS]));
+        writeFileSync(`${at}/url`, google.url);
+        process.on("SIGTERM", async () => {
+          for (const { method, path, status, body } of google.asked) if (method === "POST") console.log(status, method, path, JSON.stringify(body));
+          console.log("refused", JSON.stringify(google.refused));
+          await google.close();
+          process.exit(0);
+        });
+        EOF
+        mkdir -p "$RUNNER_TEMP/bin"
+        printf '#!/bin/sh\nexec node %s/bin/cloister.mjs "$@"\n' "$HERE" > "$RUNNER_TEMP/bin/cloister"
+        chmod +x "$RUNNER_TEMP/bin/cloister"
         V=1.17.3
-        mkdir -p "$RUNNER_TEMP/terraform"
         curl -fsSL --retry 3 -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_linux_amd64.zip"
         curl -fsSL --retry 3 -o "$RUNNER_TEMP/sums" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_SHA256SUMS"
         (cd "$RUNNER_TEMP" && grep "terraform_${V}_linux_amd64.zip" sums | sha256sum -c -) || exit 1
-        unzip -q -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" terraform -d "$RUNNER_TEMP/terraform"
-        export TOFU="$RUNNER_TEMP/terraform/terraform"
-        measured terraform-8.12.0
-        sed -i 's/version = "8.12.0"/version = "6.50.0"/' test/e2e/lowered-cloud-run/cloud-run/main.tf
-        measured terraform-6.50.0
+        unzip -q -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" terraform -d "$RUNNER_TEMP/real"
+        ln -sf "$(command -v tofu)" "$RUNNER_TEMP/bin/as-tofu"
+        for tool in tofu terraform; do
+          echo "== the guide with $tool"
+          W="$RUNNER_TEMP/guide-$tool"; mkdir -p "$W/shop" "$W/bin"
+          node "$RUNNER_TEMP/blocks.mjs" "$HERE" "$W/shop" > "$W/commands"
+          [ "$tool" = tofu ] && ln -sf "$(command -v tofu)" "$W/bin/terraform" || ln -sf "$RUNNER_TEMP/real/terraform" "$W/bin/terraform"
+          ( cd "$W/shop"
+            export PATH="$W/bin:$RUNNER_TEMP/bin:$PATH"
+            terraform version | head -1
+            cloister cluster lower --env prod; echo "lower exit $?"
+            cd cloud-run && ls
+            terraform init -input=false -no-color > "$W/init" 2>&1; echo "init exit $?"; grep -i "installed\|installing\|error" "$W/init"
+            node "$RUNNER_TEMP/stand.mjs" "$HERE" "$W" > "$W/asked" 2>&1 & STAND=$!
+            for i in $(seq 1 50); do [ -s "$W/url" ] && break; sleep 0.2; done
+            export HTTPS_PROXY="$(cat "$W/url")" SSL_CERT_FILE="$W/authority.pem" GOOGLE_OAUTH_ACCESS_TOKEN=placeholder CHECKPOINT_DISABLE=1
+            export TF_VAR_subnetwork=projects/your-project/regions/us-central1/subnetworks/apps
+            terraform fmt -check -diff -no-color; echo "fmt exit $?"
+            terraform validate -no-color; echo "validate exit $?"
+            terraform plan -out plan.out -no-color > "$W/plan" 2>&1; echo "plan exit $?"; grep -E "^Plan:|Error|Warning|No changes" "$W/plan"
+            terraform show -json plan.out > plan.json; echo "show exit $?"
+            cloister inspect --terraform plan.json --dir .. --env prod \
+              --fail-on undeclared,contradicted; echo "inspect exit $?"
+            terraform apply -no-color plan.out > "$W/apply" 2>&1; echo "apply exit $?"; grep -E "^Apply|Error|Warning" "$W/apply"
+            terraform plan -no-color -detailed-exitcode > "$W/again" 2>&1; echo "a second plan exit $?"; grep -E "^Plan:|Error|No changes" "$W/again"
+            terraform show -json > state.json; cloister inspect --terraform state.json --dir .. --env prod --fail-on undeclared,contradicted; echo "inspect of the state exit $?"
+            kill -TERM "$STAND"; wait "$STAND"
+          )
+          echo "== asked by $tool"; cat "$W/asked"
+        done
+        echo "== the page's commands"; cat "$RUNNER_TEMP/guide-tofu/commands"
+        echo "== done"

@@ -58,7 +58,7 @@ mache, rosary, notme and ley-line-open.
 | `cloister cluster graph --env <env>` | `cluster.toml` | Each connection, what carries it, and its strength (`none`, `policy` or `capability`) with the reason, and which bundles can call a host outside the cluster |
 | `cloister cluster up` | `cluster.compose.yaml` | Starts the bundles placed `compose`, with Podman, or with Docker where there is no Podman. Refuses a compose file, or a file of `gateway/`, that `cluster generate` would not write now. Each image runs by its digest, or by the ID of the copy the engine holds |
 | `cloister cluster up --env <env>` | `cluster.toml`, `cluster.lock.toml` | Starts each bundle placed `microvm`, each connection's target before its caller, from a root filesystem `cloister runtime import` made from its image. macOS on arm64 only |
-| `cloister cluster lower --env <env>` | `cluster.toml` | A Deployment and a Service (or a Job) for each bundle placed `kubernetes`, with a claim for the state it declares, and a Knative Service for each bundle placed `knative`. Never overwrites a file |
+| `cloister cluster lower --env <env>` | `cluster.toml` | A Deployment and a Service (or a Job) for each bundle placed `kubernetes`, with a claim for the state it declares, a Knative Service for each placed `knative`, and for each placed `cloudRun` [Terraform](docs/deployment/cloud-run.md): its service or job, its account and its grants. Never overwrites a file |
 | `cloister cluster k8s --env <env> --out <dir>` | The manifests those placements name | Checks what each manifest starts its bundle with, and where it keeps its state, against `cluster.toml`, every address in it against the connections, and that no pod asks for more than its bundle declares, then writes what holds each bundle's pods, a namespace with its `NetworkPolicies` and a quota, and `apply.sh`, `leftovers.sh` and `kind.conf`. Applies nothing |
 | `cloister inspect --terraform <plan.json>` | A Terraform or OpenTofu JSON document (plan or state), and wrangler configs with `--wrangler` | A report of each service, what it dials and who may invoke it. With `--dir` and `--env` it compares them with `cluster.toml`; with `--draft --env` it prints a `cluster.toml` |
 | `cloister run --harness <name> --repo <abs>` | The harness rows in `cluster.toml` | Runs the agent confined to the repositories, reaching its provider through the gateway's vault |
@@ -288,7 +288,9 @@ cannot be drafted. It is listed at the top of the draft with where it comes
 from.
 
 CI applies what `cluster lower` writes to a kind cluster, and to one running
-Knative, and reads the values back from inside the running containers.
+Knative, and reads the values back from inside the running containers. It
+applies [what is written for Cloud Run](docs/deployment/cloud-run.md) to a
+stand-in for Google's API, and holds what that was asked for to `cluster.toml`.
 
 ## Describe a cluster
 
@@ -380,7 +382,7 @@ placement's files fails when the placement gives a connection less than its
 | `kubernetes` | A `NetworkPolicy` on the target, which the cluster's network plugin must enforce | `policy` |
 | `kubernetes`, into a port with `expose = "edge"` | The target's manifest says who else calls there | `none` |
 | `knative` | Calls into it arrive through Knative's ingress, which no policy describes | `none` |
-| `cloudRun` | Read from a plan and compared by `inspect`. Nothing is enforced | `none` |
+| `cloudRun` | A grant to each declared caller, in the Terraform that `cluster lower` writes and you apply. `inspect` compares the plan. Nothing holds it after that | `none` |
 
 A compose `capability` rests on the host's kernel, which the containers share;
 each microVM has its own. Two placements meet in two places. `kubernetes` and
@@ -620,7 +622,8 @@ for its agent through the shim.
 - **A secret reaches a microVM only through the vault.** A launch plan carries
   no secret, so a secret env row on a microVM bundle is refused.
 - **Nothing holds who calls a `knative` bundle from inside its cluster.** A
-  `cloudRun` one is compared with its plan, and nothing is enforced.
+  `cloudRun` one is compared with its plan, and cloister holds nothing once that
+  is applied.
 - **Launch plans are pinned by digest**, not signed.
 - **Receipts go back to the caller.** The gateway keeps no copy.
 - **An editor has no signer of its own.** Outside `cloister run`, a client of

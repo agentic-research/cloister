@@ -676,18 +676,22 @@ export const COMMANDS = [
     name: "cluster lower",
     standalone: true,
     usage: "cloister cluster lower [--env <name>] [--dir <path>]",
-    summary: "Write each kubernetes- or knative-placed bundle's manifest from cluster.toml",
+    summary: "Write what runs each bundle on Kubernetes, Knative or Cloud Run, from cluster.toml",
     detail:
-      "For each bundle placed \"kubernetes\" or \"knative\" in --env, writes the manifest " +
-      "its placement row names, from the bundle as cluster.toml declares it, and never a " +
+      "For each bundle placed \"kubernetes\", \"knative\" or \"cloudRun\" in --env, writes the file " +
+      "its placement row names as its manifest, from the bundle as cluster.toml declares it, and never a " +
       "file the row lists in extraManifests, which is the operator's. On kubernetes: " +
       "a Deployment and a Service, or a Job when the bundle has runs = \"job\", and where it has " +
       "a port with expose = \"edge\" a NetworkPolicy that admits every source to it, for you to " +
       "narrow. The state that a bundle there declares is a claim of its name, which its container has at /data " +
       "and one pod at a time has (ADR-0078 §4): write in it how much this environment needs. The bundle that runs the gateway has what that serves at /etc/cloister, a ConfigMap that `cluster k8s` writes (ADR-0090 §4). On knative: " +
-      "a Knative Service. A port is dialled on the number its placement row gives " +
+      "a Knative Service. On cloudRun: the Terraform of a Cloud Run service, or of a job when the " +
+      "bundle has runs = \"job\", under a service account of its own that may read each secret the " +
+      "bundle is given and call each service its connections reach (ADR-0070 §2). Its header lists what " +
+      "the module gives it, such as the region, and a row there that names no manifest is a service " +
+      "that your own configuration describes. A port is dialled on the number its placement row gives " +
       "([[bundles.placements.ports]]) and listened on at the bundle's own number, so a " +
-      "Knative Service is dialled on 80 and a Kubernetes Service maps port to targetPort. " +
+      "Knative Service is dialled on 80, a Cloud Run service on 443, and a Kubernetes Service maps port to targetPort. " +
       "The same row may set expose for that placement only, so a port that is \"edge\" " +
       "as deployed can be \"cluster\" on a local cluster. " +
       "If any bundle cannot be lowered, nothing is written. cluster.toml is the only declaration " +
@@ -698,26 +702,27 @@ export const COMMANDS = [
       "with none of these is refused. The entry point, args and " +
       "literal env values are written as declared, and so " +
       "are the CPU and memory limits ([bundles.external.limits]), as the container's " +
-      "resources.limits, which its requests default to (ADR-0088). The container keeps " +
+      "resources.limits, which its requests default to (ADR-0088). A pod's container keeps " +
       "none of root's rights unless the bundle declares needsRoot = true, and the " +
-      "manifest's header says which (ADR-0078 §11). Its pod holds a token for the cluster's API server only " +
+      "file's header says which (ADR-0078 §11). A pod holds a token for the cluster's API server only " +
       "where the bundle declares a connection to that server (ADR-0078 §14). An " +
       "env row bound to a connection is set to that connection's address in this " +
       "placement, plus its path, and an argument or a value that names a connection " +
       "(${CLOISTER_CONNECTION_ADDR_<connection>} is its host and port) is given its address " +
-      "there. An env row bound to a secret becomes a secretKeyRef, and " +
-      "the manifest says which Secret to create. The Secret's name and key are the env row's, " +
+      "there. An env row bound to a secret becomes a reference to a Secret's key, or to a version of a " +
+      "secret in Secret Manager, and the file says which to create. Its name and key are the env row's, " +
       "unless the placement row names another for that variable ([[bundles.placements.secrets]]): " +
       "a secret may be called something else in each environment, and a variable that is text " +
-      "or an address elsewhere may be a secret in this one. A manifest that already exists is never " +
+      "or an address elsewhere may be a secret in this one. A file that already exists is never " +
       "overwritten: remove one that nobody has edited to have it written anew. Nothing is applied. Then run `cluster k8s`: it holds " +
-      "what these manifests start and the addresses in them to cluster.toml, and writes the NetworkPolicies. An " +
+      "what these manifests start and the addresses in them to cluster.toml, and writes the NetworkPolicies. For cloudRun, " +
+      "plan your module instead, and give the plan to `cloister inspect --terraform`, which holds it to cluster.toml. An " +
       "address that crosses placements is refused. A bundle that is a Service's name, one on " +
       "kubernetes that exposes a port and every bundle on knative, which Knative serves at a " +
       "Kubernetes Service of its name, is named as Kubernetes names a Service: a DNS-1035 " +
       "label, which starts with a letter. ADR-0074 §7.",
     flags: [
-      { flag: "--env", value: "<name>", default: "local", summary: "environment whose kubernetes and knative placements are lowered" },
+      { flag: "--env", value: "<name>", default: "local", summary: "environment whose kubernetes, knative and cloudRun placements are lowered" },
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory holding cluster.toml" },
     ],
     seeAlso: "docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md",

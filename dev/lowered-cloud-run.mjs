@@ -194,7 +194,8 @@ async function main() {
     const authority = testAuthority("lowered-cloud-run");
     const trusted = join(work, "authority.pem");
     writeFileSync(trusted, authority.certificate);
-    google = await standIn(authority.issue([...HOSTS]), madeElsewhere(cluster, ENV));
+    const elsewhere = madeElsewhere(cluster, ENV);
+    google = await standIn(authority.issue([...HOSTS]), elsewhere);
     // What the shell holds stays out of it: an operator's may hold what reaches their own projects.
     const env = {
       PATH: process.env.PATH, HOME: work, TMPDIR: work, HTTPS_PROXY: google.url, SSL_CERT_FILE: trusted, GOOGLE_OAUTH_ACCESS_TOKEN: "placeholder",
@@ -227,7 +228,7 @@ async function main() {
     const differs = differences(cluster, ENV, google);
     check(differs.length === 0, `Google is asked for what cluster.toml declares${differs.map((line) => `\n  ${line}`).join("")}`);
     check(google.refused.length === 0, `no other host is asked for anything${google.refused.map((host) => `\n  ${host}`).join("")}`);
-    return ended(`${google.made.size} objects, as cluster.toml declares them`);
+    return ended(`${google.made.size - elsewhere.length} objects, as cluster.toml declares them`);
   } finally {
     for (const { method, path, status } of google?.asked ?? []) if (status !== 200) say(`      the stand-in answered ${status} to ${method} ${path}`);
     await google?.close();

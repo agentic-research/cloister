@@ -11,12 +11,15 @@ import { basename, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { parse as parseToml } from "smol-toml";
+
 import { lowerDir, main } from "../../commands/cluster.mjs";
 import { SET_BY_CLOUD_RUN } from "../../lib/cluster/emit-cloud-run.mjs";
 import { kubeletExpand } from "../../lib/cluster/kubelet-values.mjs";
+import { codeBlocks } from "../../../lint/lib/markdown.mjs";
 import CLUSTER_SCHEMA from "../../../src/generated/cluster.schema.json" with { type: "json" };
 import { AWKWARD } from "../fixtures/awkward-strings.mjs";
-import { bundleIn, editToml, named, objectsIn } from "../fixtures/parsed.mjs";
+import { bundleIn, editToml, objectsIn } from "../fixtures/parsed.mjs";
 import { testDirectory } from "../fixtures/run-session.mjs";
 import { blockIn, readTerraform, ref, resourceIn } from "../fixtures/terraform.mjs";
 
@@ -33,12 +36,12 @@ function exampleIn(t, edit = () => {}) {
   return root;
 }
 
-/** What `cluster lower` writes of it for "prod", by the bundle it is of, each read back. */
-async function lowered(t, edit) {
-  const root = exampleIn(t, edit);
+/** What `cluster lower` writes for "prod" of `root`'s cluster.toml, by the bundle it is of, each read back. */
+async function loweredIn(root) {
   const { written } = await lowerDir({ root, env: "prod" });
   return Object.fromEntries(written.map((path) => [basename(path, ".tf"), readTerraform(readFileSync(join(root, path), "utf8"))]));
 }
+const lowered = (t, edit) => loweredIn(exampleIn(t, edit));
 
 const placement = (doc, name, env = "prod") => bundleIn(doc, name).placements.find((p) => p.env === env);
 const target = (doc, from, name) => doc.connections.find((c) => c.from === from && c.name === name).targets.find((t) => t.env === "prod");
@@ -54,6 +57,14 @@ const variables = (container) => Object.fromEntries(container.blocks.filter((b) 
   return [row.args.name, from ? `version ${from.version} of ${from.secret}` : row.args.value];
 }));
 const headerOf = (file) => file.header.join("\n");
+/** The module's variables that files ask for: those each header names, which are the ones it uses. */
+const askedFor = (files) => [...new Set(Object.entries(files).flatMap(([name, file]) => {
+  const said = [...headerOf(file).matchAll(/^ {2}- (var\.[a-z_]+): /gm)].map(([, variable]) => variable).sort();
+  const used = [...new Set(JSON.stringify(file.blocks).match(/(?<=⟨[^⟩]*)\bvar\.[a-z_]+/g))].sort();
+  assert.deepEqual(said, used, `${name}: the variables its header names are the ones it uses`);
+  return used;
+}))].sort();
+const declaredIn = (file) => file.blocks.filter((b) => b.type === "variable").map((b) => `var.${b.labels[0]}`).sort();
 
 const uri = (bundle) => ref(`google_cloud_run_v2_service.${bundle}.uri`);
 const host = (bundle) => ref(`trimprefix(google_cloud_run_v2_service.${bundle}.uri, "https://")`);
@@ -72,14 +83,29 @@ test("each file of the example is what `cluster lower` writes of its cluster.tom
   assert.deepEqual(await lowerDir({ root, env: "prod" }), { written: [], kept: written, undescribed: ["ledger"], kinds: ["cloudRun"] });
 });
 
-test("the example's main.tf declares each variable the files name and no other, and asks for the release of the provider that plans are read by", () => {
-  const read = (file) => readFileSync(join(EXAMPLE, "cloud-run", file), "utf8");
-  const files = readdirSync(join(EXAMPLE, "cloud-run")).filter((file) => file !== "main.tf");
-  const main = readTerraform(`${read("main.tf")}`);
+test("each header names the variables that its file uses, and the example's main.tf declares those and no other, for the release of the provider that plans are read by", async (t) => {
+  const main = readTerraform(readFileSync(join(EXAMPLE, "cloud-run/main.tf"), "utf8"));
   const google = blockIn(main.blocks.find((b) => b.type === "terraform"), "required_providers").args.google;
   assert.deepEqual(google, { source: PROVIDER.provider, version: PROVIDER.version });
-  const used = new Set(files.flatMap((file) => read(file).match(/(?<![$%]\{|")\bvar\.[a-z_]+/g) ?? []));
-  assert.deepEqual(main.blocks.filter((b) => b.type === "variable").map((b) => `var.${b.labels[0]}`).sort(), [...used].sort());
+  assert.deepEqual(declaredIn(main), askedFor(await lowered(t)));
+});
+
+test("the guide's cluster is lowered as the page has it, for Cloud Run and for kind, and its module declares what those files ask for", async (t) => {
+  const page = readFileSync(new URL("../../../docs/deployment/cloud-run.md", import.meta.url), "utf8");
+  const [cluster, onKind] = codeBlocks(page, "toml");
+  const [module] = codeBlocks(page, "hcl");
+  const root = testDirectory(t, "emit-cloud-run-guide-");
+  writeFileSync(join(root, "cluster.toml"), cluster);
+  const files = await loweredIn(root);
+  assert.deepEqual(Object.keys(files), ["orders", "web"]);
+  assert.deepEqual(declaredIn(readTerraform(module)), askedFor(files));
+
+  const added = parseToml(onKind);
+  writeFileSync(join(root, "cluster.toml"), editToml(cluster, (doc) => {
+    for (const { name, placements } of doc.bundles) placements.push({ ...added.bundles.placements[0], manifest: `kind/${name}.yaml` });
+    for (const { targets } of doc.connections) targets.push({ ...added.connections.targets[0] });
+  }));
+  assert.deepEqual((await lowerDir({ root, env: "local" })).written, [added.bundles.placements[0].manifest, "kind/web.yaml"]);
 });
 
 test("the example holds every awkward string a program can be given, and each text in it is written as cluster.toml declares it", async (t) => {
@@ -300,7 +326,11 @@ test("every field that a bundle may declare is written, said in the header, or r
       for (const name of ["web", "sweep", "values"]) Object.assign(bundleIn(doc, name).external, { args: ["--alone"], env: [] });
       doc.connections = doc.connections.filter((c) => c.from !== "sweep");
     }, /^resource "google_cloud_run_v2_job" "store" \{$/m),
-    outside: shown(store((own) => { own.outside = "any"; }), /^resource "google_cloud_run_v2_service" "store"/m),
+    outside: async () => {
+      const open = /^# Nothing here keeps its program from hosts outside, and cluster\.toml does not say that it calls any\n# \(ADR-0078 §10\)\.$/m;
+      assert.match(await text(), open);
+      assert.doesNotMatch(await text(store((own) => { own.outside = "any"; })), open);
+    },
     needsRoot: shown(store((own) => { own.needsRoot = true; }), /^# It needs root \(needsRoot\), and it starts as the user that its image names: one that names another\n# user than root does not have it there \(ADR-0078 §11\)\.$/m),
     state: refused(values((own) => { own.state = "values"; }), /: bundle "values" declares state = "values", and its "cloudRun" placement for env "prod" does not give it one: /),
     workspace: refused(values((own) => { own.workspace = "read"; }), /: bundle "values" declares workspace = "read", and its "cloudRun" placement for env "prod" does not give it one: /),
@@ -341,9 +371,6 @@ const refusals = [
   ["two ports",
     (doc) => { bundleIn(doc, "store").ports.push({ name: "admin", port: 8081, appProtocol: "art.http", expose: "cluster" }); },
     'bundle "store" exposes 2 ports, and a Cloud Run service serves exactly one'],
-  ["a port that is no service's to serve",
-    (doc) => { bundleIn(doc, "web").ports[0].appProtocol = "art.redis"; },
-    /./],
   ["a port whose protocol is not HTTP",
     (doc) => { bundleIn(doc, "web").ports[0].appProtocol = "art.postgres"; },
     'bundle "web" port "web" speaks "art.postgres", which Cloud Run has no wire for: a service serves HTTP only'],
@@ -373,7 +400,7 @@ const refusals = [
     'bundle "web" env "FIRST_PAGE" is not in Unicode\'s composed form (NFC), and Terraform would change it to that'],
   ["a path that Terraform would change",
     (doc) => { bundleIn(doc, "web").external.env[0].path = "/e\u0301"; },
-    /./],
+    'bundle "web" env "STORE_URL" is not in Unicode\'s composed form (NFC), and Terraform would change it to that'],
   ["an entry point that Terraform would change",
     (doc) => { bundleIn(doc, "web").external.entryPoint = "/e\u0301"; },
     'bundle "web" entryPoint is not in Unicode\'s composed form (NFC), and Terraform would change it to that'],

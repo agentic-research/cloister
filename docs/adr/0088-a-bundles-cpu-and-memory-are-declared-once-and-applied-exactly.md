@@ -119,7 +119,7 @@ Two texts that name the same number are the same value: `0.5` and `500m`,
 | kubernetes (a Deployment or a Job), knative | the container's `resources.limits.cpu` and `.memory`, as declared | It is the format they read, and §2 refuses what they would round. |
 | compose | `cpu_period: 100000`, `cpu_quota` of 100 µs per millicore, and `mem_limit` in bytes | Integers, applied as given. No suffix that compose reads in other units, and not `cpus`, which compose holds as a decimal number. |
 | microvm, and process, through the host runtime | the launch plan's `limits`: `memoryBytes`, `cpuQuotaUs` and `cpuPeriodUs`, which the host runtime asks LLO for | LLO applies them or refuses them by name. It never rounds. |
-| cloudRun | nothing: cloister does not write Cloud Run's configuration | `inspect --env` holds it to the bundle (§5). |
+| cloudRun | the container's `resources.limits`, as declared, in the Terraform that `cluster lower` writes (since 2027-01-01, [ADR-0070](0070-placements-and-channel-strength.md) §2). Where an operator wrote it, `inspect --env` holds it to the bundle (§5) | It is the format they read. Which numbers Google offers is [Google's to hold](https://docs.cloud.google.com/run/docs/configuring/services/cpu). |
 
 The period is 100000 µs, cgroup v2's default, which LLO names
 `DEFAULT_CPU_PERIOD_US`. A whole number of millicores is a whole number of

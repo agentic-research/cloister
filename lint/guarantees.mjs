@@ -79,6 +79,7 @@ const COMPOSE_UP = "cli/test/cluster/compose-up.test.mjs";
 const EMIT_COMPOSE = "cli/test/cluster/emit-compose.test.mjs";
 const K8S = "cli/test/cluster/placements-k8s.test.mjs";
 const LOWER = "cli/test/cluster/lower.test.mjs";
+const CLOUD_RUN = "cli/test/cluster/emit-cloud-run.test.mjs";
 const OUTSIDE = "cli/test/cluster/outside.test.mjs";
 const PRIVILEGES = "cli/test/cluster/privileges.test.mjs";
 const K8S_PRIVILEGES = "cli/test/cluster/k8s-privileges.test.mjs";
@@ -102,6 +103,7 @@ const STATE_REFUSED = test(STATE, "a placement that does not give state refuses 
 const GATEWAY_REFUSED = test("cli/test/cluster/gateway-host.test.mjs", "a gateway host placed where nothing gives it its gateway/ directory is refused, by placement");
 const WORKSPACE_REFUSED = test(WORKSPACE, "a placement that does not give a workspace refuses the declaration, by name");
 const NOT_STATED = test(MANIFEST_STARTS, "what a manifest states otherwise, or leaves out, is refused by its field");
+const CLOUD_RUN_ASKED = ci("lowered-cloud-run", "smoke:lowered-cloud-run");
 const DECLARED_LATER = test(MANIFEST_STARTS, "each field that a bundle declares once its manifest was written is refused by its name, or is not the manifest's to state");
 
 /**
@@ -163,6 +165,8 @@ export const GUARANTEES = Object.freeze([
           test(VALUES, "an image is the same by digest, wherever each side's registry is, and another digest is another image"),
           test(VALUES, "the lock's pin is the bundle's digest"),
           test(VALUES, "--locked: a Cloud Run workload's image is evidenced only by the digest its bundle is pinned by, and any other is contradicted"),
+          test(CLOUD_RUN, "a service runs under an account of its own, with its image by digest, its command, arguments, limits and one port"),
+          CLOUD_RUN_ASKED,
         ],
       },
     },
@@ -300,6 +304,8 @@ export const GUARANTEES = Object.freeze([
         checks: [
           test("cli/test/facts/access-findings.test.mjs", "a public invoker row contradicts every private connection to that target"),
           test("cli/test/facts/resource-facts.test.mjs", "an edge the plan implies from a declared bundle, with no connection for it, is undeclared"),
+          test(CLOUD_RUN, "a bundle may call each one that cluster.toml has it call, and no other"),
+          CLOUD_RUN_ASKED,
         ],
         gaps: [
           gap(
@@ -465,7 +471,11 @@ export const GUARANTEES = Object.freeze([
         ],
       },
       cloudRun: {
-        checks: [STATE_REFUSED, WORKSPACE_REFUSED],
+        checks: [
+          STATE_REFUSED,
+          WORKSPACE_REFUSED,
+          test(CLOUD_RUN, "every field that a bundle may declare is written, said in the header, or refused"),
+        ],
       },
     },
   },
