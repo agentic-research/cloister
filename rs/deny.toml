@@ -28,6 +28,7 @@ ignore = [
     { id = "RUSTSEC-2026-0724", reason = "zbus 4 in ley-line-open's key helper, through keyring 3, which takes no fixed release; ends with ley-line-open-275db8" },
     { id = "RUSTSEC-2026-0740", reason = "zbus 4 in ley-line-open's key helper, through keyring 3, which takes no fixed release; ends with ley-line-open-275db8" },
     { id = "RUSTSEC-2026-0741", reason = "zvariant 4 in ley-line-open's key helper, through keyring 3, which takes no fixed release; ends with ley-line-open-275db8" },
+    { id = "RUSTSEC-2026-0752", reason = "zbus 4 in ley-line-open's key helper, through keyring 3, which takes no fixed release; ends with ley-line-open-275db8" },
 ]
 
 [licenses]

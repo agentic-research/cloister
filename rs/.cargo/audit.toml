@@ -18,15 +18,18 @@ ignore = [
   # LLO moving off keyring 3 / zbus 4, tracked as ley-line-open-275db8. Present
   # on cloister main before the v0.21.1 adoption.
   #
-  # Three vulnerabilities, each medium (5.5). A message with a header field zbus
+  # Four vulnerabilities, each medium (5.5). A message with a header field zbus
   # does not know (0724, fixed in zbus 6.9.0), or one it finds invalid (0740,
   # fixed in zbus 5.19.2 and 6.10.0), ends the connection it arrives on. What
   # that ends here is one read of a key. zvariant 4 panics where a structure is
   # converted to a type with more fields (0741, fixed in zvariant 5.15.2), and
-  # nothing here converts one (threat model §17, row 17.14).
+  # nothing here converts one. zbus can stop answering for the objects that a
+  # program serves on the bus (0752, fixed in zbus 5.19.3 and 6.12.0), and
+  # nothing here serves one (threat model §17, row 17.14).
   "RUSTSEC-2026-0724",
   "RUSTSEC-2026-0740",
   "RUSTSEC-2026-0741",
+  "RUSTSEC-2026-0752",
   # Unmaintained (informational, not a vulnerability).
   "RUSTSEC-2026-0370",
   "RUSTSEC-2026-0371",

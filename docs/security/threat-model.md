@@ -15,6 +15,12 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > that it is open — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
 
+## Status update 2027-01-01 — one more advisory for what the key helper reads the Secret Service through
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| 17.14 | **Changed**: RUSTSEC-2026-0752 names a deadlock of a program that serves objects on the bus with zbus 4, and the key helper serves none. The row stays open | `ley-line-open-275db8`. `lint/test/rust-audit.test.mjs` holds each exception to the one lock it is for, and to the work that ends it |
+
 ## Status update 2026-12-31 — what a pod's volumes bring
 
 A pod's node gets its volumes for it, and no policy on what the pod calls holds
@@ -3597,9 +3603,9 @@ regression, because the closure is present by construction there.
 |---|---|
 | **Adversary capability** | A program on the operator's D-Bus session bus sends the helper's connection a message whose header holds a field zbus 4 does not know. zbus 4 stops reading there, where the D-Bus specification has it ignore the field (RUSTSEC-2026-0724, fixed in zbus 6.9.0). It ends the connection at any message it finds invalid, and dbus-daemon passes some of those on (RUSTSEC-2026-0740, fixed in zbus 5.19.2 and 6.10.0). |
 | **Invariant** | No dependency of the helper has a known vulnerability (`task rs:audit`). |
-| **Status** | **OPEN** on Linux, for a key in the Secret Service (`secret-tool://`, `keyring://`). ley-line-open's `host` feature reads one through `keyring` 3, which takes no fixed zbus. The helper opens a connection for each key it reads, so what ends is that read: the helper answers 404, as it does for a key it does not have, and the next read opens another. No key is given to anyone. What else the advisories name does not reach it: the memory that one message can take up is of zbus 5 and 6 and zvariant 5, and zvariant 4 panics where a program converts a structure to a type with more fields (RUSTSEC-2026-0741, fixed in zvariant 5.15.2), which the helper's client does nowhere. A program on that bus is one the operator runs, and it can ask the Secret Service itself. A `file://` key, and any key on macOS, is read without D-Bus. |
+| **Status** | **OPEN** on Linux, for a key in the Secret Service (`secret-tool://`, `keyring://`). ley-line-open's `host` feature reads one through `keyring` 3, which takes no fixed zbus. The helper opens a connection for each key it reads, so what ends is that read: the helper answers 404, as it does for a key it does not have, and the next read opens another. No key is given to anyone. What else the advisories name does not reach it. The memory that one message can take up is of zbus 5 and 6 and zvariant 5. zvariant 4 panics where a program converts a structure to a type with more fields (RUSTSEC-2026-0741, fixed in zvariant 5.15.2), which the helper's client does nowhere. zbus 4 can stop answering for the objects that a program serves on the bus (RUSTSEC-2026-0752, fixed in zbus 5.19.3 and 6.12.0), and the helper serves none. A program on that bus is one the operator runs, and it can ask the Secret Service itself. A `file://` key, and any key on macOS, is read without D-Bus. |
 | **Detection** | The helper logs a read that fails, with the kind of error (`read_via_keyring`, `ley-line-open:rs/ll-open/sign/src/host/keystore.rs`). |
-| **Closing playbook** | ley-line-open reads the Secret Service through a release that takes zbus 6.10.0 or later (`secret-service` 6 does), and cloister's pin moves to it. `cargo deny` then refuses each of the three exceptions, which `rs/.cargo/audit.toml` and `rs/deny.toml` both write, until it is removed. |
+| **Closing playbook** | ley-line-open reads the Secret Service through a release that takes zbus 6.12.0 or later (`secret-service` 6 does), and cloister's pin moves to it. `cargo deny` then refuses each of the four exceptions, which `rs/.cargo/audit.toml` and `rs/deny.toml` both write, until it is removed. |
 | **Tracking** | `ley-line-open-275db8`. |
 
 ### Vectors checked and cleared (audit trail — 2026-05-13 nono swap cycle)
