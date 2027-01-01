@@ -352,11 +352,12 @@ that is the bundle there is held to it, field by field:
   argument after the bundle's. A flag for a service no binding declares is
   `undeclared`: workerd stops at it before it serves
   ([ADR-0075](adr/0075-one-graph.md) §15);
-- each port, by number, and by protocol where the plan declares one. A port
-  the bundle listens on and the workload does not declare is `contradicted`
-  on Cloud Run, which serves a container on the one port it declares, and
-  `unknown` on Kubernetes, where a container may serve a port it does not
-  list;
+- each port, by number, and by protocol where the plan declares one. Cloud
+  Run says `http1` or `h2c`, so a gRPC port (`art.grpc`) is `h2c` there, and
+  an MCP port (`art.mcp-jsonrpc`) is either. A port the bundle listens on and
+  the workload does not declare is `contradicted` on Cloud Run, which serves a
+  container on the one port it declares, and `unknown` on Kubernetes, where a
+  container may serve a port it does not list;
 - each CPU and memory limit, by number: `"1"` and `"1000m"` are the same
   CPU, `"512Mi"` and `"536870912"` the same memory, and `"1G"` is not
   `"1Gi"`. A limit the workload does not state is its platform's default,

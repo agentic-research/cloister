@@ -941,6 +941,30 @@ test("a port is compared by its number, and by its protocol where the inputs dec
   assert.deepEqual(one(report, "server", "port", "http1"), ["contradicted", `it is served as "http1", which is not art.http2`]);
 });
 
+test("a port that is served as the version of HTTP that carries its protocol is as declared", async () => {
+  // What cluster.toml says "server" speaks there, and its connections with it, beside how the plan serves it.
+  const said = async (appProtocol, wire, name = "server") => {
+    const doc = plan();
+    if (wire) container(doc, SERVER).planned.ports[0].name = wire;
+    const cluster = await clusterOf(plan(), (file) => {
+      bundleIn(file, name).ports[0].appProtocol = appProtocol;
+      for (const c of file.connections) if (name === "server") c.appProtocol = appProtocol;
+    });
+    return one(check(doc, cluster), name, "port", "http1");
+  };
+  for (const [appProtocol, wire, expected] of [
+    ["art.grpc", "h2c", ["evidenced", 'the same number, served as "h2c", which carries art.grpc']],
+    ["art.mcp-jsonrpc", "http1", ["evidenced", 'the same number, served as "http1", which carries art.mcp-jsonrpc']],
+    ["art.mcp-jsonrpc", "h2c", ["evidenced", 'the same number, served as "h2c", which carries art.mcp-jsonrpc']],
+    // gRPC needs HTTP/2, and what is not HTTP is carried by neither.
+    ["art.grpc", "http1", ["contradicted", 'it is served as "http1", which is not art.grpc']],
+    ["art.http", "h2c", ["contradicted", 'it is served as "h2c", which is not art.http']],
+  ]) assert.deepEqual(await said(appProtocol, wire), expected, `${appProtocol} on ${wire}`);
+  // caller declares no port, so Cloud Run's default is what is compared, and that is said.
+  assert.deepEqual(await said("art.mcp-jsonrpc", undefined, "caller"), ["evidenced", '8080 is this provider\'s default, assumed because the workload declares none, served as "http1", which carries art.mcp-jsonrpc']);
+  assert.deepEqual(await said("x-myorg-rpc", undefined, "caller"), ["unknown", 'it is served as "http1", and cloister does not know whether that carries x-myorg-rpc']);
+});
+
 test("a port only one side has is contradicted or undeclared, by its number", async () => {
   // Cloud Run serves a container on the one port it declares (the mapping's `ports.only`).
   const report = check(plan(), await clusterOf(plan(), (file) => { bundleIn(file, "server").ports[0].port = 9090; }));

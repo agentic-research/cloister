@@ -546,6 +546,13 @@ test("Knative lowering refuses what a Knative Service cannot be, and writes noth
     // Lowered as declared; the existing check then says what is missing.
     await assert.rejects(emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") }), /port "http" is dialled on 9090 in cluster\.toml, but a Knative Service is reached on port 80.*Add a \[\[bundles\.placements\.ports\]\] row/);
   });
+  // What is not HTTP has no wire there, and of a vendor's protocol nothing says that it has.
+  for (const label of ["art.tcp", "x-myorg-rpc"]) {
+    await inDir(editToml(KNATIVE, (doc) => { bundleIn(doc, "orders").ports[0].appProtocol = label; }), async (dir) => {
+      await assert.rejects(lowerDir({ root: dir, env: "local" }), new Error(`bundle "orders" port "http" speaks "${label}", which Knative has no wire for; a Knative Service serves HTTP only`));
+      assert.deepEqual(readdirSync(dir), ["cluster.toml"]);
+    });
+  }
 });
 
 test("a draft placed on Knative sets each port's dialled number, and keeps a job on Kubernetes", async () => {
