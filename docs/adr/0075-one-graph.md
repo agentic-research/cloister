@@ -1744,8 +1744,8 @@ does it with this repository's cluster, on Docker and on podman. It changes
 every bundle the gateway dials while the gateway runs. Then it kills each
 container in turn, starts the gateway again while that one is gone, and starts
 the cluster again. What was changed or killed is made anew, with what joined its
-network namespace and nothing else, and a tool of each answers through the
-gateway that was left running.
+network namespace and nothing else. The gateway is left running, and serves each
+as it did: a tool of it answers, and notme's CA bundle is relayed.
 
 ## Consequences
 

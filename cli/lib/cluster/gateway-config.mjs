@@ -84,6 +84,8 @@ export const WORKER_ENTRY = "src/index.ts";
 
 const USING_WORKERD = 'using Workerd = import "/workerd/workerd.capnp";';
 
+const digestOf = (/** @type {string} */ text) => `sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`;
+
 /**
  * The digest the gateway compares: SHA-256 of the template's bytes, as
  * `sha256:<hex>`. Every byte counts, a comment's too, so any edit to the
@@ -93,8 +95,19 @@ const USING_WORKERD = 'using Workerd = import "/workerd/workerd.capnp";';
  * @returns {string}
  */
 export function templateDigest(template) {
-  return `sha256:${createHash("sha256").update(template, "utf8").digest("hex")}`;
+  return digestOf(template);
 }
+
+/**
+ * The digest of what a gateway serves: the two files of gateway/, which it reads
+ * as it starts and never again. Whatever starts one records it where the
+ * gateway's platform makes the gateway anew once it has changed (ADR-0090 §4,
+ * amended 2027-01-01).
+ *
+ * @param {{gateway: string, gatewayConfig: string}} files their texts, as `renderGateway` gives them
+ * @returns {string}
+ */
+export const servedDigest = ({ gateway, gatewayConfig }) => digestOf(JSON.stringify([gateway, gatewayConfig]));
 
 /**
  * The Worker the template marks as the one the build writes, read as text:

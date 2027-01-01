@@ -90,6 +90,13 @@ export const IMAGE_LABELS = Object.freeze({
   digest: "cloister.image.digest",
   by: "cloister.image.by",
 });
+/**
+ * And on the gateway's, the digest of what it serves (`servedDigest`). It reads
+ * that as it starts, from a directory of the host's, whose files no compose
+ * looks at. So an edit to a route alone would leave it running with what it had
+ * read, but for this (ADR-0090 §4, amended 2027-01-01).
+ */
+export const SERVED_LABEL = "cloister.gateway.digest";
 
 /**
  * The container engine whose image store compose starts from. `CONTAINER_CMD`
@@ -326,7 +333,7 @@ export async function resolveRunImages(services, { exec, engine }) {
  * labels.
  *
  * @param {object[]} rows the project's containers (projectContainers)
- * @returns {Map<string, {image: string, digest: string, by: string}>}
+ * @returns {Map<string, {image: string, digest: string, by: string, served: string}>}
  */
 export function previousRecords(rows) {
   const records = new Map();
@@ -335,19 +342,24 @@ export function previousRecords(rows) {
     const service = labels[SERVICE_LABEL];
     const digest = labels[IMAGE_LABELS.digest];
     if (typeof service === "string" && isSha256Digest(digest)) {
-      records.set(service, { image: labels[IMAGE_LABELS.image] ?? "", digest, by: labels[IMAGE_LABELS.by] ?? "" });
+      records.set(service, { image: labels[IMAGE_LABELS.image] ?? "", digest, by: labels[IMAGE_LABELS.by] ?? "", served: labels[SERVED_LABEL] ?? "" });
     }
   }
   return records;
 }
 
-/** The override that names each image by its content address and records it. */
-export function runOverride(resolved) {
+/**
+ * The override that names each image by its content address and records it, and
+ * what the gateway's container serves (`gatewayDrift`). Compose makes a container
+ * anew when a label of its service has changed.
+ */
+export function runOverride(resolved, served = null) {
   const services = new ComposeMap();
   for (const r of resolved) {
+    const serves = served?.bundle === r.service ? [`${SERVED_LABEL}=${served.digest}`] : [];
     services.set(r.service, new ComposeMap()
       .set("image", r.run)
-      .set("labels", [`${IMAGE_LABELS.image}=${r.image}`, `${IMAGE_LABELS.digest}=${r.digest}`, `${IMAGE_LABELS.by}=${r.by}`].map(quoted)));
+      .set("labels", [`${IMAGE_LABELS.image}=${r.image}`, `${IMAGE_LABELS.digest}=${r.digest}`, `${IMAGE_LABELS.by}=${r.by}`, ...serves].map(quoted)));
   }
   return composeText([
     "Written by `cloister cluster up` for one run, and removed when it ends (ADR-0083 §4).",
@@ -509,7 +521,8 @@ async function workspaceRun(text, { root, config, info }) {
  * terminal (../child-processes.mjs), and its output is passed on while `up`
  * can write it.
  *
- * @param {{root: string, file: string, compose: string[], detach: boolean, locked?: boolean}} run
+ * @param {{root: string, file: string, compose: string[], detach: boolean, locked?: boolean, served?: {bundle: string, digest: string} | null}} run
+ *   `served` is what the gateway is to serve (`gatewayDrift`)
  * @param {{log?: (line: string) => void, errLog?: (line: string) => void,
  *          exec?: (bin: string, args: string[], options?: {stop?: AbortSignal, cwd?: string, env?: Record<string, string | undefined>, stdout?: "capture" | "ignore"}) => any,
  *          spawn?: Function, env?: Record<string, string | undefined>, tmpdir?: string,
@@ -527,7 +540,7 @@ async function workspaceRun(text, { root, config, info }) {
  *   otherwise compose's status, or 128 plus the number of the signal that
  *   ended it
  */
-export async function composeUp({ root, file, compose, detach, locked = false }, deps = {}) {
+export async function composeUp({ root, file, compose, detach, locked = false, served = null }, deps = {}) {
   const env = deps.env ?? process.env;
   const spawnImpl = deps.spawn ?? nodeSpawn;
   const out = deps.stdout ?? process.stdout;
@@ -755,7 +768,7 @@ export async function composeUp({ root, file, compose, detach, locked = false },
       if (failures.length === 0) {
         runDir = mkdtempSync(join(deps.tmpdir ?? tmpdir(), "cloister-up-"));
         override = join(runDir, "images.compose.yaml");
-        writeFileSync(override, runOverride(resolved), { mode: 0o600 });
+        writeFileSync(override, runOverride(resolved, served), { mode: 0o600 });
         as = workspace?.user === undefined ? {} : { [WORKSPACE_USER_VARIABLE]: workspace.user };
         const given = { ...env, ...as };
         /** Ask compose of the files it is started with, in the environment it is started in. */
@@ -796,6 +809,10 @@ export async function composeUp({ root, file, compose, detach, locked = false },
       const upArgs = [...ofCluster, "-f", override, "up", ...(detach ? ["-d"] : [])];
       log("cloister cluster up: images, resolved now (ADR-0083 §4):");
       for (const line of describeRun(resolved, previous)) log(line);
+      const ran = served === null ? undefined : previous.get(served.bundle);
+      if (ran !== undefined && ran.served !== served.digest) {
+        log(`cloister cluster up: ${served.bundle} is made anew: it reads gateway/ as it starts, and ${ran.served === "" ? "nothing says what it read" : "that has changed since"} (ADR-0090 §4)`);
+      }
       if (asRoot.length > 0) log(`cloister cluster up: ${withoutRoot(asRoot)}`);
       if (workspace) log(`cloister cluster up: ${workspace.says} (ADR-0078 §3)`);
       log(`cloister cluster up: ${[...Object.entries(as).map(([name, value]) => `${name}=${value}`), ...compose, ...upArgs].join(" ")}`);

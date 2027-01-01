@@ -444,6 +444,20 @@ async function main(argv) {
     const again = await until(60_000, () => ask("tools/list", {}), lists);
     check(lists(again), `each was killed and started again, the gateway last, and it lists ${names(again).length} of the ${wanted.length} tools`);
     allRun("once each was killed and started again");
+
+    // A route of the gateway's own is in no file that compose reads.
+    const moving = parseToml(readFileSync(join(dir, "cluster.toml"), "utf8"));
+    const relay = moving.routes.find(({ serviceBindingProxy: proxied }) => proxied?.binding === "NOTME");
+    if (relay) {
+      relay.path = relay.serviceBindingProxy.stripPrefix = "/moved";
+      writeFileSync(join(dir, "cluster.toml"), stringifyToml(moving));
+      cloister("cluster", "generate", "--dir", dir);
+      const before = containers();
+      await up();
+      madeAnew(before, [hostName], "`cloister cluster up` with a route of the gateway's moved in cluster.toml");
+      const moved = await until(30_000, () => page("/moved/internal/ca-bundle"), ({ status }) => status === 200);
+      check(moved.text === pinned.bundle, `the gateway serves that route where it is now (${moved.status})`);
+    }
   }
 
   let called = false;

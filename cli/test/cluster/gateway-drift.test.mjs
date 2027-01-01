@@ -81,7 +81,7 @@ test("a cluster.toml that cannot be rendered is refused in the words generate re
     edited(copy);
     const refusal = await copy.generate().then(() => assert.fail("generate writes it"), (error) => error.message);
     assert.match(refusal, why);
-    assert.deepEqual([await declarationDrift(copy.dir), await gatewayDrift(copy.dir)], [refusal, { stale: [refusal], notes: [] }]);
+    assert.deepEqual([await declarationDrift(copy.dir), await gatewayDrift(copy.dir)], [refusal, { stale: [refusal], notes: [], served: null }]);
   }
 });
 
@@ -97,5 +97,27 @@ test("beside what is stale, it gives what generate tells an operator the cluster
   const { notes } = await generate();
   assert.ok(notes.length > 0, "this repository's cluster lacks nothing, so nothing is compared");
   edit(servedEdit);
-  assert.deepEqual(await gatewayDrift(dir), { stale: [staleDeclaration(dir)], notes });
+  const drift = await gatewayDrift(dir);
+  assert.deepEqual([drift.stale, drift.notes], [[staleDeclaration(dir)], notes]);
+});
+
+test("what the gateway serves has one digest, which an edit that either file of gateway/ states changes, and no other (ADR-0090 §4)", async (t) => {
+  const { dir, edit } = await clusterCopy(t);
+  const { name } = gatewayHost(await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8")));
+  const digestAfter = async (change) => {
+    edit(change);
+    const { served } = await gatewayDrift(dir);
+    assert.equal(served.bundle, name);
+    assert.match(served.digest, /^sha256:[0-9a-f]{64}$/);
+    return served.digest;
+  };
+  const first = await digestAfter(() => {});
+  assert.equal(await digestAfter(unservedEdit), first);
+  const declared = await digestAfter(servedEdit);
+  const configured = await digestAfter((doc) => { named(bundleIn(doc, name).ports, "mcp", "ports").port = 8999; });
+  assert.equal(new Set([first, declared, configured]).size, 3);
+
+  writeFileSync(join(dir, "cluster.toml"), '[metadata]\nname = "shop"\nversion = "0.1.0"\n');
+  rmSync(join(dir, "cluster.lock.toml"));
+  assert.equal((await gatewayDrift(dir)).served, null, "no bundle of this cluster runs the gateway");
 });

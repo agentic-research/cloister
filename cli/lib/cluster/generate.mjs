@@ -10,7 +10,7 @@ import { clusterToToml } from "./cluster-to-toml.mjs";
 import { GATEWAY_DECLARATION, lockedGeneratedBackends, renderGatewayDeclaration } from "./emit-gateway.mjs";
 import { generatedCompose } from "./emit-compose.mjs";
 import { ociPins } from "../oci-artifact.mjs";
-import { GATEWAY_CONFIG_FILE, renderGatewayConfig } from "./gateway-config.mjs";
+import { GATEWAY_CONFIG_FILE, renderGatewayConfig, servedDigest } from "./gateway-config.mjs";
 import { gatewayHost } from "./gateway-host.mjs";
 import { noLeaseAdmitted } from "./lease-authority.mjs";
 import { servicesWithNoCredential } from "./vault-credentials.mjs";
@@ -216,23 +216,27 @@ function staleConfig(root, lock, rendered) {
  * `composeDrift`'s (compose-up.mjs), and a cluster.toml not in canonical form
  * is no reason to refuse a run.
  *
- * Beside them it gives what the operator is told that the cluster lacks.
+ * Beside them it gives what the operator is told that the cluster lacks, and
+ * the bundle that runs the gateway with the digest of what it serves, or null
+ * where none does.
  *
  * @param {string} root
- * @returns {Promise<{stale: string[], notes: string[]}>} `stale` holds one
- *          sentence for each stale file, or the refusal of a cluster.toml that
- *          cannot be rendered
+ * @returns {Promise<{stale: string[], notes: string[], served: {bundle: string, digest: string} | null}>}
+ *          `stale` holds one sentence for each stale file, or the refusal of a
+ *          cluster.toml that cannot be rendered
  */
 export async function gatewayDrift(root) {
   try {
     const { cluster, lock, generatedBackends } = await lockedCluster(root);
     const { gateway, gatewayConfig } = await renderedFrom(root, () => renderGateway(cluster, generatedBackends, { warn: () => {} }));
+    const host = gatewayHost(cluster);
     return {
       stale: [staleDeclaration(root, lock, gateway), staleConfig(root, lock, gatewayConfig)].filter((problem) => problem !== null),
       notes: lackedBy(cluster, gateway),
+      served: host === null ? null : { bundle: host.name, digest: servedDigest({ gateway, gatewayConfig }) },
     };
   } catch (error) {
-    if (error instanceof ClusterGenerationError) return { stale: [error.message], notes: [] };
+    if (error instanceof ClusterGenerationError) return { stale: [error.message], notes: [], served: null };
     throw error;
   }
 }

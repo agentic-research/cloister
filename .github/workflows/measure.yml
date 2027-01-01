@@ -67,8 +67,8 @@ jobs:
         systemctl --user start podman.socket
         task image:load ENGINE=podman
         task smoke:compose-serves -- podman
-  edit:
-    name: edit
+  follow:
+    name: follow
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -118,7 +118,11 @@ jobs:
       run: task image:load
     - name: files
       run: |
-        mkdir -p /tmp/s5
+        git fetch -q --depth=1 origin d0e889edd24a61bedab758ad94b0b563fb2b83d0
+        mkdir -p /tmp/s5 /tmp/old
+        git archive d0e889edd24a61bedab758ad94b0b563fb2b83d0 | tar -x -C /tmp/old
+        ln -s "$PWD/node_modules" /tmp/old/node_modules
+        grep -c SERVED_LABEL cli/lib/cluster/compose-up.mjs; grep -c SERVED_LABEL /tmp/old/cli/lib/cluster/compose-up.mjs || true
         cat > /tmp/s5/cluster.toml <<'END_OF_FILE'
         [metadata]
         name = "edited"
@@ -152,26 +156,41 @@ jobs:
         kind = "health"
         path = "/health"
         END_OF_FILE
-        cat > /tmp/s5/edit.sh <<'END_OF_FILE'
-        # Whether a gateway that runs serves a route added to cluster.toml once `cluster generate` and `cluster up -d` have run again.
+        cat > /tmp/s5/follow.sh <<'END_OF_FILE'
+        # Whether a gateway that runs serves a route added to cluster.toml once `cluster generate` and `cluster up -d` have run again:
+        # with the command as it was (/tmp/old) and as it is now, and what the first `up` of the new one makes of a gateway the old one started.
         set +e
-        ROOT=$1; ENGINE=$2; D=/tmp/edited-$ENGINE; mkdir -p $D; cp /tmp/s5/cluster.toml $D/; export COMPOSE_CMD="$ENGINE compose"
+        NEW=$1; ENGINE=$2; export COMPOSE_CMD="$ENGINE compose"
         c() { node $ROOT/bin/cloister.mjs "$@" --dir $D; }
-        ask() { for p in /health /.well-known/interlace/index.json; do echo "  $p $(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://localhost:8787$p)"; done; }
-        ready() { for n in $(seq 40); do [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://localhost:8787/health)" = 200 ] && return; sleep 0.5; done; echo "  /health never answered 200"; $ENGINE ps -a; $ENGINE logs $(id) 2>&1 | tail -5; }
+        code() { curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://localhost:8787$1; }
+        ask() { echo "  /health $(code /health), /mcp $(code /mcp)"; }
+        ready() { for n in $(seq 60); do [ "$(code /health)" = 200 ] && return; sleep 0.5; done; echo "  /health never answered 200"; $ENGINE ps -a; $ENGINE logs $(id) 2>&1 | tail -5; }
         id() { $ENGINE ps -q --filter label=cloister.bundle=gateway | cut -c1-12; }
-        echo "== $ENGINE: as declared"; c cluster generate | tail -1 | cut -c1-200; c cluster up -d 2>&1 | tail -4 | cut -c1-200; ready; echo "  container $(id)"; ask
-        printf '\n[[routes]]\nkind = "wellKnownInterlace"\npath = "/.well-known/interlace/index.json"\n' >> $D/cluster.toml
-        echo "== $ENGINE: a route added, generated, and up again"; c cluster generate | tail -1 | cut -c1-200; c cluster up -d 2>&1 | tail -4 | cut -c1-200; ready; echo "  container $(id)"; ask
-        echo "  the declaration on the host names the page $(grep -c "well-known" $D/gateway/gateway.json) time(s)"
-        echo "== $ENGINE: the control, its container started again by hand"; $ENGINE restart -t 1 $(id) > /dev/null; ready; echo "  container $(id)"; ask
-        c cluster down --destroy 2>&1 | tail -1 | cut -c1-160
+        up() { c cluster up -d 2>&1 | grep -E "made anew|stale|refus|nothing was started|rror" | cut -c1-230 | sed 's/^/  said: /'; ready; echo "  container $(id)"; ask; }
+        route() { printf '\n[[routes]]\nkind = "mcp"\npath = "/mcp"\n\n[routes.mcp]\nbackends = []\n' >> $D/cluster.toml; c cluster generate > /dev/null; echo "  the declaration on the host names /mcp $(grep -c '"/mcp"' $D/gateway/gateway.json) time(s)"; }
+        for WHICH in before after; do
+          D=/tmp/edited-$WHICH; rm -rf $D; mkdir -p $D; cp /tmp/s5/cluster.toml $D/
+          [ $WHICH = before ] && ROOT=/tmp/old || ROOT=$NEW
+          echo "== $ENGINE, $WHICH: as declared"; c cluster generate > /dev/null; up
+          echo "== $ENGINE, $WHICH: up again, with nothing changed"; up
+          echo "== $ENGINE, $WHICH: a route added, generated, and up again"; route; up
+          if [ $WHICH = before ]; then
+            echo "== $ENGINE, $WHICH: the control, its container started again by hand"; $ENGINE restart -t 1 $(id) > /dev/null; ready; echo "  container $(id)"; ask
+            echo "== $ENGINE: the new command's first up of what the old one started"; ROOT=$NEW; up
+            echo "== $ENGINE: and its second"; up
+          else
+            echo "== $ENGINE, $WHICH: the route taken out, generated, and up again"; cp /tmp/s5/cluster.toml $D/; c cluster generate > /dev/null; up
+            echo "== $ENGINE, $WHICH: compose alone, as an operator may"; (cd $D && $ENGINE compose -f cluster.compose.yaml up -d 2>&1 | tail -2 | sed 's/^/  said: /'); ready; echo "  container $(id)"; ask
+            echo "== $ENGINE, $WHICH: and cloister again"; up
+          fi
+          c cluster down --destroy 2>&1 | tail -1 | cut -c1-160
+        done
         END_OF_FILE
     - name: docker
       run: |
-        bash /tmp/s5/edit.sh "$PWD" docker
+        bash /tmp/s5/follow.sh "$PWD" docker
     - name: podman's
       run: |
         systemctl --user start podman.socket
         task image:load ENGINE=podman > /tmp/load.log 2>&1 || tail -5 /tmp/load.log
-        bash /tmp/s5/edit.sh "$PWD" podman
+        bash /tmp/s5/follow.sh "$PWD" podman

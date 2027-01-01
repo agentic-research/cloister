@@ -523,7 +523,7 @@ export async function main(argv, deps = {}) {
     // The bundle that runs the gateway is given gateway/, which must be what
     // cluster.toml renders now, as the compose file must (ADR-0090 §4).
     const { gatewayDrift } = await import("../lib/cluster/generate.mjs");
-    const { stale, notes } = await gatewayDrift(root);
+    const { stale, notes, served } = await gatewayDrift(root);
     if (stale.length > 0) {
       for (const problem of stale) errLog(`cloister cluster up: ${problem}`);
       errLog("cloister cluster up: nothing was started");
@@ -532,7 +532,7 @@ export async function main(argv, deps = {}) {
     for (const note of notes) errLog(`cloister cluster up: ${note}`);
     const { composeUp } = await import("../lib/cluster/compose-up.mjs");
     return await composeUp(
-      { root, file, compose, detach: args.detach, locked: args.locked },
+      { root, file, compose, detach: args.detach, locked: args.locked, served },
       { log, errLog, spawn: spawnImpl, env: deps.env ?? process.env, ...(deps.exec ? { exec: deps.exec } : {}) },
     );
   }
