@@ -128,6 +128,9 @@ test("a plan of databases that are not made yet shows them by what its configura
 });
 
 test("a database whose ID a plan does not give may be the declared one, where its project is the declared one's", async () => {
+  // It may be another of these inputs too, and is listed beside them.
+  const { sections } = await reportOf(firstPlan());
+  assert.deepEqual(named(sections.map((s) => ({ ...s, name: s.title })), "Databases").resources.map((r) => r.instance.id), ["ledger", "orders", ""]);
   const how = '"trial" dials a Cloud SQL instance of project "example-project" whose ID these inputs do not give (referenced by configuration in env INSTANCE_CONNECTION_NAME)';
   const unset = 'undeclared trial env "INSTANCE_CONNECTION_NAME" in env prod: the workload sets it, and the bundle declares no such variable';
   // One whose region is given, and whose ID is not, has no connection name either.
@@ -410,15 +413,16 @@ test("the JSON output has the database in `cloudSql`, with no port of a dial, an
   const report = await reportOf(plan(), (d) => { d.connections = d.connections.filter((c) => c.from !== "report"); bundleIn(d, "report").external.args = []; });
   const { findings, declaredConnections, ...rest } = await declaredReport(report);
   const NO_SERVICE = { name: "", namespace: "", port: 0 };
+  const cloudRun = { name: "", region: "", projectNumber: "", project: "" };
   const api = { from: "api", to: "", name: "db", env: "prod", service: NO_SERVICE, cloudSql: { instance: `${PLACE}orders`, port: 5432 } };
   assert.deepEqual(declaredConnections.find((c) => c.from === "api"), api);
   assert.deepEqual(findings.find((f) => f.subject.connection?.from === "api").subject.connection, api);
   // No resource here is the database that "report" dials.
-  const dial = { from: "report", to: "", section: "", by: "address", where: "args", service: NO_SERVICE, cloudSql: { instance: `${PLACE}archive`, port: 0 } };
+  const dial = { from: "report", to: "", section: "", by: "address", where: "args", service: NO_SERVICE, cloudSql: { instance: `${PLACE}archive`, port: 0 }, cloudRun };
   assert.deepEqual(findings.filter((f) => f.subject.dial).map((f) => f.subject.dial), [dial]);
   const resources = rest.sections.flatMap((s) => s.resources);
   assert.deepEqual(named(resources, "report").dials, [dial]);
-  assert.deepEqual(named(resources, "admin").dials, [{ from: "admin", to: "orders", section: "Databases", by: "address", where: "env DB_HOST", service: NO_SERVICE, cloudSql: { instance: `${PLACE}orders`, port: 0 } }]);
+  assert.deepEqual(named(resources, "admin").dials, [{ from: "admin", to: "orders", section: "Databases", by: "address", where: "env DB_HOST", service: NO_SERVICE, cloudSql: { instance: `${PLACE}orders`, port: 0 }, cloudRun }]);
   // One that the plan does not name whole has no connection name to give.
   assert.deepEqual(named(resources, "trial").dials.map(({ to, section, cloudSql }) => ({ to, section, cloudSql })), [{ to: "", section: "Databases", cloudSql: { instance: "", port: 0 } }]);
   const text = renderReport(report);

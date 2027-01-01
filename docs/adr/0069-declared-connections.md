@@ -280,7 +280,8 @@ bundle differs for it: its texts name the connection, as
    where the inputs or `cluster.toml` have that name, or the list of the
    instances whose sockets Cloud Run puts in the program's container. A plan's
    reference to the instance is one too, since the value may be known only after
-   apply.
+   apply. The instance may be one that the configuration makes, or one that it
+   looks up ([ADR-0073](0073-resource-facts-are-imported-never-granted.md)).
 6. **An instance is known by its project and its ID.** The ID is "used to
    uniquely identify your instance within the project" ([instance
    settings](https://docs.cloud.google.com/sql/docs/postgres/instance-settings)),
@@ -318,7 +319,9 @@ a `cloudRun` target, a service cloister does not place; and §3's `database` and
 
 Two plans that OpenTofu rendered of one configuration hold the reading
 (`test/fixtures/terraform/google-database.tf`): the first one, before its
-databases are made, and one after.
+databases are made, and one after. A plan and a state of another do so for
+databases that it looks up
+(`test/fixtures/terraform/google-looked-up-databases/main.tf`).
 
 ### 2. Rules
 

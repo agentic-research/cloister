@@ -18,6 +18,7 @@
       "report": {
         "section": "Cloud Run services", "show": ["location", "ingress"],
         "address": ["uri", "urls"],
+        "cloudRun": { "project": "project", "region": "location" },
         "dials": [
           { "list": "env", "value": "value", "label": "name", "prefix": "env" },
           { "list": "containers", "strings": "args", "prefix": "args" },
@@ -69,7 +70,7 @@
     },
     "google_cloud_run_service": {
       "name": "name",
-      "read": ["location", "template.spec.service_account_name"],
+      "read": ["location", "template.spec.service_account_name", "status.url"],
       "ids": ["project", "id"],
       "maps": ["metadata.annotations", "template.metadata.annotations"],
       "referenceAttrs": ["template"],
@@ -85,6 +86,8 @@
       "report": {
         "section": "Cloud Run services",
         "show": ["location"],
+        "address": "status.url",
+        "cloudRun": { "project": "project", "region": "location" },
         "dials": [
           { "list": "env", "value": "value", "label": "name", "prefix": "env" },
           { "list": "containers", "strings": "args", "prefix": "args" },
@@ -250,11 +253,18 @@
         }
       }
     },
+    "data.google_sql_database_instance": { "like": "google_sql_database_instance" },
     "google_cloud_tasks_queue": {
       "name": "name",
       "read": ["location"],
       "ids": ["project"],
       "report": { "section": "Queues", "show": ["location"] }
-    }
+    },
+    "google_project": {
+      "name": "project_id",
+      "read": ["number"],
+      "project": { "number": "number" }
+    },
+    "data.google_project": { "like": "google_project" }
   }
 }

@@ -731,6 +731,41 @@ for, and its `env` rule what each means:
   beside its value now. An empty list beside an empty list marks nothing, and
   beside anything else it is still one that cannot be read.
 
+**Amendment (2027-01-01): what a configuration looks up is read where a mapping
+names it.** The reader skipped every data source, since one is a lookup and not
+a resource that the configuration owns. One of them shows what no resource does,
+the number of a project that is made elsewhere
+([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4,
+amendment of the same date). So:
+
+- **A mapping names a data source as Terraform begins its address,
+  `data.<type>`.** It is held to what the provider's schema says of its data
+  sources, which that schema has apart from its resources. The projection that
+  cloister keeps has both.
+- **A plan has the ones it has read in `prior_state`, and a state has them among
+  its values.** A plan's planned values have none of them.
+- **Of a data source that no mapping names, nothing is read.** One may hold a
+  credential: a plan has the access token that `google_client_config` gives. Nor
+  is it counted as a resource that was not read, since it is none of the
+  configuration's.
+- **A database that Cloud SQL runs is read so too**
+  (`data.google_sql_database_instance`), by the entry of one that is made here.
+  Another configuration may have made it, and a program is given its address
+  from what this one looks up. Several resources may be one database: made here
+  and looked up as well, or looked up by two files. It is one then, listed once,
+  at each address that any of them shows. The provider marks the password of a
+  database that is made here sensitive, and not that of one that is looked up.
+  Neither is read.
+- **`project`, on an entry,** says that its resource is a project of Google's,
+  whose ID is the name that the entry reads. It names the attribute that has the
+  number.
+- **`cloudRun`, in an entry's `report`,** says that its resource is a service
+  that Cloud Run runs, whose name is the one that the entry reads. It names
+  where the project and the region are.
+- **A path may go into an attribute that the provider types as an object, or as
+  a list of them.** A service of the first version of Cloud Run's API has its
+  own address in such a one, its `status`. That address is read now.
+
 ## What exists today
 
 | Part | State |
@@ -756,6 +791,7 @@ for, and its `env` rule what each means:
 | A plan that failed, refused; one that says it is not complete, said to be so (in the amendment of 2026-12-04) | built |
 | A database that Cloud SQL runs, by its addresses, its sockets and its connection name (amendment of 2027-01-01) | built |
 | Where a row's value comes from, and the names of a Secret Manager secret (amendment of 2027-01-01) | built |
+| What a configuration looks up, where a mapping names it: a project's ID and number, a database that Cloud SQL runs (amendment of 2027-01-01) | built |
 | Other providers | not built |
 | Target resolution from facts; emitting a policy fragment | not built; each needs its own decision |
 

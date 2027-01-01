@@ -13,6 +13,7 @@
 
 import { connectionToken } from "../cluster/connections.mjs";
 import { addressesIn, clusterService, tokenForm } from "../cluster/manifest-addresses.mjs";
+import { cloudRunCalled } from "./cloud-run.mjs";
 import { instanceCalled } from "./cloud-sql.mjs";
 
 /** "a", "a and b", "a, b, and c". */
@@ -22,7 +23,7 @@ const LIST = new Intl.ListFormat("en");
  * The texts of one workload, which is drafted from the placement `env`.
  *
  * `run` is what it is started with, and knows what an address reaches
- * (`reaches`, `isOwn`, `instanceAt`, `instancesIn`). `called` gives the bundle
+ * (`reaches`, `isOwn`, `cloudRunAt`, `instanceAt`, `instancesIn`). `called` gives the bundle
  * that a workload is drafted as, by its name, and `connectionTo` the connection
  * drafted to one: `{name, appProtocol, port}`, where `port` is the number it is
  * dialled at in `env`, or undefined where none is drafted. `connectionToInstance`
@@ -53,7 +54,9 @@ export function draftedTexts({ run, env, called, connectionTo, connectionToInsta
     if (to === null) {
       if (run.isOwn(address.host)) return { stays: "its own address, which no connection gives" };
       const named = clusterService(address.host);
-      return named === null ? null : { stays: `an address of Service "${named.service}" in namespace "${named.namespace}", and these inputs do not show which workload answers there` };
+      if (named !== null) return { stays: `an address of Service "${named.service}" in namespace "${named.namespace}", and these inputs do not show which workload answers there` };
+      const service = run.cloudRunAt(`http://${address.host}`);
+      return service === null ? null : { stays: `an address of ${cloudRunCalled(service)}, which these inputs do not show to be one of theirs` };
     }
     const bundle = `"${called(to)}"`;
     // Not every platform's workload answers to its name with the root's dot.

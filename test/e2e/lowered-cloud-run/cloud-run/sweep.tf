@@ -13,7 +13,7 @@
 # For you to provide:
 #   - var.region: the region it runs in
 #   - var.subnetwork: a subnetwork of that region with Private Google Access
-#   - var.project_number: the number of its project, which is in the address of "ledger"
+#   - the right to read its project, by the Cloud Resource Manager API: the project's number is in the address of "ledger"
 #   - the service "shop-ledger", which is "ledger" there, in the same project and region: make it before you apply this
 #
 # Applying this makes the job and does not run it: `gcloud run jobs execute sweep` does.
@@ -27,6 +27,9 @@
 #
 # It starts as the user that its image names. Nothing here takes root's rights from an image that
 # names none (ADR-0078 §11).
+
+# Its number is in the address of "ledger".
+data "google_project" "sweep" {}
 
 resource "google_service_account" "sweep" {
   account_id   = "sweep-cloud-run"
@@ -55,7 +58,7 @@ resource "google_cloud_run_v2_job" "sweep" {
         image = "us-docker.pkg.dev/example-project/shop/sweep@sha256:99c6b4bb4a1e1df3f0b3752168c89358794d02258ebebc26bf21c29399011a85"
         args = [
           "--store=${google_cloud_run_v2_service.store.uri}",
-          "--ledger=https://shop-ledger-${var.project_number}.${var.region}.run.app",
+          "--ledger=https://shop-ledger-${data.google_project.sweep.number}.${var.region}.run.app",
         ]
 
         resources {

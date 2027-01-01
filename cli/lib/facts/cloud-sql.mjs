@@ -70,6 +70,19 @@ export function sameInstance(a, b) {
   return [a.project, b.project, a.id, b.id].includes("") ? null : true;
 }
 
+/**
+ * A function that gives the first of `facts` that is the same instance as the
+ * one it is given, or that one itself. A configuration may make an instance and
+ * look it up too, and two files of it may each look one up.
+ */
+export function firstOfEach(facts) {
+  const instances = facts.map((fact) => ({ fact, instance: instanceOf(fact) })).filter(({ instance }) => instance !== null);
+  return (fact) => {
+    const instance = instanceOf(fact);
+    return (instance === null ? undefined : instances.find((one) => sameInstance(one.instance, instance))?.fact) ?? fact;
+  };
+}
+
 /** The connection names of the instances among `facts`, where the inputs give all of one. */
 export const connectionNames = (facts) => facts.map(instanceOf).filter((instance) => instance !== null).map(connectionNameOf).filter((name) => name !== "");
 

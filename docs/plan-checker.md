@@ -225,6 +225,42 @@ gateway's host alone, whose env row says that it reads a secret: its row names
 the variable that holds the secret, with no key. A microVM and a Worker each
 refuse a secret row.
 
+## The address of a Cloud Run service
+
+Google gives a service two addresses. One has a part that Google chooses, so a
+plan has it only once the service is made. The other can be written down before
+([HTTPS
+requests](https://docs.cloud.google.com/run/docs/triggering/https-request)):
+
+```
+https://<service>-<project number>.<region>.run.app
+```
+
+The check reads which service that one names, so a connection given by it is
+`evidenced` on the first plan. For that, the plan has to show whose number it
+is. It does where the configuration looks the project up:
+
+```hcl
+data "google_project" "this" {}
+```
+
+A file that `cloister cluster lower` writes for Cloud Run does so, where it has
+such an address.
+
+It also does where the configuration has made the project (`google_project`), or
+a service in it, already. Otherwise the connection is `unknown` until the first
+apply, and the finding says that the number is missing.
+
+An address of another service than a variable is bound to is `contradicted`, and
+so is one of a service with the same name in another region or another project.
+A service that is not in the plan is listed with what dials it, and not judged:
+another configuration may make it, and `cluster.toml` has no way to declare it
+yet. An address with a traffic tag (`<tag>---<service>-…`) is not read.
+
+The full name of a secret may have the number of its project in it too:
+`projects/<number>/secrets/<id>`. Where the plan shows whose number it is, that
+is the same secret as `projects/<project>/secrets/<id>`.
+
 ## A database that Cloud SQL runs
 
 A system may run its database in a container on a local cluster, and use Cloud
@@ -272,11 +308,13 @@ value = "${CLOISTER_CONNECTION_PORT_db}"
 The connection is `evidenced` where the plan gives the program the instance: one
 of its addresses, the directory of its socket (`/cloudsql/<connection name>`),
 its connection name, or its socket by the service's own list of Cloud SQL
-instances. A plan that makes the instance knows no address of it yet. The
-connection is then `evidenced` by what the configuration refers to, and the
-variable is `unknown` until the instance is made. Another instance's address is
-`contradicted`, and so is a connection whose protocol the instance does not
-speak. A database that no connection reaches is `undeclared`.
+instances. A plan that looks the instance up
+(`data "google_sql_database_instance"`) shows its addresses before anything is
+applied. One that makes it knows no address of it yet: the connection is then
+`evidenced` by what the configuration refers to, and the variable is `unknown`
+until the instance is made. Another instance's address is `contradicted`, and so
+is a connection whose protocol the instance does not speak. A database that no
+connection reaches is `undeclared`.
 
 A draft writes the connection where the plan gives the instance's whole
 connection name and what it runs. Where it writes none, the draft's header says
