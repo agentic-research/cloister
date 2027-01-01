@@ -15,15 +15,20 @@
 // gives a service of that name. The number of its project is in that one, so the
 // file looks the project up.
 //
-// What the module is given, such as its region, is a variable for its operator
-// to declare, and the file's header names each.
+// A database that Cloud SQL runs is dialled at the address it has in a network
+// of its operator's. The same module may make that database, and no variable can
+// hold what the module makes. So the address is a local value, which can.
+//
+// What else the module is given, such as its region, is a variable. The file's
+// header names each, for the operator to write.
 
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { httpVersionsOf } from "../app-protocol.mjs";
 import { isLocalBuild, parseImageRef } from "../oci-artifact.mjs";
 import {
-  addressPieces, connectionsNamedIn, envSource, isBundleTarget, isExposed, listenAddresses, placementFor, placementManifest, placementName, portsFor, secretIn, targetLabel,
+  addressPieces, cloudSqlOf, connectionsNamedIn, envSource, instanceLabel, isBundleTarget, isExposed, listenAddresses, placementFor, placementManifest, placementName, portsFor, secretIn,
+  targetLabel,
 } from "./connections.mjs";
 import { placedEnvRows } from "./hosts.mjs";
 import { addressInSecret, addressesOf, boundTo, headerOf, limitsOf, requireWorkload, workloadImage } from "./lowered-file.mjs";
@@ -114,6 +119,13 @@ function servedPort(bundle, env) {
   return { ...port, wire: WIRES[version] };
 }
 
+/** What the bundle called `from` calls in `env`, each with the connection that reaches it. */
+const calledBy = (from, { connections, env }) => connections.filter((c) => c.from === from)
+  .flatMap((c) => c.targets.filter((t) => t.env === env).map((target) => ({ connection: c.name, target })));
+
+/** The databases that Cloud SQL runs among them: nothing else that is no bundle may be called from here (`assertUnplacedTarget`). */
+const databasesOf = (bundle, at) => calledBy(bundle.name, at).filter(({ target }) => !isBundleTarget(target)).map(({ connection, target }) => ({ connection, ...cloudSqlOf(target) }));
+
 /**
  * The bundles that `bundle` calls in `env`, each with the connection that
  * reaches it. There is one, since a service has one port and no two connections
@@ -127,19 +139,15 @@ function servedPort(bundle, env) {
  */
 function calleesOf(bundle, { byName, connections, env }) {
   const moduleOf = (b) => (placementFor(b, env) === "cloudRun" && placementManifest(b, env) !== "" ? posix.dirname(placementManifest(b, env)) : null);
-  const called = (name) => connections.filter((c) => c.from === name).flatMap((c) => {
-    const target = c.targets.find((t) => t.env === env);
-    return target ? [{ connection: c.name, target }] : [];
-  });
+  const called = (name) => calledBy(name, { connections, env }).filter(({ target }) => isBundleTarget(target));
   const home = moduleOf(bundle);
   const reaches = (from, to, seen = new Set([from])) => called(from).some(({ target }) => {
-    if (!isBundleTarget(target) || seen.has(target.bundle) || moduleOf(byName.get(target.bundle)) !== home) return false;
+    if (seen.has(target.bundle) || moduleOf(byName.get(target.bundle)) !== home) return false;
     seen.add(target.bundle);
     return target.bundle === to || reaches(target.bundle, to, seen);
   });
   return called(bundle.name).map(({ connection, target }) => {
     const said = `bundle "${bundle.name}": connection "${connection}" reaches ${targetLabel(target)}`;
-    if (!isBundleTarget(target)) throw new Error(`${said} in env "${env}", and nothing lowers such a connection for Cloud Run yet`);
     const callee = byName.get(target.bundle);
     const kind = placementFor(callee, env);
     if (kind !== "cloudRun") {
@@ -170,24 +178,33 @@ function addressOf({ bundle, name, first }, project) {
   return { URL: first ? [expression(uri)] : ["https://", ...predicted], HOST: host, PORT: [String(REACHED)], ADDR: [...host, `:${REACHED}`] };
 }
 
+/** What the module has of a database's host: a local value that its operator writes, by the instance's connection name. */
+const databaseHost = (instance) => `local.cloud_sql_hosts["${instance}"]`;
+
+/** The address of a database, in the same pieces. Its wire has no URL form (`noUrlForm`). */
+function databaseAddress({ instance, port }) {
+  const host = expression(databaseHost(instance));
+  return { HOST: [host], PORT: [String(port)], ADDR: [host, `:${port}`] };
+}
+
 /**
  * What the program of `bundle` is started with: its command and arguments, and
- * a block for each variable, each address in them as `callees` are reached.
+ * a block for each variable, with each connection's address as `dialled` has it.
  * `literal`, `bound`, `unset` and `secrets` are what the header says of them.
- * `reads` is the secrets it is given, and `numbered` the bundles in whose
- * address here is the number of their project, each once.
+ * `reads` is the secrets it is given, and `hosts` the connections whose host is
+ * in a text of it.
  */
-function startOn(bundle, { callees, env, kind, listen }) {
+function startOn(bundle, { dialled, env, kind, listen }) {
   const where = `bundle "${bundle.name}"`;
   const { external } = bundle.kind;
   const addresses = listenAddresses(bundle, env);
   const pieces = (declared, what) => addressPieces(declared, `${where} ${what}`, addresses);
-  const numbered = new Set();
-  const reached = (connection, what) => {
-    const callee = callees.find((c) => c.connection === connection);
-    if (!callee) throw new Error(`${where} ${what}: connection "${connection}" has no target for env "${env}"`);
-    if (!callee.first) numbered.add(callee.bundle);
-    return addressOf(callee, localName(bundle.name));
+  const hosts = new Set();
+  const reached = (connection, form, what) => {
+    const address = dialled.get(connection);
+    if (!address) throw new Error(`${where} ${what}: connection "${connection}" has no target for env "${env}"`);
+    if (form !== "PORT") hosts.add(connection);
+    return address[form];
   };
   const written = (all, what) => {
     const problem = textProblem(all.map((piece) => (typeof piece === "string" ? piece : "-")).join(""));
@@ -196,14 +213,15 @@ function startOn(bundle, { callees, env, kind, listen }) {
   };
   const text = (declared, what) => written(pieces(declared, what).flatMap((piece, i, all) => {
     if (typeof piece === "string") return [piece];
-    const scheme = PLAIN_URL.exec(all[i - 1])?.[1].toLowerCase();
+    // Of what it dials, a service has a URL.
+    const scheme = dialled.get(piece.connection)?.URL && PLAIN_URL.exec(all[i - 1])?.[1].toLowerCase();
     if (scheme) {
       throw new Error(
         `${where} ${what} dials connection "${piece.connection}" by ${scheme}, which has no TLS, and a Cloud Run service is reached by https alone` +
           (scheme === "http" ? `. Write \${CLOISTER_CONNECTION_URL_${piece.connection}} in place of the scheme and the address: it is the whole URL, with each placement's own scheme` : ""),
       );
     }
-    return reached(piece.connection, what)[piece.form];
+    return reached(piece.connection, piece.form, what);
   }), what);
 
   const said = { literal: [], bound: [], unset: [], secrets: [] };
@@ -243,14 +261,14 @@ function startOn(bundle, { callees, env, kind, listen }) {
           `${key === "latest" ? ", read when an instance starts" : ""}. Its value is not in cluster.toml${addressInSecret(row, named)}`,
       );
     } else if (source === "connection") {
-      rows.push({ type: "env", body: [["name", row.name], ["value", written([...reached(row.connection, what).URL, row.path ?? ""], what)]] });
+      rows.push({ type: "env", body: [["name", row.name], ["value", written([...reached(row.connection, "URL", what), row.path ?? ""], what)]] });
       said.bound.push(`env ${row.name}: ${boundTo(row)}`);
     } else {
       rows.push({ type: "env", body: [["name", row.name], ["value", text(row.value ?? "", what)]] });
       tell(`env ${row.name}`, named);
     }
   }
-  return { command: external.entryPoint ? [written([external.entryPoint], "entryPoint")] : [], args, rows, reads: [...reads], numbered: [...numbered], said };
+  return { command: external.entryPoint ? [written([external.entryPoint], "entryPoint")] : [], args, rows, reads: [...reads], hosts, said };
 }
 
 /**
@@ -277,23 +295,30 @@ export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {},
   const unnamed = dnsLabelProblem(container);
   if (unnamed) throw new Error(`${where}: its placement row for env "${env}" calls its container ${JSON.stringify(container)}, and Cloud Run takes a DNS label: it ${unnamed}`);
   const port = kind === "job" ? null : servedPort(bundle, env);
+  const id = localName(bundle.name);
   const callees = calleesOf(bundle, { byName: new Map(bundles.map((b) => [b.name, b])), connections, env });
+  const databases = databasesOf(bundle, { connections, env });
+  const dialled = new Map([...callees.map((c) => [c.connection, addressOf(c, id)]), ...databases.map((d) => [d.connection, databaseAddress(d)])]);
+  const { command, args, rows, reads, hosts, said } = startOn(bundle, { dialled, env, kind, listen: port?.listen });
   const inward = callees.filter((c) => c.inside).map((c) => c.bundle);
-  const { command, args, rows, reads, numbered, said } = startOn(bundle, { callees, env, kind, listen: port?.listen });
+  const numbered = callees.filter((c) => !c.first && hosts.has(c.connection)).map((c) => c.bundle);
+  const instances = LIST.format(databases.map((d) => instanceLabel(d.instance)));
   const limits = limitsOf(bundle);
 
   // An image is named by a tag or by a digest there, never by both.
   const { registry, repository, digest } = parseImageRef(image);
-  const id = localName(bundle.name);
   const resource = (type, label, body, note) => ({ type: "resource", labels: [type, label], note, body });
   const member = ["member", expression(`google_service_account.${id}.member`)];
   const run = [
     ["service_account", expression(`google_service_account.${id}.email`)],
-    ...(inward.length
+    ...(inward.length || databases.length
       ? [{
         type: "vpc_access",
-        note: [`${listed(inward)} ${inward.length === 1 ? "answers" : "answer"} only what comes by the project's network.`],
-        body: [["egress", "ALL_TRAFFIC"], { type: "network_interfaces", body: [["subnetwork", expression("var.subnetwork")]] }],
+        note: [
+          ...(inward.length ? [`${listed(inward)} ${inward.length === 1 ? "answers" : "answer"} only what comes by the project's network.`] : []),
+          ...(databases.length ? [`It dials ${instances} at a private address.`] : []),
+        ],
+        body: [["egress", inward.length ? "ALL_TRAFFIC" : "PRIVATE_RANGES_ONLY"], { type: "network_interfaces", body: [["subnetwork", expression("var.subnetwork")]] }],
       }]
       : []),
     {
@@ -354,7 +379,10 @@ export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {},
     unwritten: said.unset,
     provide: [
       "var.region: the region it runs in",
-      ...(inward.length ? ["var.subnetwork: a subnetwork of that region with Private Google Access"] : []),
+      ...(inward.length || databases.length
+        ? [`var.subnetwork: a subnetwork of that region${inward.length ? " with Private Google Access" : ""}${databases.length ? `, in the network that has a private address for ${instances}` : ""}`]
+        : []),
+      ...databases.filter((d) => hosts.has(d.connection)).map((d) => `${databaseHost(d.instance)}: that instance's address there, or a name for it`),
       ...(numbered.length ? [`the right to read its project, by the Cloud Resource Manager API: the project's number is in the address of ${listed(numbered)}`] : []),
       ...callees.filter((c) => !c.beside).map((c) => `the service "${c.name}", which is "${c.bundle}" there, in the same project and region: make it before you apply this`),
       ...said.secrets,
