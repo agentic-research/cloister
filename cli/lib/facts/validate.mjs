@@ -370,13 +370,21 @@ function checkReport(type, entry, types = {}, attributes = {}) {
       throw new Error(`mapping: ${type}.report address "${addresses.join(", ")}" is not in its "read" or "strings" list`);
     }
     // `dials`: where this resource's own strings may name another resource's
-    // address. Each names one of the entry's lists and a field that list reads.
+    // address. Each names one of the entry's lists and a field that list
+    // reads. One that `names` what it holds, Cloud SQL instances, holds their
+    // connection names alone, and may be a key of one of the entry's maps.
     const lists = new Map((entry.lists ?? []).map((list) => [list.path.split(".").pop(), list]));
     for (const dial of report.dials ?? []) {
-      if (!isRecord(dial) || !isText(dial.prefix) || !lists.has(dial.list)) {
-        throw new Error(`mapping: ${type}.report dials needs a "prefix" and a "list" the entry reads`);
+      const ofMap = isRecord(dial) && dial.map !== undefined;
+      if (!isRecord(dial) || !isText(dial.prefix) || !(ofMap ? (entry.maps ?? []).includes(dial.map) : lists.has(dial.list))) {
+        throw new Error(`mapping: ${type}.report dials needs a "prefix" and a "list" the entry reads, or one of its "maps"`);
       }
-      onlyKeys(dial, ["list", "value", "label", "strings", "prefix"], `${type}.report dials`);
+      onlyKeys(dial, ofMap ? ["map", "key", "names", "prefix"] : ["list", "value", "label", "strings", "names", "prefix"], `${type}.report dials`);
+      if (dial.names !== undefined && dial.names !== "cloudSql") throw new Error(`mapping: ${type}.report dials names "${dial.names}", and can name cloudSql alone`);
+      if (ofMap) {
+        if (!isText(dial.key) || dial.names === undefined) throw new Error(`mapping: ${type}.report dials on map "${dial.map}" needs a "key", and "names" for what it holds`);
+        continue;
+      }
       const list = lists.get(dial.list);
       for (const key of ["value", "label"]) {
         if (dial[key] !== undefined && !(list.read ?? []).includes(dial[key])) {

@@ -2,7 +2,7 @@
 //
 // A database that Cloud SQL runs, as a plan or a state shows it (ADR-0069 §1,
 // amendment of 2027-01-01): which instance a resource is, which ones a text
-// names, and whether two are one.
+// names, whether two are one, and the connection that is drafted to one.
 //
 // An instance is `{project, region, id}`, each "" where the inputs do not give
 // it. Its ID is "used to uniquely identify your instance within the project"
@@ -13,7 +13,7 @@
 // connection name nor an address.
 
 import { ownMember } from "../../../src/wire/json-object.ts";
-import { CLOUD_SQL_SOCKETS, instanceLabel } from "../cluster/connections.mjs";
+import { CLOUD_SQL_SOCKETS, connectionToken, instanceLabel } from "../cluster/connections.mjs";
 import { addressesIn } from "../cluster/manifest-addresses.mjs";
 import { instanceNameProblem } from "../cluster/names.mjs";
 import { entryOf } from "./facts.mjs";
@@ -69,18 +69,29 @@ export function sameInstance(a, b) {
   return [a.project, b.project, a.id, b.id].includes("") ? null : true;
 }
 
+/** The connection names of the instances among `facts`, where the inputs give all of one. */
+export const connectionNames = (facts) => facts.map(instanceOf).filter((instance) => instance !== null).map(connectionNameOf).filter((name) => name !== "");
+
+/** What `instance` runs (`engineOf`), by the one of a report's resources that is it. Null where none is, or its version is not given. */
+export const engineAmong = (resources, instance) => resources.find((r) => r.instance && sameInstance(r.instance, instance))?.engine ?? null;
+
 /**
- * The instances `text` names: each whose socket's directory it holds, whatever
- * the inputs have, and each of `known`, connection names, that it holds.
+ * The instances `text` names, as `{instance, at, end, socket}`: each whose
+ * socket's directory it holds, whatever the inputs have, and each of `known`,
+ * connection names, that it holds by itself.
  */
 export function instancesIn(text, known) {
-  const names = new Set([...text.matchAll(SOCKET)].map(([, name]) => name));
+  const found = [...text.matchAll(SOCKET)]
+    .map((match) => ({ instance: instanceNamed(match[1]), at: match.index, end: match.index + match[0].length, socket: true }))
+    .filter(({ instance }) => instance !== null);
   for (const name of known) {
     for (let at = text.indexOf(name); at !== -1; at = text.indexOf(name, at + 1)) {
-      if (!MORE_OF_A_NAME.test((text[at - 1] ?? "") + (text[at + name.length] ?? ""))) names.add(name);
+      const end = at + name.length;
+      if (MORE_OF_A_NAME.test((text[at - 1] ?? "") + (text[end] ?? "")) || found.some((f) => f.at < at && at < f.end)) continue;
+      found.push({ instance: instanceNamed(name), at, end, socket: false });
     }
   }
-  return [...names].map(instanceNamed).filter((instance) => instance !== null);
+  return found;
 }
 
 /**
@@ -92,4 +103,30 @@ export function instanceAt(host, addressed) {
   if (host.startsWith(CLOUD_SQL_SOCKETS)) return instanceNamed(host.slice(CLOUD_SQL_SOCKETS.length));
   const there = addressed.get(addressesIn(host)[0]?.host) ?? [];
   return there.length === 1 ? instanceOf(there[0]) : null;
+}
+
+/**
+ * The connection to an instance of the bundle that is drafted of its caller, as
+ * `{connection}`, or as `{not}`, why there is none and what to write by hand.
+ *
+ * `from` is the bundle, placed `kind` in `env`, `engine` what the instance runs
+ * (`engineAmong`), and `taken` the names of the connections `from` has.
+ */
+export function draftedConnection(instance, { from, env, kind, engine, taken }) {
+  // The parser takes such a target of no other placement yet.
+  if (kind !== "cloudRun") return { not: `only a bundle placed cloudRun may dial a database Cloud SQL runs, and "${from}" is placed ${kind}` };
+  const unsaid = ["project", "region"].filter((part) => instance[part] === "").concat(instance.id === "" ? ["ID"] : []);
+  const why = unsaid.length > 0 ? `these inputs do not give its ${unsaid.join(" and ")}, which its connection name has`
+    : engine === null ? "these inputs do not say what it runs"
+      : engine.appProtocol === undefined ? `it runs ${engine.version}, and the label of what that speaks is a vendor's`
+        : taken.includes(instance.id) ? `"${from}" has a connection named "${instance.id}"`
+          : null;
+  const { appProtocol = "<its label>", port = "<its port>" } = engine ?? {};
+  if (why === null) return { connection: { from, name: instance.id, appProtocol, targets: [{ env, cloudSql: { instance: connectionNameOf(instance), port } }] } };
+  const name = instance.id === "" || taken.includes(instance.id) ? "<a name>" : instance.id;
+  const named = ["project", "region", "id"].map((part) => instance[part] || `<its ${part === "id" ? "ID" : part}>`).join(":");
+  return {
+    not: `${why}. Write it by hand: a connection named "${name}" with appProtocol = "${appProtocol}", whose target for env = "${env}" has ` +
+      `cloudSql = { instance = "${named}", port = ${port} }, and ${connectionToken("HOST", name)} where the program is given its host`,
+  };
 }

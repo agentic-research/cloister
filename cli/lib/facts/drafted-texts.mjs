@@ -5,13 +5,15 @@
 //
 // A bundle's args and an env row's value are one text for every environment, and
 // the address of what it calls is another in each. So where a text of the inputs
-// has the address of a drafted workload, the draft has the connection to it there
-// (`${CLOISTER_CONNECTION_ADDR_db}`, ADR-0078 §5), and each placement writes its
-// own address in. An address that no connection gives stays the text it is,
-// which is right in one environment, and the draft says so.
+// has the address of a drafted workload, or of a database Cloud SQL runs, the
+// draft has the connection to it there (`${CLOISTER_CONNECTION_ADDR_db}`,
+// ADR-0078 §5), and each placement writes its own address in. An address that no
+// connection gives stays the text it is, which is right in one environment, and
+// the draft says so.
 
 import { connectionToken } from "../cluster/connections.mjs";
 import { addressesIn, clusterService, tokenForm } from "../cluster/manifest-addresses.mjs";
+import { instanceCalled } from "./cloud-sql.mjs";
 
 /** "a", "a and b", "a, b, and c". */
 const LIST = new Intl.ListFormat("en");
@@ -20,19 +22,33 @@ const LIST = new Intl.ListFormat("en");
  * The texts of one workload, which is drafted from the placement `env`.
  *
  * `run` is what it is started with, and knows what an address reaches
- * (`reaches`, `isOwn`). `called` gives the bundle that a workload is drafted as,
- * by its name, and `connectionTo` the connection drafted to one:
- * `{name, appProtocol, port}`, where `port` is the number it is dialled at in
- * `env`, or undefined where none is drafted.
+ * (`reaches`, `isOwn`, `instanceAt`, `instancesIn`). `called` gives the bundle
+ * that a workload is drafted as, by its name, and `connectionTo` the connection
+ * drafted to one: `{name, appProtocol, port}`, where `port` is the number it is
+ * dialled at in `env`, or undefined where none is drafted. `connectionToInstance`
+ * gives the one to a database Cloud SQL runs.
  */
-export function draftedTexts({ run, env, called, connectionTo }) {
+export function draftedTexts({ run, env, called, connectionTo, connectionToInstance }) {
+  /** What stands for `address`, which is `whose`, by the connection to it: as `standsFor`. */
+  const byConnection = (address, whose, connection) => {
+    if (connection === undefined) return { stays: `the address of ${whose}, which it has no drafted connection to` };
+    const form = tokenForm(address, connection.appProtocol);
+    if (form === "ADDR" && address.port !== connection.port) {
+      return { stays: `the address of ${whose} at port ${address.port}, and connection "${connection.name}" is dialled at ${connection.port}` };
+    }
+    const { scheme, port, at, end } = address;
+    return { form, connection: connection.name, scheme, port, at: form === "URL" ? at - `${scheme}://`.length : at, end };
+  };
+
   /**
    * What stands for `address`, one of a text's (`addressesIn`), in a
    * declaration: a token of a connection, with the piece of the text it stands
    * for; or `{stays}`, why it is left as it is; or null where it is the address
-   * of no workload and no Service.
+   * of no workload, no Service and no database.
    */
   const standsFor = (address) => {
+    const instance = run.instanceAt(address.host);
+    if (instance !== null) return byConnection(address, instanceCalled(instance), connectionToInstance(instance));
     const to = run.reaches(`http://${address.host}`);
     if (to === null) {
       if (run.isOwn(address.host)) return { stays: "its own address, which no connection gives" };
@@ -42,20 +58,24 @@ export function draftedTexts({ run, env, called, connectionTo }) {
     const bundle = `"${called(to)}"`;
     // Not every platform's workload answers to its name with the root's dot.
     if (run.reaches(`http://${address.written}`) !== to) return { stays: `the name of ${bundle} with a dot at its end, which is not known to reach it` };
-    const connection = connectionTo(to);
-    if (connection === undefined) return { stays: `the address of ${bundle}, which it has no drafted connection to` };
-    const form = tokenForm(address, connection.appProtocol);
-    if (form === "ADDR" && address.port !== connection.port) {
-      return { stays: `the address of ${bundle} at port ${address.port}, and connection "${connection.name}" is dialled at ${connection.port}` };
-    }
-    const { scheme, port, at, end } = address;
-    return { form, connection: connection.name, scheme, port, at: form === "URL" ? at - `${scheme}://`.length : at, end };
+    return byConnection(address, bundle, connectionTo(to));
   };
+
+  /**
+   * The same of a database `text` names otherwise (`instancesIn`). Its socket's
+   * directory is what its client is given as a host, and nothing stands for its
+   * connection name.
+   */
+  const databaseStandsFor = ({ instance, at, end, socket }) => (socket
+    ? byConnection({ scheme: null, isUrl: false, portStated: false, port: null, at, end }, instanceCalled(instance), connectionToInstance(instance))
+    : { stays: `the connection name of ${instanceCalled(instance)}, which is no address` });
 
   /** `text` as a bundle declares it, the tokens in that, and why each address that stays does. */
   const read = (text) => {
-    const found = addressesIn(text).flatMap((address) => standsFor(address) ?? []);
-    const tokens = found.filter(({ stays }) => stays === undefined);
+    const databases = run.instancesIn(text);
+    const addresses = addressesIn(text).filter(({ at }) => !databases.some((d) => d.at <= at && at < d.end));
+    const found = [...databases.map(databaseStandsFor), ...addresses.flatMap((address) => standsFor(address) ?? [])];
+    const tokens = found.filter(({ stays }) => stays === undefined).sort((a, b) => a.at - b.at);
     let value = "";
     let from = 0;
     for (const { form, connection, at, end } of tokens) {
