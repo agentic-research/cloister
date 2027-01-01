@@ -6,168 +6,78 @@ name: measure
 permissions:
   contents: read
 jobs:
-  number:
+  knative:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - name: files
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-knative
       run: |
-        cat > /tmp/number.sh <<'END_OF_FILE'
-        # Render a plan of Kubernetes objects that Terraform holds whole, and the state after it, and print both whole.
-        set -uo pipefail
-        work=$(mktemp -d)
-        cp /tmp/kubernetes-manifest.tf "$work/main.tf"
-        cd "$work" || exit 1
-        kubectl apply -f https://github.com/knative/serving/releases/download/knative-v1.24.0/serving-crds.yaml > crds.log 2>&1 || tail -3 crds.log
-        kubectl wait --for=condition=Established --timeout=60s crd/services.serving.knative.dev
-        kubectl create namespace shop
-        print() {
-          echo "== $1, $(wc -c < "$2") bytes"
-          echo "== begin $1"
-          gzip -9 -n < "$2" | base64 -w 200
-          echo "== end $1"
-        }
-        tofu init -input=false -no-color > init.log 2>&1 || tail -5 init.log
-        tofu version -json | jq -c .
-        tofu plan -input=false -no-color -out=p > plan.log 2>&1; echo "plan: exit $?"; grep -A12 "Error:" plan.log | head -40
-        tofu show -json p > p.json
-        print plan p.json
-        tofu apply -input=false -no-color p > apply.log 2>&1; echo "apply: exit $?"; grep -A12 "Error:" apply.log | head -40
-        tofu show -json > s.json
-        print state s.json
-        echo "== what the cluster has"
-        kubectl -n shop get deployment server -o json | jq -c '.spec.template.spec.containers[0] | {args, env, ports, limits: .resources.limits}'
-        kubectl -n shop get services.serving.knative.dev site -o json | jq -c '.spec.template.spec.containers[0] | {args, env, ports, limits: .resources.limits}'
-        kubectl -n shop get service server -o json | jq -c '.spec | {selector, ports}'
-        echo "== a plan over what is there"
-        tofu plan -input=false -no-color -out=q > plan2.log 2>&1; echo "plan: exit $?"; tail -5 plan2.log
-        tofu show -json q > q.json
-        print replan q.json
-        echo "== done"
-        END_OF_FILE
-        cat > /tmp/kubernetes-manifest.tf <<'END_OF_FILE'
-        terraform {
-          required_providers {
-            kubernetes = { source = "hashicorp/kubernetes", version = "2.38.0" }
-          }
-        }
-
-        provider "kubernetes" {
-          config_path = "~/.kube/config"
-        }
-
-        # Kubernetes objects that Terraform holds whole, with values in another type
-        # than Kubernetes takes: numbers and booleans where it takes text, and text
-        # where it takes a number. Read by `cloister inspect` from the rendered plan
-        # and from the state after it. To render a `kubernetes_manifest` the provider
-        # asks a cluster, which has the namespace "shop" and Knative Serving's CRDs.
-
-        variable "pin" {
-          type      = number
-          sensitive = true
-          default   = 190045
-        }
-
-        resource "terraform_data" "later" {
-          input = "after-apply"
-        }
-
-        resource "kubernetes_manifest" "server" {
-          manifest = {
-            apiVersion = "apps/v1"
-            kind       = "Deployment"
-            metadata   = { name = "server", namespace = "shop" }
-            spec = {
-              replicas = "1"
-              selector = { matchLabels = { app = "server", version = 2 } }
-              template = {
-                metadata = { labels = { app = "server", version = 2 } }
-                spec = {
-                  containers = [{
-                    name    = "server"
-                    image   = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-                    command = ["/agnhost"]
-                    args    = ["pause", 8080, 1234567890123, 1.5, true]
-                    env = [
-                      { name = "PORT", value = 8080 },
-                      { name = "VERBOSE", value = false },
-                      { name = "PIN", value = var.pin },
-                      { name = "LATER", value = terraform_data.later.output },
-                    ]
-                    ports     = [{ name = "http", containerPort = "8080" }]
-                    resources = { limits = { cpu = 1, memory = "512Mi" } }
-                  }]
-                }
-              }
-            }
-          }
-        }
-
-        resource "kubernetes_manifest" "server_service" {
-          manifest = {
-            apiVersion = "v1"
-            kind       = "Service"
-            metadata   = { name = "server", namespace = "shop" }
-            spec = {
-              selector = { app = "server", version = 2 }
-              ports    = [{ name = "http", port = "80", targetPort = "http" }]
-            }
-          }
-        }
-
-        resource "kubernetes_manifest" "probe" {
-          manifest = {
-            apiVersion = "batch/v1"
-            kind       = "Job"
-            metadata   = { name = "probe", namespace = "shop" }
-            spec = {
-              template = {
-                spec = {
-                  restartPolicy = "Never"
-                  containers = [{
-                    name    = "probe"
-                    image   = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-                    command = ["/agnhost"]
-                    args    = ["pause", 2, "--next=http://server.shop.svc.cluster.local:80"]
-                  }]
-                }
-              }
-            }
-          }
-        }
-
-        resource "kubernetes_manifest" "site" {
-          manifest = {
-            apiVersion = "serving.knative.dev/v1"
-            kind       = "Service"
-            metadata   = { name = "site", namespace = "shop" }
-            spec = {
-              template = {
-                spec = {
-                  containers = [{
-                    image     = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-                    args      = ["pause", 3000]
-                    env       = [{ name = "WORKERS", value = 4 }]
-                    ports     = [{ containerPort = "3000" }]
-                    resources = { limits = { cpu = 1 } }
-                  }]
-                }
-              }
-            }
-          }
-        }
-        END_OF_FILE
-    - name: tofu
-      env:
-        TOFU_VERSION: 1.10.7
-        TOFU_SHA256: c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6
+        SECONDS=0
+        task smoke:lowered-knative
+        echo "took $SECONDS s"
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-kind
       run: |
-        set -euo pipefail
-        curl -fsSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/tofu.zip" "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_amd64.zip"
-        echo "${TOFU_SHA256}  $RUNNER_TEMP/tofu.zip" | sha256sum -c -
-        unzip -q -o "$RUNNER_TEMP/tofu.zip" tofu -d "$RUNNER_TEMP/tofu"
-        echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
-    - name: ask
+        SECONDS=0
+        task smoke:lowered-kind
+        echo "took $SECONDS s"
+  drafted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: smoke:lowered-drafted
       run: |
-        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-        bash /tmp/number.sh 2>&1
+        SECONDS=0
+        task smoke:lowered-drafted
+        echo "took $SECONDS s"

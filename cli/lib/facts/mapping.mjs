@@ -57,10 +57,12 @@ export function expandMapping(mapping) {
 // provider leaves untyped (ADR-0073, amendment of 2026-11-23). A mapping
 // declares it under `objects`:
 //
-//   "objects": { "kubernetes_manifest": { "attr": "manifest", "by": ["apiVersion", "kind"] } }
+//   "objects": { "kubernetes_manifest": { "attr": "manifest", "given": "object", "by": ["apiVersion", "kind"] } }
 //
-// and describes each kind of object it reads as a type of its own, named by
-// the resource type and the values of `by`, with single spaces between:
+// `given` is the attribute that has the object as the provider gives it to
+// that API, each value in the type the API takes (amendment of 2027-01-01).
+// Each kind of object the mapping reads is a type of its own, named by the
+// resource type and the values of `by`, with single spaces between:
 //
 //   "kubernetes_manifest apps/v1 Deployment": { "name": "metadata.name", ... }
 //

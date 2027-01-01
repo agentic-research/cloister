@@ -3,6 +3,7 @@
   "objects": {
     "kubernetes_manifest": {
       "attr": "manifest",
+      "given": "object",
       "by": [
         "apiVersion",
         "kind"

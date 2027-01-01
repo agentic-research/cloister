@@ -237,6 +237,210 @@ test("a limit a manifest gives as a number is not read as one exact quantity: un
   assert.ok(draftCluster(importFacts(doc), { env: "prod" }).notes.includes('"server": its cpu limit is given as a value that is not text, which is not read exactly, and is not drafted: a quantity is read from its text, so write it as a string'));
 });
 
+// ── a value is read in the type the cluster is given it in ───────────────────
+
+// What a server's manifest writes in another type than Kubernetes takes, and
+// what the cluster is given, as OpenTofu 1.10.7 and the provider (2.38.0)
+// render a plan and its state: `manifest` keeps the one, and `object`, the
+// provider's own copy, has the other.
+const WRITTEN = {
+  command: ["/agnhost", 2],
+  args: ["serve", 8080, 1234567890123, 1.5, true],
+  env: [{ name: "PORT", value: 8080 }, { name: "VERBOSE", value: false }, { name: "LISTEN", value: ":$(PORT)" }],
+  ports: "8080",
+  cpu: 1,
+  version: 2,
+};
+const GIVEN = {
+  command: ["/agnhost", "2"],
+  args: ["serve", "8080", "1.23456789e+12", "1.5", "true"],
+  env: [{ name: "PORT", value: "8080" }, { name: "VERBOSE", value: "false" }, { name: "LISTEN", value: ":$(PORT)" }],
+  ports: 8080,
+  cpu: "1",
+  version: "2",
+};
+const containerIn = (object) => object.spec.template.spec.containers[0];
+/** Puts `values` into a workload, or a Service's selector. */
+const put = ({ command, args, env, ports, cpu, version }) => (object) => {
+  if (object.kind === "Service" && object.apiVersion === "v1") { object.spec.selector.version = version; return; }
+  const container = containerIn(object);
+  Object.assign(container, structuredClone({ command, args, env }));
+  container.ports[0].containerPort = ports;
+  container.resources.limits.cpu = cpu;
+  object.spec.template.metadata.labels.version = version;
+};
+/** `doc` with `written` made to the manifests at `addresses`, and a copy of each with `given` made to it, where there is one. */
+function rewritten(doc, addresses, written, given) {
+  for (const address of addresses) {
+    const { values } = manifestOf(doc, address);
+    if (given) values.object = structuredClone(values.manifest);
+    written(values.manifest);
+    given?.(values.object);
+  }
+  return doc;
+}
+const SERVER = "kubernetes_manifest.deployment_server";
+const SERVICE = "kubernetes_manifest.service_server";
+function asState(doc) {
+  const { planned_values: values, configuration: _configuration, ...state } = doc;
+  return { ...state, values };
+}
+
+test("a value in a manifest is read as the cluster is given it, in the type that its provider's copy of the object has", () => {
+  const forms = {
+    "a Deployment behind a Service": [() => asManifests(plan()), [SERVER, SERVICE], "Kubernetes deployments"],
+    "a Knative Service": [() => withKnativeServer(), ["kubernetes_manifest.server"], "Knative services"],
+  };
+  for (const [what, [base, addresses, section]] of Object.entries(forms)) {
+    for (const [document, as] of [["a plan", (doc) => doc], ["a state", asState]]) {
+      const copied = as(rewritten(base(), addresses, put(WRITTEN), put(GIVEN)));
+      const inText = as(rewritten(base(), addresses, put(GIVEN)));
+      const said = (doc) => {
+        const { bundle } = workload(doc, "server", section);
+        return { ...readout(doc), draft: draftCluster(importFacts(doc), { env: "prod" }), limits: bundle.limits, shown: [...bundle.run.shown.rows] };
+      };
+      assert.deepEqual(said(copied), said(inText), `${what} in ${document}`);
+      // Not only the same: what the cluster is given, and the Service still stands for its workload.
+      const { bundle } = workload(copied, "server", section);
+      assert.deepEqual([bundle.run.command, bundle.run.args, bundle.ports[0].port, bundle.limits.stated.cpu], [GIVEN.command, GIVEN.args, GIVEN.ports, GIVEN.cpu]);
+      assert.deepEqual([...bundle.run.shown.rows].map(([name, { text }]) => [name, text]), [["PORT", "8080"], ["VERBOSE", "false"], ["LISTEN", ":8080"]]);
+      assert.deepEqual(workload(copied, "probe", "Kubernetes jobs").dials.map((d) => d.to), ["server"], `${what} in ${document}`);
+    }
+  }
+});
+
+test("a value that is not of the type meant, and that no copy shows, is said and never read as one that is not there", async () => {
+  const { parseTomlToCluster } = await import("../../lib/cluster/toml-to-cluster.mjs");
+  const declared = await parseTomlToCluster(draftCluster(importFacts(rewritten(asManifests(plan()), [SERVER, SERVICE], put(GIVEN))), { env: "prod" }).toml);
+  const doc = rewritten(asManifests(plan()), [SERVER, SERVICE], put(WRITTEN));
+  const found = buildReport(importFacts(doc), declared, { env: "prod" }).findings.filter((f) => f.value?.bundle === "server" && f.kind !== "evidenced");
+  const ITEM = "given with an item that is not text";
+  const VALUE = "its value is given as something other than text and was not read";
+  const PORT = "given as something other than a whole number and was not read";
+  const QUANTITY = "a quantity is read from its text, so write it as a string";
+  assert.deepEqual(found.map((f) => [f.kind, f.value.field, f.value.name, f.reason]), [
+    ["unknown", "command", "", `its command is ${ITEM}, and its arguments are ${ITEM}, so what it is started with is not known`],
+    ["unknown", "env", "PORT", VALUE],
+    ["unknown", "env", "VERBOSE", VALUE],
+    ["unknown", "env", "LISTEN", `kubelet expands $(PORT) in it, and the value of PORT is not shown (${VALUE})`],
+    ["unknown", "port", "http", `a port the workload declares is ${PORT}`],
+    ["unknown", "limit", "cpu", `the workload gives its cpu limit as a number, which is not read exactly: ${QUANTITY}`],
+  ]);
+  const { toml, notes } = draftCluster(importFacts(doc), { env: "prod" });
+  assert.deepEqual(notes.filter((n) => n.startsWith('"server": ')), [
+    `"server": its command and args are ${ITEM} and were not read, so neither entryPoint nor args is drafted; add them by hand`,
+    `"server": its cpu limit is given as a number, which is not read exactly, and is not drafted: ${QUANTITY}`,
+    `"server": a port it declares is ${PORT}; no port is assumed in its place`,
+    `"server": env PORT is not drafted: ${VALUE}`,
+    `"server": env VERBOSE is not drafted: ${VALUE}`,
+    `"server": env LISTEN is not drafted: kubelet expands $(PORT) in it, and the value of PORT is not shown (${VALUE})`,
+  ]);
+  const server = (await parseTomlToCluster(toml)).bundles.find((b) => b.name === "server");
+  assert.deepEqual([server.kind.external.entryPoint, server.kind.external.args, server.kind.external.env, server.ports], ["", [], [], []]);
+
+  // A port that Knative gives a Service with none is not this one's.
+  const knative = withKnativeServer((o) => { containerIn(o).ports[0].containerPort = "3000"; });
+  assert.deepEqual(workload(knative, "server", "Knative services").bundle.ports, []);
+  assert.ok(draftCluster(importFacts(knative), { env: "prod" }).notes.includes(`"server": a port it declares is ${PORT}; no port is assumed in its place`));
+
+  // A variable with no value here, and a port with no number, are not values of another type.
+  const bare = rewritten(asManifests(plan()), [SERVER], (o) => { Object.assign(containerIn(o), { env: [{ name: "FROM", valueFrom: { configMapKeyRef: { name: "c", key: "k" } } }], ports: [{ name: "http" }] }); });
+  const { bundle } = workload(bare, "server", "Kubernetes deployments");
+  assert.deepEqual([...bundle.run.shown.rows], [["FROM", { unknown: "these inputs do not show its value: it may be taken from something other than a secret, such as a ConfigMap or a field of the pod" }]]);
+  assert.deepEqual([bundle.ports, bundle.portsWithheld], [[], undefined]);
+
+  // A null in a list stays in the plan, in the copy too.
+  const none = rewritten(asManifests(plan()), [SERVER], put({ ...GIVEN, args: ["serve", null] }), () => {});
+  assert.equal(workload(none, "server", "Kubernetes deployments").bundle.run.argsWithheld, ITEM);
+});
+
+test("an address among a workload's arguments is an edge, though one of them is not text", () => {
+  const doc = rewritten(asManifests(plan()), ["kubernetes_manifest.job_probe"], (o) => { Object.assign(containerIn(o), { env: [], args: [3, "--next=http://server.shop.svc.cluster.local:80"] }); });
+  assert.deepEqual(workload(doc, "probe", "Kubernetes jobs").dials.map((d) => [d.to, d.by, d.where]), [["server", "address", "args"]]);
+});
+
+test("a selector with a value that is not text stands for no workload without it", () => {
+  const stands = (written, given) => {
+    const doc = rewritten(asManifests(plan()), [SERVICE], written, given);
+    return workload(doc, "probe", "Kubernetes jobs").dials.map((d) => d.to);
+  };
+  // The server has no such label, so the Service selects none of its pods.
+  assert.deepEqual(stands(put({ version: 2 })), []);
+  assert.deepEqual(stands(put({ version: 2 }), put({ version: "2" })), []);
+  // A null is no value: the provider's copy has no such key.
+  assert.deepEqual(stands(put({ version: null })), ["server"]);
+  // And where both are written as one number, they are one text.
+  assert.deepEqual(workload(rewritten(asManifests(plan()), [SERVER, SERVICE], put(WRITTEN)), "probe", "Kubernetes jobs").dials.map((d) => d.to), ["server"]);
+});
+
+test("what a manifest marks sensitive is not read from its copy, and nor is what the copy marks", () => {
+  const PIN = "190045";
+  const env = (pin) => (o) => { containerIn(o).env = [{ name: "PIN", value: pin }]; };
+  const at = (mark) => ({ spec: { template: { spec: { containers: [{ env: [{ value: mark }] }] } } } });
+  const read = (mark) => {
+    const doc = rewritten(asManifests(plan()), [SERVER], env(Number(PIN)), env(PIN));
+    mark(manifestOf(doc, SERVER).sensitive_values, doc.resource_changes.find((c) => c.address === SERVER).change.after_unknown);
+    const imported = importFacts(doc);
+    const { toml, notes } = draftCluster(imported, { env: "prod" });
+    assert.ok(!JSON.stringify(sectionsOf(imported.facts, imported.kind)).includes(PIN), "the report has the value");
+    const [[, { text, unknown }]] = workload(doc, "server", "Kubernetes deployments").bundle.run.shown.rows;
+    assert.equal(toml.includes(PIN), text === PIN, notes.join("\n"));
+    return text ?? unknown;
+  };
+  assert.equal(read(() => {}), PIN);
+  // OpenTofu marks a sensitive value in `manifest`, and not its copy in `object`.
+  assert.equal(read((sensitive) => { sensitive.manifest = at(true); }), "its value is marked sensitive and was not read");
+  const WRITTEN_SO = "its value is given as something other than text and was not read";
+  const containers = (marks) => ({ spec: { template: { spec: { containers: marks } } } });
+  for (const mark of [at(true), true, { spec: true }, "true", containers([]), containers({ 0: {} }), { spec: [{}] }]) {
+    assert.equal(read((sensitive) => { sensitive.object = mark; }), WRITTEN_SO, JSON.stringify(mark));
+  }
+  assert.equal(read((_sensitive, unknown) => { unknown.object = at(true); }), WRITTEN_SO);
+  // A marker that says nothing is marked keeps nothing from being read.
+  for (const mark of [false, {}, at(false), containers([false])]) assert.equal(read((sensitive) => { sensitive.object = mark; }), PIN, JSON.stringify(mark));
+});
+
+test("of two ports not read, the reason is the one that says the most", () => {
+  const TYPE = "given as something other than a whole number";
+  const why = (ports, mark) => {
+    const doc = rewritten(asManifests(plan()), [SERVER], (o) => { containerIn(o).ports = ports.map((containerPort) => ({ containerPort })); });
+    mark(manifestOf(doc, SERVER).sensitive_values, doc.resource_changes.find((c) => c.address === SERVER).change.after_unknown, (ports_) => ({ spec: { template: { spec: { containers: [{ ports: ports_ }] } } } }));
+    return workload(doc, "server", "Kubernetes deployments").bundle.portsWithheld;
+  };
+  assert.equal(why(["8080", 8081], () => {}), TYPE);
+  for (const [ports, marks] of [[["8080", 8081], [{}, { containerPort: true }]], [[8081, "8080"], [{ containerPort: true }, {}]]]) {
+    assert.equal(why(ports, (sensitive, _unknown, at) => { sensitive.manifest = at(marks); }), "marked sensitive");
+    assert.equal(why(ports, (_sensitive, unknown, at) => { unknown.manifest = at(marks); }), TYPE);
+  }
+  assert.equal(why([8080, 8081], (_sensitive, unknown, at) => { unknown.manifest = at([{}, { containerPort: true }]); }), "known only after apply");
+});
+
+test("a state's copy is read only where the same item stands in it", () => {
+  // The cluster answers with what it has, which someone may have changed.
+  const read = (given) => {
+    const doc = asState(rewritten(asManifests(plan()), [SERVER], put(WRITTEN), (o) => { put(GIVEN)(o); given(containerIn(o)); }));
+    const { run, ports, limits } = workload(doc, "server", "Kubernetes deployments").bundle;
+    return { args: run.argsWithheld ?? run.args, port: run.shown.rows.get("PORT").text, ports: ports.map((p) => p.port), limits: limits.stated };
+  };
+  const all = { args: GIVEN.args, port: "8080", ports: [8080], limits: { cpu: "1", memory: "512Mi" } };
+  const ITEM = "given with an item that is not text";
+  assert.deepEqual(read(() => {}), all);
+  assert.deepEqual(read((c) => { c.env = [c.env[1], c.env[0], c.env[2]]; }), { ...all, port: undefined });
+  assert.deepEqual(read((c) => { c.env = c.env.slice(0, 2); }), { ...all, port: undefined });
+  assert.deepEqual(read((c) => { c.args = ["8080", "serve", ...c.args.slice(2)]; }), { ...all, args: ITEM });
+  assert.deepEqual(read((c) => { c.args = [...c.args, "--more"]; }), { ...all, args: ITEM });
+  assert.deepEqual(read((c) => { c.ports = undefined; }), { ...all, ports: [] });
+  // Another container's are not this one's.
+  assert.deepEqual(read((c) => { c.name = "another"; }), { args: ITEM, port: undefined, ports: [], limits: { cpu: 1, memory: "512Mi" } });
+  // A number that someone changed there is read as the cluster has it.
+  assert.deepEqual(read((c) => { c.env[0].value = "9090"; }), { ...all, port: "9090" });
+  // A text stays as it is written, whatever text the cluster has for it.
+  assert.deepEqual(read((c) => { c.resources.limits.memory = "536870912"; }), all);
+  // And what the manifest leaves to the cluster is not read from its answer.
+  const unstated = asState(rewritten(asManifests(plan()), [SERVER], (o) => { o.metadata.namespace = null; }, (o) => { o.metadata.namespace = "default"; }));
+  assert.deepEqual(workload(unstated, "server", "Kubernetes deployments").attrs, { "metadata.namespace": "" });
+});
+
 // ── env: a value is what the configuration says it is, or unknown ───────────
 
 test("a secret reference and a workload's address are drafted from a manifest as they are from a typed resource", () => {
@@ -393,6 +597,11 @@ for (const [what, change, message] of [
   ["an unknown key on an `objects` entry", (m) => { m.objects.kubernetes_manifest.guess = true; }, /objects\.kubernetes_manifest has unknown key "guess"/],
   ["a holding attribute the provider does not have", (m) => { m.objects.kubernetes_manifest.attr = "manifests"; }, /unknown attribute "kubernetes_manifest\.manifests"/],
   ["a holding attribute the provider types", (_m, p) => { p.resources.kubernetes_manifest.attributes.manifest.type = "string"; }, /kubernetes_manifest\.manifest is typed by the provider; map its paths, not an object/],
+  ["an `objects` entry that names no copy", (m) => { delete m.objects.kubernetes_manifest.given; }, /objects\.kubernetes_manifest needs a "given": another attribute, which has the object as the provider gives it to its API/],
+  ["a copy that is the object itself", (m) => { m.objects.kubernetes_manifest.given = "manifest"; }, /objects\.kubernetes_manifest needs a "given": another attribute/],
+  ["a copy within an attribute", (m) => { m.objects.kubernetes_manifest.given = "object.spec"; }, /objects\.kubernetes_manifest needs a "given": another attribute/],
+  ["a copy the provider does not have", (m) => { m.objects.kubernetes_manifest.given = "objects"; }, /unknown attribute "kubernetes_manifest\.objects"/],
+  ["a copy the provider types", (m) => { m.objects.kubernetes_manifest.given = "wait_for"; }, /kubernetes_manifest\.wait_for is typed by the provider/],
 ]) {
   test(`the mapping validator refuses ${what}`, () => {
     assert.throws(edited(change), message);
@@ -451,7 +660,7 @@ const WIDGET_API = {
 };
 const WIDGET_MAPPING = {
   provider: "test/x",
-  objects: { x_object: { attr: "body", by: ["apiVersion", "kind"] } },
+  objects: { x_object: { attr: "body", given: "sent", by: ["apiVersion", "kind"] } },
   types: {
     "x_object example.test/v1 Widget": {
       name: "metadata.name",
@@ -498,7 +707,7 @@ test("a kind's projection holds every value field on a mapped path, and only the
     },
   });
   // And the mapping validates against it, as the shipped one does against Kubernetes'.
-  const provider = { resources: { x_object: { attributes: { body: s("dynamic") } } } };
+  const provider = { resources: { x_object: { attributes: { body: s("dynamic"), sent: s("dynamic") } } } };
   assert.doesNotThrow(() => validateMapping(WIDGET_MAPPING, provider, spec));
 });
 
@@ -509,7 +718,7 @@ test("a projection holds the kinds its inputs define; inputs that define none, o
   more.types["x_object example.test/v1 Gadget"] = { name: "metadata.name" };
   const spec = projectObjectSpec([WIDGET_API], { api: "test", version: "1.0.0" }, more);
   assert.deepEqual(Object.keys(spec.objects), ["example.test/v1 Widget"]);
-  const provider = { resources: { x_object: { attributes: { body: { sensitive: false, type: "dynamic" } } } } };
+  const provider = { resources: { x_object: { attributes: { body: { sensitive: false, type: "dynamic" }, sent: { sensitive: false, type: "dynamic" } } } } };
   assert.throws(() => validateMapping(more, provider, [spec]), /reads a kind, example\.test\/v1 Gadget, that no object spec defines \(test\)/);
   const none = { ...structuredClone(WIDGET_MAPPING), types: { "x_object example.test/v1 Gadget": { name: "metadata.name" } } };
   assert.throws(() => projectObjectSpec([WIDGET_API], { api: "test", version: "1.0.0" }, none), /the test inputs define no kind the mapping reads/);
@@ -688,10 +897,10 @@ const GIZMO_CRD = {
 };
 const GIZMO_MAPPING = {
   provider: "test/x",
-  objects: { x_object: { attr: "body", by: ["apiVersion", "kind"] } },
+  objects: { x_object: { attr: "body", given: "sent", by: ["apiVersion", "kind"] } },
   types: { "x_object example.test/v1 Gizmo": { name: "metadata.name", read: ["metadata.namespace", "spec.size"], maps: ["metadata.labels"] } },
 };
-const GIZMO_PROVIDER = { resources: { x_object: { attributes: { body: { sensitive: false, type: "dynamic" } } } } };
+const GIZMO_PROVIDER = { resources: { x_object: { attributes: { body: { sensitive: false, type: "dynamic" }, sent: { sensitive: false, type: "dynamic" } } } } };
 
 test("a custom resource is projected from its CRD, with metadata from Kubernetes' ObjectMeta", () => {
   const spec = projectObjectSpec([], { api: "gizmos", version: "1.0.0", crds: [GIZMO_CRD], metadata: OBJECT_META_API, metadataVersion: "1.37.0" }, GIZMO_MAPPING);
