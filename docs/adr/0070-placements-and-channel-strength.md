@@ -1027,15 +1027,38 @@ is the whole URL, with each placement's own scheme.
 
 **The module is its operator's.** It declares the region, the subnetwork and the
 project's number as variables, where the files need them: each header lists what
-its own asks for. The provider and its release, the secrets, scaling, domains,
-when a job runs and whether Terraform may delete a service are the operator's
-too. So is a bundle that they describe themselves, in one of two ways:
+its own asks for. *(Since 2027-01-01 the number is looked up: below.)* The
+provider and its release, the secrets, scaling, domains, when a job runs and
+whether Terraform may delete a service are the operator's too. So is a bundle
+that they describe themselves, in one of two ways:
 
 - its row names their file, which is kept, in the same directory. There its
   service is called `google_cloud_run_v2_service.<bundle>`, which is what the
   others refer to;
 - its row names no file. Then it is made by another configuration, before this
   one is applied, and `cluster lower` says that it wrote none for it.
+
+*Amended 2027-01-01:* **the project's number is looked up, and is no variable.**
+A file that has it in an address reads its project (`data "google_project"`), as
+Google's sample for [an IAM
+condition](https://docs.cloud.google.com/sql/docs/postgres/iam-conditions) does.
+So there is one thing less to give, and to get wrong. And the plan shows whose
+number it is, so `inspect` finds which service such an address is of before the
+first apply ([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md)
+§4): of the two of `test/e2e/lowered-cloud-run` that call each other, it finds
+both connections and both variables in the first plan.
+
+- *What it takes:* the right `resourcemanager.projects.get`, which Cloud Run's
+  Admin and Developer roles have
+  ([roles](https://docs.cloud.google.com/run/docs/reference/iam/roles)), and the
+  Cloud Resource Manager API. The provider also asks who pays for the project.
+  That takes the same right
+  ([getBillingInfo](https://docs.cloud.google.com/billing/docs/reference/rest/v1/projects/getBillingInfo)).
+  Where the Cloud Billing API is not enabled, the provider goes on without an
+  answer.
+- *What it leaves* in the plan and the state: the project's ID, number, name and
+  labels, the organization or folder it is in, and its billing account. None of
+  it is a credential.
 
 **What the file cannot give is refused by name:** a bundle that names a Worker,
 since a workerd dials its peers by plain HTTP; a connection to Cloud SQL, or to
