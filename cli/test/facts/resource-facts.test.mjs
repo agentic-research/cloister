@@ -1213,7 +1213,10 @@ test("plan: an address unknown until apply resolves through the configuration's 
     // In the order the configuration's references sort: by resource address.
     // The row's own constant name says where: the env var, never its value.
     { to: "reconciler", section: "Cloud Run services", by: "configuration", where: "env RECONCILER_URL" },
-    { to: "main", section: "Databases", by: "configuration", where: "env DB" },
+    {
+      to: "main", section: "Databases", by: "configuration", where: "env DB",
+      instance: { project: "example-project", region: "us-central1", id: "main" }, engine: { version: "POSTGRES_15", appProtocol: "art.postgres", port: 5432 },
+    },
   ]);
   assert.match(renderReport(report), / {4}dials: reconciler {2}\(Cloud Run services; referenced by configuration in env RECONCILER_URL\)\n/);
   // The same document read as STATE never uses references.
@@ -1427,13 +1430,13 @@ test("an edge to something that is not a workload is noted, not drafted", () => 
   const doc = googlePlan();
   // Point sweep's reference at a resource the draft does not make a bundle of.
   const resources = doc.planned_values.root_module.resources;
-  resources.push({ address: "google_sql_database_instance.ledger", mode: "managed", type: "google_sql_database_instance", name: "ledger", values: { name: "ledger", database_version: "POSTGRES_15", region: "us-central1" }, sensitive_values: {} });
+  resources.push({ address: "google_cloud_tasks_queue.ledger", mode: "managed", type: "google_cloud_tasks_queue", name: "ledger", values: { name: "ledger", location: "us-central1" }, sensitive_values: {} });
   const sweep = doc.configuration.root_module.resources.find((r) => r.address === "google_cloud_run_v2_job.sweep");
-  const text = JSON.stringify(sweep).replaceAll("google_cloud_run_v2_service.reconciler", "google_sql_database_instance.ledger");
+  const text = JSON.stringify(sweep).replaceAll("google_cloud_run_v2_service.reconciler", "google_cloud_tasks_queue.ledger");
   Object.assign(sweep, JSON.parse(text));
-  doc.configuration.root_module.resources.push({ address: "google_sql_database_instance.ledger", mode: "managed", type: "google_sql_database_instance", name: "ledger", expressions: {} });
+  doc.configuration.root_module.resources.push({ address: "google_cloud_tasks_queue.ledger", mode: "managed", type: "google_cloud_tasks_queue", name: "ledger", expressions: {} });
   const draft = draftOf(withChanges(doc));
-  assert.ok(draft.notes.some((n) => /^sweep → ledger \(.*\) is not drafted: "ledger" \(Databases\) is not a drafted bundle/.test(n)), draft.notes.join("\n"));
+  assert.ok(draft.notes.some((n) => /^sweep → ledger \(.*\) is not drafted: "ledger" \(Queues\) is not a drafted bundle, which its target would be$/.test(n)), draft.notes.join("\n"));
   assert.equal(draft.connections, 1);
 });
 

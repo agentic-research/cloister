@@ -245,7 +245,7 @@ import { isRecord } from "../src/wire/json-object.ts";
 import { isCanonicalAbsolutePath } from "../cli/lib/canonical-path.mjs";
 import { linkedImages, ociPins } from "../cli/lib/oci-artifact.mjs";
 import { assertHosts, envRowsOf, gatewayValueRows, hostNameIn, inputHosts, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
-import { envSource, isServiceTarget, isSocketPort } from "../cli/lib/cluster/connections.mjs";
+import { envSource, isBundleTarget, isSocketPort } from "../cli/lib/cluster/connections.mjs";
 import { STATE_PATH, stateName } from "../cli/lib/cluster/state.mjs";
 import { GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_WORKER, gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
@@ -1172,9 +1172,9 @@ function connectionBindings(cluster, violations) {
         );
         continue;
       }
-      // A Service cloister does not place is no bundle: it hosts no Worker
-      // and no tenant, so it is not one of the bundles a binding reaches.
-      const to = (c.targets ?? []).filter((t) => !isServiceTarget(t)).map((t) => t.bundle);
+      // A target that is no bundle hosts no Worker and no tenant, so it is
+      // not one of the bundles a binding reaches.
+      const to = (c.targets ?? []).filter(isBundleTarget).map((t) => t.bundle);
       out.push({ from: b.name, binding: row.name, connection: c.name, to: [...new Set(to)] });
     }
   }

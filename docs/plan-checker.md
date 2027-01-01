@@ -106,8 +106,9 @@ An address that no connection gives is left as it is: the workload's own, one of
 a workload that is not drafted, one of a Service where the plan does not show
 which workload answers, or one at another port than the connection is dialled
 at. The header says whose each is and where, since that text is right only in
-the environment you drafted from. Any other host, such as a database's or a
-public API's, is copied, and the header does not name it.
+the environment you drafted from. Any other host, such as a public API's, is
+copied, and the header does not name it. What a draft makes of a database is
+[below](#a-database-that-cloud-sql-runs).
 
 A plan does not know everything yet. An address, an image or an account made
 by the same apply is known only after it, and the plan leaves it out as if it
@@ -223,6 +224,62 @@ A placement cloister does not build takes these rows. So does compose, for the
 gateway's host alone, whose env row says that it reads a secret: its row names
 the variable that holds the secret, with no key. A microVM and a Worker each
 refuse a secret row.
+
+## A database that Cloud SQL runs
+
+A system may run its database in a container on a local cluster, and use Cloud
+SQL in Google Cloud. That is one connection, with a target for each environment:
+
+```toml
+[[connections]]
+from = "orders"
+name = "db"
+appProtocol = "art.postgres"
+
+[[connections.targets]]
+env = "dev"
+bundle = "postgres"
+port = "sql"
+
+[[connections.targets]]
+env = "prod"
+
+[connections.targets.cloudSql]
+instance = "example-project:us-central1:orders"
+port = 5432
+```
+
+The instance is named by its connection name, which its Overview page in the
+Google Cloud console shows. So far only a bundle placed `cloudRun` in that
+environment may have such a target. The connection's `appProtocol` is
+`art.postgres` or `art.mysql`. Cloister has no label for SQL Server's, so give
+it one of the form `x-<vendor>-<protocol>`.
+
+What the program is given names the connection, and is declared once:
+
+```toml
+[[bundles.external.env]]
+name = "DB_HOST"
+value = "${CLOISTER_CONNECTION_HOST_db}"
+
+[[bundles.external.env]]
+name = "DB_PORT"
+value = "${CLOISTER_CONNECTION_PORT_db}"
+```
+
+The connection is `evidenced` where the plan gives the program the instance: one
+of its addresses, the directory of its socket (`/cloudsql/<connection name>`),
+its connection name, or its socket by the service's own list of Cloud SQL
+instances. A plan that makes the instance knows no address of it yet. The
+connection is then `evidenced` by what the configuration refers to, and the
+variable is `unknown` until the instance is made. Another instance's address is
+`contradicted`, and so is a connection whose protocol the instance does not
+speak. A database that no connection reaches is `undeclared`.
+
+A draft writes the connection where the plan gives the instance's whole
+connection name and what it runs. Where it writes none, the draft's header says
+why, and what to write by hand. That is so of a plan that makes an instance
+whose configuration states no region.
 
 ## What each workload runs
 

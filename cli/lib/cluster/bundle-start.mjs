@@ -16,12 +16,12 @@
 // a number, and both are given.
 
 import { imageRefProblem, parseImageRef } from "../oci-artifact.mjs";
-import { addressPieces, envSource, listenAddresses, secretIn, startOf } from "./connections.mjs";
+import { CLOUD_SQL_SOCKETS, addressPieces, envSource, listenAddresses, secretIn, startOf } from "./connections.mjs";
 import { LIMIT_FIELDS, limitUnit, limitValue } from "./limits.mjs";
 import { addressFlags } from "./worker-connections.mjs";
 
 /** What stands in a workload's text where the bundle's names an address of a connection, by the form it names (ADR-0078 §5). */
-const HOST_GIVEN = "(?:[A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+\\])";
+const HOST_GIVEN = `(?:[A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+\\]|${CLOUD_SQL_SOCKETS}[a-z0-9.:-]+)`;
 const GIVEN = Object.freeze({
   URL: new RegExp(`^[A-Za-z][A-Za-z0-9+.-]*://${HOST_GIVEN}(?::[0-9]+)?$`),
   ADDR: new RegExp(`^${HOST_GIVEN}:[0-9]+$`),

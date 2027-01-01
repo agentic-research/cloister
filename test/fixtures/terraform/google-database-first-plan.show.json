@@ -1,0 +1,917 @@
+{
+  "configuration": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "google_cloud_run_service.older",
+          "expressions": {
+            "location": {},
+            "name": {},
+            "template": [
+              {
+                "metadata": [
+                  {
+                    "annotations": {
+                      "references": [
+                        "google_sql_database_instance.orders.connection_name",
+                        "google_sql_database_instance.orders"
+                      ]
+                    }
+                  }
+                ],
+                "spec": [
+                  {
+                    "containers": [
+                      {
+                        "image": {}
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "older",
+          "type": "google_cloud_run_service"
+        },
+        {
+          "address": "google_cloud_run_v2_job.report",
+          "expressions": {
+            "location": {},
+            "name": {},
+            "template": [
+              {
+                "template": [
+                  {
+                    "containers": [
+                      {
+                        "args": {},
+                        "image": {},
+                        "volume_mounts": [
+                          {
+                            "name": {
+                              "constant_value": "cloudsql"
+                            }
+                          }
+                        ]
+                      }
+                    ],
+                    "volumes": [
+                      {
+                        "cloud_sql_instance": [
+                          {
+                            "instances": {}
+                          }
+                        ],
+                        "name": {
+                          "constant_value": "cloudsql"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "report",
+          "type": "google_cloud_run_v2_job"
+        },
+        {
+          "address": "google_cloud_run_v2_service.admin",
+          "expressions": {
+            "ingress": {},
+            "location": {},
+            "name": {},
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": {},
+                    "env": [
+                      {
+                        "name": {
+                          "constant_value": "DB_HOST"
+                        },
+                        "value": {
+                          "references": [
+                            "google_sql_database_instance.orders.connection_name",
+                            "google_sql_database_instance.orders"
+                          ]
+                        }
+                      }
+                    ],
+                    "image": {},
+                    "volume_mounts": [
+                      {
+                        "name": {
+                          "constant_value": "cloudsql"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "volumes": [
+                  {
+                    "cloud_sql_instance": [
+                      {
+                        "instances": {
+                          "references": [
+                            "google_sql_database_instance.orders.connection_name",
+                            "google_sql_database_instance.orders"
+                          ]
+                        }
+                      }
+                    ],
+                    "name": {
+                      "constant_value": "cloudsql"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "admin",
+          "type": "google_cloud_run_v2_service"
+        },
+        {
+          "address": "google_cloud_run_v2_service.api",
+          "expressions": {
+            "ingress": {},
+            "location": {},
+            "name": {},
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "name": {
+                          "constant_value": "DB_HOST"
+                        },
+                        "value": {
+                          "references": [
+                            "google_sql_database_instance.orders.private_ip_address",
+                            "google_sql_database_instance.orders"
+                          ]
+                        }
+                      },
+                      {
+                        "name": {
+                          "constant_value": "DB_PORT"
+                        },
+                        "value": {
+                          "constant_value": "5432"
+                        }
+                      }
+                    ],
+                    "image": {}
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "api",
+          "type": "google_cloud_run_v2_service"
+        },
+        {
+          "address": "google_cloud_run_v2_service.books",
+          "expressions": {
+            "ingress": {},
+            "location": {},
+            "name": {},
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "name": {
+                          "constant_value": "LEDGER_DSN"
+                        },
+                        "value": {
+                          "references": [
+                            "google_sql_database_instance.ledger.private_ip_address",
+                            "google_sql_database_instance.ledger"
+                          ]
+                        }
+                      }
+                    ],
+                    "image": {}
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "books",
+          "type": "google_cloud_run_v2_service"
+        },
+        {
+          "address": "google_cloud_run_v2_service.trial",
+          "expressions": {
+            "ingress": {},
+            "location": {},
+            "name": {},
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "name": {
+                          "constant_value": "INSTANCE_CONNECTION_NAME"
+                        },
+                        "value": {
+                          "references": [
+                            "google_sql_database_instance.scratch.connection_name",
+                            "google_sql_database_instance.scratch"
+                          ]
+                        }
+                      }
+                    ],
+                    "image": {}
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "trial",
+          "type": "google_cloud_run_v2_service"
+        },
+        {
+          "address": "google_sql_database_instance.ledger",
+          "expressions": {
+            "database_version": {},
+            "name": {},
+            "region": {}
+          },
+          "name": "ledger",
+          "type": "google_sql_database_instance"
+        },
+        {
+          "address": "google_sql_database_instance.orders",
+          "expressions": {
+            "database_version": {},
+            "name": {}
+          },
+          "name": "orders",
+          "type": "google_sql_database_instance"
+        },
+        {
+          "address": "google_sql_database_instance.scratch",
+          "expressions": {
+            "database_version": {},
+            "name": {}
+          },
+          "name": "scratch",
+          "type": "google_sql_database_instance"
+        }
+      ]
+    }
+  },
+  "errored": false,
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "google_cloud_run_service.older",
+          "mode": "managed",
+          "name": "older",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "metadata": [],
+            "template": [
+              {
+                "metadata": [
+                  {
+                    "annotations": {}
+                  }
+                ],
+                "spec": [
+                  {
+                    "containers": [
+                      {
+                        "env": [],
+                        "ports": [],
+                        "resources": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "type": "google_cloud_run_service",
+          "values": {
+            "location": "us-central1",
+            "name": "older",
+            "project": "example-project",
+            "template": [
+              {
+                "metadata": [
+                  {}
+                ],
+                "spec": [
+                  {
+                    "containers": [
+                      {
+                        "args": null,
+                        "command": null,
+                        "env": [],
+                        "image": "example.com/older:1"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_job.report",
+          "mode": "managed",
+          "name": "report",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "template": [
+                  {
+                    "containers": [
+                      {
+                        "args": [
+                          false
+                        ],
+                        "env": [],
+                        "ports": [],
+                        "resources": []
+                      }
+                    ],
+                    "volumes": [
+                      {
+                        "cloud_sql_instance": [
+                          {
+                            "instances": [
+                              false
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "type": "google_cloud_run_v2_job",
+          "values": {
+            "location": "us-central1",
+            "name": "report",
+            "project": "example-project",
+            "template": [
+              {
+                "template": [
+                  {
+                    "containers": [
+                      {
+                        "args": [
+                          "--from=host=/cloudsql/example-project:us-central1:archive user=report"
+                        ],
+                        "command": null,
+                        "env": [],
+                        "image": "example.com/report:1",
+                        "name": null,
+                        "ports": []
+                      }
+                    ],
+                    "volumes": [
+                      {
+                        "cloud_sql_instance": [
+                          {
+                            "instances": [
+                              "example-project:us-central1:archive"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.admin",
+          "mode": "managed",
+          "name": "admin",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": [
+                      false
+                    ],
+                    "env": [
+                      {}
+                    ],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": [
+                  {
+                    "cloud_sql_instance": [
+                      {
+                        "instances": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "urls": []
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+            "invoker_iam_disabled": null,
+            "location": "us-central1",
+            "name": "admin",
+            "project": "example-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": [
+                      "--listen=8080"
+                    ],
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "DB_HOST"
+                      }
+                    ],
+                    "image": "example.com/admin:1",
+                    "name": null
+                  }
+                ],
+                "volumes": [
+                  {
+                    "cloud_sql_instance": [
+                      {}
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.api",
+          "mode": "managed",
+          "name": "api",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {},
+                      {}
+                    ],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": []
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+            "invoker_iam_disabled": null,
+            "location": "us-central1",
+            "name": "api",
+            "project": "example-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": null,
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "DB_HOST"
+                      },
+                      {
+                        "name": "DB_PORT",
+                        "value": "5432"
+                      }
+                    ],
+                    "image": "example.com/api:1",
+                    "name": null
+                  }
+                ],
+                "volumes": []
+              }
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.books",
+          "mode": "managed",
+          "name": "books",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {}
+                    ],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": []
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+            "invoker_iam_disabled": null,
+            "location": "us-central1",
+            "name": "books",
+            "project": "example-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": null,
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "LEDGER_DSN"
+                      }
+                    ],
+                    "image": "example.com/books:1",
+                    "name": null
+                  }
+                ],
+                "volumes": []
+              }
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.trial",
+          "mode": "managed",
+          "name": "trial",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {}
+                    ],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": []
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+            "invoker_iam_disabled": null,
+            "location": "us-central1",
+            "name": "trial",
+            "project": "example-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": null,
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "INSTANCE_CONNECTION_NAME"
+                      }
+                    ],
+                    "image": "example.com/trial:1",
+                    "name": null
+                  }
+                ],
+                "volumes": []
+              }
+            ]
+          }
+        },
+        {
+          "address": "google_sql_database_instance.ledger",
+          "mode": "managed",
+          "name": "ledger",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {},
+          "type": "google_sql_database_instance",
+          "values": {
+            "database_version": "MYSQL_8_0",
+            "name": "ledger",
+            "project": "example-project",
+            "region": "us-central1"
+          }
+        },
+        {
+          "address": "google_sql_database_instance.orders",
+          "mode": "managed",
+          "name": "orders",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {},
+          "type": "google_sql_database_instance",
+          "values": {
+            "database_version": "POSTGRES_17",
+            "name": "orders",
+            "project": "example-project"
+          }
+        },
+        {
+          "address": "google_sql_database_instance.scratch",
+          "mode": "managed",
+          "name": "scratch",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {},
+          "type": "google_sql_database_instance",
+          "values": {
+            "database_version": "POSTGRES_17",
+            "project": "example-project"
+          }
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "google_cloud_run_service.older",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "metadata": true,
+          "template": [
+            {
+              "metadata": [
+                {
+                  "annotations": true
+                }
+              ],
+              "spec": [
+                {
+                  "containers": [
+                    {
+                      "env": [],
+                      "name": true,
+                      "ports": true,
+                      "resources": true
+                    }
+                  ],
+                  "service_account_name": true
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "name": "older",
+      "type": "google_cloud_run_service"
+    },
+    {
+      "address": "google_cloud_run_v2_job.report",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "template": [
+                {
+                  "containers": [
+                    {
+                      "args": [
+                        false
+                      ],
+                      "env": [],
+                      "ports": [],
+                      "resources": true
+                    }
+                  ],
+                  "service_account": true,
+                  "volumes": [
+                    {
+                      "cloud_sql_instance": [
+                        {
+                          "instances": [
+                            false
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "name": "report",
+      "type": "google_cloud_run_v2_job"
+    },
+    {
+      "address": "google_cloud_run_v2_service.admin",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "args": [
+                    false
+                  ],
+                  "env": [
+                    {
+                      "value": true
+                    }
+                  ],
+                  "ports": true,
+                  "resources": true
+                }
+              ],
+              "service_account": true,
+              "volumes": [
+                {
+                  "cloud_sql_instance": [
+                    {
+                      "instances": true
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "admin",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "google_cloud_run_v2_service.api",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "value": true
+                    },
+                    {}
+                  ],
+                  "ports": true,
+                  "resources": true
+                }
+              ],
+              "service_account": true,
+              "volumes": []
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "api",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "google_cloud_run_v2_service.books",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "value": true
+                    }
+                  ],
+                  "ports": true,
+                  "resources": true
+                }
+              ],
+              "service_account": true,
+              "volumes": []
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "books",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "google_cloud_run_v2_service.trial",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "value": true
+                    }
+                  ],
+                  "ports": true,
+                  "resources": true
+                }
+              ],
+              "service_account": true,
+              "volumes": []
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "trial",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "google_sql_database_instance.ledger",
+      "change": {
+        "after_unknown": {
+          "dns_name": true,
+          "private_ip_address": true,
+          "public_ip_address": true
+        }
+      },
+      "mode": "managed",
+      "name": "ledger",
+      "type": "google_sql_database_instance"
+    },
+    {
+      "address": "google_sql_database_instance.orders",
+      "change": {
+        "after_unknown": {
+          "dns_name": true,
+          "private_ip_address": true,
+          "public_ip_address": true,
+          "region": true
+        }
+      },
+      "mode": "managed",
+      "name": "orders",
+      "type": "google_sql_database_instance"
+    },
+    {
+      "address": "google_sql_database_instance.scratch",
+      "change": {
+        "after_unknown": {
+          "dns_name": true,
+          "name": true,
+          "private_ip_address": true,
+          "public_ip_address": true,
+          "region": true
+        }
+      },
+      "mode": "managed",
+      "name": "scratch",
+      "type": "google_sql_database_instance"
+    }
+  ]
+}

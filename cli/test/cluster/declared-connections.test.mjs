@@ -126,9 +126,9 @@ test("toml-to-cluster accepts the fixture and carries ports + connections", asyn
       name: "orders-db",
       appProtocol: "art.mysql",
       minStrength: "",
-      // A target names a bundle's port or a Service: the Service's table is
-      // there, empty, as the schema's default (ADR-0069 §1).
-      targets: [{ env: "local", bundle: "dolt", port: "mysql", kubernetesService: { name: "", namespace: "", port: 0 } }],
+      // A target names a bundle's port or something in place of one: the table
+      // of each such thing is there, empty, as the schema's default (ADR-0069 §1).
+      targets: [{ env: "local", bundle: "dolt", port: "mysql", kubernetesService: { name: "", namespace: "", port: 0 }, cloudSql: { instance: "", port: 0 } }],
     },
   ]);
 });

@@ -38,7 +38,7 @@ export type BindingSource = "terraform" | "wrangler" | "both";
 export const StorageKindSchema = z.enum(["kv", "d1", "r2"]);
 export type StorageKind = "kv" | "d1" | "r2";
 
-/** A Kubernetes Service cloister does not place, as a connection's target names it. Empty when the target is a bundle. */
+/** A Kubernetes Service cloister does not place, as a connection's target names it. Empty when the target is not one. */
 export const ServiceRefSchema: z.ZodType<ServiceRef> = z.lazy(() =>
   z.object({
     /** The Service's name. */
@@ -55,12 +55,26 @@ export interface ServiceRef {
   port: number;
 }
 
+/** A database that Cloud SQL runs, as a connection's target names it. Empty when the target is not one. */
+export const CloudSqlRefSchema: z.ZodType<CloudSqlRef> = z.lazy(() =>
+  z.object({
+    /** The instance's connection name, <project>:<region>:<instance>. */
+    instance: z.string().default(""),
+    /** The port a caller dials. */
+    port: z.number().int().nonnegative().default(0),
+  }).strict());
+
+export interface CloudSqlRef {
+  instance: string;
+  port: number;
+}
+
 /** One edge: what carries it where it runs, and what holds it. */
 export const GraphEdgeSchema: z.ZodType<GraphEdge> = z.lazy(() =>
   z.object({
     /** The calling bundle. */
     from: z.string().default(""),
-    /** The bundle called; empty when the target is a Service cloister does not place (service). */
+    /** The bundle called; empty when the target is no bundle (service, cloudSql). */
     to: z.string().default(""),
     /** How cluster.toml declares it. */
     declaredAs: EdgeDeclarationSchema.default("connection"),
@@ -80,6 +94,8 @@ export const GraphEdgeSchema: z.ZodType<GraphEdge> = z.lazy(() =>
     role: EdgeRoleSchema.default("wire"),
     /** The Service called, when the target is one cloister does not place. */
     service: ServiceRefSchema,
+    /** The database called, when the target is one that Cloud SQL runs. */
+    cloudSql: CloudSqlRefSchema,
   }).strict());
 
 export interface GraphEdge {
@@ -94,6 +110,7 @@ export interface GraphEdge {
   why: string;
   role: EdgeRole;
   service: ServiceRef;
+  cloudSql: CloudSqlRef;
 }
 
 /** A connection with no target in this environment. */
@@ -180,7 +197,7 @@ export const DialSchema: z.ZodType<Dial> = z.lazy(() =>
     section: z.string().default(""),
     /** How the address was found. */
     by: DialBasisSchema.default("address"),
-    /** Where: an env name, an argument, or the configuration path. */
+    /** Where: an env name, its arguments, the list of Cloud SQL instances (volumes, annotations), or the configuration path. */
     where: z.string().default(""),
   }).strict());
 
@@ -195,12 +212,14 @@ export const WireRefSchema: z.ZodType<WireRef> = z.lazy(() =>
   z.object({
     /** The bundle with the env row. */
     from: z.string().default(""),
-    /** A bundle the connection targets; empty when the target is a Service cloister does not place (service). */
+    /** A bundle the connection targets; empty when the target is no bundle (service, cloudSql). */
     to: z.string().default(""),
     /** The env row's name: the binding name a Worker reads. */
     binding: z.string().default(""),
     /** The Service the connection targets, when it is one cloister does not place. */
     service: ServiceRefSchema,
+    /** The database the connection targets, when it is one that Cloud SQL runs. */
+    cloudSql: CloudSqlRefSchema,
   }).strict());
 
 export interface WireRef {
@@ -208,13 +227,14 @@ export interface WireRef {
   to: string;
   binding: string;
   service: ServiceRef;
+  cloudSql: CloudSqlRef;
 }
 
 /** A [[connections]] row's target in one environment. */
 export const ConnectionRefSchema: z.ZodType<ConnectionRef> = z.lazy(() =>
   z.object({
     from: z.string().default(""),
-    /** The bundle the connection targets; empty when it targets a Service cloister does not place (service). */
+    /** The bundle the connection targets; empty when it targets no bundle (service, cloudSql). */
     to: z.string().default(""),
     /** The connection's name. */
     name: z.string().default(""),
@@ -222,6 +242,8 @@ export const ConnectionRefSchema: z.ZodType<ConnectionRef> = z.lazy(() =>
     env: z.string().default(""),
     /** The Service the connection targets, when it is one cloister does not place. */
     service: ServiceRefSchema,
+    /** The database the connection targets, when it is one that Cloud SQL runs. */
+    cloudSql: CloudSqlRefSchema,
   }).strict());
 
 export interface ConnectionRef {
@@ -230,6 +252,7 @@ export interface ConnectionRef {
   name: string;
   env: string;
   service: ServiceRef;
+  cloudSql: CloudSqlRef;
 }
 
 /** A declared connection, beside the access rows that admit its caller. */
@@ -308,13 +331,15 @@ export interface BindingRef {
 export const DialRefSchema: z.ZodType<DialRef> = z.lazy(() =>
   z.object({
     from: z.string().default(""),
-    /** The workload dialled; empty when it is a Service cloister does not place (service). */
+    /** The workload, or the other resource, dialled; empty when it is a Service cloister does not place (service), or a database that is not in the inputs (cloudSql). */
     to: z.string().default(""),
     section: z.string().default(""),
     by: DialBasisSchema.default("address"),
     where: z.string().default(""),
     /** The Service dialled by its cluster DNS name, when cluster.toml names it as a target cloister does not place. Its port is 0 when the text gives none. */
     service: ServiceRefSchema,
+    /** The database dialled, when it is one that Cloud SQL runs and the inputs give its connection name. Its port is 0, since none is read of such a dial. */
+    cloudSql: CloudSqlRefSchema,
   }).strict());
 
 export interface DialRef {
@@ -324,6 +349,7 @@ export interface DialRef {
   by: DialBasis;
   where: string;
   service: ServiceRef;
+  cloudSql: CloudSqlRef;
 }
 
 /** A bundle placed in the environment checked (--env), and the name it is looked for by there. */

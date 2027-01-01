@@ -2,8 +2,14 @@
   "$comment": "The format version of each JSON output the cloister CLI prints, and the shape it was recorded at (ADR-0077). Written by `node gen/cli-schema.mjs --bump <Output>`; checked by `task cli:schema:check`. Do not edit by hand.",
   "outputs": {
     "Graph": {
-      "formatVersion": "1.3",
+      "formatVersion": "1.4",
       "shape": {
+        "CloudSqlRef": {
+          "fields": {
+            "instance": "string",
+            "port": "integer"
+          }
+        },
         "EdgeDeclaration": {
           "enum": [
             "connection",
@@ -40,7 +46,8 @@
             "meetsMinimum": "boolean",
             "why": "string",
             "role": "EdgeRole",
-            "service": "ServiceRef"
+            "service": "ServiceRef",
+            "cloudSql": "CloudSqlRef"
           }
         },
         "GraphElsewhere": {
@@ -82,7 +89,7 @@
       }
     },
     "InspectReport": {
-      "formatVersion": "1.9",
+      "formatVersion": "1.10",
       "shape": {
         "AccessApplication": {
           "fields": {
@@ -170,6 +177,12 @@
             "applies": "boolean"
           }
         },
+        "CloudSqlRef": {
+          "fields": {
+            "instance": "string",
+            "port": "integer"
+          }
+        },
         "ConfigurationReference": {
           "fields": {
             "workload": "string",
@@ -183,7 +196,8 @@
             "to": "string",
             "name": "string",
             "env": "string",
-            "service": "ServiceRef"
+            "service": "ServiceRef",
+            "cloudSql": "CloudSqlRef"
           }
         },
         "Dial": {
@@ -206,7 +220,8 @@
             "section": "string",
             "by": "DialBasis",
             "where": "string",
-            "service": "ServiceRef"
+            "service": "ServiceRef",
+            "cloudSql": "CloudSqlRef"
           }
         },
         "DnsRecord": {
@@ -416,7 +431,8 @@
             "from": "string",
             "to": "string",
             "binding": "string",
-            "service": "ServiceRef"
+            "service": "ServiceRef",
+            "cloudSql": "CloudSqlRef"
           }
         },
         "WorkerBinding": {

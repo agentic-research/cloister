@@ -32,8 +32,9 @@ test("validateAppProtocol: the blessed set is ADR-0030 §A4's, and changes only 
     "art.grpc",
     "art.tcp",
     "art.tls",
-    // Added by ADR-0069 §2–3.
+    // Added by ADR-0069: §2–3, and §1's amendment of 2027-01-01.
     "art.mysql",
+    "art.postgres",
   ]);
 });
 

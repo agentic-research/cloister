@@ -125,6 +125,7 @@ export const KNATIVE_WIRES = Object.freeze({
   "art.tcp": [],
   "art.tls": [],
   "art.mysql": [],
+  "art.postgres": [],
 });
 
 /**

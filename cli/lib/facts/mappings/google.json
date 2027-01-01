@@ -11,7 +11,8 @@
         { "path": "template.containers", "read": ["name", "image"], "strings": ["args", "command"] },
         { "path": "template.containers.env", "read": ["name", "value"] },
         { "path": "template.containers.ports", "read": ["name", "container_port"] },
-        { "path": "template.containers.resources", "maps": ["limits"] }
+        { "path": "template.containers.resources", "maps": ["limits"] },
+        { "path": "template.volumes.cloud_sql_instance", "strings": ["instances"] }
       ],
       "configLists": [{ "path": "template.containers.env", "fields": ["name", "value", "value_source.secret_key_ref.secret", "value_source.secret_key_ref.version"] }],
       "report": {
@@ -20,7 +21,8 @@
         "dials": [
           { "list": "env", "value": "value", "label": "name", "prefix": "env" },
           { "list": "containers", "strings": "args", "prefix": "args" },
-          { "list": "containers", "strings": "command", "prefix": "command" }
+          { "list": "containers", "strings": "command", "prefix": "command" },
+          { "list": "cloud_sql_instance", "strings": "instances", "names": "cloudSql", "prefix": "volumes" }
         ],
         "references": ["template"],
         "unchecked": { "attr": "invoker_iam_disabled", "label": "invoker" },
@@ -69,7 +71,7 @@
       "name": "name",
       "read": ["location", "template.spec.service_account_name"],
       "ids": ["project", "id"],
-      "maps": ["metadata.annotations"],
+      "maps": ["metadata.annotations", "template.metadata.annotations"],
       "referenceAttrs": ["template"],
       "lists": [
         { "path": "template.spec.containers", "read": ["name", "image"], "strings": ["args", "command"] },
@@ -86,7 +88,8 @@
         "dials": [
           { "list": "env", "value": "value", "label": "name", "prefix": "env" },
           { "list": "containers", "strings": "args", "prefix": "args" },
-          { "list": "containers", "strings": "command", "prefix": "command" }
+          { "list": "containers", "strings": "command", "prefix": "command" },
+          { "map": "template.metadata.annotations", "key": "run.googleapis.com/cloudsql-instances", "names": "cloudSql", "prefix": "annotations" }
         ],
         "references": ["template"],
         "bundle": {
@@ -172,7 +175,8 @@
         { "path": "template.template.containers", "read": ["name", "image"], "strings": ["args", "command"] },
         { "path": "template.template.containers.env", "read": ["name", "value"] },
         { "path": "template.template.containers.ports", "read": ["name", "container_port"] },
-        { "path": "template.template.containers.resources", "maps": ["limits"] }
+        { "path": "template.template.containers.resources", "maps": ["limits"] },
+        { "path": "template.template.volumes.cloud_sql_instance", "strings": ["instances"] }
       ],
       "configLists": [{ "path": "template.template.containers.env", "fields": ["name", "value", "value_source.secret_key_ref.secret", "value_source.secret_key_ref.version"] }],
       "report": {
@@ -180,7 +184,8 @@
         "dials": [
           { "list": "env", "value": "value", "label": "name", "prefix": "env" },
           { "list": "containers", "strings": "args", "prefix": "args" },
-          { "list": "containers", "strings": "command", "prefix": "command" }
+          { "list": "containers", "strings": "command", "prefix": "command" },
+          { "list": "cloud_sql_instance", "strings": "instances", "names": "cloudSql", "prefix": "volumes" }
         ],
         "references": ["template"],
         "bundle": {
@@ -229,9 +234,21 @@
     },
     "google_sql_database_instance": {
       "name": "name",
-      "read": ["database_version", "region"],
+      "read": ["database_version", "region", "private_ip_address", "public_ip_address", "dns_name"],
       "ids": ["project"],
-      "report": { "section": "Databases", "show": ["database_version", "region"] }
+      "report": {
+        "section": "Databases", "show": ["database_version", "region"],
+        "address": ["private_ip_address", "public_ip_address", "dns_name"],
+        "cloudSql": {
+          "project": "project",
+          "region": "region",
+          "version": "database_version",
+          "engines": {
+            "POSTGRES": { "appProtocol": "art.postgres", "port": 5432 },
+            "MYSQL": { "appProtocol": "art.mysql", "port": 3306 }
+          }
+        }
+      }
     },
     "google_cloud_tasks_queue": {
       "name": "name",

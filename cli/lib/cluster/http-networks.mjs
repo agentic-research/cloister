@@ -46,7 +46,7 @@
 // network it is on, so the emitter publishes on 127.0.0.1 only.
 
 import {
-  COMPOSE_ENV, checkableBundle, connectionTenant, isServiceTarget, normalizeConnections, portsFor, relayedPorts, urlOf,
+  COMPOSE_ENV, checkableBundle, connectionTenant, isBundleTarget, normalizeConnections, portsFor, relayedPorts, urlOf,
 } from "./connections.mjs";
 import { dnsLabelProblem } from "./names.mjs";
 import { bundleServices, connectionDial } from "./socket-dirs.mjs";
@@ -101,9 +101,8 @@ export function edgePortsOf(bundle) {
  *                names no one of them, or one whose name is no host's
  *
  * Null when the connection has no target in the compose env, or its target
- * there is a Service cloister does not place: it is another placement's to
- * lower. Only a bundle placed kubernetes or knative may dial one, which the
- * parser holds (ADR-0069 §1, amendment of 2026-12-08).
+ * there is no bundle: it is another placement's to dial, which the parser
+ * holds (ADR-0069 §1, amendments of 2026-12-08 and 2027-01-01).
  *
  * The edge is named by the bundle that declares the connection (`from`) and
  * carried for the process that dials it (`dialer`): that bundle, or its host
@@ -111,7 +110,7 @@ export function edgePortsOf(bundle) {
  */
 function connectionEdge(c, cluster, bundles, services) {
   const target = c.targets.find((t) => t.env === COMPOSE_ENV);
-  if (!target || isServiceTarget(target)) return null;
+  if (!target || !isBundleTarget(target)) return null;
   const dialer = dialerOf(c, bundles);
   const base = { from: c.from, dialer, dialers: services.get(dialer) ?? [], to: target.bundle, connection: c.name, appProtocol: c.appProtocol, minStrength: c.minStrength, portName: target.port };
   const missing = [dialer, target.bundle].find((name) => !services.has(name));
