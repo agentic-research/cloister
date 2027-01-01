@@ -121,6 +121,8 @@ choice.
   - compose.
   - microVM, through ley-line-open (ADR-0079).
   - Kubernetes and Knative.
+  - Cloud Run, as Terraform for its operator to apply
+    ([ADR-0070](0070-placements-and-channel-strength.md) §2, since 2027-01-01).
 
   *Amended 2026-12-05
   ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §6): a

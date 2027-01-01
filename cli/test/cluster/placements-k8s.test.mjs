@@ -406,13 +406,13 @@ test("a placement row of kind workerd fails the build (ADR-0089 §1)", () => {
   );
 });
 
-test("cluster k8s keeps its unlowered-kind refusal as defense in depth", () => {
+test("cluster k8s refuses an edge into a bundle placed on Cloud Run: no lowering joins the two", () => {
   const placed = (name, kind) => ({ name, kind: { external: {} }, ports: [], placements: [{ env: "local", kind, manifest: `${name}.yaml` }] });
   const bundles = [placed("orders", "kubernetes"), placed("dolt", "cloudRun")];
   const connections = [{ from: "orders", name: "orders-db", appProtocol: "art.mysql", minStrength: "", targets: [{ env: "local", bundle: "dolt", port: "mysql" }] }];
   assert.throws(
     () => lowerK8s({ cluster: { metadata: { name: "demo" }, bundles, connections }, env: "local", readManifest: () => "" }),
-    /"dolt" is placed "cloudRun", which is not lowered yet/,
+    /joins "orders" \(kubernetes\) to "dolt" \(cloudRun\), and no lowering joins those two placements/,
   );
 });
 

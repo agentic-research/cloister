@@ -1047,25 +1047,61 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install OpenTofu
-        # By the digest OpenTofu publishes for this release, pinned here rather
-        # than read from the release beside the archive it vouches for.
-        env:
-          TOFU_VERSION: 1.10.7
-          TOFU_SHA256: c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6
-        run: |
-          set -euo pipefail
-          curl -fsSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/tofu.zip" "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_amd64.zip"
-          echo "${TOFU_SHA256}  $RUNNER_TEMP/tofu.zip" | sha256sum -c -
-          unzip -q -o "$RUNNER_TEMP/tofu.zip" tofu -d "$RUNNER_TEMP/tofu"
-          echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
+        uses: ./.github/actions/opentofu
 
       - name: Every vendored facts projection is rebuilt from the release it records
         run: task facts:sources:check
 
+  # What `cloister cluster lower` writes for Cloud Run, planned and applied by
+  # OpenTofu with Terraform's provider for Google. What it is applied to is a
+  # stand-in for Google's API on the runner itself: there is no account here,
+  # and no project of anyone's is touched.
+  lowered-cloud-run:
+    name: lowered-cloud-run (apply a lowered bundle's Terraform to a stand-in for Google's API)
+    needs: [lint]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          # tofu runs the provider's own binary. Leave it no token.
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Install pnpm (the version package.json pins)
+        # As in the lint job. This job keeps no store.
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
+
+      - name: Install Task
+        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
+        with:
+          # One exact release, the same in every job and in the install image
+          # (lint/test/task-pin.test.mjs). Without it the action installs the
+          # newest 3.x, and CI changes Task with no commit to show for it.
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install OpenTofu
+        uses: ./.github/actions/opentofu
+
+      - name: Lower a cluster for Cloud Run, apply it, and hold what is made to cluster.toml
+        run: task smoke:lowered-cloud-run
+
   ci-ok:
     name: ci-ok (every job passed)
     if: ${{ !cancelled() }}
-    needs: [lint, install-image, changes, verify, lowered-kind, lowered-knative, lowered-gateway, compose-hold, compose-serves, plan-check-action, llo-checked, facts-checked, smoke-e2e]
+    needs: [lint, install-image, changes, verify, lowered-kind, lowered-knative, lowered-gateway, lowered-cloud-run, compose-hold, compose-serves, plan-check-action, llo-checked, facts-checked, smoke-e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

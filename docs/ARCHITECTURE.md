@@ -16,7 +16,8 @@ applied to a different place:
 | Kubernetes, a port with `expose = "edge"` | the same, and the policies in the bundle's manifest say who else reaches the port | `none` |
 | Kubernetes, a port that a microVM dials | the same, and every source is admitted to the port, since nothing tells a caller through a node port from another | `none` |
 | Knative | cloister writes or checks the Service, which answers outside the cluster only where its port has `expose = "edge"`, and refuses any other way in from there that its manifest holds. Nothing says which in-cluster caller may reach it | `none` |
-| Cloud Run, or anything a plan describes | cloister reads the plan and compares it with the declaration. It writes nothing there | `none` |
+| Cloud Run | cloister writes the Terraform of the service, its account and a grant to each declared caller, which its operator applies. It compares the plan with the declaration, and holds nothing once that is applied | `none` |
+| anything else a plan describes | cloister reads the plan and compares it with the declaration. It writes nothing there | `none` |
 | inside another bundle's workerd (two Workers of one host) | the edge does not leave the process. It is a service binding, written into the host's config from the declared connection. The rail that shows the config gives the target Worker no other way in is not built | `none` |
 | the compose cluster (`cluster up`), a socket in a directory of its own | the directory is a volume mounted only into the bundle that binds there and the bundles wired to it. Holding the mount is the grant | `capability` |
 | the compose cluster, an HTTP port | the wire is a network of its two ends alone, no container is on a shared one, and ports are published on the host's loopback | `capability` |
@@ -49,6 +50,7 @@ graph TB
         direction LR
         VM["microVM<br/>launch plan + socket grants"]
         K8S["Kubernetes · Knative<br/>workloads + NetworkPolicy"]
+        CR["Cloud Run<br/>Terraform to apply"]
         GW["workerd gateway<br/>routes · backends · bindings"]
         COMPOSE["compose cluster"]
     end
@@ -61,8 +63,9 @@ graph TB
     TOML --> GRAPH
     TOML -->|"runtime plan"| VM
     TOML -->|"cluster lower · cluster k8s"| K8S
+    TOML -->|"cluster lower"| CR
     TOML -->|"cluster generate"| GW
-    TOML -->|"cluster emit"| COMPOSE
+    TOML -->|"cluster generate"| COMPOSE
     TOOL["a coding tool under<br/>cloister run"] -->|"the only address it can reach"| GW
 ```
 
@@ -669,7 +672,7 @@ graph TB
 
     LOWER["cluster lower<br/>one workload file per bundle"]
     POLICY["cluster k8s<br/>namespaces + NetworkPolicy,<br/>and checks the manifests agree"]
-    COMPOSE["cluster emit<br/>cluster.compose.yaml"]
+    COMPOSE["cluster generate<br/>cluster.compose.yaml"]
 
     PLAN --> MAP
     K8S --> FACTS
@@ -711,9 +714,10 @@ graph TB
   A bundle's image, arguments and environment are declared once. An env value
   that is another bundle's address is a *binding* to a connection, because the
   address differs in every placement and each emitter writes its own: a cluster
-  name on Kubernetes and Knative, the guest's loopback in a microVM. A manifest
-  that exists is not written again: `cluster k8s` refuses one that starts its
-  bundle with something else than `cluster.toml` declares.
+  name on Kubernetes and Knative, the guest's loopback in a microVM, a reference
+  to the other service in the Terraform for Cloud Run. A manifest that exists is
+  not written again: `cluster k8s` refuses one that starts its bundle with
+  something else than `cluster.toml` declares, and `inspect` a plan that does.
 - **A placement is where a bundle runs in one environment.** The kinds are
   `microvm` and `compose` (cloister constructs these) and `kubernetes`,
   `knative` and `cloudRun` (cloister writes or checks files for these).

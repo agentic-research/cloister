@@ -644,7 +644,7 @@
         },
         "manifest": {
           "type": "string",
-          "description": "Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'."
+          "description": "Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative', or to the Terraform file 'cluster lower' writes, for 'cloudRun'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'."
         },
         "ports": {
           "type": "array",

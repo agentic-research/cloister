@@ -697,7 +697,7 @@ In order, each useful without the next:
 3. **Lower.** From the declared graph, write each workload's configuration
    for a placement: the addresses it should dial there. This is the env
    lowering ADR-0070 lists as not built, and it is what "runnable locally"
-   needs. *Built for Kubernetes: `cluster lower`. See §7.*
+   needs. *Built: `cluster lower`, for Kubernetes, Knative and Cloud Run (§7).*
 
 ### 6. A placement that is only checked is still a placement
 
@@ -816,7 +816,8 @@ state document has no configuration, so its env is not drafted.
 names: a Deployment and a Service, a Job, or a Knative Service. A `connection` row becomes
 `<scheme>://<bundle>.<bundle>.svc.cluster.local:<port>` plus its path. A
 `secret` row becomes a `secretKeyRef`, and the manifest says which Secret to
-create.
+create. *Since 2027-01-01* it writes Terraform for one placed `cloudRun`
+([ADR-0070](0070-placements-and-channel-strength.md) §2).
 
 **This changes a rule.** ADR-0070 §2 says cloister owns only the edges of a
 forwarded workload, never its spec. That stays true for a manifest the
@@ -840,7 +841,9 @@ for a boolean or a number. So the lowering doubles every `$`
 (`cli/lib/cluster/kubelet-values.mjs`), and writes the file so that every
 reader reads each string as a string (`cli/lib/yaml-text.mjs`), reading it
 back with a YAML 1.1 and a 1.2 reader before it returns it. `cluster k8s`
-reads an operator's manifest with kubelet's own pass.
+reads an operator's manifest with kubelet's own pass. *Since 2027-01-01*, in the
+Terraform written for Cloud Run each `${` and `%{` is doubled, since either
+begins an expression there (`cli/lib/cluster/terraform-text.mjs`).
 
 `inspect` reads a workload with the same pass where kubelet starts its
 containers (`cli/lib/facts/report.mjs`): on `kubernetes`, and on `knative`,
@@ -1204,15 +1207,16 @@ own in.
 | §5, §6 One system in GCP and on Kubernetes, held to one `cluster.toml` | run in CI (`task smoke:lowered-drafted`): drafted from a Cloud Run plan, the plan checked against the draft and failing on any `undeclared` or `contradicted` finding (each edge evidenced by its address and by an invoker grant to its source's own account, and each workload running what its bundle declares; the server's URL, known only after apply, is the one `unknown`, pinned in `task lint`), then lowered and applied to kind, where the same graph is observed |
 | §7 A port's dialled number and `expose` per placement (`[[bundles.placements.ports]]`) | built |
 | §7 Lower a bundle to a Knative Service | built; applied to a kind cluster with Knative in CI (`task smoke:lowered-knative`) |
+| §7 Lower a bundle to a Cloud Run service or job ([ADR-0070](0070-placements-and-channel-strength.md) §2, amendment of 2027-01-01) | built, as Terraform; applied to a stand-in for Google's API in CI (`task smoke:lowered-cloud-run`) |
 | §7 Lower a connection binding to a microVM | built (`runtime plan`): the address the grant presents in the guest, `127.0.0.1:<guestPort>`, as a variable, or for a Worker's binding on workerd's command line (ADR-0075 §15). Not run on a live microVM in CI |
 | §7 Lower a secret binding to a microVM | refused: a launch plan carries no secret, and the credential path into a guest is the vault |
-| §7 An address inside a text (`${CLOISTER_CONNECTION_ADDR_<connection>}` and its like in `args` and an env row's `value`, amendment of 2026-12-31) | built: written for compose, Kubernetes, Knative, a microVM and a run on this host by one function (`rowValue`), and read back by `inspect --env` |
+| §7 An address inside a text (`${CLOISTER_CONNECTION_ADDR_<connection>}` and its like in `args` and an env row's `value`, amendment of 2026-12-31) | built: written for compose, Kubernetes, Knative, a microVM and a run on this host by one function (`rowValue`), for Cloud Run from the same pieces (`addressPieces`), and read back by `inspect --env` |
 | §7 A draft that names a connection where a text of the plan has its address (amendment of 2027-01-01) | built (`inspect --draft`, `cli/lib/facts/drafted-texts.mjs`); drafted from a plan on Cloud Run, Kubernetes and Knative, and lowered for a second environment, in a test |
 | §4 A bundle's name per environment (`[[bundles.placements]] name`) | built: used by `inspect --env`, which reports a bundle placed there under a name no resource has, and an environment `cluster.toml` places nothing in (amendment 2026-12-01). Where a bundle goes by another name, a resource of its own name is not it (amendment 2026-12-04) |
 | §4 A workload drafted under the bundle name the operator gives, with its own name on the `--env` row (`inspect --draft --bundle`, amendment of 2026-12-04) | built; run in CI (`task smoke:lowered-drafted`), where GCP's names differ from kind's |
 | §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | built (`inspect --env`): placement, runs, container, image, command, env and ports, and a host's addresses on workerd's command line (ADR-0075 §15), each found `evidenced`, `contradicted`, `undeclared` or `unknown` by name, never by value; the draft reads env as the check does. Run in CI (`task smoke:lowered-drafted`) |
-| §4 A secret's name and key per environment (`[[bundles.placements.secrets]]`, amendment of 2026-12-05) | built: lowered for Kubernetes and Knative, and held by `inspect --env`, through one function (`secretIn`) |
-| §4 A variable that is a secret in one environment alone (`[[bundles.placements.secrets]]`, amendment of 2026-12-31) | built: lowered for Kubernetes and Knative, and read by `cluster k8s` and `inspect --env`, through one function (`envSource`) |
+| §4 A secret's name and key per environment (`[[bundles.placements.secrets]]`, amendment of 2026-12-05) | built: lowered for Kubernetes, Knative and Cloud Run, and held by `inspect --env`, through one function (`secretIn`) |
+| §4 A variable that is a secret in one environment alone (`[[bundles.placements.secrets]]`, amendment of 2026-12-31) | built: lowered for Kubernetes, Knative and Cloud Run, and read by `cluster k8s` and `inspect --env`, through one function (`envSource`) |
 | §4 What a manifest starts its bundle with, held to `cluster.toml` (amendment of 2027-01-01) | built (`cluster k8s`), by the comparison `inspect --env` makes (`bundle-start.mjs`) |
 | §4 A secret of the gateway's host under compose, from compose's environment (amendment of 2026-12-09) | built: written `${VARIABLE:?…}` and named in the file's header; any other bundle's secret row is refused. Run against a real engine (`task smoke:compose-up-images`) |
 | §4 A run on this host reads a secret from the variable compose reads (amendment of 2026-12-19) | built: `task serve:local` reads it from its shell and stops without it; `task cluster:dev` stops at a row compose refuses and names each secret row of the gateway's host, which `wrangler dev` reads from `.env.local`, the one file the launcher names it (ADR-0042, amended 2026-12-22) |
@@ -1235,7 +1239,8 @@ own in.
 - **Protocols per placement.** The number a port is dialled on is now per
   placement (§7). The scheme is not: a Cloud Run service is reached over
   `https` on 443 by its URL, and `https` to a Knative Service is refused
-  today.
+  today. *Since 2027-01-01* `cluster lower` writes a URL with the scheme of the
+  placement it is for, and no operator can declare another.
 - **Reachability as intent: settled for what exists.** `expose` on a port is
   where an operator says "internal only" once. It is held to Knative's route
   visibility when a manifest is checked (ADR-0070 amendment), and compared

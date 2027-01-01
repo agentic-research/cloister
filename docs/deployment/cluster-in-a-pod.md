@@ -112,6 +112,8 @@ cloister cluster lower --env prod             # the manifest each placement row 
 cloister cluster k8s --env prod --out k8s     # checked, with what holds each bundle's pods
 ```
 
+(One placed `cloudRun` has [a guide of its own](cloud-run.md).)
+
 `cluster lower` writes each manifest from the bundle as `cluster.toml`
 declares it: a Deployment and a Service on Kubernetes (a Job instead, for
 a bundle declared `runs = "job"`), with a claim for
