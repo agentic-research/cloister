@@ -18,7 +18,7 @@ import { main as clusterMain } from "../../commands/cluster.mjs";
 import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
 import { HTTP, bundle, declared, guest, held, lowered, nodePort, to } from "../fixtures/kubernetes-cluster.mjs";
 import { editYaml, objectIn, objectsIn } from "../fixtures/parsed.mjs";
-import { PODS } from "../fixtures/pod-levels.mjs";
+import { KEPT_OUT, PODS } from "../fixtures/pod-levels.mjs";
 
 /** What `cluster k8s` makes of `bundles`, from the manifests `cluster lower` writes, each changed by its `edit`. */
 async function k8s(bundles, edit = {}, connections = []) {
@@ -258,6 +258,19 @@ test("a node's own directory comes to a pod by a claim, and the volume that give
   assert.deepEqual(await saidOf([bundle("app")], { app: claimed }), []);
 });
 
+test("a pod takes no place that its cluster keeps for its own pods, in a bundle of either kind", async () => {
+  for (const [kind, workload] of [["kubernetes", "Deployment"], ["knative", "Service"]]) {
+    const named = (priorityClassName) => [[bundle("app", kind)], { app: (docs) => { template(docs, "app", workload).spec.priorityClassName = priorityClassName; } }];
+    for (const { what, pod, said } of KEPT_OUT) {
+      const asked = named(pod.spec.priorityClassName);
+      assert.deepEqual(await saidOf(...asked), said.map((line) => `bundle "app" manifest app.yaml: ${workload} "app" ${line}`), `${kind}: ${what}`);
+      await assert.rejects(k8s(...asked), /\nWhere a bundle's pods are to go before others', priorityClassName names a PriorityClass that whoever runs the cluster applies\.$/);
+    }
+    // Kubernetes reads a class's name as it is written, and takes an empty one for none.
+    for (const name of ["orders-first", "SYSTEM-NODE-CRITICAL", "", null]) assert.deepEqual(await saidOf(...named(name)), [], `${kind}: ${name}`);
+  }
+});
+
 test("a pod is held so in each kind of bundle: one a microVM dials, one that serves nothing, and a Knative one", async () => {
   const ON_NODE = "asks for its node's network (hostNetwork true)";
   const onNode = pods({ hostNetwork: true });
@@ -366,6 +379,28 @@ test("the Namespace that cluster k8s writes has the cluster refuse a pod that as
   // A Knative bundle's namespace may hold what is no bundle's, so it is written without the level, and nothing is said of it.
   const knative = await k8s([bundle("app", "knative")]);
   assert.deepEqual([labelsOf(knative), knative.levels], [{ "app.kubernetes.io/managed-by": "cloister" }, []]);
+});
+
+test("the cluster keeps out of a bundle's namespace each pod of a priority that it has for its own, by a quota that counts no other", async () => {
+  const { files } = await k8s([bundle("app"), bundle("fn", "knative")]);
+  const quotas = files.flatMap(({ path, content }) => objectsIn(content).filter(({ kind }) => kind === "ResourceQuota").map((quota) => ({ path, quota })));
+  // None for the Knative bundle: what is in its namespace may be another's.
+  assert.deepEqual(quotas, [{
+    path: "app/20-resourcequota.yaml",
+    quota: {
+      apiVersion: "v1",
+      kind: "ResourceQuota",
+      metadata: {
+        name: "cloister-cluster-priorities",
+        namespace: "app",
+        labels: { "app.kubernetes.io/managed-by": "cloister", "cloister.art/cluster": "pod-calls", "cloister.art/env": "prod", "cloister.art/bundle": "app" },
+      },
+      spec: {
+        hard: { pods: "0" },
+        scopeSelector: { matchExpressions: [{ scopeName: "PriorityClass", operator: "In", values: KEPT_OUT.map(({ pod }) => pod.spec.priorityClassName) }] },
+      },
+    },
+  }]);
 });
 
 test("a Namespace that does not have its pods held so is said, and --fail-on unknown refuses one whose operator does not say it is meant", async (t) => {

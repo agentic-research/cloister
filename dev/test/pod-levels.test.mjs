@@ -12,29 +12,42 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { PODS } from "../../cli/test/fixtures/pod-levels.mjs";
+import { KEPT_OUT, PODS } from "../../cli/test/fixtures/pod-levels.mjs";
 import { nodeProgram } from "../../cli/test/fixtures/stand-ins.mjs";
-import { answeredOtherwise, answersOf } from "../pod-levels.mjs";
+import { answeredOtherwise, answersOf, prioritiesOtherwise } from "../pod-levels.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const SCRIPT = at("../pod-levels.mjs");
 const SMOKE = at("../lowered-kind.sh");
 const FORBIDDEN = (name, level = "baseline:v1.37") => `Error from server (Forbidden): error when creating "STDIN": pods "${name}" is forbidden: violates PodSecurity "${level}": asked`;
+const KEEPS_OUT = (name, quota = "cloister-cluster-priorities") => `Error from server (Forbidden): error when creating "STDIN": pods "${name}" is forbidden: exceeded quota: ${quota}, requested: pods=1, used: pods=0, limited: pods=0`;
+const OWN = ["system-cluster-critical", "system-node-critical"];
 
 /**
  * A stand-in for kubectl, in a directory of its own. It is given a List on
  * stdin, and `answer`, a function's text, says of each pod in it, by its
  * place, what the API server does: nothing where it would make the pod, or
- * what it says of one it refuses.
+ * what it says of one it refuses. Asked which classes of priority the cluster
+ * has, it names `classes`, or fails where that is null.
  */
-function kubectl(t, answer) {
+function kubectl(t, answer, classes = [...OWN, "mine"]) {
   const dir = mkdtempSync(join(tmpdir(), "pod-levels-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "kubectl.mjs"), `
     import { readFileSync } from "node:fs";
     import { PODS } from ${JSON.stringify(at("../../cli/test/fixtures/pod-levels.mjs"))};
     const args = process.argv.slice(2);
+    if (args.slice(2).join(" ") === "get priorityclasses -o name") {
+      const classes = ${JSON.stringify(classes)};
+      if (classes === null) {
+        console.error("error: no cluster");
+        process.exit(1);
+      }
+      console.log(classes.map((name) => "priorityclass.scheduling.k8s.io/" + name).join("\\n"));
+      process.exit();
+    }
     const FORBIDDEN = ${FORBIDDEN};
+    const KEEPS_OUT = ${KEEPS_OUT};
     const { kind, items } = JSON.parse(readFileSync(0, "utf8"));
     for (const [i, pod] of items.entries()) {
       const said = (${answer})(pod, i, { kind, args });
@@ -69,17 +82,27 @@ test("each pod is asked for in the namespace, by itself, and none is made", (t) 
 });
 
 test("a pod that the API server answers otherwise than is recorded is named, with what it says", () => {
-  const recorded = [{ what: "its node's network", refused: true }, { what: "nothing", refused: false }];
-  const refuses = '"its node\'s network": "baseline:v1.37" refuses such a pod, it is recorded, and this API server ';
-  const takes = '"nothing": "baseline:v1.37" takes such a pod, it is recorded, and this API server says: ';
+  const recorded = [{ what: "its node's network", by: 'violates PodSecurity "baseline:v1.37"' }, { what: "nothing", by: null }];
+  const refuses = '"its node\'s network": it is recorded that such a pod is refused (violates PodSecurity "baseline:v1.37"), and this API server ';
+  const takes = '"nothing": it is recorded that such a pod is taken, and this API server says: ';
   for (const [first, second, said] of [
     [FORBIDDEN("pod-0"), null, []],
     [null, null, [`${refuses}takes it`]],
     [FORBIDDEN("pod-0"), FORBIDDEN("pod-1"), [takes + FORBIDDEN("pod-1")]],
     // Another release's rules, or none of the level's, are not what is recorded.
+    [KEEPS_OUT("pod-0"), null, [`${refuses}says: ${KEEPS_OUT("pod-0")}`]],
     [FORBIDDEN("pod-0", "baseline:latest"), null, [`${refuses}says: ${FORBIDDEN("pod-0", "baseline:latest")}`]],
     ['The Pod "pod-0" is invalid: spec', 'The Pod "pod-1" is invalid: spec', [`${refuses}says: The Pod "pod-0" is invalid: spec`, `${takes}The Pod "pod-1" is invalid: spec`]],
   ]) assert.deepEqual(answeredOtherwise(recorded, [first, second]), said);
+});
+
+test("a class of priority that the cluster has for its own is one that cluster k8s keeps a bundle's pods out of, and the other way round", (t) => {
+  const told = (classes) => prioritiesOtherwise("kind-x", kubectl(t, "() => undefined", classes));
+  assert.deepEqual(told([...OWN, "mine", "not-system-mine"]), []);
+  assert.deepEqual(told([...OWN, "system-disk-critical"]), ['"system-disk-critical": this cluster has such a class of priority for its own, and CLUSTER_PRIORITIES does not name it']);
+  assert.deepEqual(told([OWN[0]]), ['"system-node-critical": CLUSTER_PRIORITIES names it, and this cluster has no such class of priority']);
+  assert.throws(() => prioritiesOtherwise("kind-x", join(tmpdir(), "no-kubectl")), { code: "ENOENT" });
+  assert.throws(() => told(null), new Error("kubectl does not list the cluster's classes of priority: error: no cluster\n"));
 });
 
 test("the script fails where a recorded pod is answered otherwise, and says how it is called", (t) => {
@@ -88,13 +111,18 @@ test("the script fails where a recorded pod is answered otherwise, and says how 
     const { status, stdout, stderr } = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", timeout: 60_000, env: { ...process.env, PATH: `${path}:${process.env.PATH}` } });
     return { status, said: stdout.trimEnd(), lines: stderr.trimEnd() };
   };
-  const refused = PODS.filter((one) => one.refused).length;
-  assert.ok(refused > 30 && refused < PODS.length - 30, "the record holds pods of both kinds");
-  const said = (alike) => `${alike} of ${PODS.length} recorded pods are answered in namespace "server" as recorded, ${refused} of them refused`;
-  const ALIKE = "(pod, i) => (PODS[i].refused ? FORBIDDEN(pod.metadata.name) : undefined)";
-  assert.deepEqual(run(ALIKE, "kind-x", "server"), { status: 0, said: said(PODS.length), lines: "" });
-  // A namespace that asks for no level refuses none.
+  const byLevel = PODS.filter((one) => one.refused).length;
+  assert.ok(byLevel > 30 && byLevel < PODS.length - 30, "the record holds pods of both kinds");
+  assert.equal(KEPT_OUT.length, OWN.length);
+  const [every, refused] = [PODS.length + OWN.length, byLevel + OWN.length];
+  const said = (alike) => `${alike} of ${every} recorded pods are answered in namespace "server" as recorded, ${refused} of them refused`;
+  const LEVEL = "PODS[i]?.refused ? FORBIDDEN(pod.metadata.name) : undefined";
+  const ALIKE = `(pod, i) => (i < PODS.length ? (${LEVEL}) : KEEPS_OUT(pod.metadata.name))`;
+  assert.deepEqual(run(ALIKE, "kind-x", "server"), { status: 0, said: said(every), lines: "" });
+  // A namespace that asks for no level and has no quota refuses none, and one with no quota takes two.
   const none = run("() => undefined", "kind-x", "server");
-  assert.deepEqual([none.status, none.said, none.lines.split("\n").length], [1, said(PODS.length - refused), refused]);
+  assert.deepEqual([none.status, none.said, none.lines.split("\n").length], [1, said(every - refused), refused]);
+  const noQuota = run(`(pod, i) => (${LEVEL})`, "kind-x", "server");
+  assert.deepEqual([noQuota.status, noQuota.said, noQuota.lines.split("\n").length], [1, said(every - OWN.length), OWN.length]);
   for (const args of [[], ["kind-x"]]) assert.deepEqual(run(ALIKE, ...args), { status: 2, said: "", lines: "usage: node dev/pod-levels.mjs <context> <namespace>" });
 });

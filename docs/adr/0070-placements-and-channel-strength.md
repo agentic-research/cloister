@@ -124,6 +124,11 @@ overlay: the connection env vars, and policy for the declared edges. This
 follows ADR-0038, which derives what it needs from an artifact the operator
 already publishes rather than having it restated.
 
+*Amended 2027-01-01:* a manifest is still copied unchanged, and what it adds to
+its bundle is its operator's. What `cluster.toml` declares the bundle is started
+with, the manifest states, or `cluster k8s` refuses it
+([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4).
+
 Three rules keep this from growing into a platform:
 - **Rendered manifests only.** Cloister runs no Helm, no Kustomize and no
   terraform.

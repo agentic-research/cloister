@@ -7,6 +7,10 @@
 // `cluster k8s` writes. Beside that, what `cluster k8s` says of a workload whose
 // pods are so.
 //
+// The level says nothing of a pod's priority. `KEPT_OUT` are the pods that the quota
+// `cluster k8s` writes beside it keeps out of such a namespace, which the same API
+// server refused by that on 2027-01-01.
+//
 // cli/test/cluster/k8s-privileges.test.mjs holds `cluster k8s` to this, and
 // dev/pod-levels.mjs asks the cluster CI makes again.
 
@@ -103,3 +107,10 @@ export const PODS = [
   taken("a probe of itself", container({}, { livenessProbe: calling("") })),
   taken("a call of itself as it stops", container({}, { lifecycle: { preStop: { httpGet: { port: 8080 } } } })),
 ];
+
+/** @type {Array<{what: string, pod: {metadata: object, spec: object}, said: string[]}>} */
+export const KEPT_OUT = ["system-cluster-critical", "system-node-critical"].map((priorityClassName) => ({
+  what: `the priority ${priorityClassName}`,
+  pod: pod({ priorityClassName }),
+  said: [`asks for a place that the cluster keeps for its own pods (priorityClassName "${priorityClassName}")`],
+}));

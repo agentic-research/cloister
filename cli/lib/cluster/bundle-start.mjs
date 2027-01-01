@@ -4,9 +4,9 @@
 // §4, decision 3): whether it runs until it is stopped, its image, its command
 // and arguments, its variables and its limits.
 //
-// `cloister inspect --env` holds a plan's workload so (facts/report.mjs): it reads
-// from the plan what the workload runs, and compares that here. So this file knows
-// nothing of a plan, and another reader of workloads compares here too.
+// `cloister inspect --env` holds a plan's workload so (facts/report.mjs), and
+// `cloister cluster k8s` a manifest's (manifest-starts.mjs). Each reads its own
+// input, and both compare here, so one says of a workload what the other says.
 //
 // Each field is compared exactly. What is found is told to `say(kind, basis)`:
 // `evidenced` with what matched, `contradicted` with how the two differ,
@@ -20,52 +20,72 @@ import { addressPieces, envSource, listenAddresses, secretIn, startOf } from "./
 import { LIMIT_FIELDS, limitUnit, limitValue } from "./limits.mjs";
 import { addressFlags } from "./worker-connections.mjs";
 
-/**
- * What stands in a workload's text where the bundle's names an address of a
- * connection, by the form it names (ADR-0078 §5). `more` is "" to read as much
- * as can stand there, and "?" to read as little.
- */
-const hostGiven = (more) => `(?:[A-Za-z0-9._-]+${more}|\\[[0-9A-Fa-f:.]+\\])`;
+/** What stands in a workload's text where the bundle's names an address of a connection, by the form it names (ADR-0078 §5). */
+const HOST_GIVEN = "(?:[A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+\\])";
 const GIVEN = Object.freeze({
-  URL: (more) => `[A-Za-z][A-Za-z0-9+.-]*://${hostGiven(more)}(?::[0-9]+${more})?${more}`,
-  ADDR: (more) => `${hostGiven(more)}:[0-9]+${more}`,
-  HOST: hostGiven,
-  PORT: (more) => `[0-9]+${more}`,
+  URL: new RegExp(`^[A-Za-z][A-Za-z0-9+.-]*://${HOST_GIVEN}(?::[0-9]+)?$`),
+  ADDR: new RegExp(`^${HOST_GIVEN}:[0-9]+$`),
+  HOST: new RegExp(`^${HOST_GIVEN}$`),
+  PORT: /^[0-9]+$/,
 });
 
 /**
- * What a workload's `text` holds where the bundle's, `declared`, names an
- * address of a connection: each `{form, connection, text}`, and none where it
- * names none and the two are the same. Null where they differ in what stands
- * around such an address, or hold no address there. An address that could end
- * at more than one place, with another right after it, is given no text.
+ * Above zero where `a`, one way to read a text, is further from its bundle's than
+ * `b`: in the addresses that are not their connection's, and then in those not
+ * known to be.
+ */
+function further(a, b) {
+  const count = (found, kind) => found.filter((f) => f.kind === kind).length;
+  return count(a, "contradicted") - count(b, "contradicted") || count(a, "unknown") - count(b, "unknown");
+}
+
+/**
+ * What is found of a workload's `text` beside the bundle's, `declared`: what
+ * `judge` says of what stands there for each address of a connection that the
+ * bundle's names. None where it names none and the two are the same, and null
+ * where they differ around such an address, or the workload's has none there.
+ *
+ * Two addresses may stand with nothing between them that says where the first
+ * one ends, and the text then reads in more than one way. It is what a
+ * placement gives the bundle if one of those gives each connection its own
+ * address, so what is told is of the one that is nearest to that (`further`).
  *
  * @param {string | Array<string | {form: string, connection: string}>} declared
  *   text, or its pieces (`addressPieces`)
+ * @param {string} text
+ * @param {Function} judge what says of `{form, connection, text}` whether it is
+ *   that connection's, as `{kind: "evidenced", matched}` or `{kind, reason}`
  */
-function givenIn(declared, text) {
+function foundIn(declared, text, judge) {
   const pieces = [declared].flat();
-  if (pieces.length === 1) return pieces[0] === text ? [] : null;
-  if (typeof text !== "string") return null;
-  const read = (more) => {
-    const parts = pieces.map((p) => (typeof p === "string" ? p.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&") : `(${GIVEN[p.form](more)})`));
-    return new RegExp(`^${parts.join("")}$`).exec(text)?.slice(1);
+  const seen = new Map();
+  /** What is found of the text from `at` on, read as the pieces from the `i`th on. */
+  const from = (i, at) => {
+    if (i === pieces.length) return at === text.length ? [] : null;
+    const piece = pieces[i];
+    if (typeof piece === "string") return text.startsWith(piece, at) ? from(i + 1, at + piece.length) : null;
+    const place = `${i} ${at}`;
+    if (!seen.has(place)) {
+      let nearest = null;
+      for (let end = at + 1; end <= text.length; end++) {
+        const rest = from(i + 1, end);
+        if (rest === null || !GIVEN[piece.form].test(text.slice(at, end))) continue;
+        const found = [judge({ ...piece, text: text.slice(at, end) }), ...rest];
+        if (nearest === null || further(nearest, found) > 0) nearest = found;
+      }
+      seen.set(place, nearest);
+    }
+    return seen.get(place);
   };
-  const [most, least] = [read(""), read("?")];
-  if (most === undefined) return null;
-  return pieces.filter((p) => typeof p !== "string").map((p, i) => ({ ...p, text: most[i] === least[i] ? most[i] : null }));
+  return from(0, 0);
 }
 
 /**
  * Say `kind` of a text or a start that is the bundle's but for the addresses
- * `given` there (`givenIn`), unless one of those is not its connection's, or is
- * not known to be: then that. `judge` says which of an address, as
- * `{kind: "evidenced", matched}` or `{kind, reason}`.
+ * `found` in it (`foundIn`), unless one of those is not its connection's, or is
+ * not known to be: then that.
  */
-function sayWith(given, judge, kind, basis, say) {
-  const found = given.map((one) => (one.text === null
-    ? { kind: "unknown", reason: "it holds two addresses with nothing between them that says where one ends, so which they are is not known" }
-    : judge(one)));
+function sayWith(found, kind, basis, say) {
   const off = found.find((f) => f.kind === "contradicted") ?? found.find((f) => f.kind === "unknown");
   if (off) return say(off.kind, { reason: off.reason });
   if (kind !== "evidenced") return say(kind, basis);
@@ -84,17 +104,17 @@ export function compareRunning(external, runs, say) {
 
 /**
  * Whether `part` is what `list` holds from `from` on, item for item: what is
- * given for the addresses the bundle's items name (`givenIn`), or null where an
+ * found of the addresses the bundle's items name (`foundIn`), or null where an
  * item differs. One of the two is the bundle's, its arguments in pieces, and
  * the other the workload's.
  */
-function alike(list, part, from) {
-  const given = part.map((item, i) => (Array.isArray(item) ? givenIn(item, list[from + i]) : givenIn(list[from + i], item)));
-  return given.includes(null) ? null : given.flat();
+function alike(list, part, from, judge) {
+  const found = part.map((item, i) => (Array.isArray(item) ? foundIn(item, list[from + i], judge) : foundIn(list[from + i], item, judge)));
+  return found.includes(null) ? null : found.flat();
 }
-const sameList = (a, b) => (a.length === b.length ? alike(a, b, 0) : null);
-const startsWith = (list, prefix) => (prefix.length <= list.length ? alike(list, prefix, 0) : null);
-const endsWith = (list, suffix) => (suffix.length <= list.length ? alike(list, suffix, list.length - suffix.length) : null);
+const sameList = (a, b, judge) => (a.length === b.length ? alike(a, b, 0, judge) : null);
+const startsWith = (list, prefix, judge) => (prefix.length <= list.length ? alike(list, prefix, 0, judge) : null);
+const endsWith = (list, suffix, judge) => (suffix.length <= list.length ? alike(list, suffix, list.length - suffix.length, judge) : null);
 
 /**
  * The bundle's start, each argument in pieces (`addressPieces`): its own ports
@@ -123,7 +143,7 @@ export const PATH_DIFFERS = "the path after the address differs";
  *   named). Undefined where the workload does not set it
  * @param {{bundle: object, env: string, judge: Function}} held the bundle, the
  *   environment, and what says whether an address the workload is given is its
- *   connection's (`sayWith`)
+ *   connection's (`foundIn`)
  */
 export function compareVariable(row, variable, { bundle, env, judge }, say) {
   if (variable === undefined) {
@@ -160,9 +180,9 @@ export function compareVariable(row, variable, { bundle, env, judge }, say) {
     return true;
   }
   if (source !== "value") return false;
-  const given = givenIn(addressPieces(row.value ?? "", `env "${row.name}"`, listenAddresses(bundle, env)), variable.text);
-  if (given === null) say("contradicted", { reason: "its text differs" });
-  else sayWith(given, judge, "evidenced", { matched: "the same text" }, say);
+  const found = foundIn(addressPieces(row.value ?? "", `env "${row.name}"`, listenAddresses(bundle, env)), variable.text, judge);
+  if (found === null) say("contradicted", { reason: "its text differs" });
+  else sayWith(found, "evidenced", { matched: "the same text" }, say);
   return true;
 }
 
@@ -317,33 +337,35 @@ export function compareCommand(held, run, say) {
   const declared = declaredStart(held);
   const bundle = start("bundle", declared.command, declared.args);
   const workload = start("workload", run.command, run.args);
-  const found = (given, kind, basis) => sayWith(given, held.judge, kind, basis, say);
-  const same = [sameList(bundle.command, workload.command), sameList(bundle.args, workload.args)];
+  const { judge } = held;
+  const same = [sameList(bundle.command, workload.command, judge), sameList(bundle.args, workload.args, judge)];
   if (!same.includes(null)) {
-    if (bundle.command.length) return found(same.flat(), "evidenced", { matched: "the same command and arguments" });
-    return found(same.flat(), "evidenced", { matched: bundle.args.length ? "both run the image's entrypoint, with the same arguments" : "both run the image's entrypoint, with the image's own arguments" });
+    const matched = bundle.command.length ? "the same command and arguments"
+      : bundle.args.length ? "both run the image's entrypoint, with the same arguments" : "both run the image's entrypoint, with the image's own arguments";
+    return sayWith(same.flat(), "evidenced", { matched }, say);
   }
   // The two in the order of SHAPES, so each pair below is named once.
   const [x, y] = [bundle, workload].sort((a, b) => SHAPES.indexOf(a.shape) - SHAPES.indexOf(b.shape));
-  const notShown = (what, given = []) => found(given, "unknown", { reason: `${what}, which these inputs do not show` });
+  const notShown = (what, found = []) => sayWith(found, "unknown", { reason: `${what}, which these inputs do not show` }, say);
   switch (`${x.shape}/${y.shape}`) {
     case "whole/whole": {
-      const given = sameList(x.argv, y.argv);
-      return given === null ? say("contradicted", { reason: "its command and arguments differ" }) : found(given, "evidenced", { matched: "the same command and arguments" });
+      const found = sameList(x.argv, y.argv, judge);
+      if (found === null) return say("contradicted", { reason: "its command and arguments differ" });
+      return sayWith(found, "evidenced", { matched: "the same command and arguments" }, say);
     }
     case "whole/command": {
       // y's command, then nothing or the image's arguments, is x's start only
       // if x's start begins with it.
-      const given = startsWith(x.argv, y.command);
-      if (given === null) return say("contradicted", { reason: `the ${y.who} sets its command and no arguments, and the ${x.who}'s start does not begin with that command` });
-      return found(given, "unknown", { reason: `the ${y.who} sets its command and no arguments, and these inputs do not show whether the image's own arguments follow it` });
+      const found = startsWith(x.argv, y.command, judge);
+      if (found === null) return say("contradicted", { reason: `the ${y.who} sets its command and no arguments, and the ${x.who}'s start does not begin with that command` });
+      return sayWith(found, "unknown", { reason: `the ${y.who} sets its command and no arguments, and these inputs do not show whether the image's own arguments follow it` }, say);
     }
     case "whole/args": {
       // The image's entrypoint, then y's arguments, is x's start only if x's
       // start ends with them.
-      const given = endsWith(x.argv, y.args);
-      if (given === null) return say("contradicted", { reason: `the ${x.who} sets its command, and the ${y.who} runs the image's entrypoint with arguments the ${x.who}'s start does not end with, so no entrypoint makes them the same` });
-      return notShown(`the ${x.who} sets its command, and the ${y.who} runs the image's entrypoint`, given);
+      const found = endsWith(x.argv, y.args, judge);
+      if (found === null) return say("contradicted", { reason: `the ${x.who} sets its command, and the ${y.who} runs the image's entrypoint with arguments the ${x.who}'s start does not end with, so no entrypoint makes them the same` });
+      return notShown(`the ${x.who} sets its command, and the ${y.who} runs the image's entrypoint`, found);
     }
     case "whole/image":
     case "command/args":
@@ -385,7 +407,7 @@ export function compareHostStart(held, run, say) {
     return { unread };
   }
   const { args } = declaredStart(held);
-  if (startsWith(run.args, args) === null) {
+  if (startsWith(run.args, args, held.judge) === null) {
     compareCommand(held, run, say);
     return { unread: "its arguments do not begin with the bundle's args, so which of them give workerd the addresses is not read" };
   }
@@ -401,4 +423,20 @@ export function compareHostStart(held, run, say) {
     compareCommand(held, { ...run, args: run.args.slice(0, args.length) }, say);
   }
   return { flags, after };
+}
+
+/**
+ * Each external service that `after` (`compareHostStart`) gives an address to and
+ * none of `bindings` has, with why its workerd does not start.
+ *
+ * @param {Array<{service: string}>} after
+ * @param {Array<{service: string}>} bindings
+ */
+export function unboundServices(after, bindings) {
+  const bound = new Set(bindings.map((r) => r.service));
+  return [...new Set(after.map((f) => f.service))].filter((service) => !bound.has(service)).map((service) => ({
+    service,
+    reason: `it gives an address to the external service "${service}", which no binding of the bundle's Workers declares. A config generated ` +
+      "from cluster.toml defines no service of that name, and workerd stops at such a flag before it serves (ADR-0075 §14)",
+  }));
 }
