@@ -25,6 +25,7 @@
 
 import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
 import { documentText, yamlNode } from "../yaml-text.mjs";
+import { metadataOf } from "./k8s-policies.mjs";
 import { otherWaysIn } from "./knative-routes.mjs";
 import { podsIn } from "./manifest-pods.mjs";
 import { rightsIn } from "./manifest-rights.mjs";
@@ -213,9 +214,24 @@ const askedByVolume = (placed) => (volume) => Object.entries(isRecord(volume) ? 
     instead: placed === "knative" ? [A_CLAIM, KNATIVE_CLAIM] : [A_CLAIM],
   }));
 
+/**
+ * The classes of priority that a cluster has of its own, by Kubernetes' release 1.37.
+ * Where a node has no room for a pod of either, pods of a lower priority are put off
+ * it, whoever's they are. Kubernetes keeps the names that begin with "system-", so
+ * nobody can apply another such class.
+ */
+export const CLUSTER_PRIORITIES = Object.freeze(["system-cluster-critical", "system-node-critical"]);
+
+/** What a pod that names one asks for. */
+const A_PRIORITY = {
+  what: "a place that the cluster keeps for its own pods",
+  instead: "Where a bundle's pods are to go before others', priorityClassName names a PriorityClass that whoever runs the cluster applies.",
+};
+
 /** What a pod asks for of its node, or of what holds it there, its containers apart. */
 const podAsks = ({ metadata, spec }, placed) => [
   ...asks(spec, POD),
+  ...CLUSTER_PRIORITIES.filter((name) => name === spec.priorityClassName).map((name) => ({ ...A_PRIORITY, by: `priorityClassName ${quoted(name)}` })),
   ...list(spec.volumes).flatMap(askedByVolume(placed)),
   ...list(ownMember(spec.securityContext, "sysctls")).map((sysctl) => ownMember(sysctl, "name"))
     .filter((name) => !SYSCTLS.includes(name))
@@ -369,6 +385,30 @@ const LEVEL = "pod-security.kubernetes.io/enforce";
  * not know the release applies the newest it has (tried on 1.37).
  */
 export const GUESTS_ONLY = Object.freeze({ [LEVEL]: "baseline", [`${LEVEL}-version`]: "v1.37" });
+
+/** The file of a bundle's directory that holds its quota, applied after its manifest. */
+export const QUOTA_FILE = "20-resourcequota.yaml";
+
+/** Its name, which the API server says where it refuses a pod by it. */
+export const PRIORITY_QUOTA = "cloister-cluster-priorities";
+
+/**
+ * A quota of no pod of the cluster's own priorities, for a bundle's namespace. The
+ * level says nothing of a pod's priority, and a cluster takes a pod of either class
+ * in any namespace where no quota keeps it out. It counts no other pod, and a quota
+ * of the operator's own holds beside it.
+ *
+ * @param {import("./k8s-policies.mjs").WrittenFor} whose
+ */
+export const noClusterPriority = (whose) => ({
+  apiVersion: "v1",
+  kind: "ResourceQuota",
+  metadata: metadataOf(whose, PRIORITY_QUOTA, whose.bundle),
+  spec: {
+    hard: { pods: "0" },
+    scopeSelector: { matchExpressions: [{ scopeName: "PriorityClass", operator: "In", values: [...CLUSTER_PRIORITIES] }] },
+  },
+});
 
 /** The level a Namespace asks for, or null for none. */
 export const levelOf = (namespace) => ownMember(ownMember(ownMember(namespace, "metadata"), "labels"), LEVEL) ?? null;

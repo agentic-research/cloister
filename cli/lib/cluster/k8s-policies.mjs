@@ -106,18 +106,21 @@ const NO_POD = Object.freeze({
 });
 
 /**
- * A policy, labelled with what it is written for (`WrittenFor`). `namespace` is
- * "" where the bundle's manifest states none, and it is applied where that is.
+ * The metadata of an object that holds a bundle, labelled with what it is written
+ * for (`WrittenFor`). `namespace` is "" where the bundle's manifest states none, and
+ * the object is applied where that is.
  */
-const policy = ({ cluster, env, bundle }, name, namespace, spec, annotations) => ({
+export const metadataOf = ({ cluster, env, bundle }, name, namespace, annotations) => ({
+  name,
+  ...(namespace === "" ? {} : { namespace }),
+  labels: { ...MANAGED_BY, [WRITTEN_FOR.cluster]: cluster, [WRITTEN_FOR.env]: env, [WRITTEN_FOR.bundle]: bundle },
+  ...(annotations === undefined ? {} : { annotations }),
+});
+
+const policy = (whose, name, namespace, spec, annotations) => ({
   apiVersion: "networking.k8s.io/v1",
   kind: "NetworkPolicy",
-  metadata: {
-    name,
-    ...(namespace === "" ? {} : { namespace }),
-    labels: { ...MANAGED_BY, [WRITTEN_FOR.cluster]: cluster, [WRITTEN_FOR.env]: env, [WRITTEN_FOR.bundle]: bundle },
-    ...(annotations === undefined ? {} : { annotations }),
-  },
+  metadata: metadataOf(whose, name, namespace, annotations),
   spec,
 });
 

@@ -109,7 +109,8 @@ its image starts it as root
 §12). Neither declares that it calls the cluster's API server, so each manifest
 says that its pod holds no token for it (§14). The command copies the manifests
 unchanged, and adds a namespace for each bundle, which has the cluster refuse a
-pod that asks for what is its node's. In it are three NetworkPolicies. One
+pod that asks for what is its node's. In it are a quota, which has the cluster
+refuse a pod of its own priorities, and three NetworkPolicies. One
 refuses every caller but the bundle's own pods. One admits the declared ones:
 `orders` pods to `dolt` pods on 3306, and nobody to `orders`. One says what the
 bundle's pods may call: `orders` calls `dolt`, and `dolt` calls no other bundle.

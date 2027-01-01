@@ -63,7 +63,7 @@ import { isDeepStrictEqual } from "node:util";
 import { yamlStreamText } from "../yaml-text.mjs";
 
 import { MANAGED_BY, POLICY_FILE, admits, assertLabelled, callsAny, defaultDeny, knativePods, mayCall } from "./k8s-policies.mjs";
-import { driverVolumes, GUESTS_ONLY, holdManifests, levelOf } from "./k8s-privileges.mjs";
+import { driverVolumes, GUESTS_ONLY, holdManifests, levelOf, noClusterPriority, QUOTA_FILE } from "./k8s-privileges.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_SERVICE, KNATIVE_VISIBILITY_LABEL, KNATIVE_WORKLOADS, isClusterLocal } from "./knative-routes.mjs";
 import { addressesIn, clusterService, configSources, startedPods, textsOf } from "./manifest-addresses.mjs";
 import { isObject, manifestObjects } from "./manifest-objects.mjs";
@@ -605,11 +605,12 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  *            drivers: Parameters<typeof import("./k8s-privileges.mjs").driverNotes>[0]}}
  *   `files` is deterministic: kubernetes bundles in declaration order, files
  *   `<bundle>/00-namespace.yaml` (when needed), `<bundle>/10-<manifest
- *   basename>`, `<bundle>/20-networkpolicy.yaml`. A bundle whose manifest is
+ *   basename>`, `<bundle>/20-networkpolicy.yaml`,
+ *   `<bundle>/20-resourcequota.yaml`. A bundle whose manifest is
  *   several files has each copied, numbered in the order they are applied,
  *   and every copy has a name kubectl reads in a directory (`copyNames`). A
- *   knative bundle gets the same files, and its policy is on what its pods
- *   may call alone.
+ *   knative bundle gets the same files but the quota, and its policy is on what
+ *   its pods may call alone.
  *   `applies` says which namespace each directory is applied in. `checked`
  *   lists each knative bundle with what a peer dials and the connections into
  *   and out of it. `references`, `unreferenced` and
@@ -947,14 +948,15 @@ export function lowerK8s({ cluster: parsed, lock = {}, env, readManifest }) {
     files.push(...copies(b), {
       path: `${b.name}/${POLICY_FILE}`,
       content: yamlDocs([defaultDeny(writtenFor(b)), admits(writtenFor(b), info.pods, callersOf(info)), callsOf(b)]),
-    });
+    }, { path: `${b.name}/${QUOTA_FILE}`, content: yamlDocs([noClusterPriority(writtenFor(b))]) });
   }
   // A knative bundle gets the same directory: its manifest, copied unchanged,
   // the Namespace its Service names when the manifest does not declare it, and
   // the policy on what its pods may call. Nothing enforces who may call a
   // Knative Service (strength "none"), so no policy says it. The namespace may
-  // hold what is no bundle's, so the policy selects the Service's pods alone, and
-  // the Namespace asks for no level (`GUESTS_ONLY`), which would hold every pod.
+  // hold what is no bundle's, so the policy selects the Service's pods alone. No
+  // quota is written for it, and the Namespace asks for no level (`GUESTS_ONLY`):
+  // each would hold every pod there.
   for (const b of knative) {
     const info = checked.find((k) => k.bundle === b.name);
     const declared = manifests.get(b.name).some((f) => f.objects.some((obj) => isObject(obj, NAMESPACE) && obj.metadata?.name === info.namespace));

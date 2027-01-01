@@ -568,9 +568,9 @@ if [ "$SCENARIO" != "knative" ]; then
 
     say "the cluster refuses a pod that asks for what is its node's, in a namespace that cluster k8s wrote"
     # `cluster k8s` holds what a manifest shows. A pod may be made there by
-    # something else, and the level its Namespace asks for holds that one
-    # (ADR-0078 §12). The API server is asked of each kind of pod that cluster
-    # k8s is tested with, so what it refuses by takes in what the level does.
+    # something else, and the level its Namespace asks for holds that one, and
+    # the quota there (ADR-0078 §12). The API server is asked of each kind of pod
+    # that cluster k8s is tested with, so what it refuses by takes in what they do.
     node "$ROOT/dev/pod-levels.mjs" "$CONTEXT" server
 
     say "each kind here whose objects are in no namespace is one that cluster k8s refuses in a bundle's manifest"

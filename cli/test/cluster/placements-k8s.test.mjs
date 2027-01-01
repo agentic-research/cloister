@@ -205,9 +205,11 @@ test("cluster k8s: files, unchanged manifests, and the exact NetworkPolicy objec
     "dolt/00-namespace.yaml",
     "dolt/10-dolt.yaml",
     "dolt/20-networkpolicy.yaml",
+    "dolt/20-resourcequota.yaml",
     "orders/00-namespace.yaml",
     "orders/10-orders.yaml",
     "orders/20-networkpolicy.yaml",
+    "orders/20-resourcequota.yaml",
   ]);
   const byPath = Object.fromEntries(files.map((f) => [f.path, f.content]));
   // Forwarded means forwarded: byte-for-byte copies.
@@ -861,8 +863,8 @@ test("strengthOf: knative is none, so its edges never report a strength nothing 
 test("knative ↔ knative at minStrength none (or unset): checked, its manifest and namespace written, and no policy on its callers", async () => {
   for (const minStrength of ["none", null]) {
     const { files, checked, applies } = await lowerKn(knToml({ minStrength }));
-    // The same directory a kubernetes bundle gets. Nothing enforces who may
-    // call a Knative Service, so its one policy is on what its pods call.
+    // The same directory a kubernetes bundle gets, but for its quota. Nothing enforces
+    // who may call a Knative Service, so its one policy is on what its pods call.
     assert.deepEqual(files.map((f) => f.path), [
       "workqueue/00-namespace.yaml", "workqueue/10-workqueue.yaml", "workqueue/20-networkpolicy.yaml",
       "reconciler/00-namespace.yaml", "reconciler/10-reconciler.yaml", "reconciler/20-networkpolicy.yaml",
@@ -1786,7 +1788,7 @@ test("a kubernetes placement reads a List export too", async () => {
   const cluster = await parseTomlToCluster(DEMO_TOML);
   const wrapped = { "dolt.yaml": asList(MANIFESTS["dolt.yaml"]), "orders.yaml": asList(MANIFESTS["orders.yaml"]) };
   const { files, references } = lowerK8s({ cluster, env: "local", readManifest: (p) => wrapped[p] });
-  assert.equal(files.length, 6);
+  assert.equal(files.length, 8);
   assert.deepEqual(references.map((r) => r.connections), [["orders-db"]]);
 });
 
