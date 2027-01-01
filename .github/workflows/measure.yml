@@ -69,7 +69,7 @@ jobs:
         }
 
         resource "terraform_data" "later" {
-          input = 8081
+          input = "after-apply"
         }
 
         resource "kubernetes_manifest" "server" {
