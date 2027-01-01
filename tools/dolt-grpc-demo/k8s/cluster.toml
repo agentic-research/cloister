@@ -32,6 +32,7 @@ tier = "cluster"
 
 [bundles.external]
 image = "dolt-grpc-demo:dev"
+args = ["-db", "${CLOISTER_CONNECTION_ADDR_orders-db}", "-listen", "${CLOISTER_ADDR_grpc}"]
 
 [[bundles.ports]]
 name = "grpc"

@@ -115,8 +115,9 @@ refuses every caller but the bundle's own pods. One admits the declared ones:
 bundle's pods may call: `orders` calls `dolt`, and `dolt` calls no other bundle.
 
 The service's address for Dolt (`dolt.dolt.svc.cluster.local:3306`) is written
-in `orders.yaml`. `cluster k8s` writes no env vars: it holds the address the
-manifest carries to the declared connection.
+in `orders.yaml`. [`k8s/cluster.toml`](k8s/cluster.toml) names it by its
+connection, in the argument that the service takes it in, and `cluster k8s`
+holds the one that the manifest carries to that.
 
 NetworkPolicy is only enforced when the CNI enforces it. kind's default CNI
 does from v0.24, and keeps a pod from its own node too from v0.32.

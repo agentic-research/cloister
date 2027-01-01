@@ -281,11 +281,12 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
 struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   env @0 :Text $Traits.doc("The environment this row applies to, for example 'local'. Unique per bundle.");   # unique per bundle
   # "microvm" | "compose" (constructed: cloister builds the node)
-  # "kubernetes" | "knative" | "cloudRun" (forwarded: cloister owns only the
-  # edges). Lowered today: microvm (`cloister runtime plan`) and kubernetes
-  # (`cloister cluster k8s`). knative is CHECKED by `cloister cluster k8s` and
-  # never lowered: its strength is "none". cloudRun is CHECKED against a
-  # rendered plan by `cloister inspect` and never lowered: strength "none".
+  # "kubernetes" | "knative" | "cloudRun" (forwarded: a manifest or a plan that
+  # its operator owns describes the node, and cloister holds that to the
+  # bundle). `cloister runtime plan` lowers microvm. `cloister cluster lower`
+  # writes a manifest for kubernetes and knative where there is none, and
+  # `cloister cluster k8s` holds each. cloudRun is CHECKED against a rendered
+  # plan by `cloister inspect` and never lowered: strength "none".
   # Any forwarded kind may be a connection end (ADR-0074 §6). compose is a
   # service in the compose file `cloister cluster generate` writes for env
   # "compose", so a row of that kind names no other env; its ports are
@@ -296,8 +297,8 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   kind @1 :Text $Traits.doc("Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it, 'compose' for env 'compose' alone. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own.");
   # Path, relative to the cluster directory, to the operator's RENDERED
   # manifest. Forwarded kinds only, refused on constructed kinds. Cloister
-  # parses it to check edges; a kubernetes manifest is also copied unchanged.
-  # It never edits the operator's objects. It may be omitted when the
+  # parses it, holds what it starts and calls to cluster.toml, and copies it
+  # unchanged. It never edits the operator's objects. It may be omitted when the
   # placement is described by something other than YAML (a Terraform plan):
   # `cluster lower` and `cluster k8s` then refuse the row by name, and
   # `inspect` checks it against the plan (ADR-0070 §2 amendment 2026-11-19).
@@ -316,10 +317,11 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # developer's cluster and `orders-api-prod` in the cloud. A bundle and a
   # resource are the same thing when they have the same name, and this is how
   # an operator says which name that is, per environment. `inspect --env`
-  # matches a rendered resource to the bundle by it. Forwarded kinds only: a
-  # constructed placement is named by cloister, after the bundle. Within one
-  # environment a name means one bundle.
-  name @4 :Text $Traits.doc("What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it. Forwarded kinds only.");
+  # matches a rendered resource to the bundle by it, and `cluster k8s` finds
+  # the bundle's workload by it where a manifest runs several (amendment of
+  # 2027-01-01). Forwarded kinds only: a constructed placement is named by
+  # cloister, after the bundle. Within one environment a name means one bundle.
+  name @4 :Text $Traits.doc("What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it, and 'cluster k8s' where a manifest runs several workloads. Forwarded kinds only.");
   # RETIRED (ADR-0091). It named the bundle whose network namespace this one's
   # container joined, and was how a gateway reached a program that serves on
   # loopback alone. The program was then on every network the gateway was on.
@@ -331,13 +333,14 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # amendment of 2026-12-04). A bundle is one container. Where the plan or
   # manifest does not say which container serves (a Cloud Run job, a
   # Kubernetes pod of several), the operator says it here, as
-  # `inspect --draft --container` does, and `inspect --env` compares what
-  # that container runs with the bundle. Where the plan does say, this must
-  # name that one, or the check reports the contradiction. A container with
-  # no name is named by its place: `#1`, `#2`. Forwarded kinds only: a
-  # constructed placement runs the bundle as its only container.
+  # `inspect --draft --container` does, and `inspect --env` and `cluster k8s`
+  # compare what that container runs with the bundle. Where the plan or the
+  # manifest does say, this must name that one, or the check reports the
+  # contradiction. A plan's container with no name is named by its place:
+  # `#1`, `#2`. Forwarded kinds only: a constructed placement runs the bundle
+  # as its only container.
   # Append-only ordinal per ADR-0004.
-  container @6 :Text $Traits.doc("Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only.");
+  container @6 :Text $Traits.doc("Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' and 'cluster k8s' compare what that container runs with the bundle. Forwarded kinds only.");
   # What a secret the bundle reads is CALLED in this environment, and which
   # key or version is read there, when that is not what its env row says
   # (ADR-0074 §4, amendment of 2026-12-05). Each platform names secrets by

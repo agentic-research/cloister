@@ -357,13 +357,19 @@ test("a Service that presents no port the caller declares is refused by name, wi
 
 test("each connection is held to the Services that present its port", async () => {
   const two = [web, webService, service("web-admin", WEB, [admin()])];
-  const both = (address) => shop(two, { ports: [HTTP, ADMIN], connections: [to("orders", "shop", "admin", "admin")], ...dialling(address) });
+  // The variable is the operator's own, so any address may stand in it.
+  const both = (address) => shop(two, {
+    ports: [HTTP, ADMIN], connections: [to("orders", "shop", "admin", "admin")],
+    edit: { orders: (text) => editYaml(text, (docs) => { objectIn(docs, "Deployment", "orders").spec.template.spec.containers[0].env = [{ name: "UPSTREAM", value: address }]; }) },
+  });
   const named = async (address) => (await both(address)).references.map((r) => r.connections);
   assert.deepEqual(await named("http://web.shop.svc:8080"), [["shop"]]);
   assert.deepEqual(await named("http://web-admin.shop.svc:9090"), [["admin"]]);
   // With no port stated it names what the Service presents, and not the other connection.
   assert.deepEqual(await named("web-admin.shop.svc"), [["admin"]]);
-  await assert.rejects(both("http://web-admin.shop.svc:8080"), new Error(`${from("web-admin.shop.svc:8080")} (bundle "shop"), but the declared connection "admin" reaches port 9090`));
+  await assert.rejects(both("http://web-admin.shop.svc:8080"), new Error(
+    `${from("web-admin.shop.svc:8080").replace("SHOP_URL", "UPSTREAM")} (bundle "shop"), but the declared connection "admin" reaches port 9090`,
+  ));
 });
 
 test("a bundle's own containers name any Service of its manifest, and one that is not there is refused", async () => {
@@ -405,7 +411,7 @@ test("a microvm bundle dials the node port of the Service that presents the port
   const { cluster, manifests } = await declared([placed, guest("vm")], [to("vm", "shop")]);
   const read = (change) => {
     const text = editYaml(manifests.shop, change);
-    return bridgedEdges({ bundles: cluster.bundles, connections: cluster.connections, env: ENV, readManifest: () => text }).map((e) => e.hostPort);
+    return bridgedEdges({ cluster, env: ENV, readManifest: () => text }).map((e) => e.hostPort);
   };
   const beside = (ports) => (docs) => {
     assert.equal(objectIn(docs, "Service", "shop").spec.ports[0].port, 80);
@@ -435,7 +441,7 @@ test("the port a microvm bundle dials has a Service of its own, as its manifest'
   ]);
   const place = (change = () => {}) => {
     const made = { ...manifests, shop: editYaml(manifests.shop, change) };
-    const [edge] = bridgedEdges({ bundles: cluster.bundles, connections: cluster.connections, env: ENV, readManifest: (path) => made[path.replace(/\.yaml$/, "")] });
+    const [edge] = bridgedEdges({ cluster, env: ENV, readManifest: (path) => made[path.replace(/\.yaml$/, "")] });
     return { edge, ...lowered({ cluster, manifests: made }) };
   };
   const at = `${says}a microvm bundle dials port "http" of bundle "shop" at a node port on this host, and no Service states one for it: Service "shop" has type "ClusterIP". `;
@@ -487,7 +493,7 @@ test("a lowered manifest's header and cluster k8s say alike which Service states
     const { cluster, manifests } = await declared([{ ...bundle("shop"), ports }, guest("vm")], [to("vm", "shop"), ...connections]);
     const line = headerOf(manifests.shop).find((l) => l.startsWith("The node port is yours to choose"));
     assert.equal(line, `The node port is yours to choose, in this file (ADR-0070 §2): ${header}`, what);
-    const read = (text) => bridgedEdges({ bundles: cluster.bundles, connections: cluster.connections, env: ENV, readManifest: () => text }).map((e) => [e.port, e.hostPort]);
+    const read = (text) => bridgedEdges({ cluster, env: ENV, readManifest: () => text }).map((e) => [e.port, e.hostPort]);
     const refusal = (port, advice) => (error) => error.message.startsWith(`bundle "shop" manifest shop.yaml: a microvm bundle dials port "${port}" of bundle "shop" `) && error.message.endsWith(`does not choose it: ${advice}`);
     assert.throws(() => read(manifests.shop), refusal("http", says), what);
     if (header === SECOND) continue; // The test above adds it.

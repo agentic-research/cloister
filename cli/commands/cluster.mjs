@@ -241,20 +241,14 @@ export function writeUnder(out, files) {
  * @param {string[]} [opts.failOn] the kinds of note to refuse (`ADDRESS_FAIL_ON`)
  */
 export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }) {
-  const { checkableBundle } = await import("../lib/cluster/toml-to-cluster.mjs");
-  const { clusterFiles, readCluster } = await import("../lib/cluster/cluster-directory.mjs");
+  const { readResolvedCluster } = await import("../lib/cluster/cluster-lock.mjs");
   const { lowerK8s, bridgedEdges, addressNotes } = await import("../lib/cluster/emit-k8s.mjs");
   const { edgeNotes } = await import("../lib/cluster/manifest-policies.mjs");
   const { driverNotes, levelNotes } = await import("../lib/cluster/k8s-privileges.mjs");
-  const cluster = await readCluster(root);
-  const lowering = {
-    cluster: cluster.metadata.name,
-    bundles: cluster.bundles.map(checkableBundle),
-    connections: cluster.connections ?? [],
-    env,
-    readManifest: (path) => readFileSync(resolve(root, path), "utf8"),
-  };
-  const { files, applies, checked, references, unreferenced, unread, edgePorts, levels, drivers, published, images: manifests } = lowerK8s(lowering);
+  const { cluster, lock: resolved } = await readResolvedCluster(root);
+  const lock = resolved ?? {};
+  const lowering = { cluster, lock, env, readManifest: (path) => readFileSync(resolve(root, path), "utf8") };
+  const { files, applies, checked, references, unreferenced, unread, startNotes, edgePorts, levels, drivers, published, images: manifests } = lowerK8s(lowering);
   // A microvm bundle's connection into a kubernetes bundle, dialled at the
   // target Service's node port through LLO's broker (cloister-55424e).
   const bridged = bridgedEdges(lowering);
@@ -262,8 +256,6 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
     // Before anything is written: a locked lowering applies only pinned images (ADR-0083 §5).
     const { lockedManifestProblems } = await import("../lib/cluster/emit-k8s.mjs");
     const { decidedImage } = await import("../lib/oci-artifact.mjs");
-    const { clusterLock } = await import("../lib/cluster/cluster-lock.mjs");
-    const lock = clusterLock(cluster, clusterFiles(root).lock) ?? {};
     // The image each bundle runs, as every placement decides it (ADR-0083 §1).
     const decided = new Map(manifests.map(({ bundle }) => [bundle, decidedImage(lock, bundle, cluster).source?.ref ?? ""]));
     const problems = lockedManifestProblems({ manifests, decided });
@@ -294,7 +286,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
       return u.definedIn ? u : { ...u, declared: true };
     }),
   };
-  const notes = [...addressNotes(found), ...edgeNotes(edgePorts), ...levelNotes(levels), ...driverNotes(drivers)];
+  const notes = [...addressNotes(found), ...startNotes, ...edgeNotes(edgePorts), ...levelNotes(levels), ...driverNotes(drivers)];
   // Before anything is written, as for --locked: a refused run leaves no
   // directory behind that looks ready to apply.
   const failing = notes.filter((n) => failOn.includes(n.kind));
@@ -306,7 +298,7 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
   // directory, the one that lists what is left, and a kind cluster they can be
   // applied to (ADR-0070 §4, amendment of 2026-12-08; ADR-0071).
   const { runFiles } = await import("../lib/cluster/k8s-run.mjs");
-  const run = runFiles({ cluster: lowering.cluster, env, applies, bridged, published });
+  const run = runFiles({ cluster: cluster.metadata.name, env, applies, bridged, published });
   const writes = [...files, ...run];
   const expected = new Set(writes.map((f) => f.path));
   const stale = existsSync(out)
