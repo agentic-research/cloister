@@ -6,10 +6,9 @@ name: measure
 permissions:
   contents: read
 jobs:
-  cloudrun:
-    name: cloudrun
+  record:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
       with:
@@ -18,221 +17,69 @@ jobs:
       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
       with:
         node-version: '22'
-    - name: Install pnpm (the version package.json pins)
-      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-    - name: Install Task
-      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Install Node dependencies
-      run: pnpm install --frozen-lockfile
-    - name: Install OpenTofu
-      uses: ./.github/actions/opentofu
-    - name: Lower a cluster for Cloud Run, apply it, and hold what is made to cluster.toml
-      run: task smoke:lowered-cloud-run
-    - name: More
-      if: ${{ !cancelled() }}
+    - name: tools
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+        curl -fsSL --retry 3 --retry-all-errors -o tofu.zip "https://github.com/opentofu/opentofu/releases/download/v1.10.7/tofu_1.10.7_linux_amd64.zip"
+        echo "c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6  tofu.zip" | sha256sum -c -
+        unzip -q -o tofu.zip tofu -d bin
+        curl -fsSL --retry 3 --retry-all-errors -O https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_amd64.zip
+        curl -fsSL --retry 3 --retry-all-errors -O https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_SHA256SUMS
+        grep " terraform_1.17.3_linux_amd64.zip$" terraform_1.17.3_SHA256SUMS | sha256sum -c -
+        unzip -q -o terraform_1.17.3_linux_amd64.zip terraform -d bin
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - name: files
+      run: |
+        mkdir -p /tmp/files && base64 -d <<'END_OF_FILES' | tar -xz -C /tmp/files
+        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
+        END_OF_FILES
+        ls -R /tmp/files | head -20
+    - name: record
       shell: bash {0}
       run: |
-        # What the finished check leaves unprinted, and the same with another release of the provider and with Terraform.
-        set +e -u
-        python3 - <<'PY'
-        p = "dev/lowered-cloud-run.mjs"
-        t = open(p).read()
-        gone = "    rmSync(work, { recursive: true, force: true });\n"
-        assert t.count(gone) == 1
-        t = t.replace(gone, '    writeFileSync(join(work, "asked.json"), JSON.stringify(google?.asked ?? []));\n    console.log(`work ${work}`);\n')
-        open("dev/zz-measured.mjs", "w").write(t)
-        PY
-        dump() { # <name> <file>
-          echo "== begin $1"; gzip -9 -n < "$2" | base64 -w 200; echo "== end $1"
-        }
-        measured() { # <name>
-          node dev/zz-measured.mjs > "$RUNNER_TEMP/said-$1" 2>&1
-          echo "== $1 exit $?"
-          grep -v '^    | ' "$RUNNER_TEMP/said-$1" | grep -v '^work ' | tail -60
-          W=$(sed -n 's/^work //p' "$RUNNER_TEMP/said-$1")
-          for f in plan state asked; do if [ -f "$W/$f.json" ]; then dump "$1-$f" "$W/$f.json"; fi; done
-          dump "$1-said" "$RUNNER_TEMP/said-$1"
-        }
-        measured tofu-6.50.0
-        sed -i 's/version = "6.50.0"/version = "8.12.0"/' test/e2e/lowered-cloud-run/cloud-run/main.tf
-        measured tofu-8.12.0
-        V=1.17.3
-        mkdir -p "$RUNNER_TEMP/terraform"
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_linux_amd64.zip"
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/sums" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_SHA256SUMS"
-        (cd "$RUNNER_TEMP" && grep "terraform_${V}_linux_amd64.zip" sums | sha256sum -c -) || exit 1
-        unzip -q -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" terraform -d "$RUNNER_TEMP/terraform"
-        export TOFU="$RUNNER_TEMP/terraform/terraform"
-        measured terraform-8.12.0
-        sed -i 's/version = "8.12.0"/version = "6.50.0"/' test/e2e/lowered-cloud-run/cloud-run/main.tf
-        measured terraform-6.50.0
-
-        # What each tool says where the operator's own file does not give the address of a database.
-        cat > "$RUNNER_TEMP/without.py" <<'PY'
-        import re, sys
-        path, how = sys.argv[1:]
-        text = open(path).read()
-        whole = re.search(r"locals \{\n.*?\n\}\n", text, flags=re.S).group(0)
-        text = text.replace(whole, {"no-locals": "", "no-entry": "locals {\n  cloud_sql_hosts = {}\n}\n", "null-entry": 'locals {\n  cloud_sql_hosts = {\n    "example-project:us-central1:orders" = null\n  }\n}\n'}[how])
-        open(path, "w").write(text)
-        PY
-        for tool in tofu "$RUNNER_TEMP/terraform/terraform"; do
-          for how in no-locals no-entry null-entry; do
-            D=$(mktemp -d)
-            cp test/e2e/lowered-cloud-run/cloud-run/*.tf "$D/"
-            python3 "$RUNNER_TEMP/without.py" "$D/main.tf" "$how"
-            "$tool" -chdir="$D" init -input=false -no-color > "$D/init.log" 2>&1 || tail -20 "$D/init.log"
-            echo "== missing $(basename "$tool") $how"
-            "$tool" -chdir="$D" validate -no-color; echo "== missing exit $?"
-          done
-        done
-        echo "== done"
-  guide:
-    name: guide
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      with:
-        persist-credentials: false
-    - name: Setup Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - name: Install pnpm (the version package.json pins)
-      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-    - name: Install Task
-      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Install Node dependencies
-      run: pnpm install --frozen-lockfile
-    - name: Install OpenTofu
-      uses: ./.github/actions/opentofu
-    - name: The guide
-      shell: bash {0}
-      run: |
-        # docs/deployment/cloud-run.md, by the letter, with the database of its own section: its blocks as files, and each command it gives.
-        set +e -u
-        HERE=$PWD
-        cat > "$RUNNER_TEMP/blocks.mjs" <<'EOF'
-        import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-        import { pathToFileURL } from "node:url";
-        const [root, dir] = process.argv.slice(2);
-        const { codeBlocks } = await import(pathToFileURL(`${root}/lint/lib/markdown.mjs`));
-        const page = readFileSync(`${root}/docs/deployment/cloud-run.md`, "utf8");
-        const [cluster, , connection, variable] = codeBlocks(page, "toml");
-        const [module, databases] = codeBlocks(page, "hcl");
-        // As a reader adds them: the variable beside the bundle's other one, the connection at the end.
-        const after = 'secretKey = "password"\n';
-        if (cluster.split(after).length !== 2) throw new Error("where the variable goes is not clear");
-        mkdirSync(`${dir}/cloud-run`, { recursive: true });
-        writeFileSync(`${dir}/cluster.toml`, `${cluster.replace(after, () => `${after}\n${variable}\n`)}\n\n${connection}\n`);
-        writeFileSync(`${dir}/cloud-run/main.tf`, `${module}\n\n${databases}\n`);
-        console.log(codeBlocks(page, "sh").join("\n----\n"));
-        EOF
-        cat > "$RUNNER_TEMP/stand.mjs" <<'EOF'
-        import { writeFileSync } from "node:fs";
-        import { pathToFileURL } from "node:url";
-        const [root, at, ...instances] = process.argv.slice(2);
-        const { HOSTS, standIn } = await import(pathToFileURL(`${root}/dev/google-stand-in.mjs`));
-        const { testAuthority } = await import(pathToFileURL(`${root}/lint/lib/x509.mjs`));
-        const authority = testAuthority("guide");
-        writeFileSync(`${at}/authority.pem`, authority.certificate);
-        const google = await standIn(authority.issue([...HOSTS]), { databases: instances.map((instance) => ({ instance, address: "10.20.0.3" })) });
-        writeFileSync(`${at}/url`, google.url);
-        process.on("SIGTERM", async () => {
-          for (const { method, path, status, body } of google.asked) if (method === "POST" || status !== 200) console.log(status, method, path, JSON.stringify(body));
-          console.log("refused", JSON.stringify(google.refused));
-          await google.close();
-          process.exit(0);
-        });
-        EOF
-        mkdir -p "$RUNNER_TEMP/bin"
-        printf '#!/bin/sh\nexec node %s/bin/cloister.mjs "$@"\n' "$HERE" > "$RUNNER_TEMP/bin/cloister"
-        chmod +x "$RUNNER_TEMP/bin/cloister"
-        V=1.17.3
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_linux_amd64.zip"
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/sums" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_SHA256SUMS"
-        (cd "$RUNNER_TEMP" && grep "terraform_${V}_linux_amd64.zip" sums | sha256sum -c -) || exit 1
-        unzip -q -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" terraform -d "$RUNNER_TEMP/real"
-        stand() { # <dir> [<instance>…]: starts the stand-in, and sets what reaches it
-          node "$RUNNER_TEMP/stand.mjs" "$HERE" "$@" > "$1/asked" 2>&1 & STAND=$!
-          for _ in $(seq 1 50); do [ -s "$1/url" ] && break; sleep 0.2; done
-          HTTPS_PROXY="$(cat "$1/url")"; SSL_CERT_FILE="$1/authority.pem"; GOOGLE_OAUTH_ACCESS_TOKEN=placeholder; CHECKPOINT_DISABLE=1
-          export HTTPS_PROXY SSL_CERT_FILE GOOGLE_OAUTH_ACCESS_TOKEN CHECKPOINT_DISABLE
-        }
-        for tool in tofu terraform; do
-          echo "== the guide with $tool"
-          W="$RUNNER_TEMP/guide-$tool"; mkdir -p "$W/shop" "$W/bin"
-          node "$RUNNER_TEMP/blocks.mjs" "$HERE" "$W/shop" > "$W/commands"
-          if [ "$tool" = tofu ]; then ln -sf "$(command -v tofu)" "$W/bin/terraform"; else ln -sf "$RUNNER_TEMP/real/terraform" "$W/bin/terraform"; fi
-          ( cd "$W/shop"
-            export PATH="$W/bin:$RUNNER_TEMP/bin:$PATH"
-            terraform version | head -1
-            cloister cluster lower --env prod; echo "lower exit $?"
-            cd cloud-run && ls
-            terraform init -input=false -no-color > "$W/init" 2>&1; echo "init exit $?"; grep -i "installed\|installing\|error" "$W/init"
-            stand "$W" your-project:us-central1:orders
-            export TF_VAR_subnetwork=projects/your-project/regions/us-central1/subnetworks/apps
-            terraform fmt -check -diff -no-color; echo "fmt exit $?"
-            terraform validate -no-color; echo "validate exit $?"
-            terraform plan -out plan.out -no-color > "$W/plan" 2>&1; echo "plan exit $?"; grep -E "^Plan:|Error|Warning|No changes" "$W/plan"
-            terraform show -json plan.out > plan.json; echo "show exit $?"
-            cloister inspect --terraform plan.json --dir .. --env prod \
-              --fail-on undeclared,contradicted; echo "inspect exit $?"
-            terraform apply -no-color plan.out > "$W/apply" 2>&1; echo "apply exit $?"; grep -E "^Apply|Error|Warning" "$W/apply"
-            terraform plan -no-color -detailed-exitcode > "$W/again" 2>&1; echo "a second plan exit $?"; grep -E "^Plan:|Error|No changes" "$W/again"
-            terraform show -json > state.json; cloister inspect --terraform state.json --dir .. --env prod --fail-on undeclared,contradicted; echo "inspect of the state exit $?"
-            kill -TERM "$STAND"; wait "$STAND"
-          )
-          echo "== asked by $tool"; cat "$W/asked"
-        done
-        echo "== the page's commands"; cat "$RUNNER_TEMP/guide-tofu/commands"
-
-        # Two things that the record says of a module that makes its own instance.
-        made='resource "google_sql_database_instance" "orders" {
-          name             = "orders"
-          database_version = "POSTGRES_17"
-          region           = "us-central1"
-
-          settings {
-            tier = "db-f1-micro"
-          }
-        }
-        '
-        provider() { # <release>
-          printf 'terraform {\n  required_providers {\n    google = {\n      source  = "hashicorp/google"\n      version = "%s"\n    }\n  }\n}\n\nprovider "google" {\n  project = "your-project"\n  region  = "us-central1"\n}\n\n' "$1"
-        }
-        for release in 6.50.0 8.12.0; do
-          for tool in tofu "$RUNNER_TEMP/real/terraform"; do
-            for what in a-variable a-lookup; do
-              D="$(mktemp -d)"
-              { provider "$release"; printf '%s\n' "$made"
-                if [ "$what" = a-variable ]; then
-                  printf 'variable "hosts" {\n  type = map(string)\n  default = {\n    "your-project:us-central1:orders" = google_sql_database_instance.orders.private_ip_address\n  }\n}\n\noutput "host" {\n  value = var.hosts\n}\n'
-                else
-                  printf 'data "google_sql_database_instance" "orders" {\n  name = "orders"\n}\n\noutput "host" {\n  value = data.google_sql_database_instance.orders.private_ip_address\n}\n'
-                fi
-              } > "$D/main.tf"
-              echo "== $what $(basename "$tool") $release"
-              "$tool" -chdir="$D" init -input=false -no-color > "$D/init" 2>&1; echo "init exit $?"; grep -i "error" -A 8 "$D/init"
-              ( stand "$D"
-                "$tool" -chdir="$D" plan -no-color -input=false > "$D/plan" 2>&1; echo "plan exit $?"; grep -E "^Plan:|Error|Warning" -A 9 "$D/plan"
-                kill -TERM "$STAND"; wait "$STAND"
-              )
-              cat "$D/asked"
-            done
-          done
-        done
-        echo "== done"
+        node /tmp/files/record.mjs /tmp/files 2>&1

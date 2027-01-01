@@ -176,6 +176,18 @@ let cluster;
 before(async (t) => { cluster = await clusterOf(t); });
 after(() => { cluster = undefined; });
 
+test("what is there beforehand is each service made elsewhere, and each database once, at an address of its own", async (t) => {
+  const [orders, ledger] = ["orders", "ledger"].map((id) => `example-project:us-central1:${id}`);
+  const cluster = await clusterOf(t, (doc) => doc.connections.push(
+    { name: "orders-db", from: "store", appProtocol: "art.postgres", targets: [{ env: "prod", cloudSql: { instance: orders, port: 5432 } }] },
+    { name: "ledger-db", from: "orders", appProtocol: "art.mysql", targets: [{ env: "prod", cloudSql: { instance: ledger, port: 3306 } }] },
+  ));
+  assert.deepEqual(madeElsewhere(cluster, ENV), {
+    services: [`${THERE}/services/shop-ledger`],
+    databases: [{ instance: orders, address: "10.20.0.3" }, { instance: ledger, address: "10.20.0.4" }],
+  });
+});
+
 test("a module that makes what cluster.toml declares differs in nothing", async (t) => {
   const { google, refusals } = await applied(t, cluster);
   assert.deepEqual({ refusals, refused: google.refused, differs: differences(cluster, ENV, google) }, { refusals: {}, refused: [], differs: [] });
