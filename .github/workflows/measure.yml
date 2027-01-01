@@ -6,71 +6,10 @@ name: measure
 permissions:
   contents: read
 jobs:
-  serves:
-    name: serves
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - name: Setup Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - name: Install pnpm (the version package.json pins)
-      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - name: Install Task
-      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
-      uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
-      with:
-        toolchain: 1.95.0
-        targets: wasm32-unknown-unknown
-    - name: Cache the cargo registry and the Rust build
-      uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
-      with:
-        workspaces: rs
-    - name: Setup Go, for the image's two build tools
-      uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
-      with:
-        go-version: stable
-        cache: false
-    - name: Install melange and apko
-      run: task image:tools
-    - name: Parse the image's two recipes
-      run: task image:check
-    - name: Install Node dependencies
-      run: task deps:node
-    - name: Show the container tooling
-      run: |
-        docker version
-        docker compose version
-        podman version
-    - name: Build the gateway's image from this checkout
-      run: task image:load
-    - name: Start the default cluster, have its gateway serve every tool it declares, and start each container again once it is killed
-      run: task smoke:compose-serves
-    - name: Scaffold each recipe that declares an input, and do the same with it
-      run: |
-        task smoke:compose-serves -- agent-cluster
-        task smoke:compose-serves -- oss-launch-minimal
-        task smoke:compose-serves -- rosary-dev
-    - name: The default cluster again through podman
-      run: |
-        systemctl --user start podman.socket
-        task image:load ENGINE=podman
-        task smoke:compose-serves -- podman
   gateway:
     name: gateway
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
     - name: Setup Node
@@ -118,211 +57,110 @@ jobs:
       run: task image:load
     - name: files
       run: |
-        mkdir -p /tmp/s5
-        base64 -d > /tmp/s5/files.tgz <<'END_OF_FILE'
-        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
-        /wsqrWNNAGgBAA==
+        mkdir -p /tmp/g
+        base64 -d > /tmp/g/files.tgz <<'END_OF_FILE'
+        H4sIAAAAAAAAA+1W227jNhDNs76CEBaoDcSSJVu+JJug3aYFtiiaRRy0D66RpamRrVgiVZKKY6T59w5ly7a8t96S3aI6LzbJmcPhXBXFCSj36EnRRvSDoPhFHP4W/72g4wX9jud1+0dtr93rBUckeFqz1siVppKQIymE/pjcp87/o4iK+N95jhZp8kR3mAD3ut0Pxd/v
+        ef2D+Pue1zsi7Seyp4L/efzHKWgaUk0nFqcpkDNiz6iGJV21BG8tYh7a1h1IFQtuztqO57RtyxqPpzkPMXUmE2u+ykDexUrIK6pRjiYFzVXOFdFzIBu+rxT5RcgFSMe2DK+RgXsNEhXsw8ttS8cgzcaO3baWhX44MhsMftqosETECnmMWRurnJJ4YlE5Uyg1JrZCNbCP
+        id1qwT2SxilwjXebnddurqSr5lQWEi5o5pa8LhM8imcOoxnPbDKx4pTOKjefbNyCqaQrB61Q7Dtra5YD/A49h8QcmN74diqmOz9c37y6fFXRzRLKwJhsfI76RioRzDivdOcinyI9aFC2lVIeR6D0nlOdFU2TKqeQBR3NsjdSaMFEYuSp1M5c68y20FFCFQZBOIOdeSnD
+        Q6ONi0F/0K9mxIfDW7yxDC1L8j8TN/Oge2DryBmzWubisxcP3/54+Xp0/d3VzZvLq+sbc/JYCY+EGUZBrpzFQDmxcMGHFvpGtwoJ5dIZnwulT3wn6HyNsfeD3slwyHrT7nTapR54YdSJ2tNOP/C93oANhp1g0B92w7bvBwOYwpT5vWnke8wfdobDtufRQfBvhQwd9Y/C
+        tfVt6fm1QBmy9qBtiKXIdSVic6CJnqMc1XOzdsuN9wlr4JTri1ihNNtX2hN3qkKbpWGZIkvMZ3vJnhqJn2mSFwa72i2yJRVhsTbsrUxCFN8f5JM1LhP87zazXSF+1L2RFGmlSR2Ysc/j4FiZwfqlRfi2ctVE2ERkE59n7/+b+e9/zvnf9/1353+3nv/PgXr+1/O/nv/1
+        /K/n/xcx/9/n5nWtlb4tVlbpXVwhP2UL4GFRLpO/+Amxnv8UmW7V00yYT85/r+N1Duc/7tbz/znguuQaZ3QiliAhJNsWtIwx32KtyAVkiViZJkaoIpQLHOmSFLkpImImciJoeEK4KdN1HpGXJc05eTkyMzHKkxHo3y8opILjP9xnc2ALTOJz7NdFDTwQCTT8HvNxtOLs
+        mCxlrKFckkdSFJ9trjmJlH26U2Oop+EKfstjCVVB7B15AiiMhYmPGptsPy6MPyalARMsm0wKBko5WLJ3jkrw46LhN0utB5JRqeCbJLkQLC/a+THBuYLNK45WeOFZ1YTG2xcPJfmjm2Fx4rRxbpXgb5sNu2jqW+5QMFO271zQ2PdFY222netoYDebTkqzRiNskrNzEuJ3
+        +w+jRnNLKJamtRlaJ8Jn7uTW3eQMW8guosYOVNicFX45tUJIcBwZIkdlwBx8Kb5ttkKPR6Sxo9kLrN3cE69+nJWt8tSCBCfTIblEW2JG1alVCffmxcUz9l67dTqum86tiHkDPwlav3LbOOBzl1KNGjVq1KhRo0aNGjVq1KhRo8YXiT8AxQ+8xAAoAAA=
         END_OF_FILE
-        tar -C /tmp/s5 -xzf /tmp/s5/files.tgz
-        cp -r /tmp/s5/files /tmp/s5/kept
-        cat > /tmp/s5/gw.sh <<'END_OF_FILE'
-        # The gateway placed on Kubernetes: what `cluster k8s` writes of it today, with its gateway/ as a ConfigMap that its pod mounts,
-        # and a digest of the two files in an annotation of its pod template, which a server-side apply of that field alone puts there.
+        tar -C /tmp/g -xzf /tmp/g/files.tgz
+        cat > /tmp/g/g.sh <<'END_OF_FILE'
+        # The gateway placed on Kubernetes by this checkout's own `cluster lower` and `cluster k8s`: is an edit of a route followed by one apply,
+        # by a pod that reads the new files, whichever way it is applied and whatever workload runs it?
         set +e -u
-        T=/tmp/s5/files; C=$1; K="kubectl --context kind-$C"; NODE=$C-control-plane
+        C=$1; AT=$2; F=/tmp/g/files; S=/tmp/g/$C; K="kubectl --context kind-$C"; NODE=$C-control-plane
         say() { echo; echo "== $C: $*"; }
-        indent() { sed 's/^/  /' | cut -c1-260; }
-        # Each pod of the gateway's, oldest first: its UID, phase, whether it is going, restarts and digest.
-        about() { $K -n gateway get pods -l app.kubernetes.io/name=gateway --sort-by=.metadata.creationTimestamp -o jsonpath='{range .items[*]}{.metadata.uid}{" "}{.status.phase}{" going:"}{.metadata.deletionTimestamp}{" restarts:"}{.status.containerStatuses[0].restartCount}{" "}{.metadata.annotations.cloister\.art/gateway}{"\n"}{end}' | sed -E 's/^([0-9a-f]{8})[0-9a-f-]*/\1/; s/(sha256:.{8}).*/\1/' | indent; }
-        uid() { $K -n gateway get pods -l app.kubernetes.io/name=gateway --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1:].metadata.uid}' | cut -c1-8; }
-        made() { $K -n gateway get events --field-selector reason=SuccessfulCreate -o name | wc -l; }
-        ready() { $K -n gateway rollout status deployment/gateway --timeout=150s 2>&1 | tail -1 | indent; }
+        indent() { sed 's/^/  /' | cut -c1-230; }
+        pods() { $K -n gateway get pods -l app.kubernetes.io/name=gateway --sort-by=.metadata.creationTimestamp "$@"; }
+        about() { pods -o jsonpath='{range .items[*]}{.metadata.uid}{" "}{.status.phase}{" going:"}{.metadata.deletionTimestamp}{" restarts:"}{.status.containerStatuses[0].restartCount}{" "}{.metadata.annotations.cloister\.art/gateway-digest}{"\n"}{end}' | sed -E 's/^([0-9a-f]{8})[0-9a-f-]*/\1/; s/(sha256:.{8}).*/\1/' | indent; }
+        uid() { pods -o jsonpath='{.items[-1:].metadata.uid}' | cut -c1-8; }
         code() { docker exec $NODE curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$@"; }
         body() { docker exec $NODE curl -s --max-time 5 "$@" | head -c 120; }
-        # Ask the gateway's Service for /mcp every 50 ms or so, and say each change of what it answers. 404 is the first declaration, 405 the second.
+        written() { cp $F/$1.toml $S/cluster.toml; (cd $AT && node bin/cloister.mjs cluster k8s --dir $S --env local --out $S/k8s --fail-on unknown) > $S/said 2>&1 || { echo "  cluster k8s: exit $?"; indent < $S/said; }; }
+        applied() { sh $S/k8s/apply.sh --context kind-$C "$@" 2>&1 | grep -E "gateway|rror|arning" | grep -v unchanged | tr '\n' ';' | indent; echo; }
+        settled() { $K -n gateway rollout status $1 --timeout=150s 2>&1 | tail -1 | indent; }
+        # Ask /mcp every 50 ms or so, and say each change of what is answered: 404 by the first cluster.toml, 405 by the second.
         watch_on() { docker exec -d $NODE bash -c "rm -f /tmp/stop /tmp/watch; from=\$(date +%s%3N); last=; n=0; while [ ! -e /tmp/stop ]; do c=\$(curl -s -o /dev/null -w '%{http_code}' --max-time 1 http://$IP:8787/mcp); t=\$((\$(date +%s%3N)-from)); n=\$((n+1)); [ \"\$c\" = \"\$last\" ] || echo \"\$t ms: \$c\" >> /tmp/watch; last=\$c; sleep 0.05; done; echo \"\$n asked\" >> /tmp/watch"; sleep 1; }
-        watch_off() { docker exec $NODE touch /tmp/stop; sleep 1.5; docker exec $NODE cat /tmp/watch | tr '\n' ';' | indent; echo; }
-        applied() { sh $T/k8s/apply.sh --context kind-$C 2>&1 | grep "gateway" | tr '\n' ';' | indent; echo; }
-        digest() { $K apply --server-side --field-manager=cloister -n gateway -f $T/$1-digest.yaml 2>&1 | indent; }
+        watch_off() { docker exec $NODE touch /tmp/stop; sleep 1.5; docker exec $NODE cat /tmp/watch | tr '\n' ';' | sed 's/^/  /'; echo; }
+        # One edit of cluster.toml, written and applied once: what the first answer after it is, and whose.
+        round() { # <v1|v2> <workload> [arguments of apply]
+          local v=$1 w=$2 was from got n; shift 2; [ $v = v2 ] && WANT=405 || WANT=404
+          was=$(uid); written $v; from=$(date +%s%3N); applied "$@" > $S/applied
+          for n in $(seq 300); do [ "$(uid)" != "$was" ] && break; sleep 0.1; done
+          $K -n gateway rollout status $w --timeout=150s > /dev/null 2>&1
+          for n in $(seq 300); do got=$(code http://$IP:8787/mcp); [ "$got" = 404 ] || [ "$got" = 405 ] && break; sleep 0.1; done
+          if [ "$got" = $WANT ] && [ "$(uid)" != "$was" ]; then OK=$((OK+1)); else echo "  NOT FOLLOWED: wanted $WANT, its first answer $got, the pod $was and then $(uid)"; indent < $S/applied; fi
+          TOOK="$TOOK $(($(date +%s%3N) - from))"
+        }
 
+        mkdir -p $S; cp $F/v1.toml $S/cluster.toml
         $K version 2>/dev/null | grep Server | indent
-        say "applied for the first time, then its digest at once"
-        applied; digest v1; ready; $K -n bob rollout status deployment/bob --timeout=150s 2>&1 | tail -1 | indent; about; echo "  pods made: $(made)"
-        IP=$($K -n gateway get service gateway -o jsonpath='{.spec.clusterIP}'); POD=$($K -n gateway get pods -l app.kubernetes.io/name=gateway -o jsonpath='{.items[-1:].status.podIP}')
-        $K -n gateway logs deployment/gateway --tail=5 2>&1 | indent
-        for n in $(seq 60); do [ "$(code http://$IP:8787/health)" = 200 ] && break; sleep 0.5; done
-        say "what it answers"
-        NAME=gateway.gateway.svc.cluster.local:8787
-        echo "  by its Service's address: /health $(code http://$IP:8787/health), /mcp $(code http://$IP:8787/mcp), /t/bob/hostname $(body http://$IP:8787/t/bob/hostname)"
-        echo "  by its pod's address: /health $(code http://$POD:8787/health)"
-        echo "  by its Service's name: /health $(code -H "Host: $NAME" http://$IP:8787/health), /t/bob/hostname $(body -H "Host: $NAME" http://$IP:8787/t/bob/hostname)"
-        echo "  by a name it was not given: /health $(code -H "Host: shop.example" http://$IP:8787/health)"
-        $K -n default run asker --image=registry.k8s.io/e2e-test-images/agnhost:2.53 --restart=Never -- pause > /dev/null; $K -n default wait --for=condition=Ready pod/asker --timeout=90s > /dev/null
-        echo "  from a pod of another namespace, by that name: $($K -n default exec asker -- wget -q -T 5 -O - http://$NAME/t/bob/hostname 2>&1 | head -c 160)"
-        POLICY=$($K -n gateway get networkpolicy -o name | wc -l); echo "  policies in its namespace: $POLICY"
+        (cd $AT && node bin/cloister.mjs cluster lower --dir $S --env local) 2>&1 | grep -v next | sed 's#.*wrote .*/#  lowered #'
+        cp $S/gateway.yaml $S/lowered.yaml
+        written v1
+        say "applied for the first time"
+        applied; settled deployment/gateway; $K -n bob rollout status deployment/bob --timeout=150s 2>&1 | tail -1 | indent; about
+        IP=$($K -n gateway get service gateway -o jsonpath='{.spec.clusterIP}')
+        for n in $(seq 100); do [ "$(code http://$IP:8787/health)" = 200 ] && break; sleep 0.3; done
+        echo "  /health $(code http://$IP:8787/health), /mcp $(code http://$IP:8787/mcp), /t/bob/hostname $(body http://$IP:8787/t/bob/hostname)"
+        $K -n gateway logs deployment/gateway --tail=3 2>&1 | indent
 
-        say "applied again, with nothing changed"
-        W=$(uid); applied; digest v1; sleep 5; ready; [ "$(uid)" = "$W" ] && echo "  the same pod" || echo "  ANOTHER POD"; about
+        say "what its ConfigMap holds is what cluster generate writes into gateway/"
+        (cd $AT && node bin/cloister.mjs cluster generate --dir $S) > /dev/null 2>&1
+        for f in gateway.json config.capnp; do $K -n gateway get configmap cloister-gateway -o json | jq -j --arg f $f '.data[$f]' | cmp - $S/gateway/$f && echo "  $f: the same, $(wc -c < $S/gateway/$f) bytes"; done
 
-        say "ten rounds: the other declaration, then its digest"
-        watch_on
-        for round in 1 2 3 4 5 6 7 8 9 10; do
-          [ $((round % 2)) = 1 ] && V=v2 || V=v1; [ $V = v2 ] && WANT=405 || WANT=404
-          W=$(uid); from=$(date +%s%3N)
-          $K apply -n gateway -f $T/$V-map.yaml > /dev/null; digest $V > /dev/null; $K -n gateway rollout status deployment/gateway --timeout=150s > /dev/null 2>&1
-          for n in $(seq 100); do got=$(code http://$IP:8787/mcp); [ "$got" = 404 ] || [ "$got" = 405 ] && break; sleep 0.1; done
-          echo "  $round: wanted $WANT, its first answer $got, after $(($(date +%s%3N) - from)) ms; $([ "$(uid)" = "$W" ] && echo "THE SAME POD" || echo "another pod")"
-        done
-        watch_off; echo "  pods made: $(made)"
+        say "written and applied again, with nothing changed"
+        W=$(uid); written v1; applied; sleep 5; settled deployment/gateway; [ "$(uid)" = "$W" ] && echo "  the same pod" || echo "  ANOTHER POD"
 
-        say "the image, the declaration and the manifest changed together"
-        docker exec $NODE ctr -n k8s.io images tag docker.io/library/cloister:0.1.0 docker.io/library/cloister:0.1.1 > /dev/null 2>&1; docker exec $NODE crictl images 2>/dev/null | grep cloister | indent
-        B=$(made); cp $T/v2-map.yaml $T/k8s/gateway/05-gateway.yaml; sed -i 's/cloister:0.1.0/cloister:0.1.1/' $T/k8s/gateway/10-gateway.yaml
-        watch_on; applied; digest v2; ready; sleep 3; watch_off; about; echo "  pods made for it: $(($(made) - B))"; $K -n gateway get deployment gateway -o jsonpath='{.spec.template.spec.containers[0].image}' | indent; echo
+        say "what kubectl diff shows of the next edit"
+        written v2; $K diff -n gateway -f $S/k8s/gateway 2>&1 | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' | indent; cp $F/v1.toml $S/cluster.toml
 
-        say "the manifest applied again as kubectl applies it, with no digest after it"
-        W=$(uid); applied; sleep 5; [ "$(uid)" = "$W" ] && echo "  the same pod" || echo "  ANOTHER POD"; about
-        echo "  who owns the annotation: $($K -n gateway get deployment gateway --show-managed-fields -o json | jq -c '[.metadata.managedFields[] | select(.fieldsV1 | tostring | contains("cloister.art/gateway")) | {manager, operation}]')"
-        echo "  a dry run of each: $(sh $T/k8s/apply.sh --context kind-$C --dry-run=server 2>&1 | grep -c "server dry run"); $($K apply --dry-run=server --server-side --field-manager=cloister -n gateway -f $T/v1-digest.yaml 2>&1)"
+        say "twenty edits, each written and applied once"
+        OK=0; TOOK=; watch_on
+        for n in $(seq 20); do [ $((n % 2)) = 1 ] && round v2 deployment/gateway || round v1 deployment/gateway; done
+        watch_off; echo "  followed: $OK of 20; each took (ms):$TOOK"; about
 
-        say "its files after the declaration alone has changed, with no digest"
-        U=$($K -n gateway get pods -l app.kubernetes.io/name=gateway -o jsonpath='{.items[-1:].metadata.uid}'); F=/var/lib/kubelet/pods/$U/volumes/kubernetes.io~configmap/gateway/gateway.json
-        echo "  its file names /mcp $(docker exec $NODE grep -c '"/mcp"' $F) time(s)"; from=$(date +%s); $K apply -n gateway -f $T/v1-map.yaml > /dev/null
-        for n in $(seq 130); do [ "$(docker exec $NODE grep -c '"/mcp"' $F)" = 0 ] && break; sleep 1; done
-        echo "  it does not any more after $(($(date +%s) - from)) s, and the gateway answers /mcp with $(code http://$IP:8787/mcp)"
-        digest v1; ready; echo "  with its digest: $(code http://$IP:8787/mcp)"
+        say "by --server-side, by turns with kubectl's own"
+        OK=0; TOOK=
+        round v2 deployment/gateway --server-side; indent < $S/applied; round v1 deployment/gateway --server-side; indent < $S/applied
+        round v2 deployment/gateway; indent < $S/applied; round v1 deployment/gateway --server-side --force-conflicts; round v2 deployment/gateway; round v1 deployment/gateway
+        echo "  followed: $OK of 6; each took (ms):$TOOK"; about
+
+        say "back to what it was, by kubectl rollout undo"
+        W=$(uid); $K -n gateway rollout undo deployment/gateway 2>&1 | indent; settled deployment/gateway; sleep 2
+        echo "  /mcp $(code http://$IP:8787/mcp), by the files of the last apply (404)"; about; written v1; applied; settled deployment/gateway; echo "  applied again: /mcp $(code http://$IP:8787/mcp)"; about
 
         say "its node started again"
         W=$(uid); docker restart $NODE > /dev/null; for n in $(seq 60); do $K get --raw /readyz > /dev/null 2>&1 && break; sleep 2; done
-        for n in $(seq 90); do [ "$(code http://$IP:8787/health)" = 200 ] && break; sleep 1; done
-        echo "  /health $(code http://$IP:8787/health), /mcp $(code http://$IP:8787/mcp), /t/bob/hostname $(body http://$IP:8787/t/bob/hostname) after about $n s"; [ "$(uid)" = "$W" ] && echo "  the same pod" || echo "  another pod"; about
+        from=$(date +%s); for n in $(seq 120); do [ "$(code http://$IP:8787/health)" = 200 ] && break; sleep 1; done; echo "  /health 200 after $(($(date +%s) - from)) s"
+        for n in $(seq 120); do B=$(body http://$IP:8787/t/bob/hostname); case "$B" in bob-*) break ;; esac; sleep 1; done; echo "  /t/bob/hostname $B after $(($(date +%s) - from)) s; /mcp $(code http://$IP:8787/mcp)"
+        [ "$(uid)" = "$W" ] && echo "  the same pod" || echo "  another pod"; about
 
-        say "its ConfigMap gone, and its pod made anew"
-        $K -n gateway delete configmap cloister-gateway | indent; $K -n gateway rollout restart deployment/gateway > /dev/null; sleep 20; about
-        $K -n gateway get events --field-selector reason=FailedMount --sort-by=.lastTimestamp -o jsonpath='{range .items[*]}{.message}{"\n"}{end}' | tail -1 | indent
+        for kind in StatefulSet DaemonSet; do
+          say "run by a $kind"
+          $K -n gateway delete deployment,statefulset,daemonset --all --wait 2>&1 | indent; $K -n gateway wait --for=delete pod -l app.kubernetes.io/name=gateway --timeout=60s > /dev/null 2>&1
+          cp $S/lowered.yaml $S/gateway.yaml; node $F/as.mjs $S/gateway.yaml $kind $AT; w=$(echo $kind | tr 'A-Z' 'a-z')/gateway
+          written v1; applied; settled $w; for n in $(seq 100); do [ "$(code http://$IP:8787/health)" = 200 ] && break; sleep 0.3; done; about
+          OK=0; TOOK=; for n in 1 2 3 4; do [ $((n % 2)) = 1 ] && round v2 $w || round v1 $w; done; echo "  followed: $OK of 4; each took (ms):$TOOK"; about
+        done
         echo; echo "== $C: END"
         END_OF_FILE
     - name: newest
       run: |
-        rm -rf /tmp/s5/files; cp -r /tmp/s5/kept /tmp/s5/files
         kind create cluster --name newest --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
         kind load docker-image --name newest cloister:0.1.0
         docker exec newest-control-plane crictl images 2>/dev/null | grep cloister
-        bash /tmp/s5/gw.sh newest
+        bash /tmp/g/g.sh newest "$PWD"
         kind delete cluster --name newest
     - name: oldest
       run: |
-        rm -rf /tmp/s5/files; cp -r /tmp/s5/kept /tmp/s5/files
         kind create cluster --name oldest --wait 150s --image kindest/node:v1.32.2 > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
         kind load docker-image --name oldest cloister:0.1.0
         docker exec oldest-control-plane crictl images 2>/dev/null | grep cloister
-        bash /tmp/s5/gw.sh oldest
+        bash /tmp/g/g.sh oldest "$PWD"
         kind delete cluster --name oldest

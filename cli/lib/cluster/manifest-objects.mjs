@@ -19,6 +19,7 @@
 // those again, and about manifests made by chance (dev/kubectl-reads.mjs). So a
 // rule goes here only when kubectl was seen to do what it says.
 
+import { isDeepStrictEqual } from "node:util";
 import { LineCounter, Scalar, isAlias, isCollection, isMap, isScalar, isSeq, parseAllDocuments, visit } from "yaml";
 
 import { isRecord } from "../../../src/wire/json-object.ts";
@@ -146,7 +147,10 @@ function readOtherwise(node, text, { isKey, inBrackets }) {
 /** The start of the tags YAML defines itself: `!!str` is this and `str`. */
 const CORE_TAG = "tag:yaml.org,2002:";
 
-/** What `doc`, a document of a manifest, holds. `at` says on which line a node of it is. */
+/**
+ * What `doc`, a document of a manifest, holds, and each list and mapping in it by the
+ * node that it is written as. `at` says on which line a node is.
+ */
 function documentValue(doc, at) {
   /** Each list and mapping that has been read, by its node: an alias gives it again. */
   const read = new Map();
@@ -229,28 +233,28 @@ function documentValue(doc, at) {
     return found;
   }
 
-  return value(doc.contents);
+  return { value: value(doc.contents), read };
 }
 
 /** What `kubectl get <kind> -o yaml` wraps the objects it finds in. */
 const LIST = Object.freeze({ group: "", kind: "List" });
 
 /**
- * Add to `objects` those that `obj`, a document of a manifest, stands for. `where`
- * says on which line the document is.
+ * Add to `found` the objects that `obj`, a document of a manifest, stands for, each
+ * with the mapping it is written as. `where` says on which line the document is.
  *
  * A document with `items` at its top is a list to kubectl, whatever its kind: it
  * stands for what it lists, and not for itself. An item that states neither an
  * apiVersion nor a kind has the list's, its kind less `List`, which is how the
  * API gives a `NetworkPolicyList` or a `ServiceList`.
  */
-function collect(obj, objects, where) {
+function collect(obj, found, where, written = obj) {
   if (![obj?.apiVersion, obj?.kind].every((stated) => typeof stated === "string" && stated !== "")) {
     throw new Error(`${where}every document, and every item of a list, must be a Kubernetes object with an apiVersion and a kind`);
   }
   const { apiVersion, kind, items } = obj;
   if (items === undefined && !isObject(obj, LIST)) {
-    objects.push(obj);
+    found.push({ object: obj, written });
     return;
   }
   if (!Array.isArray(items)) throw new Error(`${where}${items === undefined ? "a List with no items" : `a ${kind} whose \`items\` is no list, and kubectl takes any document with \`items\` for one`}`);
@@ -258,25 +262,23 @@ function collect(obj, objects, where) {
   for (const item of items) {
     if (item?.items !== undefined) throw new Error(`${where}an item of this list is a list itself, and kubectl applies none of what that one lists. Write its items in this one`);
     const untyped = isRecord(item) && item.apiVersion === undefined && item.kind === undefined;
-    collect(untyped ? { ...typed, ...item } : item, objects, where);
+    collect(untyped ? { ...typed, ...item } : item, found, where, item);
   }
 }
 
 /**
- * The objects that `text`, a manifest, holds, in its order.
+ * What `text`, a manifest, holds: its objects, in their order, each with the mapping
+ * it is written as, and the node of each list and mapping in it.
  *
  * A refusal repeats at most a key of the manifest, since a value may be a
  * Secret's. The parser's own messages repeat what they are about, so its code is
  * given in their place.
- *
- * @param {string} text
- * @param {string} label what a refusal calls the manifest
- * @returns {object[]}
  */
-export function manifestObjects(text, label) {
+function readManifest(text, label) {
   const lines = new LineCounter();
   const at = (node) => `line ${lines.linePos(node.range[0]).line}: `;
-  const objects = [];
+  const found = [];
+  const nodes = new Map();
   try {
     refuseOtherLines(text);
     const docs = parseAllDocuments(text, { schema: "failsafe", resolveKnownTags: false, uniqueKeys: false, keepSourceTokens: true, lineCounter: lines });
@@ -295,11 +297,66 @@ export function manifestObjects(text, label) {
           if (why !== null) throw new Error(`${at(node)}${why}`);
         },
       });
-      const value = documentValue(doc, at);
-      if (value !== null) collect(value, objects, at(doc.contents));
+      const { value, read } = documentValue(doc, at);
+      for (const [node, held] of read) nodes.set(held, node);
+      if (value !== null) collect(value, found, at(doc.contents));
     }
   } catch (error) {
     throw new Error(`${label}: ${error.message}`, { cause: error });
   }
-  return objects;
+  return { found, nodes };
+}
+
+/**
+ * The objects that `text`, a manifest, holds, in its order.
+ *
+ * @param {string} text
+ * @param {string} label what a refusal calls the manifest
+ * @returns {object[]}
+ */
+export const manifestObjects = (text, label) => readManifest(text, label).found.map(({ object }) => object);
+
+/** The objects of a manifest, each apart from the others: an alias gives several of them one value. */
+const apart = (objects) => JSON.parse(JSON.stringify(objects));
+
+/**
+ * `text`, a manifest, with one annotation more on the pods that one of its objects
+ * makes: in the metadata of that object's pod template, beneath a comment.
+ *
+ * The text is its operator's, so the annotation is put in, and the rest stays as it
+ * is. What comes of it is read as `text` is, and has to hold the same objects but for
+ * the annotation. So it is null where that metadata is another object's too, or is not
+ * written out there, as where an alias or a merge gives it.
+ *
+ * @param {string} text which `manifestObjects` has read
+ * @param {number} index which of the objects it gave it is
+ * @param {{name: string, value: string, comment: string}} annotation
+ * @returns {string | null}
+ */
+export function annotatedPods(text, index, { name, value, comment }) {
+  const { found, nodes } = readManifest(text, "");
+  const pairIn = (node, key) => (isMap(node) ? node.items.find((pair) => pair.key.value === key) : undefined);
+  const metadata = ["spec", "template", "metadata"].reduce((pair, key) => pairIn(pair?.value, key), { value: nodes.get(found[index].written) });
+  const annotations = pairIn(metadata?.value, "annotations");
+  const { key, value: into } = annotations ?? metadata ?? {};
+  if (!isMap(into)) return null;
+
+  const said = JSON.stringify(value);
+  const [start] = into.range;
+  const indent = text.slice(text.lastIndexOf("\n", start) + 1, start);
+  const lines = [`# ${comment}`, `${name}: ${said}`];
+  const [place, added] = into.flow
+    ? [start + 1, `${annotations ? `"${name}": ${said}` : `"annotations": {"${name}": ${said}}`}${into.items.length > 0 ? ", " : ""}`]
+    : [text.indexOf("\n", key.range[1]) + 1, (annotations ? lines : ["annotations:", ...lines.map((line) => `  ${line}`)]).map((line) => `${indent}${line}\n`).join("")];
+
+  const meant = apart(found.map(({ object }) => object));
+  const its = meant[index].spec.template.metadata;
+  its.annotations = { ...its.annotations, [name]: value };
+  const annotated = text.slice(0, place) + added + text.slice(place);
+  try {
+    return isDeepStrictEqual(apart(manifestObjects(annotated, "")), meant) ? annotated : null;
+  } catch {
+    // What is put in there is no YAML, or a merge has its key.
+    return null;
+  }
 }
