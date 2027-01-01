@@ -87,6 +87,10 @@
 #       - a process holds every argument and variable its bundle declares,
 #         byte for byte, read back from /proc: kubelet expanded none of them,
 #         and kubectl's YAML reader read each string as a string (ADR-0074 §4)
+#       - a bundle that declares a state finds there what each of its pods before
+#         wrote, once one was deleted and once its template changed, and no two of
+#         them wrote at once (ADR-0078 §4). The volume is a directory of another
+#         user's, which the kubelet gives to the group of the bundle's pod
 #       - and kubectl reads a manifest an operator writes as `cluster k8s`
 #         reads it, or `cluster k8s` refuses it: each recorded one, with lists,
 #         merges and YAML 1.1's values among them, and ones made by chance
@@ -196,7 +200,7 @@ cleanup() {
   if [ "$status" -ne 0 ]; then
     # What a person would look at first, while the cluster still exists.
     say "state at failure"
-    k get pods,jobs,networkpolicies --all-namespaces -o wide 2>/dev/null || true
+    k get pods,jobs,networkpolicies,persistentvolumeclaims --all-namespaces -o wide 2>/dev/null || true
     [ "$SCENARIO" = "knative" ] && { k get ksvc,revisions,routes --all-namespaces 2>/dev/null || true; }
     k get events --all-namespaces --sort-by=.lastTimestamp 2>/dev/null | tail -30 || true
   fi
@@ -331,6 +335,11 @@ must_keep() { # <bundle> <pod or deployment/name> <its rights> <what the attempt
     || fail "$1 could not be asked what its program may do as root: $said"
   [ "$said" = "$expected" ] || fail "$1's program may do otherwise as root than cluster.toml says: \"$said\", not \"$expected\""
   echo "ok: $1 — $said"
+}
+# The name of the pod that a bundle was given last. One that has ended may be
+# listed beside it for a while.
+last_pod() { # <bundle>
+  k get pods -n "$1" --sort-by=.metadata.creationTimestamp -o name | tail -n 1 | cut -d / -f 2
 }
 # Whether a bundle's program holds a token for the cluster's API server. Kubernetes
 # puts its account's at this path in each container of a pod whose manifest does
@@ -510,6 +519,12 @@ if [ "$SCENARIO" = "kubernetes" ]; then
   # Service already in the cluster: caller's connection "ledger" names it, in
   # namespace ops, and nothing cloister writes goes in that namespace.
   k apply -f "$WORK/ledger.yaml"
+
+  say "apply the volume that keeper's claim takes, as whoever runs the cluster would"
+  # A bundle's manifest holds no PersistentVolume, which is the whole cluster's
+  # (ADR-0078 §15). This one is a directory of the node's that user 1000 owns.
+  docker exec "${CLUSTER_NAME}-control-plane" sh -c 'mkdir /kept && chown 1000:1000 /kept'
+  k apply -f "$WORK/keeper-volume.yaml"
 fi
 
 say "apply, with the apply.sh cluster k8s wrote"
@@ -760,6 +775,29 @@ if [ "$SCENARIO" != "knative" ]; then
     k exec -n values deployment/values -- cat /proc/1/environ > "$WORK/values.environ"
     node "$ROOT/dev/process-values.mjs" "$WORK/cluster.toml" values "$ENV_NAME" "$WORK/values.cmdline" "$WORK/values.environ" \
       || fail "values' process does not hold what cluster.toml declares: the lines above name each value"
+
+    say "a bundle finds its state in each pod it is given, and one pod at a time has it"
+    # keeper writes its pod's name to its state five times a second, and goes on for
+    # five seconds once it is told to stop. Two pods that had the state at once would
+    # write in turns, and one that was given another would not find what was there. So
+    # what is there in the end names each pod once, in the order they were made.
+    k rollout status deployment/keeper -n keeper --timeout=180s
+    must_keep keeper deployment/keeper "$NO_RIGHTS" refused
+    must_hold keeper deployment/keeper "no token"
+    wrote="$(last_pod keeper)"
+    k delete pod "$wrote" -n keeper
+    k rollout status deployment/keeper -n keeper --timeout=180s
+    wrote+=$'\n'"$(last_pod keeper)"
+    k rollout restart deployment/keeper -n keeper
+    k rollout status deployment/keeper -n keeper --timeout=180s
+    wrote+=$'\n'"$(last_pod keeper)"
+    for _ in $(seq 1 15); do
+      said="$(k exec -n keeper deployment/keeper -- uniq /data/log 2>&1)" || true
+      [ "$said" = "$wrote" ] && break
+      sleep 2
+    done
+    [ "$said" = "$wrote" ] || fail "keeper's pods did not each write to what the last had left, one after the other. Its pods were: ${wrote//$'\n'/, }. What is there, by who wrote it: ${said//$'\n'/, }"
+    echo "ok: keeper — what its three pods wrote is there, one after the other"
   fi
 
   if [ "$SCENARIO" = "drafted" ]; then

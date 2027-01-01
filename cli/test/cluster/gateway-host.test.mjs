@@ -115,10 +115,10 @@ test("a gateway host placed where nothing gives it its gateway/ directory is ref
     parseTomlToCluster(cluster(host({ external: `args = ${JSON.stringify(GATEWAY_ARGS)}\nstate = "edge-store"\nexecutionMode = "microvm"` }))),
     (e) => e.message.includes(`with no placement rows, its executionMode places it on "microvm" in every environment, which does not give it`),
   );
-  // The Kubernetes lowering gives a bundle no state, and that is refused first.
+  // Nor is a pod on Kubernetes, which has its state by a claim.
   await assert.rejects(
     parseTomlToCluster(cluster(host({ rest: `\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "edge.yaml"\n` }))),
-    (e) => e.message.includes(`its "kubernetes" placement for env "local" does not give it one`),
+    (e) => e.message.includes(`its placement for env "local" places it on "kubernetes", which does not give it its gateway/ directory at ${GATEWAY_MOUNT}`),
   );
   // compose gives it the directory.
   assert.equal(gatewayHost(await parseTomlToCluster(cluster(host({ rest: `\n[[bundles.placements]]\nenv = "compose"\nkind = "compose"\n` })))).name, "edge");

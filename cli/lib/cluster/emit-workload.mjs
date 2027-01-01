@@ -44,6 +44,9 @@
 // written so that a YAML 1.1 reader, as kubectl's is, reads every string as a
 // string (`yamlStreamText`, yaml-text.mjs).
 //
+// State that a bundle keeps across runs is written as a claim, and what mounts it
+// (`loweredState`, manifest-state.mjs).
+//
 // The output is a file for the operator to read and apply. Nothing is applied.
 
 import { yamlStreamText } from "../yaml-text.mjs";
@@ -56,6 +59,7 @@ import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
 import { dialerOf, placedConnections, placedEnvRows } from "./hosts.mjs";
 import { securityContext } from "./k8s-privileges.mjs";
+import { loweredState } from "./manifest-state.mjs";
 import { isApiServer } from "./outside.mjs";
 import { needsRoot, rightsOf } from "./privileges.mjs";
 import { hostStart, workerConnections } from "./worker-connections.mjs";
@@ -428,8 +432,8 @@ function admitted(callers, bridges, kept) {
 
 /**
  * One kubernetes-placed bundle as a manifest: a Deployment and a Service, or
- * a Job when the bundle runs to completion, and a NetworkPolicy that opens its
- * ports with `expose = "edge"`.
+ * a Job when the bundle runs to completion, the claim that holds the state it
+ * declares, and a NetworkPolicy that opens its ports with `expose = "edge"`.
  *
  * @param {object} bundle a validated bundle (the zod shape)
  * @param {{bundles: Array, connections: Array, env: string, lock?: object, declared: object}} cluster the
@@ -448,6 +452,9 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
   const job = external.runs === "job";
   const { rows, literal, bound, secrets, inside, flags, addresses } = podEnv(bundle, { byName, connections, env, kind: "kubernetes", declared });
   const resources = resourcesOf(bundle);
+  const labels = () => ({ [LABEL]: name });
+  const metadata = () => ({ name, namespace: name, labels: labels() });
+  const state = loweredState(bundle, { namespace: name, labels: labels() });
 
   const container = {
     name,
@@ -456,13 +463,12 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
     ...(ports.length ? { ports: ports.map((p) => ({ name: p.name, containerPort: p.listen })) } : {}),
     ...(rows.length ? { env: rows } : {}),
     ...(resources.limits ? { resources } : {}),
+    ...state.container,
     securityContext: securityContext({ root: needsRoot(bundle), rights: rightsOf(bundle, env) }, "kubernetes"),
   };
   const calls = apiCalls(name, { byName, connections, env });
-  const pod = { automountServiceAccountToken: calls.length > 0, containers: [container] };
-  const labels = () => ({ [LABEL]: name });
-  const metadata = () => ({ name, namespace: name, labels: labels() });
-  const objects = [];
+  const pod = { automountServiceAccountToken: calls.length > 0, containers: [container], ...state.pod };
+  const objects = [...state.objects];
   if (job) {
     objects.push({
       apiVersion: "batch/v1",
@@ -475,7 +481,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
       apiVersion: "apps/v1",
       kind: "Deployment",
       metadata: metadata(),
-      spec: { replicas: 1, selector: { matchLabels: labels() }, template: { metadata: { labels: labels() }, spec: pod } },
+      spec: { replicas: 1, ...state.deployment, selector: { matchLabels: labels() }, template: { metadata: { labels: labels() }, spec: pod } },
     });
   }
   if (ports.length) {
@@ -514,8 +520,11 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
   )];
   const header = headerOf({
     name, env, external, source, literal, bound, secrets, inside, pinnedBy, resources,
-    what: `a ${job ? "Job" : "Deployment"}${edge.length ? ", a Service and a NetworkPolicy" : ports.length ? " and a Service" : ""}`,
-    tail: [...rightsLines(bundle), "", ...tokenLines(calls, "kubernetes"), "", ...admitted(callers, bridges, kept), ...(edge.length ? ["", ...opened(policy, edge.map((p) => p.name), kept)] : [])],
+    what: [...new Set(objects.map(({ kind }) => `a ${kind}`))].join(", ").replace(/, (?=[^,]*$)/, () => " and "),
+    tail: [
+      ...state.lines, ...rightsLines(bundle), "", ...tokenLines(calls, "kubernetes"), "",
+      ...admitted(callers, bridges, kept), ...(edge.length ? ["", ...opened(policy, edge.map((p) => p.name), kept)] : []),
+    ],
   });
   return yamlStreamText(header, objects, `the manifest lowered for "${name}"`);
 }

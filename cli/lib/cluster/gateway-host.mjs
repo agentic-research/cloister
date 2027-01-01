@@ -67,9 +67,9 @@ export const GATEWAY_BINDINGS = Object.freeze({
 
 /**
  * The placements that give the gateway's host its directory at
- * GATEWAY_MOUNT. The Kubernetes lowering gives a bundle no state, which the
- * gateway keeps (ADR-0078 §4), and a microVM guest's root file system will
- * carry the directory when the gateway runs as one (ADR-0090 §4).
+ * GATEWAY_MOUNT. The Kubernetes lowering will give it by a ConfigMap, and a
+ * microVM guest's root file system will carry the directory when the gateway
+ * runs as one (ADR-0090 §4).
  */
 export const GATEWAY_PLACEMENTS = Object.freeze(["compose"]);
 

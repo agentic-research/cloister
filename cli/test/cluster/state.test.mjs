@@ -3,9 +3,10 @@
 // State a bundle keeps across runs is a need it declares once, and every
 // placement gives it or refuses by name (ADR-0078 §4, cli/lib/cluster/state.mjs,
 // and compose's part in cli/lib/cluster/compose-state.mjs).
-// Compose mounts it at /data; a microvm or process plan refuses it until the
-// host runtime can give a guest one; any other placement is refused when
-// cluster.toml is parsed. Nothing gives a bundle state it did not declare.
+// Compose mounts it at /data, and Kubernetes a claim (manifest-state.test.mjs); a
+// microvm or process plan refuses it until the host runtime can give a guest one;
+// any other placement is refused when cluster.toml is parsed. Nothing gives a
+// bundle state it did not declare.
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
@@ -96,7 +97,7 @@ test("two bundles naming one state are refused: two processes would write one st
 test("a placement that does not give state refuses the declaration, by name", async () => {
   // Every placement kind that does not give state, so a new one is held too.
   const refusing = PLACEMENT_KINDS.filter((kind) => !STATE_PLACEMENTS.includes(kind));
-  assert.deepEqual(refusing, ["kubernetes", "knative", "cloudRun"]);
+  assert.deepEqual(refusing, ["knative", "cloudRun"]);
   for (const kind of refusing) {
     const placed = bundle({
       state: "store-db",
