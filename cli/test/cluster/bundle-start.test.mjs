@@ -79,21 +79,45 @@ test("a variable is its bundle's where the text around each address is the same,
   }
 });
 
-test("two addresses with nothing between them that tells where one ends are not told apart, so whose they are is not known", () => {
-  const unknown = ["unknown", "it holds two addresses with nothing between them that says where one ends, so which they are is not known"];
-  assert.deepEqual(variable(`${token("HOST", "db")}-${token("HOST", "api")}`, "a-b-c", DB), unknown);
-  assert.deepEqual(variable(`${token("HOST", "db")}${token("PORT", "db")}`, "db.data.svc5432", DB), unknown);
-  // There is one way to read these.
-  assert.deepEqual(variable(`${token("HOST", "db")}-${token("HOST", "api")}`, "db.data.svc-api", DB), ["evidenced", "the same text, and the HOST of db, and the HOST of api"]);
+test("a text that reads in more than one way is its bundle's where one of them gives each connection its own address", () => {
+  const hosts = `${token("HOST", "db")}-${token("HOST", "api")}`;
+  const dials = { db: { host: "db-1.data", number: 5432, scheme: "http" }, api: { host: "api-eu-1", number: 80, scheme: "http", implied: true } };
+  for (const [value, text, expected] of [
+    [hosts, "db-1.data-api-eu-1", ["evidenced", "the same text, and the HOST of db, and the HOST of api"]],
+    [`${token("HOST", "db")}${token("PORT", "db")}`, "db-1.data5432", ["evidenced", "the same text, and the HOST of db, and the PORT of db"]],
+    [`${token("PORT", "api")}${token("PORT", "db")}`, "805432", ["evidenced", "the same text, and the PORT of api, and the PORT of db"]],
+    [`${token("URL", "api")}${token("PORT", "db")}${token("ADDR", "db")}`, "http://api-eu-15432db-1.data:5432", ["evidenced", "the same text, and the URL of api, and the PORT of db, and the ADDR of db"]],
+    // Where none does, what is said is of the one with the fewest that are another's.
+    [hosts, "db-1.data-api-us-1", ["contradicted", '"api-us-1" is not the HOST of api']],
+    [hosts, "db-2.data-api-eu-1", ["contradicted", '"db-2.data" is not the HOST of db']],
+    [hosts, "db-api", ["contradicted", '"db" is not the HOST of db']],
+    [hosts, "db-1-api", ["contradicted", '"db" is not the HOST of db']],
+    [hosts, "db", ["contradicted", "its text differs"]],
+  ]) {
+    assert.deepEqual(variable(value, text, dials), expected, `${value} ${text}`);
+  }
+
+  // "a-b-c" is "a" and "b-c", or "a-b" and "c". Where one of them may be right, it is not known to be wrong.
+  const [no, notKnown, yes] = ["contradicted", "unknown", "evidenced"];
+  for (const [says, expected] of [
+    [{ a: no, "b-c": yes, "a-b": notKnown, c: notKnown }, [notKnown, "a-b"]],
+    [{ a: notKnown, "b-c": notKnown, "a-b": no, c: yes }, [notKnown, "a"]],
+    [{ a: notKnown, "b-c": notKnown, "a-b": yes, c: notKnown }, [notKnown, "c"]],
+    [{ a: notKnown, "b-c": yes, "a-b": notKnown, c: notKnown }, [notKnown, "a"]],
+    [{ a: no, "b-c": no, "a-b": yes, c: yes }, [yes, "the same text, and a-b, and c"]],
+  ]) {
+    const judge = ({ text }) => ({ kind: says[text], matched: text, reason: text });
+    const found = [];
+    compareVariable({ name: "X", value: hosts }, { text: "a-b-c" }, { bundle: web({}), env: ENV, judge }, (kind, { matched, reason }) => found.push([kind, matched ?? reason]));
+    assert.deepEqual(found, [expected], JSON.stringify(says));
+  }
 });
 
-/** A text of literal pieces with up to three addresses among them, as cluster.toml writes it, and what stands between two of those. */
+/** A text of literal pieces with up to three addresses among them, as cluster.toml writes it. */
 const PIECE = fc.string({ unit: fc.constantFrom(..."ab1.-_:/@,()[]{}$\\ |*+?^\n&'\"=%"), maxLength: 4 });
 const PLACE = fc.record({ form: fc.constantFrom("URL", "ADDR", "HOST", "PORT"), name: fc.constantFrom("db", "api") });
-const TEXT = fc.tuple(PIECE, fc.array(fc.tuple(PLACE, PIECE), { maxLength: 3 })).map(([first, rest]) => ({
-  text: first + rest.map(([{ form, name }, after]) => token(form, name) + after).join(""),
-  between: rest.slice(0, -1).map(([, after]) => after),
-}));
+const TEXT = fc.tuple(PIECE, fc.array(fc.tuple(PLACE, PIECE), { maxLength: 3 }))
+  .map(([first, rest]) => first + rest.map(([{ form, name }, after]) => token(form, name) + after).join(""));
 const DIALS = (() => {
   const one = fc.record({
     host: fc.constantFrom("db", "db.data.svc.cluster.local", "a-b.c_1", "10.0.0.7", "[::1]", "x"), number: fc.integer({ min: 1, max: 65535 }),
@@ -101,25 +125,22 @@ const DIALS = (() => {
   });
   return fc.record({ db: one, api: one });
 })();
-/** Whether what stands between two addresses always says where the first one ends: it holds a character that no name, number or scheme does. */
-const tellsApart = ({ between }) => between.every((text) => /[^A-Za-z0-9+._-]/.test(text));
 
-test("what a placement writes for a text is read back as that text, each address in its place", () => {
-  fc.assert(fc.property(TEXT, DIALS, (declared, dials) => {
-    const written = rowValue({ name: "X", value: declared.text }, addressesOf(dials));
-    const [kind, what] = variable(declared.text, written, dials);
-    if (tellsApart(declared)) assert.equal(kind, "evidenced", what);
-    else assert.notEqual(kind, "contradicted", what);
+test("a text is its bundle's exactly where it is what a placement writes for it, whatever stands between its addresses", () => {
+  fc.assert(fc.property(TEXT, DIALS, DIALS, (declared, dials, others) => {
+    const [written, theirs] = [dials, others].map((d) => rowValue({ name: "X", value: declared }, addressesOf(d)));
+    assert.equal(variable(declared, written, dials)[0], "evidenced");
+    assert.equal(variable(declared, theirs, dials)[0], theirs === written ? "evidenced" : "contradicted");
   }), { numRuns: 500 });
 });
 
-test("what a placement starts a program with is read back as its start, wherever the workload's command ends and its arguments begin", () => {
-  fc.assert(fc.property(fc.array(TEXT, { minLength: 1, maxLength: 3 }), DIALS, fc.nat(2), (args, dials, first) => {
-    const external = { entryPoint: "/web", args: args.map(({ text }) => text) };
-    const { command: entry, args: written } = startOf(external, addressesOf(dials));
-    const at = Math.min(first, written.length - 1);
-    const [kind, what] = command(external, { command: [...entry, ...written.slice(0, at)], args: written.slice(at) }, dials);
-    if (args.every(tellsApart)) assert.equal(kind, "evidenced", what);
-    else assert.notEqual(kind, "contradicted", what);
+test("a start is its bundle's exactly where it is what a placement gives, wherever the workload's command ends and its arguments begin", () => {
+  fc.assert(fc.property(fc.array(TEXT, { minLength: 1, maxLength: 3 }), DIALS, DIALS, fc.nat(2), (args, dials, others, first) => {
+    const external = { entryPoint: "/web", args };
+    const [written, theirs] = [dials, others].map((d) => startOf(external, addressesOf(d)));
+    const at = Math.min(first, args.length - 1);
+    const foundOf = ({ command: entry, args: given }) => command(external, { command: [...entry, ...given.slice(0, at)], args: given.slice(at) }, dials)[0];
+    assert.equal(foundOf(written), "evidenced");
+    assert.equal(foundOf(theirs), JSON.stringify(theirs) === JSON.stringify(written) ? "evidenced" : "contradicted");
   }), { numRuns: 300 });
 });

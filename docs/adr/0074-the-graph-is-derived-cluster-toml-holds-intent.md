@@ -999,8 +999,10 @@ value = "app@tcp(${CLOISTER_CONNECTION_ADDR_orders-db})/shop"
   Service the connection reaches there, `contradicted` where it is another's,
   and `unknown` where these inputs do not show whose it is. A number beside a
   host, or by itself, that is not the one a peer dials there is `contradicted`
-  too, and a URL is held as a row bound to the connection is. Two addresses with
-  nothing between them that says where the first ends are `unknown` too.
+  too, and a URL is held as a row bound to the connection is.
+  *Amended 2027-01-01:* where nothing between two addresses says where the first
+  one ends, the text reads in more than one way. It is the bundle's if one of
+  those gives each connection its own address, and `contradicted` if none could.
 - **A text that holds a credential is a secret, whole.** Where a placement reads
   the variable from one (§4), the manifest's header says which connection's
   address its text is to name there.
