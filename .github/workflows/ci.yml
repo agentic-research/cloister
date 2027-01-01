@@ -520,7 +520,8 @@ jobs:
   # does not serve, or a file it is not given (ADR-0075 §19). It then dials
   # what each held edge reaches from every other bundle's network namespace,
   # and changes, then kills, what the gateway dials, and starts it again with
-  # `cluster up` (ADR-0091, ADR-0075 §24). A scaffold of each recipe that
+  # `cluster up` (ADR-0091, ADR-0075 §24), by which the gateway also serves a
+  # route no more that is taken out (ADR-0090 §4). A scaffold of each recipe that
   # declares an input is started the same way, and this checkout's cluster by
   # podman too.
   compose-serves:

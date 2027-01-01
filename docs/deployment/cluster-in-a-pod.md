@@ -579,6 +579,9 @@ holds what runs to what `cluster.toml` declares:
   killed, it makes that anew, with what joined its network namespace. The
   gateway goes on running, and each serves through it as it did
   ([ADR-0075 §24](../adr/0075-one-graph.md)).
+- Once a route is taken out of `cluster.toml`, it makes the gateway anew and
+  nothing else, and the gateway serves that route no more
+  ([ADR-0090 §4](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
 
 It needs Docker with the compose plugin, or podman with Docker Compose, and the
 gateway's image, which no registry holds:

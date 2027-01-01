@@ -155,6 +155,10 @@ For compose, it works like this (`cli/lib/cluster/compose-up.mjs`):
   them back to print what moved. It then removes the tag the previous local
   build ran under, so rebuilds do not pile up images that
   `docker image prune` would keep.
+  *Amended 2027-01-01:* the gateway's container has one more,
+  `cloister.gateway.digest`, of what it serves. Compose does make the gateway
+  anew once that has changed
+  ([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md) §4).
 
 ### 5. `--locked` makes the lock authoritative
 
