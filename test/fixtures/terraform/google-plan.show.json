@@ -29,7 +29,13 @@
                         "image": {}
                       }
                     ],
-                    "service_account": {}
+                    "service_account": {},
+                    "vpc_access": [
+                      {
+                        "connector": {},
+                        "egress": {}
+                      }
+                    ]
                   }
                 ]
               }
@@ -129,7 +135,13 @@
                     "image": {}
                   }
                 ],
-                "service_account": {}
+                "service_account": {},
+                "vpc_access": [
+                  {
+                    "connector": {},
+                    "egress": {}
+                  }
+                ]
               }
             ]
           },
@@ -181,7 +193,12 @@
                         "resources": []
                       }
                     ],
-                    "volumes": []
+                    "volumes": [],
+                    "vpc_access": [
+                      {
+                        "network_interfaces": []
+                      }
+                    ]
                   }
                 ]
               }
@@ -212,7 +229,14 @@
                       }
                     ],
                     "service_account": "sweep@example-project.iam.gserviceaccount.com",
-                    "volumes": []
+                    "volumes": [],
+                    "vpc_access": [
+                      {
+                        "connector": "projects/example-project/locations/us-central1/connectors/inside",
+                        "egress": "ALL_TRAFFIC",
+                        "network_interfaces": []
+                      }
+                    ]
                   }
                 ]
               }
@@ -236,7 +260,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": []
@@ -265,7 +290,8 @@
                     ]
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ]
           }
@@ -289,7 +315,12 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": [
+                  {
+                    "network_interfaces": []
+                  }
+                ]
               }
             ],
             "urls": []
@@ -345,7 +376,14 @@
                   }
                 ],
                 "service_account": "workqueue@example-project.iam.gserviceaccount.com",
-                "volumes": []
+                "volumes": [],
+                "vpc_access": [
+                  {
+                    "connector": "projects/example-project/locations/us-central1/connectors/inside",
+                    "egress": "ALL_TRAFFIC",
+                    "network_interfaces": []
+                  }
+                ]
               }
             ]
           }
@@ -392,7 +430,12 @@
                       "resources": true
                     }
                   ],
-                  "volumes": []
+                  "volumes": [],
+                  "vpc_access": [
+                    {
+                      "network_interfaces": []
+                    }
+                  ]
                 }
               ]
             }
@@ -420,7 +463,8 @@
                 }
               ],
               "service_account": true,
-              "volumes": []
+              "volumes": [],
+              "vpc_access": []
             }
           ],
           "uri": true,
@@ -469,7 +513,12 @@
                   "resources": true
                 }
               ],
-              "volumes": []
+              "volumes": [],
+              "vpc_access": [
+                {
+                  "network_interfaces": []
+                }
+              ]
             }
           ],
           "uri": true,

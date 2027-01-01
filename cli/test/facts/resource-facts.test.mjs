@@ -1116,9 +1116,9 @@ const JOB = "google_cloud_run_v2_job";
 const container = (extra = {}) => ({ name: "app", image: "example.com/app:1", ...extra });
 const runService = (tf, name, containers, extra = {}) => [RUN, tf, {
   name, location: "us-central1", project: "example-project", ingress: "INGRESS_TRAFFIC_INTERNAL_ONLY",
-  uri: `https://${name}-0000000000-uc.a.run.app`, template: [{ containers }], ...extra,
+  uri: `https://${name}-0000000000-uc.a.run.app`, template: [{ containers, vpc_access: [{ egress: "ALL_TRAFFIC" }] }], ...extra,
 }];
-const runJob = (tf, name, containers) => [JOB, tf, { name, location: "us-central1", project: "example-project", template: [{ template: [{ containers }] }] }];
+const runJob = (tf, name, containers) => [JOB, tf, { name, location: "us-central1", project: "example-project", template: [{ template: [{ containers, vpc_access: [{ egress: "ALL_TRAFFIC" }] }] }] }];
 const sectionResource = (report, title, name) => sectionOf(report, title).resources.find((r) => r.name === name);
 
 test("nested blocks: containers, env, args and ports are read through lists of lists", () => {

@@ -193,10 +193,10 @@ function dialsOf(fact, entry, facts, kind, { addressed, inNetwork, known, projec
     if (!target || target.address === fact.address) return;
     const keys = through.map(serviceKey);
     const existing = out.find((d) => d.address === target.address);
-    const kept = keptInside(target, privately);
+    const inside = insideOf(target, privately);
     if (existing) {
       // One way to it that needs no network is enough.
-      existing.kept &&= kept;
+      existing.inside &&= inside;
       // The value itself is better evidence than the reference it was built from.
       if (existing.by === "configuration" && by === "address") Object.assign(existing, { by, where });
       existing.through = [...new Set([...existing.through, ...keys])];
@@ -206,7 +206,7 @@ function dialsOf(fact, entry, facts, kind, { addressed, inNetwork, known, projec
     const instance = instanceOf(target);
     out.push({
       address: target.address, to: target.name, section: entryOf(target)?.report?.section ?? "", by, where, ...(instance ? { instance, engine: engineOf(target) } : {}),
-      through: keys, plain: keys.length === 0, kept,
+      through: keys, plain: keys.length === 0, inside,
     });
   };
   // A Cloud SQL instance by its connection name: the resource it is, where one
@@ -290,7 +290,7 @@ function dialsOf(fact, entry, facts, kind, { addressed, inNetwork, known, projec
     if (d.plain) { plainly.add(key); onlyThrough.delete(key); continue; }
     if (!plainly.has(key)) onlyThrough.set(key, [...new Set([...(onlyThrough.get(key) ?? []), ...d.through])]);
   }
-  return { dials: out.map(({ address: _address, through: _through, plain: _plain, kept, ...dial }) => ({ ...dial, ...(kept ? { kept } : {}) })), services, onlyThrough };
+  return { dials: out.map(({ address: _address, through: _through, plain: _plain, inside, ...dial }) => ({ ...dial, ...(inside ? { inside } : {}) })), services, onlyThrough };
 }
 
 /**
@@ -605,8 +605,7 @@ function exposureOf(fact, rule) {
 function networkOf(fact, rule) {
   if (!rule) return null;
   const { map, list, egress } = rule;
-  const spots = map === undefined ? withheldSpots(fact, list).filter(({ whole }) => whole).map(({ why }) => why) : [pathWithheld(fact, map)];
-  const unread = reasonOf(spots);
+  const unread = map === undefined ? reasonOf(withheldSpots(fact, list).map(({ why }) => why)) : pathWithheld(fact, map);
   if (unread !== undefined) return { sends: "", says: `its ${map ?? list} is ${unread}` };
   const row = map === undefined ? fact.attrs[list]?.[0] : fact.attrs.maps?.[map];
   if (map === undefined ? row === undefined : !rule.keys.some((key) => ownMember(row, key) !== undefined)) {
@@ -617,40 +616,39 @@ function networkOf(fact, rule) {
   const hidden = map === undefined ? hiddenField(row, egress) : undefined;
   if (hidden) return { sends: "some", says: `its ${at} is ${hidden}` };
   const value = typeof setting === "string" && setting !== "" ? setting : rule.default;
-  return {
-    sends: rule.all.includes(value) ? "all" : rule.private.includes(value) ? "private" : "some",
-    says: `its ${at} is ${value === setting ? value : `not set, which is ${value}`}`,
-  };
+  const sends = rule.all.includes(value) ? "all" : rule.private.includes(value) ? "private" : "some";
+  return { sends, says: `its ${at} is ${value === setting ? value : `not set, which is ${value}`}${sends === "some" ? ", which the mapping does not sort" : ""}` };
 }
 
 /**
- * How `target` takes only what comes by a network, or null where it does not or
- * these inputs do not say. What names a database names it by a private address
- * alone (`privately`), which is in a network. A workload's setting says that it
- * is not reached from outside, or may not be: then `sure` is false.
+ * What says that `target` takes only what comes by a network, or null where it
+ * does not or these inputs do not say. Of a database it is that what names it
+ * gives its private address alone (`privately`), which is in one. Of a workload
+ * it is its exposure: it is not reached from outside, or the mapping says why
+ * that is not known.
  */
-function keptInside(target, privately) {
+function insideOf(target, privately) {
   const report = entryOf(target)?.report;
-  if (report?.cloudSql) return privately ? { address: "a private address", sure: true } : null;
+  if (report?.cloudSql) return privately ? { private: true } : null;
   const exposure = exposureOf(target, report?.bundle?.exposure);
-  if (!exposure || (exposure.expose !== "cluster" && !exposure.why)) return null;
-  return { address: "the address", sure: exposure.expose === "cluster", since: ` (its ${exposure.attr} is ${exposure.setting})` };
+  return exposure && (exposure.expose === "cluster" || exposure.why) ? exposure : null;
 }
 
 /**
  * Why what the workload called `from` sends may not get to what `dial` found,
- * which is called `to`, or "". Traffic to a private address goes by any network
- * the workload is in. A service's address is not one of itself.
+ * which is called `to`, or "". What goes to a private address goes by any
+ * network the workload is in. A service's own address is a name, and the
+ * network says what it stands for.
  */
 function notCarried(from, to, network, dial) {
-  const { kept } = dial;
-  if (!network || !kept || network.sends === "all") return "";
-  if (!kept.since && network.sends !== "none" && network.sends !== "") return "";
+  const { inside } = dial;
+  if (!network || !inside || network.sends === "all" || (inside.private && network.sends !== "none" && network.sends !== "")) return "";
   const sends = {
     none: `nothing "${from}" sends does (${network.says})`,
     private: `"${from}" sends by one only what goes to a private address (${network.says}): whether that address is private there is up to the network's name server`,
   }[network.sends] ?? `what "${from}" sends by one is not known (${network.says})`;
-  return `"${from}" has ${kept.address} of ${to} (${dialHow(dial)}), which ${kept.sure ? "takes" : "may take"} only what comes by a network${kept.since ?? ""}, and ${sends}`;
+  const takes = `which ${inside.private || inside.expose === "cluster" ? "takes" : "may take"} only what comes by a network`;
+  return `"${from}" has ${inside.private ? "a private" : "the"} address of ${to} (${dialHow(dial)}), ${takes}${inside.private ? "" : ` (its ${inside.attr} is ${inside.setting})`}, and ${sends}`;
 }
 
 /**

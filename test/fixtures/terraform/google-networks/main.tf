@@ -17,11 +17,8 @@ provider "google" {
 # was asked of Google Cloud: it was applied to a program that answers as
 # Google's API does, which chose each address.
 
+# Hidden in what Terraform shows.
 variable "egress" {
-  default = "ALL_TRAFFIC"
-}
-
-variable "hidden" {
   default   = "ALL_TRAFFIC"
   sensitive = true
 }
@@ -259,27 +256,6 @@ resource "google_cloud_run_v2_service" "by_connector" {
   }
 }
 
-resource "google_cloud_run_v2_service" "by_variable" {
-  name     = "by-variable"
-  location = "us-central1"
-  ingress  = "INGRESS_TRAFFIC_ALL"
-  template {
-    containers {
-      image = "example.com/by-variable:1"
-      env {
-        name  = "STORE_URL"
-        value = google_cloud_run_v2_service.store.uri
-      }
-    }
-    vpc_access {
-      egress = var.egress
-      network_interfaces {
-        subnetwork = "inside"
-      }
-    }
-  }
-}
-
 resource "google_cloud_run_v2_service" "by_hidden" {
   name     = "by-hidden"
   location = "us-central1"
@@ -293,7 +269,7 @@ resource "google_cloud_run_v2_service" "by_hidden" {
       }
     }
     vpc_access {
-      egress = var.hidden
+      egress = var.egress
       network_interfaces {
         subnetwork = "inside"
       }
@@ -337,30 +313,6 @@ resource "google_cloud_run_v2_service" "by_block" {
     }
     dynamic "vpc_access" {
       for_each = ["inside"]
-      content {
-        egress = "ALL_TRAFFIC"
-        network_interfaces {
-          subnetwork = vpc_access.value
-        }
-      }
-    }
-  }
-}
-
-resource "google_cloud_run_v2_service" "by_no_block" {
-  name     = "by-no-block"
-  location = "us-central1"
-  ingress  = "INGRESS_TRAFFIC_ALL"
-  template {
-    containers {
-      image = "example.com/by-no-block:1"
-      env {
-        name  = "STORE_URL"
-        value = google_cloud_run_v2_service.store.uri
-      }
-    }
-    dynamic "vpc_access" {
-      for_each = []
       content {
         egress = "ALL_TRAFFIC"
         network_interfaces {
