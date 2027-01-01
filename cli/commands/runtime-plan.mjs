@@ -196,7 +196,7 @@ export function buildLaunchPlan(cluster, lock, options) {
         );
       }
       const { nodePortReader, readManifest } = options;
-      return nodePortReader({ cluster, env, readManifest })(targetName, portName);
+      return nodePortReader({ bundles, connections: cluster.connections ?? [], env, readManifest })(targetName, portName);
     },
   });
   // The plan grants what it derives and nothing else (ADR-0078 §9). The key is

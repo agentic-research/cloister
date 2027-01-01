@@ -109,7 +109,7 @@ cluster ([ADR-0070](../adr/0070-placements-and-channel-strength.md)):
 
 ```sh
 cloister cluster lower --env prod             # the manifest each placement row names
-cloister cluster k8s --env prod --out k8s     # checked, with what holds each bundle's pods
+cloister cluster k8s --env prod --out k8s     # checked, with namespaces and NetworkPolicies
 ```
 
 `cluster lower` writes each manifest from the bundle as `cluster.toml`
@@ -117,43 +117,14 @@ declares it: a Deployment and a Service on Kubernetes (a Job instead, for
 a bundle declared `runs = "job"`), or a Knative Service. It never
 overwrites a manifest that exists. `cluster k8s` holds each manifest to
 the declared ports and connections, copies it unchanged, and adds its
-namespace, its NetworkPolicies and, for a bundle placed `kubernetes`, a
-ResourceQuota. It reads a manifest as `kubectl` does, a list of any kind and a
-`<<` merge included, and refuses what it cannot read alike, by
+namespace and its NetworkPolicies. It reads a manifest as `kubectl` does, a list
+of any kind and a `<<` merge included, and refuses what it cannot read alike, by
 its line. Beside them it writes `apply.sh`, which
 applies each directory, `leftovers.sh`, which lists the bundles on the cluster
 that have none, and `kind.conf`, for a local kind cluster. Neither command
 applies anything. The
 [CLI reference](../reference/cli.md#cloister-cluster-k8s) says what
 `cluster k8s` checks and refuses.
-
-A manifest states what its bundle is started with, as `cluster.toml` declares
-it: the image, the command and arguments, each variable and each limit. After
-you change one of them, `cluster k8s` refuses the manifest until it says the
-same, and names each difference. Write it there, or, where you have not edited
-the manifest, delete it and run `cluster lower` again. So too once
-`cluster resolve` has moved an image's digest.
-
-What you add to a manifest is yours: another variable, a limit where the bundle
-declares none, a sidecar. Where it runs several workloads or several containers,
-say in its placement row which is the bundle:
-
-```toml
-[[bundles.placements]]
-env = "prod"
-kind = "kubernetes"
-manifest = "orders.yaml"
-name = "orders-api"     # the workload, where the manifest runs several
-container = "app"       # its container, where that runs several
-```
-
-What differs by environment has a name in `cluster.toml`. A secret has a
-`[[bundles.placements.secrets]]` row, and an address the name of its connection,
-`${CLOISTER_CONNECTION_ADDR_<connection>}`. Where your manifest holds one that
-`cluster.toml` has otherwise, the refusal prints what to write there. A text
-that is to differ for another reason, such as a log level, is not the bundle's:
-take its row out of `cluster.toml`, and state it in each manifest
-([ADR-0074](../adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4).
 
 A bundle placed `kubernetes` is every pod its manifest runs, a Job or a second
 Deployment too. One placed `knative` is its Knative Service's pods, so `cluster
@@ -203,14 +174,6 @@ The namespace `cluster k8s` writes for a bundle placed `kubernetes` is held to
 Kubernetes' `baseline` level, so the cluster refuses such a pod whoever makes it
 ([ADR-0078](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)
 §11, §12).
-
-A cluster has two priorities for its own pods, `system-cluster-critical` and
-`system-node-critical`, and `cluster k8s` refuses a pod that names either
-(`priorityClassName`). The ResourceQuota it writes has the cluster refuse any
-other such pod in the namespace of a bundle placed `kubernetes`. It counts
-nothing else, and a quota of your own holds beside it. Where a bundle's pods are
-to go before others', name a PriorityClass that is applied apart from these
-manifests.
 
 A pod's volume is what its namespace holds, a claim, an image or a directory of
 the pod's own. `cluster k8s` refuses one that the pod's node gets from

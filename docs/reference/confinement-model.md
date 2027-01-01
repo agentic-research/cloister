@@ -171,8 +171,7 @@ See [`tenancy-model.md`](tenancy-model.md) and
   whose pods do, and the namespace it writes for a bundle placed `kubernetes`
   has the cluster refuse any other such pod. A node's directory, a share or a
   disk reaches a pod by a claim, from a volume that whoever runs the cluster
-  applies. The priorities that a cluster has for its own pods are held the same
-  way, by a quota in that namespace.
+  applies.
 - **A token for the cluster's API is for a bundle that calls it** (ADR-0078 §14)
   — such a bundle declares a connection to its cluster's API server. The pods of
   any other hold no token for that server: `cloister cluster lower` writes that

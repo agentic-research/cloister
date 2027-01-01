@@ -4,9 +4,9 @@
 // §4, decision 3): whether it runs until it is stopped, its image, its command
 // and arguments, its variables and its limits.
 //
-// `cloister inspect --env` holds a plan's workload so (facts/report.mjs), and
-// `cloister cluster k8s` a manifest's (manifest-starts.mjs). Each reads its own
-// input, and both compare here, so one says of a workload what the other says.
+// `cloister inspect --env` holds a plan's workload so (facts/report.mjs): it reads
+// from the plan what the workload runs, and compares that here. So this file knows
+// nothing of a plan, and another reader of workloads compares here too.
 //
 // Each field is compared exactly. What is found is told to `say(kind, basis)`:
 // `evidenced` with what matched, `contradicted` with how the two differ,
@@ -423,20 +423,4 @@ export function compareHostStart(held, run, say) {
     compareCommand(held, { ...run, args: run.args.slice(0, args.length) }, say);
   }
   return { flags, after };
-}
-
-/**
- * Each external service that `after` (`compareHostStart`) gives an address to and
- * none of `bindings` has, with why its workerd does not start.
- *
- * @param {Array<{service: string}>} after
- * @param {Array<{service: string}>} bindings
- */
-export function unboundServices(after, bindings) {
-  const bound = new Set(bindings.map((r) => r.service));
-  return [...new Set(after.map((f) => f.service))].filter((service) => !bound.has(service)).map((service) => ({
-    service,
-    reason: `it gives an address to the external service "${service}", which no binding of the bundle's Workers declares. A config generated ` +
-      "from cluster.toml defines no service of that name, and workerd stops at such a flag before it serves (ADR-0075 §14)",
-  }));
 }

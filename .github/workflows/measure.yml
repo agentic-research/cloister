@@ -6,78 +6,56 @@ name: measure
 permissions:
   contents: read
 jobs:
-  knative:
+  dot:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-knative
+    - name: file
       run: |
-        SECONDS=0
-        task smoke:lowered-knative
-        echo "took $SECONDS s"
-  kind:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-kind
+        cat > /tmp/dot.sh <<'END_OF_FILE'
+        # A name written with the dot of the root it is under: a Service's, and a Knative Service's, by clients that send it as it is and by one that does not.
+        set +e
+        say() { echo "== $*"; }
+        V=knative-v1.24.0
+        IMAGE=registry.k8s.io/e2e-test-images/agnhost:2.53
+        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+        K="kubectl --context kind-known"
+        for url in https://github.com/knative/serving/releases/download/$V/serving-crds.yaml https://github.com/knative/serving/releases/download/$V/serving-core.yaml https://github.com/knative-extensions/net-kourier/releases/download/$V/kourier.yaml; do
+          curl -fsSL --retry 2 -m 60 -o /tmp/part.yaml "$url" || echo "not fetched: $url"
+          $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1 || { sleep 5; $K apply -f /tmp/part.yaml > /tmp/part.log 2>&1; echo "applied again: $?"; }
+        done
+        $K wait --for=condition=Available deployment --all -n knative-serving --timeout=300s | tail -1
+        $K wait --for=condition=Available deployment --all -n kourier-system --timeout=300s | tail -1
+        $K patch configmap/config-network -n knative-serving --type merge --patch '{"data":{"ingress-class":"kourier.ingress.networking.knative.dev"}}'
+        for ns in web free; do $K create namespace $ns > /dev/null; done; sleep 4
+        say "the server is $($K version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])'), and Knative Serving $V"
+        for i in 1 2 3; do
+          printf '{apiVersion: serving.knative.dev/v1, kind: Service, metadata: {name: mine, namespace: web, labels: {networking.knative.dev/visibility: cluster-local}}, spec: {template: {metadata: {annotations: {autoscaling.knative.dev/min-scale: "1"}}, spec: {containers: [{image: "%s", args: [netexec, --http-port=8080], ports: [{containerPort: 8080}]}]}}}}' "$IMAGE" | $K apply -f - && break; sleep 10
+        done
+        printf '{apiVersion: v1, kind: Pod, metadata: {name: plain, namespace: web, labels: {app: plain}}, spec: {containers: [{name: main, image: "%s", args: [netexec, --http-port=8080]}]}}\n---\n{apiVersion: v1, kind: Service, metadata: {name: plain, namespace: web}, spec: {selector: {app: plain}, ports: [{port: 8080}]}}' "$IMAGE" | $K apply -f - > /dev/null
+        printf '{apiVersion: v1, kind: Pod, metadata: {name: caller, namespace: free}, spec: {containers: [{name: main, image: "%s", args: [netexec, --http-port=8080]}]}}' "$IMAGE" | $K apply -f - > /dev/null
+        $K -n web wait --for=condition=Ready pod/plain --timeout=90s; $K -n free wait --for=condition=Ready pod/caller --timeout=90s
+        $K -n web wait ksvc/mine --for=condition=Ready --timeout=240s
+        in_caller() { $K -n free exec caller -- "$@" 2>&1 | tr -d '\r' | tr '\n' ' ' | cut -c1-260; }
+        status() { in_caller curl -s -m 12 -o /dev/null -w '%{http_code}' "$@"; }
+        go() { # <host> <port>: what agnhost's own client, which is Go's, is answered
+          in_caller curl -s -m 15 "http://127.0.0.1:8080/dial?host=$1&port=$2&request=hostname&protocol=http&tries=1"; }
+
+        say "what curl sends as Host for a URL whose name ends with a dot"
+        in_caller sh -c 'curl -sv -m 8 -o /dev/null http://plain.web.svc.cluster.local.:8080/hostname 2>&1 | grep "^> Host"'; echo
+        for name in plain.web.svc.cluster.local plain.web.svc.cluster.local. plain.web.svc plain.web.svc.; do
+          say "the Service, as $name"
+          echo "  curl: $(status "http://$name:8080/hostname") | Go: $(go "$name" 8080)"
+          echo "  looked up: $(in_caller nslookup "$name" | grep -o 'Address: [0-9.]*' | tail -1)"
+        done
+        for name in mine.web.svc.cluster.local mine.web.svc.cluster.local. mine.web.svc mine.web.svc.; do
+          say "the Knative Service, as $name"
+          echo "  curl: $(status "http://$name/hostname") | Go: $(go "$name" 80) | with that Host: $(status -H "Host: $name" "http://mine.web.svc.cluster.local/hostname")"
+        done
+        say "a control: a Host that no Knative Service has"
+        echo "  $(status -H "Host: other.web.svc.cluster.local" "http://mine.web.svc.cluster.local/hostname")"
+        true
+        END_OF_FILE
+    - name: ask
       run: |
-        SECONDS=0
-        task smoke:lowered-kind
-        echo "took $SECONDS s"
-  drafted:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-        cache: true
-        save-cache: false
-    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Dependencies
-      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
-    - name: smoke:lowered-drafted
-      run: |
-        SECONDS=0
-        task smoke:lowered-drafted
-        echo "took $SECONDS s"
+        bash /tmp/dot.sh

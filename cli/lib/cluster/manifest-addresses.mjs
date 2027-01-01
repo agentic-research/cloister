@@ -5,10 +5,8 @@
 //
 // A workload learns where its peers are from strings the operator wrote: an
 // env var, a command-line argument. Those strings are the manifest's own claim
-// about the graph, and `cluster.toml` is the declared one. This module reads what
-// each container is started with, and finds the addresses in it; emit-k8s.mjs
-// holds those to the declared connections, and manifest-starts.mjs the rest to
-// what the bundle declares.
+// about the graph, and `cluster.toml` is the declared one. This module finds
+// the addresses; emit-k8s.mjs holds them to the declarations.
 //
 // It reads addresses, not URLs. `http://orders.shop.svc`, a bare
 // `dolt.dolt.svc.cluster.local:3306` and a DSN such as
@@ -60,25 +58,15 @@ function entriesOf(obj) {
   return out;
 }
 
-/**
- * `text` as kubelet starts a container with it, from the variables set so far
- * (`kubeletExpand`). `unshown` is the first variable it names whose text is not
- * shown: it reads an object no manifest here has, or nothing here sets it, and a
- * Service of the namespace may.
- */
-function expanded(text, env) {
-  let unshown;
-  const value = kubeletExpand(text, (name) => {
-    const held = env.get(name);
-    if (held?.value === undefined || held.unshown !== undefined) unshown ??= name;
-    return held?.value;
-  });
-  return { value, ...(unshown === undefined ? {} : { unshown }) };
+/** `text` as kubelet expands it, from the variables defined so far (`kubeletExpand`). */
+function expand(text, env) {
+  return kubeletExpand(text, (name) => env.get(name)?.value);
 }
 
 /**
- * What kubelet starts a container with, resolved the way Kubernetes resolves it.
- * Only the value that wins is one the container is given, so the order matters:
+ * The strings a container actually starts with, resolved the way Kubernetes
+ * resolves them. Only the value that wins is one the container can dial, so
+ * the order matters:
  *
  *   1. `envFrom`: every key of each ConfigMap or Secret, in order, a later
  *      source overriding an earlier one.
@@ -90,117 +78,90 @@ function expanded(text, env) {
  *      result.
  *
  * A reference is resolved the way the cluster resolves it: to the ConfigMap or
- * Secret of that name in the pod's own namespace.
+ * Secret of that name in the pod's own namespace. `sources` is where it is
+ * looked for, and by default that is `objects` themselves. A caller that reads
+ * several manifests passes the ConfigMaps and Secrets of all of them, so one
+ * that another manifest applies into the same namespace is found.
  *
  * A reference that resolves to nothing there is returned in `unread`. So is
  * one that resolves to several objects whose entries differ: which of them a
  * pod reads depends on the order they are applied in, so none is taken
  * (`definedIn` names their manifests). Either way the reference still
  * overrides: an earlier value of that name is dropped, never reported as the
- * one in effect.
- */
-function startedWith({ name: container, spec }, { namespace, sources }) {
-  const env = new Map();
-  const unread = [];
-  const source = (ref, where, variable) => {
-    const id = ref.kind === "Secret" ? SECRET : CONFIG_MAP;
-    const found = typeof ref.name === "string"
-      ? sources.filter((s) => isObject(s.object, id) && s.object.metadata?.name === ref.name && s.namespace === namespace)
-      : [];
-    const entries = found.map((s) => entriesOf(s.object));
-    // The same object read twice (one file shared by two bundles) is one answer.
-    const answers = new Set(entries.map((e) => JSON.stringify([...e].sort())));
-    if (answers.size === 1) return entries[0];
-    unread.push({
-      container,
-      where,
-      kind: ref.kind,
-      name: String(ref.name ?? ""),
-      ...(variable === undefined ? {} : { variable, key: String(ref.key ?? "") }),
-      ...(typeof namespace === "string" ? { namespace } : {}),
-      ...(answers.size > 1 ? { definedIn: [...new Set(found.map((s) => s.path ?? ""))] } : {}),
-    });
-    return null;
-  };
-
-  for (const given of list(spec.envFrom)) {
-    const ref = isRecord(given?.secretRef) ? { kind: "Secret", name: given.secretRef.name }
-      : isRecord(given?.configMapRef) ? { kind: "ConfigMap", name: given.configMapRef.name } : null;
-    if (!ref) continue;
-    const prefix = typeof given.prefix === "string" ? given.prefix : "";
-    for (const [key, value] of source(ref, "envFrom") ?? []) {
-      env.set(prefix + key, { where: `env ${prefix + key} (${ref.kind} ${JSON.stringify(ref.name)})`, value, from: { ...ref, key } });
-    }
-  }
-  for (const e of list(spec.env)) {
-    if (!isRecord(e) || typeof e.name !== "string") continue;
-    // Whatever this entry turns out to be, it replaces an earlier one.
-    env.delete(e.name);
-    const where = `env ${e.name}`;
-    if (!isRecord(e.valueFrom)) {
-      // An entry with neither is the empty text. One whose value is not text is refused by the API.
-      const text = e.value ?? "";
-      env.set(e.name, { where, ...(typeof text === "string" ? expanded(text, env) : { untexted: text }) });
-      continue;
-    }
-    const { secretKeyRef, configMapKeyRef } = e.valueFrom;
-    const kind = isRecord(secretKeyRef) ? "Secret" : isRecord(configMapKeyRef) ? "ConfigMap" : null;
-    if (kind === null) {
-      env.set(e.name, { where });
-      continue;
-    }
-    const { name, key } = secretKeyRef ?? configMapKeyRef;
-    const value = source({ kind, name, key }, where, e.name)?.get(key);
-    env.set(e.name, {
-      where: typeof value === "string" ? `${where} (${kind} ${JSON.stringify(name)} key ${JSON.stringify(key)})` : where,
-      ...(typeof value === "string" ? { value } : {}),
-      from: { kind, name, key },
-    });
-  }
-  const strings = (field) => list(spec[field]).filter((item) => typeof item === "string").map((item) => ({ where: field, ...expanded(item, env) }));
-  return { env, command: strings("command"), args: strings("args"), unread };
-}
-
-/**
- * Each pod a manifest's workloads run (`podsIn`), its containers with what kubelet
- * starts them with (`startedWith`).
- *
- * `sources` is where a reference is looked for, and by default that is `objects`
- * themselves. A caller that reads several manifests passes the ConfigMaps and
- * Secrets of all of them, so one that another manifest applies into the same
- * namespace is found.
- *
- * @typedef {{where: string, value?: string, unshown?: string, untexted?: unknown, from?: {kind: "Secret" | "ConfigMap", name: string, key: string}}} Started
- *   A variable, or an argument. `value` is its text, where it is shown, and
- *   `unshown` names a variable in it that is not (`expanded`). `from` is the
- *   object a variable is read from, and `untexted` a value given for it that is
- *   not text. One with none of the three is taken from a field of its pod, or a
- *   resource of its container.
+ * one in effect. A `valueFrom` that is not a ConfigMap or Secret key (a
+ * field, a resource) holds no address.
  *
  * @param {Array<object>} objects the workloads whose containers are read
  * @param {object} [scope]
  * @param {unknown} [scope.namespace] the namespace `objects` are applied in
  *   (see `configSources`)
  * @param {ReturnType<typeof configSources>} [scope.sources]
- * @returns {Array<ReturnType<typeof podsIn>[number] & {containers: Array<{
- *            env: Map<string, Started>, command: Started[], args: Started[],
+ * @returns {{strings: Array<{container: string, where: string, value: string}>,
  *            unread: Array<{container: string, where: string, kind: string, name: string,
- *                           variable?: string, key?: string, namespace?: string, definedIn?: string[]}>}>}>}
- *   `unread` is each reference whose object is not read. `variable` and `key` are
- *   set for a `valueFrom` reference: the one variable it fills, and the key it
- *   reads. `namespace` is the pod's, when it is known.
+ *                           variable?: string, key?: string, namespace?: string, definedIn?: string[]}>}}
+ *   `variable` and `key` are set for a `valueFrom` reference: the one
+ *   variable it fills, and the key it reads. `namespace` is the pod's, when
+ *   it is known.
  */
-export const startedPods = (objects, { namespace, sources = configSources(objects, namespace) } = {}) =>
-  podsIn(objects).map((pod) => ({ ...pod, containers: pod.containers.map((one) => ({ ...one, ...startedWith(one, { namespace, sources }) })) }));
+export function containerStrings(objects, { namespace, sources = configSources(objects, namespace) } = {}) {
+  const strings = [];
+  const unread = [];
 
-/** Each text a container is started with that is shown: its variables', its command's and its arguments'. */
-export const textsOf = ({ env, command, args }) => [...env.values(), ...command, ...args].filter(({ value }) => value !== undefined);
+  for (const { name: container, spec: c } of podsIn(objects).flatMap(({ containers }) => containers)) {
+    const env = new Map();
+    const source = (ref, where, variable) => {
+      const id = ref.kind === "Secret" ? SECRET : CONFIG_MAP;
+      const found = typeof ref.name === "string"
+        ? sources.filter((s) => isObject(s.object, id) && s.object.metadata?.name === ref.name && s.namespace === namespace)
+        : [];
+      const entries = found.map((s) => entriesOf(s.object));
+      // The same object read twice (one file shared by two bundles) is one answer.
+      const answers = new Set(entries.map((e) => JSON.stringify([...e].sort())));
+      if (answers.size === 1) return entries[0];
+      unread.push({
+        container,
+        where,
+        kind: ref.kind,
+        name: String(ref.name ?? ""),
+        ...(variable === undefined ? {} : { variable, key: String(ref.key ?? "") }),
+        ...(typeof namespace === "string" ? { namespace } : {}),
+        ...(answers.size > 1 ? { definedIn: [...new Set(found.map((s) => s.path ?? ""))] } : {}),
+      });
+      return null;
+    };
 
-/** `text` as one URL that has a host, with the path and query after it. Null for anything else. */
-export function oneUrl(text) {
-  let url;
-  try { url = new URL(text); } catch { return null; }
-  return url.hostname === "" ? null : { url, path: `${url.pathname === "/" && !text.endsWith("/") ? "" : url.pathname}${url.search}` };
+    for (const from of list(c.envFrom)) {
+      const ref = isRecord(from?.secretRef) ? { kind: "Secret", name: from.secretRef.name }
+        : isRecord(from?.configMapRef) ? { kind: "ConfigMap", name: from.configMapRef.name } : null;
+      if (!ref) continue;
+      const prefix = typeof from.prefix === "string" ? from.prefix : "";
+      for (const [key, value] of source(ref, "envFrom") ?? []) {
+        env.set(prefix + key, { value, where: `env ${prefix + key} (${ref.kind} ${JSON.stringify(ref.name)})` });
+      }
+    }
+    for (const e of list(c.env)) {
+      if (!isRecord(e) || typeof e.name !== "string") continue;
+      // Whatever this entry turns out to be, it replaces an earlier one.
+      env.delete(e.name);
+      if (typeof e.value === "string") {
+        env.set(e.name, { value: expand(e.value, env), where: `env ${e.name}` });
+        continue;
+      }
+      const keyRef = isRecord(e.valueFrom?.secretKeyRef) ? { ...e.valueFrom.secretKeyRef, kind: "Secret" }
+        : isRecord(e.valueFrom?.configMapKeyRef) ? { ...e.valueFrom.configMapKeyRef, kind: "ConfigMap" } : null;
+      if (!keyRef) continue;
+      const value = source(keyRef, `env ${e.name}`, e.name)?.get(keyRef.key);
+      if (typeof value === "string") {
+        env.set(e.name, { value, where: `env ${e.name} (${keyRef.kind} ${JSON.stringify(keyRef.name)} key ${JSON.stringify(keyRef.key)})` });
+      }
+    }
+
+    for (const { value, where } of env.values()) strings.push({ container, where, value });
+    for (const key of ["command", "args"]) {
+      for (const value of list(c[key])) if (typeof value === "string") strings.push({ container, where: key, value: expand(value, env) });
+    }
+  }
+  return { strings, unread };
 }
 
 /** The port a scheme means when the address states none. Others have no default here. */

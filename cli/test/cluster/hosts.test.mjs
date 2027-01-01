@@ -921,8 +921,8 @@ test("cluster k8s: no policy admits a Worker inside the pod, and what it writes 
       };
     });
   }
-  // A namespace, the lowered workload, its policies and its quota for each process, and nothing for the Worker.
-  const FILES = ["edge", "api"].flatMap((name) => ["00-namespace", `10-${name}`, "20-networkpolicy", "20-resourcequota"].map((file) => `${name}/${file}.yaml`));
+  // A namespace, the lowered workload and a policy for each process, and nothing for the Worker.
+  const FILES = ["edge/00-namespace.yaml", "edge/10-edge.yaml", "edge/20-networkpolicy.yaml", "api/00-namespace.yaml", "api/10-api.yaml", "api/20-networkpolicy.yaml"];
   assert.deepEqual(Object.keys(emitted.with.files), FILES);
   assert.deepEqual(Object.keys(emitted.without.files), FILES);
   // The host's workload is carried as `cluster lower` wrote it, header

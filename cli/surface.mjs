@@ -514,8 +514,7 @@ export const COMMANDS = [
       "manifest's Services against the ports cluster.toml declares, copies the " +
       "manifest unchanged, and adds an overlay in a namespace named after the " +
       "bundle: the Namespace, which has the cluster refuse a pod that asks for what is its " +
-      "node's (Kubernetes' level \"baseline\"), a ResourceQuota, which has it refuse a pod of the two priorities that a cluster has " +
-      "for its own, system-cluster-critical and system-node-critical, and three NetworkPolicies. One refuses every caller but the " +
+      "node's (Kubernetes' level \"baseline\"), and three NetworkPolicies. One refuses every caller but the " +
       "bundle's own pods, one admits the pods of each bundle that declares a connection into it, " +
       "and one says what its pods may call. Its pods are every pod its manifest runs, whether or " +
       "not a Service selects them. Each policy has one name whatever cluster.toml declares, so applying the directory again " +
@@ -581,8 +580,8 @@ export const COMMANDS = [
       "with expose = \"edge\" does, or one a microvm bundle dials: type NodePort or LoadBalancer is " +
       "refused otherwise, and so is the hostPort of any other port of a container. " +
       "Each pod of a bundle, kubernetes or knative, is a guest of its node (ADR-0078 §12): one that asks " +
-      "for its node's network, processes or files, for a privileged container, for a priority that the cluster has for its own pods, " +
-      "or for less to hold it there, is refused by the field that asks. So is one with a volume that its node gets from elsewhere, such as an nfs share: " +
+      "for its node's network, processes or files, for a privileged container, or for less to hold it " +
+      "there, is refused by the field that asks. So is one with a volume that its node gets from elsewhere, such as an nfs share: " +
       "a volume is what the pod's namespace holds, a claim or an image. Each container keeps what its bundle declares of root's " +
       "rights and no more (needsRoot, and a port below 1024), and its securityContext says so: it drops " +
       "the others, sets allowPrivilegeEscalation to false and names a seccompProfile. One that does not " +
@@ -595,10 +594,6 @@ export const COMMANDS = [
       "A Role that a program is bound to is refused where it lets the program undo what holds it there or reach past its bundle, as a change of its Namespace, " +
       "a write of a NetworkPolicy or a Service, and the verbs escalate and bind do. So is one that lets a knative bundle's program run a pod there, which nothing would hold: " +
       "a bundle whose program runs pods is placed kubernetes. A RoleBinding is refused that takes in another bundle's program, or gives one a role that the manifest does not hold. " +
-      "What cluster.toml declares a bundle is started with, its manifest states (ADR-0074 §4): its image, held by the digest, its command, " +
-      "arguments, variables and limits, and whether it runs to completion. One that is missing or differs is refused by its name. What a manifest adds is its " +
-      "operator's. The bundle is the manifest's only workload, or of several the one that has the bundle's name or the one its placement row " +
-      "gives (name), and of that one's containers the only one, or the one the row names (container). " +
       "For both kinds, the in-cluster addresses in each container's " +
       "environment (resolved through envFrom, env, valueFrom and variable " +
       "references, for a ConfigMap or Secret that any manifest read in this run " +
@@ -619,8 +614,7 @@ export const COMMANDS = [
       "declared connection that neither a value nor a NetworkPolicy of the manifest names, or a port " +
       "with expose = \"edge\" at which the " +
       "manifest admits only the declared callers, a Namespace of a kubernetes bundle that asks for no " +
-      "level, what a manifest does not show of a bundle's start, a command or arguments that only the manifest states, " +
-      "or what a manifest says to a driver of the cluster's for a volume (csi, volumeAttributes) (unknown). --fail-on refuses the " +
+      "level, or what a manifest says to a driver of the cluster's for a volume (csi, volumeAttributes) (unknown). --fail-on refuses the " +
       "kinds it names, before anything is written. ADR-0069 §1, ADR-0070 §2-4. With --locked, an image that a container runs or a pod has " +
       "as a volume is refused where it has no digest, or is its bundle's by another digest, before anything is written. " +
       "A bundle's image is the one every placement runs, by the digest cluster.toml writes or " +
@@ -704,8 +698,8 @@ export const COMMANDS = [
       "unless the placement row names another for that variable ([[bundles.placements.secrets]]): " +
       "a secret may be called something else in each environment, and a variable that is text " +
       "or an address elsewhere may be a secret in this one. A manifest that already exists is never " +
-      "overwritten: remove one that nobody has edited to have it written anew. Nothing is applied. Then run `cluster k8s`: it holds " +
-      "what these manifests start and the addresses in them to cluster.toml, and writes the NetworkPolicies. An " +
+      "overwritten. Nothing is applied. Then run `cluster k8s`: it holds the addresses in " +
+      "these manifests to the declared connections and writes the NetworkPolicies. An " +
       "address that crosses placements is refused. A bundle that is a Service's name, one on " +
       "kubernetes that exposes a port and every bundle on knative, which Knative serves at a " +
       "Kubernetes Service of its name, is named as Kubernetes names a Service: a DNS-1035 " +

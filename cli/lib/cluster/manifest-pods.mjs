@@ -37,16 +37,13 @@ export const WORKLOADS = Object.freeze([
 const at = (obj, path) => path.reduce((value, key) => ownMember(value, key), obj);
 const list = (v) => (Array.isArray(v) ? v : []);
 
-/** The containers of one of a pod's lists, each with the name it gives itself. */
-const containersOf = (given) => list(given).filter(isRecord).map((spec) => ({ name: typeof spec.name === "string" ? spec.name : "", spec }));
-
 /**
- * Each pod a manifest's workloads run: its workload, and what a message calls
- * that, the metadata its template gives it, its spec, and its containers, those
- * that `init` marks first. The API takes no other container in a template.
+ * Each pod a manifest's workloads run: its workload, as a message names it, the
+ * metadata its template gives it, its spec, and its init and app containers.
+ * The API takes no other container in a template.
  *
  * @param {Array<object>} objects
- * @returns {Array<{object: object, workload: string, metadata: object, spec: object, containers: Array<{name: string, spec: object, init?: true}>}>}
+ * @returns {Array<{workload: string, metadata: object, spec: object, containers: Array<{name: string, spec: object}>}>}
  */
 export function podsIn(objects) {
   const pods = [];
@@ -56,11 +53,12 @@ export function podsIn(objects) {
     if (!isRecord(spec)) continue;
     const metadata = at(obj, [...kind.path.slice(0, -1), "metadata"]);
     pods.push({
-      object: obj,
       workload: `${obj.kind} "${obj.metadata?.name ?? "<unnamed>"}"`,
       metadata: isRecord(metadata) ? metadata : {},
       spec,
-      containers: [...containersOf(spec.initContainers).map((one) => ({ ...one, init: true })), ...containersOf(spec.containers)],
+      containers: [...list(spec.initContainers), ...list(spec.containers)]
+        .filter(isRecord)
+        .map((container) => ({ name: typeof container.name === "string" ? container.name : "", spec: container })),
     });
   }
   return pods;

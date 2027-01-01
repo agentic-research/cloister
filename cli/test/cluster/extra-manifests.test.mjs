@@ -113,7 +113,9 @@ const FILES = Object.freeze({ "api.yaml": API, "web.yaml": WEB, "web-config.yaml
 async function lower(clusterToml = toml(), files = FILES) {
   const cluster = await parseTomlToCluster(clusterToml);
   return lowerK8s({
-    cluster,
+    cluster: cluster.metadata.name,
+    bundles: cluster.bundles.map(checkableBundle),
+    connections: cluster.connections,
     env: "local",
     readManifest: (path) => {
       if (!Object.hasOwn(files, path)) throw new Error(`ENOENT: no such file, open '${path}'`);
@@ -283,11 +285,11 @@ test("a file that cannot be read or parsed is refused with the bundle that names
 
 test("each file is copied unchanged, numbered in the order kubectl applies it: the extra files, then the manifest", async () => {
   const lowered = await lower();
-  assert.deepEqual(pathsOf(lowered, "web"), ["web/00-namespace.yaml", "web/10-1-web-config.yaml", "web/10-2-web.yaml", "web/20-networkpolicy.yaml", "web/20-resourcequota.yaml"]);
+  assert.deepEqual(pathsOf(lowered, "web"), ["web/00-namespace.yaml", "web/10-1-web-config.yaml", "web/10-2-web.yaml", "web/20-networkpolicy.yaml"]);
   assert.equal(contentOf(lowered, "web/10-1-web-config.yaml"), WEB_CONFIG);
   assert.equal(contentOf(lowered, "web/10-2-web.yaml"), WEB);
   // A bundle with one file keeps the name it always had.
-  assert.deepEqual(pathsOf(lowered, "api"), ["api/00-namespace.yaml", "api/10-api.yaml", "api/20-networkpolicy.yaml", "api/20-resourcequota.yaml"]);
+  assert.deepEqual(pathsOf(lowered, "api"), ["api/00-namespace.yaml", "api/10-api.yaml", "api/20-networkpolicy.yaml"]);
   assert.equal(contentOf(lowered, "api/10-api.yaml"), API);
   assert.deepEqual(lowered.applies, [{ bundle: "api", namespace: "api" }, { bundle: "web", namespace: "web" }]);
 });
@@ -296,7 +298,7 @@ test("the extra files keep the order the row writes them in, and two of one base
   const extra = ["b/config.yaml", "a/config.yaml", "z.yaml"];
   const files = { ...FILES, "b/config.yaml": WEB_CONFIG, "a/config.yaml": yamlOf(configMap("other", {})), "z.yaml": yamlOf(configMap("last", {})) };
   const lowered = await lower(toml({ web: { extra } }), files);
-  assert.deepEqual(pathsOf(lowered, "web"), ["web/00-namespace.yaml", "web/10-1-config.yaml", "web/10-2-config.yaml", "web/10-3-z.yaml", "web/10-4-web.yaml", "web/20-networkpolicy.yaml", "web/20-resourcequota.yaml"]);
+  assert.deepEqual(pathsOf(lowered, "web"), ["web/00-namespace.yaml", "web/10-1-config.yaml", "web/10-2-config.yaml", "web/10-3-z.yaml", "web/10-4-web.yaml", "web/20-networkpolicy.yaml"]);
   assert.equal(contentOf(lowered, "web/10-1-config.yaml"), files["b/config.yaml"]);
   assert.equal(contentOf(lowered, "web/10-2-config.yaml"), files["a/config.yaml"]);
 });
@@ -308,10 +310,10 @@ test("name order is apply order for any number of files: the numbers are padded 
     const paths = pathsOf(await lower(toml({ web: { extra } }) , files), "web");
     // What `kubectl apply -f <directory>` does with them: by name.
     assert.deepEqual([...paths].sort(), paths, `${count} files`);
-    const copies = paths.slice(1, -2).map((p) => p.replace(/^web\/10-(\d+-)?/, ""));
+    const copies = paths.slice(1, -1).map((p) => p.replace(/^web\/10-(\d+-)?/, ""));
     assert.deepEqual(copies, [...extra, "web.yaml"], `${count} files`);
     assert.equal(paths[0], "web/00-namespace.yaml");
-    assert.deepEqual(paths.slice(-2), ["web/20-networkpolicy.yaml", "web/20-resourcequota.yaml"]);
+    assert.equal(paths.at(-1), "web/20-networkpolicy.yaml");
   }
   const eleven = pathsOf(await lower(toml({ web: { extra: Array.from({ length: 10 }, (_, i) => `e${i}.yaml`) } }), { ...FILES, "web.yaml": yamlOf(deployment("web")), ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`e${i}.yaml`, yamlOf(configMap(`c${i}`, {}))])) }), "web");
   assert.deepEqual([eleven[1], eleven[10], eleven[11]], ["web/10-01-e0.yaml", "web/10-10-e9.yaml", "web/10-11-web.yaml"]);
@@ -321,11 +323,11 @@ test("a file that declares the bundle's Namespace is applied first, wherever the
   const namespace = yamlOf(namespaceOf("web"));
   // Listed last, and still first: kubectl refuses an object whose namespace does not exist yet.
   const inExtra = await lower(toml({ web: { extra: ["web-config.yaml", "web-namespace.yaml"] } }), { ...FILES, "web-namespace.yaml": namespace });
-  assert.deepEqual(pathsOf(inExtra, "web"), ["web/10-1-web-namespace.yaml", "web/10-2-web-config.yaml", "web/10-3-web.yaml", "web/20-networkpolicy.yaml", "web/20-resourcequota.yaml"]);
+  assert.deepEqual(pathsOf(inExtra, "web"), ["web/10-1-web-namespace.yaml", "web/10-2-web-config.yaml", "web/10-3-web.yaml", "web/20-networkpolicy.yaml"]);
   assert.equal(contentOf(inExtra, "web/10-1-web-namespace.yaml"), namespace);
   // The manifest is last in the row's order, and first here when it is the one that declares it.
   const inManifest = await lower(toml(), { ...FILES, "web.yaml": yamlOf(namespaceOf("web"), ...[deployment("web", { env: [fromConfigMap("API_URL", "web-config", "api-url")] })]) });
-  assert.deepEqual(pathsOf(inManifest, "web"), ["web/10-1-web.yaml", "web/10-2-web-config.yaml", "web/20-networkpolicy.yaml", "web/20-resourcequota.yaml"]);
+  assert.deepEqual(pathsOf(inManifest, "web"), ["web/10-1-web.yaml", "web/10-2-web-config.yaml", "web/20-networkpolicy.yaml"]);
   assert.deepEqual(inManifest.references.map((r) => r.to), ["api"], "the ConfigMap is read wherever its file falls in the order");
 });
 
@@ -383,7 +385,7 @@ test("the node port a microvm bundle dials is read from whichever file holds the
   const files = { ...FILES, "api.yaml": yamlOf(deployment("api")), "api-service.yaml": yamlOf(nodePort) };
   const read = async (clusterToml) => {
     const cluster = await parseTomlToCluster(clusterToml);
-    return nodePortReader({ cluster, env: "local", readManifest: (path) => files[path] });
+    return nodePortReader({ bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local", readManifest: (path) => files[path] });
   };
   assert.equal((await read(toml({ api: { extra: ["api-service.yaml"] } })))("api", "http"), 30080);
   // A row that names no manifest has no Service to read, and says so.
@@ -536,12 +538,10 @@ test("`cluster k8s --fail-on unknown` refuses the ConfigMap it cannot read, and 
       "cloister cluster k8s: wrote <dir>/out/api/00-namespace.yaml",
       "cloister cluster k8s: wrote <dir>/out/api/10-api.yaml",
       "cloister cluster k8s: wrote <dir>/out/api/20-networkpolicy.yaml",
-      "cloister cluster k8s: wrote <dir>/out/api/20-resourcequota.yaml",
       "cloister cluster k8s: wrote <dir>/out/web/00-namespace.yaml",
       "cloister cluster k8s: wrote <dir>/out/web/10-1-web-config.yaml",
       "cloister cluster k8s: wrote <dir>/out/web/10-2-web.yaml",
       "cloister cluster k8s: wrote <dir>/out/web/20-networkpolicy.yaml",
-      "cloister cluster k8s: wrote <dir>/out/web/20-resourcequota.yaml",
       "cloister cluster k8s: wrote <dir>/out/apply.sh",
       "cloister cluster k8s: wrote <dir>/out/leftovers.sh",
       "cloister cluster k8s: wrote <dir>/out/kind.conf",
@@ -554,7 +554,7 @@ test("`cluster k8s --fail-on unknown` refuses the ConfigMap it cannot read, and 
       "    sh <dir>/out/apply.sh --context kind-cloister",
       'cloister cluster k8s: evidenced: "web" container "web" env API_URL (ConfigMap "web-config" key "api-url") names api.api.svc.cluster.local:8080: connection "api"',
     ]);
-    assert.deepEqual(readdirSync(join(root, "out/web")).sort(), ["00-namespace.yaml", "10-1-web-config.yaml", "10-2-web.yaml", "20-networkpolicy.yaml", "20-resourcequota.yaml"]);
+    assert.deepEqual(readdirSync(join(root, "out/web")).sort(), ["00-namespace.yaml", "10-1-web-config.yaml", "10-2-web.yaml", "20-networkpolicy.yaml"]);
     assert.equal(readFileSync(join(root, "out/web/10-1-web-config.yaml"), "utf8"), WEB_CONFIG);
   });
 });
@@ -603,6 +603,6 @@ test("`cluster lower` writes `manifest` and never an extra file, which `cluster 
 test("emitK8sDir returns each copied file, for a caller that applies them", async () => {
   await inDir({ ...FILES, "cluster.toml": toml() }, async ({ root }) => {
     const written = await emitK8sDir({ root, env: "local", out: join(root, "out") });
-    assert.deepEqual(written.files.filter((f) => f.startsWith("web/")), ["web/00-namespace.yaml", "web/10-1-web-config.yaml", "web/10-2-web.yaml", "web/20-networkpolicy.yaml", "web/20-resourcequota.yaml"]);
+    assert.deepEqual(written.files.filter((f) => f.startsWith("web/")), ["web/00-namespace.yaml", "web/10-1-web-config.yaml", "web/10-2-web.yaml", "web/20-networkpolicy.yaml"]);
   });
 });

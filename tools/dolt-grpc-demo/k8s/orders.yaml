@@ -1,6 +1,6 @@
 # Rendered manifest for the `orders` bundle (ADR-0070 §2: forwarded, kubernetes).
-# cluster.toml names the database's address by its connection, and `cluster k8s`
-# holds the one written here to it (ADR-0078 §5).
+# The database address is written here by hand: env lowering (a connection's
+# address reaching the workload as an env var) is a later slice.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

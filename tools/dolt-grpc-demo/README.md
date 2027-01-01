@@ -109,16 +109,14 @@ its image starts it as root
 §12). Neither declares that it calls the cluster's API server, so each manifest
 says that its pod holds no token for it (§14). The command copies the manifests
 unchanged, and adds a namespace for each bundle, which has the cluster refuse a
-pod that asks for what is its node's. In it are a quota, which has the cluster
-refuse a pod of its own priorities, and three NetworkPolicies. One
+pod that asks for what is its node's. In it are three NetworkPolicies. One
 refuses every caller but the bundle's own pods. One admits the declared ones:
 `orders` pods to `dolt` pods on 3306, and nobody to `orders`. One says what the
 bundle's pods may call: `orders` calls `dolt`, and `dolt` calls no other bundle.
 
 The service's address for Dolt (`dolt.dolt.svc.cluster.local:3306`) is written
-in `orders.yaml`. [`k8s/cluster.toml`](k8s/cluster.toml) names it by its
-connection, in the argument that the service takes it in, and `cluster k8s`
-holds the one that the manifest carries to that.
+in `orders.yaml`. `cluster k8s` writes no env vars: it holds the address the
+manifest carries to the declared connection.
 
 NetworkPolicy is only enforced when the CNI enforces it. kind's default CNI
 does from v0.24, and keeps a pod from its own node too from v0.32.
