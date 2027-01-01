@@ -8,7 +8,7 @@ concurrency:
   group: measure
   cancel-in-progress: true
 jobs:
-  partial:
+  modules:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -28,25 +28,53 @@ jobs:
             curl -fsSL --retry 3 --retry-all-errors "https://releases.hashicorp.com/terraform/$v/terraform_${v}_SHA256SUMS" | grep "_linux_amd64.zip" | sha256sum -c -
             unzip -q "terraform_${v}_linux_amd64.zip" terraform -d "terraform-$v"
           done
-      - name: partial
+      - name: modules
         run: |
           set +e -u
           cd "$RUNNER_TEMP"
-          mkdir -p w
+          newest=$(curl -fsSL --retry 3 --retry-all-errors https://get.opentofu.org/tofu/api.json | jq -r '[.versions[].id | select(test("^[0-9.]+$"))] | sort_by(split(".") | map(tonumber)) | last')
+          echo "newest OpenTofu: $newest"
+          mkdir -p "tofu-$newest" w/app/inner
+          curl -fsSLO --retry 3 --retry-all-errors "https://github.com/opentofu/opentofu/releases/download/v$newest/tofu_${newest}_linux_amd64.zip"
+          curl -fsSL --retry 3 --retry-all-errors "https://github.com/opentofu/opentofu/releases/download/v$newest/tofu_${newest}_SHA256SUMS" | grep " tofu_${newest}_linux_amd64.zip" | sha256sum -c -
+          unzip -q "tofu_${newest}_linux_amd64.zip" tofu -d "tofu-$newest"
           cat > w/main.tf <<'TF'
           variable "ok" {
             type    = bool
             default = true
           }
-          variable "command" {
-            type    = string
-            default = "true"
+          resource "terraform_data" "root" {
+            input = "root"
           }
-          resource "terraform_data" "first" {
-            input = "first"
+          resource "terraform_data" "some" {
+            for_each = toset(["a"])
+            input    = each.key
           }
-          resource "terraform_data" "second" {
-            input = "second"
+          data "terraform_remote_state" "other" {
+            backend = "local"
+            config  = { path = "other.tfstate" }
+            defaults = { x = 1 }
+          }
+          module "app" {
+            source = "./app"
+            ok     = var.ok
+          }
+          module "none" {
+            source = "./app"
+            count  = 0
+          }
+          module "each" {
+            source   = "./app"
+            for_each = toset(["x"])
+          }
+          TF
+          cat > w/app/main.tf <<'TF'
+          variable "ok" {
+            type    = bool
+            default = true
+          }
+          resource "terraform_data" "held" {
+            input = "held"
             lifecycle {
               precondition {
                 condition     = var.ok
@@ -54,54 +82,52 @@ jobs:
               }
             }
           }
-          resource "terraform_data" "third" {
-            input = terraform_data.second.output
-          }
-          resource "terraform_data" "fourth" {
-            provisioner "local-exec" {
-              command = var.command
-            }
-          }
-          resource "terraform_data" "none" {
+          resource "terraform_data" "zero" {
             count = 0
-            input = "none"
+          }
+          module "inner" {
+            source = "./inner"
           }
           TF
-          ask='{keys: keys, format_version, errored, applyable, complete,
-            planned: [.planned_values.root_module.resources[]?.address],
-            changes: [.resource_changes[]? | {(.address): .change.actions}],
-            configured: [.configuration.root_module.resources[]? | {(.address): (has("count_expression"))}],
-            values: [.values.root_module.resources[]? | {address, tainted}]}'
+          cat > w/app/inner/main.tf <<'TF'
+          resource "terraform_data" "deep" {
+            input = "deep"
+          }
+          TF
+          echo '{"version":4,"terraform_version":"1.5.7","serial":1,"lineage":"5f1f1a0e-6a53-4f0f-8f6e-3f0e2f0a1b2c","outputs":{},"resources":[],"check_results":null}' > w/other.tfstate
+          cat > off.tf <<'TF'
+          resource "terraform_data" "off" {
+            input = "off"
+            lifecycle {
+              enabled = false
+            }
+          }
+          TF
+          planned='def within: [.resources[]?.address] + [.child_modules[]? | within[]]; {errored, applyable, complete, planned: (.planned_values.root_module // {} | within)}'
+          configured='def calls: [.resources[]? | {(.address): ([.mode] + (keys - ["address","expressions","mode","name","provider_config_key","schema_version","type"]))}] + [(.module_calls // {}) | to_entries[] | {("call " + .key): (.value | keys), has: (.value.module | calls)}]; .configuration.root_module | calls'
           plan() {
             rm -f p
             "$tool" plan -input=false -no-color -out=p "$@" > out.txt 2>&1
             echo "== $name plan $*: exit $?"
-            grep -m 3 -i "error\|warning\|changes" out.txt
+            grep -m 2 "^Error" out.txt
             "$tool" show -json p > p.json 2> err.txt
-            echo "show: exit $?"
             head -2 err.txt
-            jq -c "$ask" p.json
+            jq -c "$planned" p.json
           }
-          for name in tofu-1.10.7 terraform-1.5.7 terraform-1.17.3; do
+          for name in "tofu-$newest" tofu-1.10.7 terraform-1.5.7 terraform-1.17.3; do
             tool="$RUNNER_TEMP/$name/${name%%-*}"
             rm -rf d
             cp -r w d
+            [ "$name" = "tofu-$newest" ] && cp off.tf d/
             cd d || exit 1
             "$tool" version | head -1
             "$tool" init -input=false -no-color > init.txt 2>&1
             echo "init: exit $?"
+            grep -m 3 "Error" init.txt
             plan
+            jq -c "$configured" p.json
             plan -var ok=false
-            plan -target=terraform_data.first
-            "$tool" apply -auto-approve -input=false -no-color -var command=false > apply.txt 2>&1
-            echo "== $name apply with a provisioner that fails: exit $?"
-            "$tool" show -json > s.json
-            jq -c "$ask" s.json
-            plan
-            "$tool" apply -auto-approve -input=false -no-color > apply.txt 2>&1
-            echo "== $name apply: exit $?"
-            plan
-            plan -refresh-only
-            plan -destroy
+            plan -target=module.app
             cd ..
           done
+          exit 0
