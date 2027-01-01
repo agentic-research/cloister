@@ -19,8 +19,6 @@
 //   another workload's address        → a `connection` binding. The address
 //                                       differs in every placement, so each
 //                                       emitter writes it.
-//   one in an argument, or in a       → the connection's name in its place
-//   longer text                         (drafted-texts.mjs), for that reason.
 //   a secret reference                → a `secret` reference. Never a value.
 //   anything else (a variable, or a   → not drafted, and named at the top.
 //   value no configuration writes)
@@ -36,12 +34,10 @@
 import { stringify as stringifyToml } from "smol-toml";
 
 import { untextedForm } from "../cluster/bundle-start.mjs";
-import { DEFAULT_SECRET_KEY, connectionToken, noUrlForm, urlOf } from "../cluster/connections.mjs";
+import { DEFAULT_SECRET_KEY, noUrlForm, urlOf } from "../cluster/connections.mjs";
 import { LIMIT_FIELDS, limitValue } from "../cluster/limits.mjs";
 import { clusterNameProblem, dnsLabelProblem } from "../cluster/names.mjs";
-import { addressesIn } from "../cluster/manifest-addresses.mjs";
 import { printedLine } from "../printed-text.mjs";
-import { draftedTexts } from "./drafted-texts.mjs";
 import { AFTER_APPLY, SENSITIVE } from "./facts.mjs";
 import { sectionsOf } from "./report.mjs";
 
@@ -352,26 +348,6 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
   }
   const bundleNamed = (bundleName) => bundles.find((b) => b.name === bundleName);
 
-  // A platform or a Service may present a port at another number than its own,
-  // and what a peer dials is then the placement's to say (ADR-0074 §7). These
-  // are the numbers that the texts here dial each workload at.
-  const dialled = new Map();
-  for (const w of drafted.values()) {
-    const { run } = w.bundle;
-    const texts = [...(bundleNamed(nameOf(w.name)).external.args ?? []), ...[...(run.shown?.rows.values() ?? [])].flatMap(({ text }) => text ?? [])];
-    for (const { written, port } of texts.flatMap(addressesIn)) {
-      const to = port === null ? null : run.reaches(`http://${written}`);
-      if (to !== null) dialled.set(to, (dialled.get(to) ?? new Set()).add(port));
-    }
-  }
-  for (const w of drafted.values()) {
-    const { ports: [port, ...others] = [], placements: [here] } = bundleNamed(nameOf(w.name));
-    // Of a Knative Service it is always 80. Of another's one port it is the one
-    // number there is, and which of several ports a number leads to is not read.
-    const numbers = here.kind === "knative" ? [80] : [...(dialled.get(w.name) ?? [])];
-    if (port !== undefined && others.length === 0 && numbers.length === 1 && numbers[0] !== port.port) here.ports = [{ name: port.name, port: numbers[0] }];
-  }
-
   const connections = [];
   for (const w of drafted.values()) {
     for (const dial of w.dials) {
@@ -383,16 +359,10 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
         notes.push(`${edge} is not drafted: "${dial.to}" (${dial.section}) is not a drafted bundle, and a connection's target must be one`);
         continue;
       }
-      const [port, ...others] = bundleNamed(nameOf(target.name)).ports ?? [];
+      const port = bundleNamed(nameOf(target.name)).ports?.[0];
       if (!port) {
         notes.push(`${edge} is not drafted: "${called(dial.to)}" has no drafted port for it to reach`);
         continue;
-      }
-      const numbers = [...(dialled.get(target.name) ?? [])];
-      if (others.length > 0 || numbers.length > 1) {
-        notes.push(`${edge} is drafted to port "${port.name}" of "${called(dial.to)}", ${others.length > 0
-          ? `the first one it declares. It declares ${others.map((p) => `"${p.name}"`).join(", ")} too, and which one is dialled was not read: check it`
-          : `the one it declares. It is dialled at ${numbers.join(" and ")} here, and whether each leads to that port was not read: check it`}`);
       }
       connections.push({
         from: nameOf(w.name),
@@ -403,35 +373,16 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     }
   }
 
-  // What each is started with, once the connections exist: an address is drafted by the name of one.
-  let named = false;
+  // Env, once the connections exist: an address is drafted as a binding to one.
   for (const w of drafted.values()) {
     const bundleName = nameOf(w.name);
-    const { external } = bundleNamed(bundleName);
-    const { run } = w.bundle;
-    const connectionTo = (to) => {
-      const drawn = connections.find((c) => c.from === bundleName && c.name === called(to));
-      if (drawn === undefined) return undefined;
-      const { ports: [port], placements: [here] } = bundleNamed(drawn.name);
-      return { ...drawn, port: here.ports?.[0].port ?? port.port };
-    };
-    const texts = draftedTexts({ run, env, called, connectionTo });
-    if (external.args) external.args = external.args.map((arg) => texts.declared(arg, "its args"));
     const rows = [];
-    for (const entry of run.env ?? []) {
-      const where = `env ${entry.name}`;
-      const text = run.shown.rows.get(entry.name)?.text;
-      const { tokens, stays } = text === undefined ? { tokens: [], stays: [] } : texts.read(text);
-      // The address that begins its text, where that is the only one in it.
-      const alone = tokens.length === 1 && stays.length === 0 && tokens[0].at === 0 ? tokens[0] : undefined;
+    for (const entry of w.bundle.run.env ?? []) {
       if (entry.kind === "constant") {
-        rows.push({ name: entry.name, value: texts.declared(entry.value, where) });
+        rows.push({ name: entry.name, value: entry.value });
       } else if (entry.kind === "workload") {
-        const drawn = connectionTo(entry.to);
-        if (drawn && text !== undefined && alone?.form !== "URL") {
-          // A row bound to the connection is its URL and a path, and nothing else.
-          rows.push({ name: entry.name, value: texts.declared(text, where) });
-        } else if (drawn && urlOf(drawn.appProtocol, "") === "") {
+        const drawn = connections.find((c) => c.from === bundleName && c.name === called(entry.to));
+        if (drawn && urlOf(drawn.appProtocol, "") === "") {
           // An operator's own mapping may sort a port into such a protocol.
           notes.push(`"${bundleName}": env ${entry.name} is not drafted: it is the address of "${called(entry.to)}", and ${noUrlForm(drawn)}`);
         } else if (drawn) {
@@ -449,21 +400,17 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
         // A row that names no key reads DEFAULT_SECRET_KEY, and a workload
         // that names none reads its platform's, which is not shown (ADR-0074 §4).
         if (!entry.version) notes.push(`"${bundleName}": env ${entry.name} names no key or version of its secret, and is drafted without one, which cloister reads as "${DEFAULT_SECRET_KEY}"; these inputs do not show which one the workload reads`);
-      } else if (alone !== undefined && alone.end === text.length) {
-        // Wherever it is taken from, it is an address and nothing else.
-        rows.push({ name: entry.name, value: texts.declared(text, where) });
+      } else if (entry.why) {
+        notes.push(`"${bundleName}": env ${entry.name} is not drafted: ${entry.why}`);
+      } else if (entry.withheld) {
+        notes.push(`"${bundleName}": env ${entry.name} is not drafted: its value is ${entry.withheld} and was not read`);
+      } else if (entry.inObject) {
+        notes.push(`"${bundleName}": env ${entry.name} is not drafted: its value is written in an object that takes values from ${entry.from.length ? entry.from.join(", ") : "something these inputs do not show"}, and the configuration does not say which of them, if any, it came from`);
       } else {
-        const why = entry.why
-          ?? (entry.withheld ? `its value is ${entry.withheld} and was not read`
-            : entry.inObject ? `its value is written in an object that takes values from ${entry.from.length ? entry.from.join(", ") : "something these inputs do not show"}, and the configuration does not say which of them, if any, it came from`
-              : `it is taken from ${entry.from.length ? entry.from.join(", ") : "something the configuration does not name"}, which these inputs do not resolve`);
-        const addresses = new Set(tokens.map(({ form, connection }) => `The address of "${connection}" in its text is ${connectionToken(form, connection)} in cluster.toml`));
-        notes.push(`"${bundleName}": env ${entry.name} is not drafted: ${[why, ...addresses].join(". ")}`);
+        notes.push(`"${bundleName}": env ${entry.name} is not drafted: it is taken from ${entry.from.length ? entry.from.join(", ") : "something the configuration does not name"}, which these inputs do not resolve`);
       }
     }
-    if (rows.length) external.env = rows;
-    named ||= texts.named();
-    notes.push(...texts.notes().map((note) => `"${bundleName}": ${note}`));
+    if (rows.length) bundleNamed(bundleName).external.env = rows;
   }
 
   for (const [type, count] of Object.entries(imported.skipped ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
@@ -487,7 +434,6 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     '# drafted as one: write outside = "any" under [bundles.external] in each that does.',
     "# Nor do they say which programs need root, so none is drafted as one: write",
     "# needsRoot = true there in each that changes a file's owner, or goes on as another user.",
-    ...(named ? ["# ${CLOISTER_CONNECTION_…} stands for an address, and each environment has its own (ADR-0078 §5)."] : []),
     ...(local ? [`# Next: \`cloister cluster lower --env ${local}\` writes each bundle's manifest for "${local}".`] : []),
     ...(notes.length ? ["#", "# Read these first:", ...notes.map((n) => `#   - ${n}`)] : ["#", "# Nothing in the inputs was left out."]),
     "",

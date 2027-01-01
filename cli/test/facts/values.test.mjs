@@ -860,21 +860,17 @@ test("a value kubelet expands from what these inputs do not show is unknown, and
   assert.ok(kubeletDraft(doc).notes.includes('"caller": env AFTER is not drafted: kubelet expands $(SERVER_URL) in it, and the name of a row of its env list is marked sensitive and was not read'));
 });
 
-test("an env value built from another variable's address is drafted by the connection it is dialled through, and one built from text that differs by environment is not", async () => {
-  const doc = kubeletPlan([["API", "$(SERVER_URL)/v1"], ["NOTE", "calls $(SERVER_URL)"], ["REGION", "west"], ["ZONE", "$(REGION)-a"]]);
-  kubeletContainer(doc).written.env.find(({ name }) => name.constant_value === "REGION").value = { references: ["var.region"] };
+test("an address an env value builds from another variable is that workload's address, and other text built from one that differs by environment is not drafted", async () => {
+  const doc = kubeletPlan([["API", "$(SERVER_URL)/v1"], ["NOTE", "calls $(SERVER_URL)"]]);
   const draft = kubeletDraft(doc);
   const cluster = await edited(draft.toml);
   // SERVER_URL is the server's address, so API is that address, with what follows it.
   assert.deepEqual(envRow(cluster, "caller", "API"), { name: "API", value: "", secret: "", secretKey: "", connection: "server", path: "/v1" });
   assert.deepEqual(one(check(doc, cluster), "caller", "env", "API"), ["evidenced", 'the address of "server", the target of connection "server", with the same path']);
-  // NOTE has more than the address, so it is a text with the connection's name in it.
-  assert.equal(envRow(cluster, "caller", "NOTE").value, "calls ${CLOISTER_CONNECTION_URL_server}");
-  assert.deepEqual(one(check(doc, cluster), "caller", "env", "NOTE"), ["evidenced", 'the same text, and the address of "server" for connection "server"']);
-  // ZONE is written the same everywhere, and kubelet starts the container with text that is not.
-  assert.ok(draft.notes.includes('"caller": env ZONE is not drafted: it holds $(REGION), which kubelet expands to text that may differ by environment'), draft.notes.join("\n"));
-  const declared = await edited(draft.toml, (file) => addEnv(file, "caller", { name: "ZONE", value: "west-a" }));
-  assert.deepEqual(one(check(doc, declared), "caller", "env", "ZONE"), ["evidenced", "the same text"]);
+  // NOTE is written the same everywhere, and kubelet starts the container with text that is not.
+  assert.ok(draft.notes.includes('"caller": env NOTE is not drafted: it holds $(SERVER_URL), which kubelet expands to text that may differ by environment'), draft.notes.join("\n"));
+  const declared = await edited(draft.toml, (file) => addEnv(file, "caller", { name: "NOTE", value: "calls http://server.shop.svc.cluster.local:8080" }));
+  assert.deepEqual(one(check(doc, declared), "caller", "env", "NOTE"), ["evidenced", "the same text"]);
 });
 
 test("on Kubernetes an address inside a text is read in what kubelet starts the container with, by any name of the workload's Service", async () => {

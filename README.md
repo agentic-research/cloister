@@ -272,10 +272,8 @@ name = "DB_PASSWORD"
 secret = "orders-db"        # a reference: the value is never in this file
 ```
 
-Where a text of the plan has another workload's address, in an argument too, the
-draft has the connection's name there. A value the plan takes from a variable
-cannot be drafted. It is listed at the top of the draft with where it comes
-from.
+A value the plan takes from a variable cannot be drafted. It is listed at the
+top of the draft with where it comes from.
 
 CI applies what `cluster lower` writes to a kind cluster, and to one running
 Knative, and reads the values back from inside the running containers.

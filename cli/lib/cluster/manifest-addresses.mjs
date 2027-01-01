@@ -226,9 +226,7 @@ function matchAt(pattern, text, place) {
  * Every host-shaped token in `text`, with the port it is given.
  *
  * A name may end with the root's dot, after which a lookup adds nothing to it
- * (`orders.shop.svc.cluster.local.:8080`). `host` is given without it, and
- * `written` is the name as the text has it. The token is `text.slice(at, end)`:
- * that name, and the port the text states.
+ * (`orders.shop.svc.cluster.local.:8080`). `host` is given without it.
  *
  * `hostPosition` is true when the text around the token says it is a host: a
  * scheme before it (`scheme://`, with or without userinfo), an `@` before it
@@ -251,7 +249,7 @@ function matchAt(pattern, text, place) {
  * `portStated` says that the text itself has the port, and `isUrl` that the
  * host stands right after its scheme, with no user between.
  *
- * @returns {Array<{host: string, written: string, at: number, end: number, port: number | null, portStated: boolean, scheme: string | null, isUrl: boolean, hostPosition: boolean}>}
+ * @returns {Array<{host: string, port: number | null, portStated: boolean, scheme: string | null, isUrl: boolean, hostPosition: boolean}>}
  */
 export function addressesIn(text) {
   const out = [];
@@ -259,8 +257,8 @@ export function addressesIn(text) {
   // The first "/", white space or "@" from there on, found once for all that stands before it.
   let stop = -1;
   for (let found; (found = matchAt(HOST, text, from)) !== null;) {
-    const { 0: name, index: at } = found;
-    const named = at + name.length;
+    const { 0: written, index: at } = found;
+    const named = at + written.length;
     const after = text[named] === "." ? named + 1 : named;
     from = after;
     if (stop < after) stop = matchAt(USERINFO_END, text, after)?.index ?? text.length;
@@ -273,10 +271,7 @@ export function addressesIn(text) {
     // A port is its host's, and no part of a name after it.
     if (stated) from += stated[0].length;
     out.push({
-      host: name.toLowerCase(),
-      written: text.slice(at, after),
-      at,
-      end: from,
+      host: written.toLowerCase(),
       port: stated ? Number(stated[1]) : scheme !== null && !expanded ? schemePort(scheme) : null,
       portStated: stated !== null,
       scheme,

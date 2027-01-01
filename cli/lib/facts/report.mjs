@@ -437,11 +437,6 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
       // The workload whose address a URL is in these inputs, by name, or
       // null: asked of what it is started with, when that is compared.
       reaches: (url) => addressedBy(url, fact, facts, addressed)?.target.name ?? null,
-      // Whether `host` is an address of its own.
-      isOwn: (host) => {
-        const has = addressed.get(host) ?? [];
-        return has.length === 1 && standsFor(has[0], facts)?.address === fact.address;
-      },
       // What the mapping reads at all: what it does not read is not shown.
       reads: { image: Boolean(rule.image), command: Boolean(rule.command), args: Boolean(rule.args), ports: Boolean(rule.ports), limits: Boolean(rule.limits) },
       // Whether the platform serves only the ports a container declares.
@@ -581,7 +576,7 @@ const AS_WRITTEN = (text) => ({ text, refs: [] });
  * `scope.blind` is why which variables the container has is not known (a row
  * not read, which may set any name), or undefined. A reference to a variable
  * whose text is shown is replaced by that text, and `refs` records it, with
- * whether a draft carries that text. Any other reference is
+ * whether that text is the same in every environment. Any other reference is
  * left as written, and `unknown` is the first of them, with why: what kubelet
  * gives in its place is not known. A name no row sets is one of them: kubelet
  * takes it from a ConfigMap or Secret the container reads as a whole, or from
@@ -600,7 +595,7 @@ function kubeletText(text, scope, where) {
       unknown ??= { ref: `$(${name})`, why };
       return undefined;
     }
-    refs.push({ name, carried: held.carried });
+    refs.push({ name, constant: held.constant });
     return held.text;
   });
   return { text: out, refs, ...(unknown ? { unknown } : {}) };
@@ -616,13 +611,13 @@ const kubeletValue = (scope) => (text) => {
 };
 
 /**
- * What a variable holds, for a reference to it: `{ text, carried }`, where
- * `carried` is whether a draft carries its text to another environment (a
- * literal the source writes, or a workload's address, which the draft names),
- * or `{ unknown }`, why its text is not shown.
+ * What a variable holds, for a reference to it: `{ text, constant }`, where
+ * `constant` is whether its text is the same in every environment (a literal
+ * the source writes, with nothing in it that differs), or `{ unknown }`, why
+ * its text is not shown.
  */
 const heldBy = ({ shown, drafted }) =>
-  shown.text !== undefined ? { text: shown.text, carried: drafted.kind !== "unknown" }
+  shown.text !== undefined ? { text: shown.text, constant: drafted.kind === "constant" }
     : shown.secret !== undefined ? { unknown: "it is read from a secret, whose value is not read" }
       : { unknown: shown.unknown };
 
@@ -644,8 +639,7 @@ const heldBy = ({ shown, drafted }) =>
  * `drafted` is what of each can be carried to another placement, in the order
  * the rows are given. The draft reads it:
  *
- *   constant   a literal the source writes: the same wherever it is applied,
- *              but for a workload's address in it.
+ *   constant   a literal the source writes: the same wherever it is applied.
  *   workload   another workload's address, which differs in every placement
  *              and is what lowering writes: one whole address and what follows
  *              it, or a value taken from exactly one workload that the
@@ -790,7 +784,7 @@ function oneVariable(given, source, rule, fact, facts, addressed, expand = AS_WR
   // Text, exactly, as the process is started with it. An address is carried
   // as one wherever it came from; other text is carried only as the literal
   // the source writes (`written`), and only where what kubelet expands in it
-  // is carried too.
+  // is the same in every environment.
   const exactly = (value, written, otherwise) => {
     const started = expand(value);
     if (started.unknown) return notShown(started.unknown);
@@ -802,7 +796,7 @@ function oneVariable(given, source, rule, fact, facts, addressed, expand = AS_WR
         drafted: { kind: "workload", to: dialled.target.name, section: entryOf(dialled.target).report.section, path: dialled.path },
       };
     }
-    const varying = [...new Set(started.refs.filter((ref) => !ref.carried).map((ref) => `$(${ref.name})`))];
+    const varying = [...new Set(started.refs.filter((ref) => !ref.constant).map((ref) => `$(${ref.name})`))];
     if (written && varying.length) {
       return { shown: { text }, drafted: { kind: "unknown", from: [], why: `it holds ${varying.join(" and ")}, which kubelet expands to text that may differ by environment` } };
     }
