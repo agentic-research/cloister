@@ -23,17 +23,19 @@ import { NO_NETWORK_BODY, NO_NETWORK_STATUS } from "../../cli/lib/cluster/worker
 import { commandOnPath } from "../../cli/lib/executable.mjs";
 import { wholeAnswer } from "./whole-answer.mjs";
 
+/** The workerd binary for this platform, and its version. */
+export const { default: WORKERD, version: WORKERD_VERSION } = createRequire(import.meta.url)("workerd");
+
 /**
- * The workerd binary for this platform, its version, and the compatibility
- * date its package exports: one the binary takes, and the one the tests'
- * Workers are written on.
+ * The newest compatibility date whose flags have all been read
+ * (lint/lib/workerd-flags.mjs), and the one the tests' Workers are written on.
+ * A cluster-tier Worker may have no later one (lint:bundle-isolation Inv 1).
  *
- * The binary is built to take later ones too, up to a date it names when it
- * refuses one. No test is written on those: workerd also refuses a date that
- * is ahead of the clock, so whether it takes one of them depends on the day.
- * The package's date is the day the package was built.
+ * It is not the date workerd's package exports, which is the day the package
+ * was built and moves with each release. A Worker's date does not (ADR-0013,
+ * amended 2027-01-01).
  */
-export const { default: WORKERD, compatibilityDate, version: WORKERD_VERSION } = createRequire(import.meta.url)("workerd");
+export const READ_DATE = "2026-05-11";
 
 /**
  * A date before any compatibility flag's. A Worker dated so runs under the
@@ -73,8 +75,13 @@ export async function getJson(socketPath, path) {
   }
 }
 
-/** The system calls by which a process dials an address or sends to one. */
-const DIALS = "connect,sendto,sendmsg,sendmmsg";
+/**
+ * The system calls by which a process dials an address or sends to one, and
+ * the one by which it makes two sockets joined to each other, with each
+ * descriptor named for the socket it is (`-yy`). workerd makes such a pair as
+ * it starts, and sends itself a byte on it when it is told to stop.
+ */
+const DIALS = ["-yy", "-e", "trace=connect,sendto,sendmsg,sendmmsg,socketpair"];
 
 /**
  * strace's class of the system calls that take a file's name: every open is
@@ -103,7 +110,7 @@ let untraceable;
 export function cannotTrace() {
   if (untraceable !== undefined) return untraceable;
   if (process.platform !== "linux") return (untraceable = `it takes Linux's strace, and this is ${process.platform}`);
-  const tried = spawnSync(strace(), ["-qq", "-e", `trace=${DIALS}`, "-o", "/dev/null", process.execPath, "-e", "0"], { encoding: "utf8" });
+  const tried = spawnSync(strace(), ["-qq", ...DIALS, "-o", "/dev/null", process.execPath, "-e", "0"], { encoding: "utf8" });
   if (tried.error) return (untraceable = `strace did not start (${tried.error.message})`);
   if (tried.status !== 0) return (untraceable = `strace could not trace a child here: ${tried.stderr.trim()}`);
   return (untraceable = null);
@@ -138,27 +145,28 @@ export function watchGate() {
  * With `trace`, workerd runs under strace, which writes to that file each
  * system call by which workerd or a thread of it dials an address or sends
  * to one (connect, sendto, sendmsg, sendmmsg), from its first instruction.
- * The file is whole once `stopWorkerd` has returned. A workerd that dialled
- * nothing leaves it empty: workerd reads and writes the sockets it accepts
- * with none of those calls. `cannotTrace()` says whether this machine can.
+ * The file is whole once `stopWorkerd` has returned, and `dialsIn` reads it.
+ * It finds none where workerd dialled nothing: workerd reads and writes the
+ * sockets it accepts with none of those calls. `cannotTrace()` says whether
+ * this machine can.
  * `calls` names other calls to write down, as strace's `-e trace=` reads
  * them (FILE_CALLS, for the files workerd opens).
  *
- * With `env`, workerd's environment is that and nothing else, as a
- * placement gives one: a binding taken `fromEnvironment` reads it. Without
- * it, workerd inherits this process's.
+ * workerd's environment is `env` and nothing else, as a placement gives one,
+ * and so nothing of this shell's: a binding taken `fromEnvironment` reads it,
+ * and workerd reads some variables itself (lint/test/workerd-start.test.mjs).
  *
  * @param {string[]} args workerd's arguments: `serve`, the config, flags
  * @param {string[]} sockets the unix sockets the config (or a `--socket-addr`) has it listen on
  * @param {{path?: string, binary?: string, trace?: string, calls?: string, env?: Record<string, string>}} [options] the path asked for; the binary, when not the pinned one; the file strace writes to, and the calls it writes down; workerd's environment
  * @returns {Promise<{child: import("node:child_process").ChildProcess, exited: Promise<{code: number | null, signal: string | null}>, output: () => string, signal: (name: string) => void}>}
  */
-export async function startWorkerd(args, sockets, { path = "/", binary = WORKERD, trace, calls = DIALS, env } = {}) {
+export async function startWorkerd(args, sockets, { path = "/", binary = WORKERD, trace, calls, env = {} } = {}) {
   // Traced, workerd is strace's child, and the two get a process group of
   // their own. A signal to the group reaches workerd itself; strace sees it
   // exit, finishes the file and exits after it.
   const child = trace
-    ? spawn(strace(), ["-f", "-qq", "-e", `trace=${calls}`, "-e", "signal=none", "-o", trace, binary, ...args], { stdio: ["ignore", "pipe", "pipe"], detached: true, env })
+    ? spawn(strace(), ["-f", "-qq", ...(calls === undefined ? DIALS : ["-e", `trace=${calls}`]), "-e", "signal=none", "-o", trace, binary, ...args], { stdio: ["ignore", "pipe", "pipe"], detached: true, env })
     : spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env });
   const signal = (name) => (trace ? process.kill(-child.pid, name) : child.kill(name));
   let output = "";
@@ -203,6 +211,37 @@ export async function stopWorkerd(workerd) {
   await workerd.exited;
 }
 
+/** One end of a pair of sockets, as `-yy` names a descriptor: its own number and the other end's. */
+const PAIR_END = /<UNIX-[A-Z]+:\[\d+->\d+\]>/g;
+
+/**
+ * The lines of `trace`, what strace wrote of a workerd `startWorkerd` started,
+ * in which workerd dialled an address or sent to one: all but the ones that
+ * make a pair of sockets, and the ones that send on an end of a pair workerd
+ * made, which workerd alone holds.
+ *
+ * strace writes a call in two lines where another thread's comes between. The
+ * second names no socket, and goes with the first.
+ *
+ * @param {string} trace
+ * @returns {string[]}
+ */
+export function dialsIn(trace) {
+  const lines = trace.split("\n").filter((line) => line !== "");
+  const makes = (line) => /^\d+ +(?:<\.\.\. )?socketpair\b/.test(line);
+  const own = new Set(lines.filter(makes).flatMap((line) => line.match(PAIR_END) ?? []));
+  const sending = new Set();
+  return lines.filter((line) => {
+    if (makes(line)) return false;
+    const thread = line.slice(0, line.indexOf(" "));
+    if (/^\d+ +<\.\.\. /.test(line)) return !sending.delete(thread);
+    const [end] = /(?<=^\d+ +\w+\(\d+)<UNIX-[A-Z]+:\[\d+->\d+\]>/.exec(line) ?? [];
+    if (end === undefined || !own.has(end)) return true;
+    if (line.endsWith("<unfinished ...>")) sending.add(thread);
+    return false;
+  });
+}
+
 /**
  * Run workerd with `args` to its exit, for a config it is expected to refuse.
  * Throws when it is still running after 20 seconds, which is workerd serving
@@ -212,7 +251,7 @@ export async function stopWorkerd(workerd) {
  * @param {{binary?: string, env?: Record<string, string>}} [options] the binary, when not the pinned one; workerd's environment
  * @returns {Promise<{code: number | null, signal: string | null, output: string}>} how it exited, and what it wrote
  */
-export async function runToExit(args, { binary = WORKERD, env } = {}) {
+export async function runToExit(args, { binary = WORKERD, env = {} } = {}) {
   const child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env });
   let output = "";
   child.stdout.on("data", (d) => (output += d));

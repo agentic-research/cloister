@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The key the gateway seals with what a client is to bring back
 // (src/storage/seal-key.ts; ADR-0015, amended 2026-12-26; threat model

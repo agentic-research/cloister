@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // Which calls a backend with declared tools answers (`DeclaredTools`,
 // src/manifest/spec.ts): a call of a tool it declares, and no other, whatever

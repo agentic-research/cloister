@@ -13,7 +13,7 @@
 // credentials and a forge's token among them.
 
 import { trustedCertificateVariables } from "../cluster/trusted-certificates.mjs";
-import { explorerSetting } from "../dev/wrangler-explorer.mjs";
+import { explorerSettings } from "../dev/wrangler-explorer.mjs";
 
 /**
  * The variables every confined harness keeps from the operator's environment,
@@ -165,8 +165,9 @@ export function keptVariables(names, env) {
  * the worker tests have it (dev/worker-test-config.mjs); no banner, which asks
  * the npm registry for a newer release of wrangler; no log file, which
  * wrangler writes beneath its own configuration; and no local explorer, which
- * reads and changes each store of the Worker's at the Worker's own port
- * (`explorerSetting`, ../dev/wrangler-explorer.mjs).
+ * reads and changes each store of the Worker's at the Worker's own port, and
+ * no record of its requests, which the explorer shows (`explorerSettings`,
+ * ../dev/wrangler-explorer.mjs).
  */
 export const WRANGLER_RUN_SETTINGS = Object.freeze({
   WRANGLER_SEND_METRICS: "false",
@@ -174,7 +175,7 @@ export const WRANGLER_RUN_SETTINGS = Object.freeze({
   CLOUDFLARE_CF_FETCH_ENABLED: "false",
   WRANGLER_HIDE_BANNER: "true",
   WRANGLER_WRITE_LOGS: "false",
-  ...explorerSetting({}),
+  ...explorerSettings({}),
 });
 
 /**

@@ -69,14 +69,14 @@ import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_IMPORT_PATH, GATEWAY_WORKER, gate
 import { GATEWAY_TEMPLATE, generateClusterArtifacts } from "../../cli/lib/cluster/generate.mjs";
 import { gatewayValueRows } from "../../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
-import { TRUSTED_CERTIFICATES } from "../../cli/lib/cluster/trusted-certificates.mjs";
+import { CERTIFICATE_VARIABLES } from "../../cli/lib/cluster/trusted-certificates.mjs";
 import { UNWIRED_ADDRESS } from "../../cli/lib/cluster/workerd-bindings.mjs";
 import { anotherAddress, freePort } from "../../cli/test/cluster/free-ports.mjs";
 import { clusterCopy, servedEdit, staleDeclaration } from "../../cli/test/fixtures/cluster-copy.mjs";
 import { bundleIn, editToml, named } from "../../cli/test/fixtures/parsed.mjs";
 import { wholeAnswer } from "../../lint/lib/whole-answer.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
-import { compatibilityDate, get, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
+import { READ_DATE, get, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -262,7 +262,7 @@ const config :Workerd.Config = (
 );
 
 const gatewayWorker :Workerd.Worker = (
-  compatibilityDate = "${compatibilityDate}",
+  compatibilityDate = "${READ_DATE}",
   compatibilityFlags = [],
   modules = [
     # @cloister:built-modules
@@ -440,7 +440,7 @@ test("workerd's environment is what a placement writes for the gateway's host: e
 });
 
 test("a run on this host hands workerd where the host keeps the certificates it trusts: the shell's SSL_CERT_FILE and SSL_CERT_DIR, each as it is, and neither when it is unset or empty (ADR-0013, amended 2026-12-20)", async () => {
-  const { fileVariable, directoryVariable } = TRUSTED_CERTIFICATES;
+  const { file: fileVariable, directory: directoryVariable } = CERTIFICATE_VARIABLES;
   assert.deepEqual([fileVariable, directoryVariable], ["SSL_CERT_FILE", "SSL_CERT_DIR"]);
   const cluster = await withValues([["LEVEL", 'value = "debug"']]);
   const placed = { LEVEL: "debug", [GATEWAY_BINDINGS.authorities]: "{}", [GATEWAY_BINDINGS.names]: "" };
@@ -450,8 +450,8 @@ test("a run on this host hands workerd where the host keeps the certificates it 
   assert.deepEqual(environment({ [directoryVariable]: "/elsewhere/certificates" }), { ...placed, [directoryVariable]: "/elsewhere/certificates" });
   const both = { [fileVariable]: "bundle.pem", [directoryVariable]: "/a:/b" };
   assert.deepEqual(environment({ ...both, PATH: "/usr/bin", WORKERD_ALL_AUTOGATES: "" }), { ...placed, ...both }, "each is passed as the shell holds it, and no other variable with them");
-  // An empty one names no file and no directory, so workerd is left the
-  // ones built into it.
+  // An empty one names no file and no directory, so workerd looks where
+  // systems keep them.
   assert.deepEqual(environment({ [fileVariable]: "", [directoryVariable]: "" }), placed);
   // A cluster with no gateway's host is handed them too: they are the host's.
   assert.deepEqual(serveEnvironment({ bundles: [] }, both), { ...both, [GATEWAY_BINDINGS.authorities]: "{}", [GATEWAY_BINDINGS.names]: "" });

@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // peer_attestations parity vs. Interlace 0.1.0 spec test vectors
 // (cloister-fff647 / threat-model §7.7).

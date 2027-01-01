@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // A tool's request for input, through the edge (ADR-0015, amended 2026-12-26;
 // threat model §13.12): an upstream that asks its client for something, the

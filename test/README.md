@@ -1,7 +1,7 @@
-# `test/` — vitest-pool-workers test suite
+# `test/` — the Worker's tests, run inside workerd
 
 Tests run inside a real workerd instance via
-`@cloudflare/vitest-pool-workers`, so DOs, SQL, Web Crypto and the
+`@cloudflare/vitest-plugin`, so DOs, SQL, Web Crypto and the
 service-binding plumbing are exercised against the same runtime that
 ships in production. `task lint` runs the full suite, and `task test` runs it
 alone.

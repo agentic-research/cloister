@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // multi-tenant-isolation.test.ts — vault cross-bundle isolation invariants
 // (cloister-26546a).

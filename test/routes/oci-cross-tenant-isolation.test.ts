@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 // Cross-tenant isolation tests for the OCI registry surface.
 // Closes cloister-7c0a0b per ADR-0029 (slices 2 + 3): the OCI pull
 // surface MUST gate on per-repo membership recorded at push time.

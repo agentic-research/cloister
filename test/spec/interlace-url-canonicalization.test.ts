@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 /// <reference types="vite/types/importMeta.d.ts" />
 //
 // interlace-spec 0.2.0-draft URL-CANONICALIZATION.md §7: the vectors of the

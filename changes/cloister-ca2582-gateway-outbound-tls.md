@@ -16,9 +16,9 @@
   ([ADR-0013](docs/adr/0013-slice-grant-enforcement.md), amended
   2026-12-20). Nothing read where a hypervisor-tier Worker's own requests
   went before.
-- **Where workerd reads the certificates it trusts is watched.** It reads
-  `/etc/ssl/cert.pem` and looks in `/etc/ssl/certs`, and `SSL_CERT_FILE` and
-  `SSL_CERT_DIR` each name another in its place
+- **Where workerd reads the certificates it trusts is watched.** It looks where
+  systems keep them, or else reads the file `SSL_CERT_FILE` names and the
+  directory `SSL_CERT_DIR` does, and nothing else
   (`lint/test/workerd-outbound-tls.test.mjs`). The image names its file by
   `SSL_CERT_FILE` (`apko.yaml`), and `task serve:local` now hands workerd
   those two variables from the shell, and still nothing else of it.

@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 // MCP Registry OpenAPI surface tests (cloister-a30e40, ADR-0016, Phase 3
 // of the MCP spec-alignment arc per ADR-0015).
 //

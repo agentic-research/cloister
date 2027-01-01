@@ -28,7 +28,7 @@
 //     whatever its config says.
 //
 // Each is shown for a Worker of two compatibility dates: one before any
-// flag's, and the one the pinned workerd's package names. Inv 1 admits a date
+// flag's, and the newest one whose flags have been read. Inv 1 admits a date
 // by the flags it turns on (lint/lib/workerd-flags.mjs), and one of them
 // gives a Worker a way of asking it did not have: `global_navigator`, whose
 // `navigator` has `sendBeacon()`. The Worker of the early date has no
@@ -73,7 +73,7 @@ import {
   REFUSED,
   arrivalsOf,
   beforeNavigator,
-  compatibilityDate,
+  READ_DATE,
   getJson,
   sandbox,
   startWorkerd,
@@ -142,7 +142,7 @@ const NO_CACHE = { match: NO_CACHE_ERROR, put: NO_CACHE_ERROR, delete: NO_CACHE_
 const CACHED = { match: "returned", put: "returned", delete: "returned", namedMatch: "returned", namedPut: "returned" };
 
 // The two dates every Worker here is written on.
-const DATES = { early: EARLY_DATE, late: compatibilityDate };
+const DATES = { early: EARLY_DATE, late: READ_DATE };
 const WHENS = Object.keys(DATES);
 /** An answer as a Worker of that date gives it: the early one has no `navigator`. */
 const dated = (answer, when) => (when === "early" ? beforeNavigator(answer) : answer);

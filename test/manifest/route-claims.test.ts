@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // Where each route answers (src/manifest/route-claims.ts; ADR-0002, amended
 // 2026-12-24). A route matches a request by its claims, and `checkGateway`

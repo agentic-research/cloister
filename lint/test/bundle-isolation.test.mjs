@@ -38,7 +38,7 @@ import { BINDINGS_MARKER, SERVICES_MARKER } from "../../cli/lib/cluster/workerd-
 import { NO_NETWORK_SERVICE, noNetworkServiceLines, noNetworkServiceValue } from "../../cli/lib/cluster/workerd-no-network.mjs";
 import { IMPLICIT_SERVICE, IMPLICIT_SERVICE_TEXT, IMPLICIT_TLS } from "../lib/workerd-config.mjs";
 import { dateProblems, flagsAt } from "../lib/workerd-flags.mjs";
-import { EARLY_DATE, WORKERD_VERSION, compatibilityDate } from "../lib/workerd-run.mjs";
+import { EARLY_DATE, WORKERD_VERSION, READ_DATE } from "../lib/workerd-run.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
@@ -379,6 +379,9 @@ function ident(name) {
 //     that it calls hosts outside the cluster (`outside`), and refuses one
 //     written by hand. A test of another edits the rendered text
 //     (gatewayOutbound);
+//   - it names no collector for what its Workers do (`tracing = ()`), which
+//     Inv 21 holds every config to. A test of that writes the field itself
+//     (`tracing`), or none (`tracing: ""`);
 //   - any further field of workerd's Config follows, as Cap'n Proto text
 //     (`configFields`, `autogates = ["…"]`), which the render passes through;
 //   - it declares "internet", where a hypervisor-tier Worker's requests go
@@ -386,9 +389,10 @@ function ident(name) {
 //     defines itself (INTERNET), which Inv 22 holds every config to. A test
 //     of that service names its own in `services`, and one of a config that
 //     declares none says `internet: false`.
-function configCapnp({ workers, services = [], configFields = [], internet = true }) {
+function configCapnp({ workers, services = [], tracing = "tracing = ()", configFields = [], internet = true }) {
+  const fields = [...(tracing === "" ? [] : [tracing]), ...configFields];
   const socketBlock = `
-  sockets = [],${configFields.map((field) => `\n  ${field},`).join("")}`;
+  sockets = [],${fields.map((field) => `\n  ${field},`).join("")}`;
   const svcBlock = workers.map((w) => `    ( name = "${w.name}", worker = .${ident(w.name)}Worker ),`).join("\n");
   // After the fixture's own services, so that a path a test reads
   // (`services[2].name`) counts from the Workers and the services it names.
@@ -529,16 +533,16 @@ test("clean baseline — single hypervisor bundle with no extra bindings", () =>
     assert.equal(r.status, 0, `expected clean lint pass, got: ${r.stderr}\nstdout:${r.stdout}`);
     assert.match(r.stdout, /clean ✓/);
     // The gateway's Worker and the no-network Worker, which the render writes.
-    assert.match(r.stdout, /services and sockets, the fields of workerd's Config the rails read, and no other set in gateway\/config\.capnp, whose 2 Worker\(s\) its process runs, for Inv 21/);
+    assert.match(r.stdout, /services, sockets, tracing, the fields of workerd's Config the rails read, and no other set in gateway\/config\.capnp, and no collector named for what is done by the 2 Worker\(s\) its process runs, for Inv 21/);
   } finally {
     scenario.cleanup();
   }
 });
 
-// Every field of the pinned schema's Config beside `services` and `sockets`,
+// Every field of the pinned schema's Config beside the ones the rails read,
 // each as a config would write it. Each acts on every Worker in the process,
 // the gateway's own included, and the rail holds no such list: it refuses
-// whatever the config sets beyond the two fields the rails read.
+// whatever the config sets beyond those.
 const UNREAD_CONFIG_FIELDS = [
   // Flags for V8 itself.
   ["v8Flags", `v8Flags = ["--expose-gc"]`],
@@ -551,6 +555,10 @@ const UNREAD_CONFIG_FIELDS = [
   // How workerd writes its logs.
   ["structuredLogging", `structuredLogging = true`],
   ["logging", `logging = ( stdoutPrefix = "out: " )`],
+  // Other workerds that share its Durable Objects, and how long it goes on
+  // serving once it is told to stop.
+  ["cluster", `cluster = ( address = "127.0.0.1:0" )`],
+  ["shutdownDelayMs", `shutdownDelayMs = 20000`],
 ];
 
 test("Inv 21 — a config that sets a field of workerd's Config beside its services and sockets is refused, by the field's name", () => {
@@ -573,6 +581,25 @@ test("Inv 21 — a config that sets a field of workerd's Config beside its servi
     config: { workers: [{ name: GATEWAY_WORKER, bindings: [] }], configFields: [`structuredLogging = false`] },
   });
   assert.equal(unset.status, 0, unset.stderr);
+});
+
+test("Inv 21 — a config names no collector for what its Workers do, and leaves none to workerd's environment: tracing = ()", () => {
+  const traced = (tracing) => lintScenario({
+    cluster: { bundles: [GATEWAY] },
+    config: { workers: [{ name: GATEWAY_WORKER, bindings: [] }], tracing },
+  });
+  for (const [tracing, said] of [
+    ["", "leaves tracing out, and workerd then reads a collector's address from its environment"],
+    [`tracing = ( otlp = "cloister" )`, `sets tracing to {"otlp":{"name":"cloister",`],
+    // No collector is named here, and there is one way to write that.
+    [`tracing = ( sampleRatio = 0 )`, `sets tracing to {"exportLogs":false,"protocol":"httpProtobuf","sampleRatio":0,"batchDelay":0}`],
+  ]) {
+    const r = traced(tracing);
+    assert.equal(r.status, 1, `${tracing}: expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+    assert.ok(r.stderr.includes(`lint-bundle-isolation: gateway/config.capnp ${said}`), `${tracing}:\n${r.stderr}`);
+    assert.ok(r.stderr.includes("Write tracing = () in config.capnp, and nothing in it."), `${tracing}:\n${r.stderr}`);
+    assert.equal(VIOLATIONS.exec(r.stderr)?.[1], "1", `${tracing}:\n${r.stderr}`);
+  }
 });
 
 // ── Inv 22: where a hypervisor-tier Worker's unbound requests go ───────────
@@ -959,13 +986,13 @@ function lintDated(dates) {
 }
 
 test("Inv 1 — a cluster-tier worker's date is admitted by what workerd turns on at it, and workerd is asked once for a date", () => {
-  // The date the workerd package names, which the tests' Workers are written
-  // on, and one from before any flag's.
-  const one = lintDated([compatibilityDate]);
+  // The newest date whose flags have been read, which the tests' Workers are
+  // written on, and one from before any flag's.
+  const one = lintDated([READ_DATE]);
   assert.equal(one.status, 0, `${one.stdout}\n${one.stderr}`);
   assert.ok(one.stdout.includes(datesAsked(1)), one.stdout);
 
-  const three = lintDated([compatibilityDate, EARLY_DATE, compatibilityDate]);
+  const three = lintDated([READ_DATE, EARLY_DATE, READ_DATE]);
   assert.equal(three.status, 0, three.stderr);
   assert.ok(three.stdout.includes(datesAsked(2)), three.stdout);
   assert.match(three.stdout, /\n {2}3 cluster-tier Worker\(s\) held to the no-network Worker as their global outbound and to the fields Inv 1 reads, and 1 hypervisor-tier Worker\(s\) exempt\n/);
@@ -983,7 +1010,7 @@ test("Inv 1 — a cluster-tier worker with no compatibility date is refused", ()
   assert.ok(
     r.stderr.includes(
       `Worker "tool-a" (tier=cluster) has no compatibility date. workerd starts no Worker without one, and Inv 1 reads a cluster-tier ` +
-        `Worker's date by the flags it turns on (ADR-0013). Give it one: the date the workerd package names turns on only flags that ` +
+        `Worker's date by the flags it turns on (ADR-0013). Give it one: ${READ_DATE} turns on only flags that ` +
         `have been read (lint/lib/workerd-flags.mjs).`,
     ),
     r.stderr,
@@ -992,7 +1019,7 @@ test("Inv 1 — a cluster-tier worker with no compatibility date is refused", ()
 });
 
 test("Inv 1 — a date workerd will not start a Worker of is refused, in workerd's words, and each Worker of that date is named", () => {
-  const r = lintDated(["2999-12-31", compatibilityDate, "2999-12-31", "not-a-date"]);
+  const r = lintDated(["2999-12-31", READ_DATE, "2999-12-31", "not-a-date"]);
   assert.equal(r.status, 1, `${r.stdout}\n${r.stderr}`);
   for (const name of ["tool-a", "tool-c"]) {
     assert.ok(
@@ -1026,15 +1053,15 @@ test("Inv 1 — a date that cannot be written into a config to ask workerd about
 
 test("Inv 1 — the rail says of the newest date the pinned workerd names what workerd's report for it says", async () => {
   // workerd names the newest date it was built to take when it refuses a
-  // later one. That date is later than the workerd package's, so it is where
-  // a flag nobody has read turns on, when the binary has one: the rail's
-  // answer for a Worker of that date is then a refusal that names each. Which
+  // later one. That date is later than any the flags have been read for, so it
+  // is where a flag nobody has read turns on, when the binary has one: the
+  // rail's answer for a Worker of that date is then a refusal that names each. Which
   // flags, and whether the clock has reached the date at all, is the pinned
   // workerd's to say, so what is held here is that the rail says what
   // `dateProblems` makes of workerd's own report, and passes only when that
   // is nothing.
   const later = await flagsAt("2999-12-31");
-  const newest = /the newest date supported by this server binary is "(\d{4}-\d{2}-\d{2})"\.$/.exec(later.refused ?? "")?.[1];
+  const newest = /the newest date supported by this server binary is "(\d{4}-\d{2}-\d{2})"\.$/m.exec(later.refused ?? "")?.[1];
   assert.ok(newest, `workerd did not name its newest date when it refused a later one: ${JSON.stringify(later)}`);
   const problems = dateProblems(await flagsAt(newest));
   const r = lintDated([newest]);
@@ -1134,12 +1161,13 @@ test("Inv 1 — a cluster-tier worker that sets a field the rail does not read i
 // reads, each as a config would write it. The rail holds no such list: it
 // refuses a module of any kind but those.
 const UNREAD_MODULE_KINDS = [
-  // Python, which runs only under a flag a cluster-tier Worker cannot be
-  // given, and a package workerd installs before the Worker runs.
+  // Python, which runs only under a flag a cluster-tier Worker cannot be given.
   ["pythonModule", `pythonModule = "def on_fetch(request): pass"`],
-  ["pythonRequirement", `pythonRequirement = ""`],
-  // The place the schema keeps for a kind it retired.
+  // Source of workerd's own, by its name.
+  ["bundled", `bundled = "/workerd/kv.js"`],
+  // The places the schema keeps for the kinds it retired.
   ["obsolete", `obsolete = "module.exports = {};"`],
+  ["obsoletePythonRequirement", `obsoletePythonRequirement = ""`],
 ];
 
 test("Inv 1 — a cluster-tier worker with a module of a kind the rail does not read is refused, by the kind's name", () => {

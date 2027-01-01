@@ -79,6 +79,7 @@ test("the pinned schema's defaults that capnp eval leaves out are the three this
     // Enums: printed whether or not the config sets them (checked below).
     "minVersion @4 :Version = goodDefault",
     "style @0 :Style = host",
+    "tlsMode @9 :TcpTlsMode = implicit",
   ].sort(), "the pinned workerd schema declares a default this module does not account for. Evaluate a config that leaves the field unset: if capnp eval leaves it out, say in lint/lib/workerd-config.mjs what a rail must read for it");
 });
 
@@ -91,11 +92,13 @@ const config :Workerd.Config = (
     ( name = "t", external = ( https = ( tlsOptions = () ) ) ),
     ( name = "n", network = () ),
   ],
+  sockets = [ ( name = "s", address = "127.0.0.1:0", tcp = (), service = "w" ), ( name = "h", address = "127.0.0.1:0", http = (), service = "w" ) ],
 );
 `);
   const service = (name) => config.services.find((s) => s.name === name);
   assert.deepEqual(service("d").disk, { path: "/x", writable: false, allowDotfiles: false }, "an unset boolean is printed");
   assert.equal(service("t").external.https.tlsOptions.minVersion, "goodDefault", "an unset enum is printed, as its default");
+  assert.deepEqual(config.sockets.map((s) => (s.tcp ?? s.http)[s.tcp ? "tlsMode" : "style"]), ["implicit", "host"], "an unset enum is printed, as its default");
   assert.deepEqual(service("w").worker.bindings[0].wrapped, { moduleName: "m" }, "unset text with a default is left out");
   assert.deepEqual(service("n").network, {}, "an unset list with a default is left out");
   assert.deepEqual(service("w").worker.durableObjectStorage, { none: null }, "a union prints the member it is at");
@@ -220,9 +223,9 @@ test("a Worker's fields set outside a permitted list are named, with no list of 
 
 test("the config's fields set beside its services and sockets are named, with no list of the others", () => {
   const unset = unsetValue(ROOT, "Config");
-  // What capnp prints for a config that sets nothing: the one field the
-  // schema gives a default that is not a struct, a list or text.
-  assert.deepEqual(unset, { structuredLogging: false },
+  // What capnp prints for a config that sets nothing: each field that is
+  // neither a struct, a list nor text.
+  assert.deepEqual(unset, { structuredLogging: false, shutdownDelayMs: 0 },
     "the pinned workerd schema gives a config that sets nothing a field this test has not seen. A config that sets it to " +
     "anything else is already refused (lint:bundle-isolation Inv 21). Read what the field does, and say so in ADR-0013");
   const permitted = ["services", "sockets"];
@@ -241,8 +244,13 @@ test("the config's fields set beside its services and sockets are named, with no
     autogates = ["workerd-autogate-test"],
     structuredLogging = true,
     logging = ( stdoutPrefix = "out: " ),
+    cluster = ( address = "127.0.0.1:0" ),
+    tracing = (),
+    shutdownDelayMs = 1,
   )`);
-  assert.deepEqual(fieldsSetOutside(all, unset, permitted), ["autogates", "extensions", "logging", "structuredLogging", "v8Flags"]);
+  assert.deepEqual(fieldsSetOutside(all, unset, permitted), [
+    "autogates", "cluster", "extensions", "logging", "shutdownDelayMs", "structuredLogging", "tracing", "v8Flags",
+  ]);
   // A list written empty is a field set, as it is on a Worker. A boolean
   // written as the schema has it is not.
   assert.deepEqual(fieldsSetOutside(evalWorkerdValue(ROOT, "Config", "( autogates = [] )"), unset, permitted), ["autogates"]);
@@ -268,12 +276,13 @@ test("a module's kind is a member of a union, so a kind outside a permitted list
   ]) {
     assert.deepEqual(fieldsSetOutside(evalWorkerdValue(ROOT, "Worker.Module", `( name = "m", ${kind} )`), unset, permitted), [], kind);
   }
-  // Every other member of the pinned schema's union, set. A Python
-  // requirement's value is ignored, and set it is all the same.
+  // Every other member of the pinned schema's union, set. One set to the
+  // empty text is set all the same.
   for (const [kind, text] of [
     ["obsolete", `obsolete = "x"`],
     ["pythonModule", `pythonModule = "x = 1"`],
-    ["pythonRequirement", `pythonRequirement = ""`],
+    ["obsoletePythonRequirement", `obsoletePythonRequirement = ""`],
+    ["bundled", `bundled = "/workerd/kv.js"`],
   ]) {
     assert.deepEqual(fieldsSetOutside(evalWorkerdValue(ROOT, "Worker.Module", `( name = "m", ${text} )`), unset, permitted), [kind], text);
   }

@@ -268,7 +268,7 @@ export function forwardedHeaders(
   return forwarded;
 }
 
-/** What a server sent is an interim response (RFC 9110 §15.2), where its answer was asked for (`returnedResponse`). */
+/** What a server gave is an interim response (RFC 9110 §15.2), where its answer was asked for (`returnedResponse`). */
 export class InterimResponse extends Error {
   override readonly name = "InterimResponse";
 }
@@ -283,10 +283,10 @@ export class InterimResponse extends Error {
  * (`relayed`, src/routes/relay.ts).
  *
  * A response below 200 is an interim one, which a server may send before its
- * answer. workerd's `fetch` gives a Worker the first response a server sends,
- * whichever it is, so an interim one is refused here and nothing of it returns.
- * The one response below 200 that is an answer opens a WebSocket (101), and the
- * runtime gives it with that.
+ * answer, and is refused here, with nothing of it returned. workerd's `fetch`
+ * passes over each but a 101, which it gives a Worker whether or not it opens a
+ * WebSocket. One that does is an answer, the one below 200 there is, and the
+ * runtime gives it with the WebSocket.
  *
  * A cookie the upstream sets in answer to the vault's credential is its
  * session for that credential, and a caller that held it could act as the
@@ -300,7 +300,7 @@ export class InterimResponse extends Error {
 export async function returnedResponse(response: Response, credential: CarriedCredential): Promise<Response> {
   if (response.status < 200 && !response.webSocket) {
     await response.body?.cancel();
-    throw new InterimResponse(`the server's first response is an interim one, ${response.status}`);
+    throw new InterimResponse(`the server's response is an interim one, ${response.status}`);
   }
   const withheld = connectionFields(response.headers);
   if (credential === "vault") {

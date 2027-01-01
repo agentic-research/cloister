@@ -22,6 +22,14 @@
 using Workerd = import "/workerd/workerd.capnp";
 
 const config :Workerd.Config = (
+  # What a Worker does and logs is sent to no collector: none is named here.
+  # Left out, the field is workerd's environment's to fill in
+  # (OTEL_EXPORTER_OTLP_ENDPOINT), and a collector is told each URL a Worker
+  # asks for whole, with the credential the vault writes into one where its
+  # service takes it there. lint:bundle-isolation Inv 21 holds the field to
+  # this (ADR-0013, amended 2027-01-01).
+  tracing = (),
+
   services = [
     ( name = "cloister",
       worker = .cloisterWorker,

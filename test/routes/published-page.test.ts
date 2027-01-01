@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The pages the gateway lets a cache keep (src/routes/published-page.ts). A
 // cache that is told its copy is current goes on serving it, so a page's tag

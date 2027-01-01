@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import leaseCounterVectors from "../interlace-spec/0.1.0/test-vectors/lease-counter.json";
@@ -231,8 +230,11 @@ describe("attest", () => {
   async function reset(stub: DurableObjectStub<TrustStore>, write: AttestationWrite): Promise<never> {
     await expect(runInDurableObject(stub, (_, state) => { state.abort("reset by the test"); }))
       .rejects.toThrow("reset by the test");
-    await stub.applyAttestation(write);
-    throw new Error("a stub of an object that was reset answered");
+    // This call is refused as it is made, and `await` would hear of it a
+    // microtask later: by then workerd has said that nothing handled it, for a
+    // Worker whose date does not turn on
+    // `unhandled_rejection_after_microtask_checkpoint`.
+    return stub.applyAttestation(write).then(() => { throw new Error("a stub of an object that was reset answered"); });
   }
 
   const linesOf = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls

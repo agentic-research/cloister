@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // A tool's result as the edge writes it (src/backends.ts): an upstream's,
 // forwarded whole once MCP's schema holds it (`upstreamToolResult`), one that

@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect, vi } from "vitest";
 import { env } from "cloudflare:test";
 import { WellKnownInterlaceRoute, synthesize } from "../../src/routes/well-known.ts";

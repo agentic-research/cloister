@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // A caller that goes away stops the vault's request to the upstream (ADR-0082,
 // amended again 2026-12-23).

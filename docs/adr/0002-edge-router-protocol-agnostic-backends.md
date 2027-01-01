@@ -480,7 +480,9 @@ client's.
 partway through one, a client can tell if the answer stated its length. In
 chunks it cannot: workerd writes the last chunk all the same, as it does for a
 Worker's own body that fails partway, so the gateway could tell the client
-only by holding each answer whole before it sent any of it.
+only by holding each answer whole before it sent any of it. *(Since 2027-01-01
+workerd writes none then, so a client can tell in chunks too: the amendment of
+that date.)*
 
 `test/routes/relay.test.ts` holds what a peer is asked, what its client is
 answered and what is logged, for each relay, and asks a gateway with a route
@@ -561,7 +563,8 @@ follows an interim one. A peer whose first response is one gave no answer: its
 client gets the 502 above and nothing of what the peer sent, and the log says
 `InterimResponse`. workerd sends none of its own either, so a client that waits
 to be told to send its content sends it once it has waited long enough
-(RFC 9110 §10.1.1).
+(RFC 9110 §10.1.1). *(Since 2027-01-01 workerd passes over an interim response,
+but for a 101, and sends `100 Continue` itself: the amendment of that date.)*
 
 **A request for a WebSocket asks the peer for one.** The 101 that opens it is
 the answer, and it is the one change of protocol workerd carries. A request for
@@ -609,7 +612,9 @@ the one with a host takes precedence (`net/http`, go1.24.7).
 **Any other host is held to the gateway's names.** A request whose URL names a
 host that is no tenant's and none of the gateway's names gets the one 404
 (`notFound`), whatever its path and method, and no route sees it. So does one
-whose URL cannot be read, such as one with a port no port can be. One function
+whose URL cannot be read, such as one with a port no port can be. *(Since
+2027-01-01 so does one whose `Host` says more than a host and a port: the
+amendment of that date.)* One function
 says which names are the gateway's (`unnamedHost`,
 `src/routes/gateway-names.ts`):
 
@@ -673,6 +678,46 @@ names, and asks a gateway with a route of every kind, at each path its routes
 claim, by a host that is not its and by a tenant's.
 `gen/test/emit-workerd-code.test.mjs` asks the built gateway on the wire, by each
 form of `Host` workerd hands on and by a tenant's host.
+
+## Amendment — 2027-01-01, what the gateway reads of a message itself (cloister-ca2582)
+
+The gateway moved to a newer workerd ([ADR-0001](0001-workerd-mcp-gateway.md),
+amended the same day). It hands a Worker some parts of a message as they were
+sent, where the one before answered by itself, and passes over others, where the
+one before handed them on. Each was asked of both on the wire (1.20260511.1 and
+1.20261217.1).
+
+**A request names the gateway by a host and a port, and by nothing more.**
+workerd writes a request's URL from the text of its `Host` and its target, and
+reads neither. Two `Host` fields it writes one after the other, with a comma
+between. So a field such as `localhost/health?a=` would be read as another
+path's URL. The workerd before answered each such request 500 by itself. The
+Router now reads the field first (`requestedHost`,
+`src/routes/gateway-names.ts`): one that holds more than a host and a port names
+no host, and its request gets the 404 above before a route sees it.
+
+**An answer is what follows an interim response.** workerd passes over each
+interim response a server sends, and gives a Worker the answer after it. What a
+server says once it has answered answers nobody. So a client whose peer sends
+`103 Early Hints` first gets the peer's answer, and one whose peer sends nothing
+else gets the 502. A 101 that nobody asked for still reaches the Worker, and is
+refused as before (`returnedResponse`, `vault/src/inject.ts`).
+
+**A client that waits to be told to send its content is told.** workerd writes
+`100 Continue` once the Worker begins to read the content, and none where the
+Worker answers without reading it. The lease gate reads the content of a request
+whose certificate it admits
+([ADR-0053](0053-lease-gate-authority-resolution.md), amended 2026-12-28), so a
+client refused before that is told why, and sends nothing.
+
+**An answer that breaks off ends without its last chunk.** So its client can
+tell, in chunks as by a stated length.
+
+`test/routes/gateway-names.test.ts` holds what a request's host is read as.
+`gen/test/emit-workerd-code.test.mjs` asks the built gateway on the wire: by a
+`Host` that says more and by two of them, of a peer that sends an interim
+response with and without an answer after it, for a client that waits, and of a
+peer that stops partway.
 
 ## See also
 

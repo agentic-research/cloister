@@ -17,7 +17,6 @@
 //      peer), full DB scan + JSONL stream. Measures total wall time
 //      and rows/sec.
 
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, it } from "vitest";
 

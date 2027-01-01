@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // What sets an object's alarm (`src/storage/alarm.ts`; ADR-0012, amended
 // 2026-12-26), over storage that is one time or none. The stores' own tests

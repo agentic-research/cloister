@@ -8,14 +8,13 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
 import { main as inspectMain, isGitTracked } from "../../commands/inspect.mjs";
 import { repositoryVariables, withoutRepositoryVariables } from "../../lib/git-env.mjs";
 import { CLOUDFLARE_MAPPING, CLOUDFLARE_SPEC, GOOGLE_MAPPING, GOOGLE_SPEC, KUBERNETES_MAPPING, KUBERNETES_SPEC, importResource, reasonOf, withheldSpots } from "../../lib/facts/cloudflare.mjs";
-import { validateMapping, validateWranglerKeys } from "../../lib/facts/validate.mjs";
+import { validateMapping } from "../../lib/facts/validate.mjs";
 import { WRANGLER_MAPPING, importWrangler } from "../../lib/facts/wrangler.mjs";
 import { projectSpec } from "../../../gen/facts-spec.mjs";
 import { renderSpec } from "../../lib/facts/object-spec.mjs";
@@ -28,6 +27,7 @@ import { buildReport, renderReport } from "../../lib/facts/report.mjs";
 import { configuredRows, readShowJson, resourceReferences } from "../../lib/facts/terraform.mjs";
 import { stringsIn } from "../fixtures/parsed.mjs";
 import { changeOf, withChanges } from "../fixtures/plan-changes.mjs";
+import { wranglerConfigSchema } from "../fixtures/wrangler-config-schema.mjs";
 
 // A git hook exports GIT_DIR and GIT_INDEX_FILE. A `git add` here that
 // inherited them staged this test's file into the repository being pushed
@@ -344,11 +344,22 @@ test("the spec projection is reproducible from the providers schema", (t) => {
   }
 });
 
-test("wrangler mapping keys all exist in wrangler's config schema, and a bad key is refused by name", () => {
-  const schema = createRequire(import.meta.url)("wrangler/config-schema.json");
-  assert.doesNotThrow(() => validateWranglerKeys(WRANGLER_MAPPING.keys, schema));
-  assert.throws(() => validateWranglerKeys(["services[].nope"], schema), /key "services\[\]\.nope" is not in wrangler's config schema/);
-  assert.throws(() => validateWranglerKeys(["not_a_key"], schema), /key "not_a_key"/);
+test("each key the wrangler mapping reads is a key of the pinned wrangler's config, by wrangler's own schema", () => {
+  const schema = wranglerConfigSchema();
+  /** Each form `node` may take: itself, or what it refers to, and each of its alternatives. */
+  const forms = (node) => {
+    if (node === undefined) return [];
+    if (node.$ref !== undefined) return forms(schema.definitions[node.$ref.slice("#/definitions/".length)]);
+    return [node, ...[node.anyOf, node.oneOf, node.allOf].flatMap((alternatives) => (alternatives ?? []).flatMap(forms))];
+  };
+  /** The forms of what `key` names: each name a table's, and a name with `[]` after it a list's rows. */
+  const named = (key) => key.split(".").reduce((tables, part) => {
+    const values = tables.flatMap((table) => forms(table.properties?.[part.replace("[]", "")]));
+    return part.endsWith("[]") ? values.flatMap((value) => forms(value.items)) : values;
+  }, forms(schema));
+  assert.deepEqual(WRANGLER_MAPPING.keys.filter((key) => named(key).length === 0), []);
+  // And one it does not have is told from one it has.
+  assert.deepEqual(["not_a_key", "services[].nope", "name[]"].filter((key) => named(key).length > 0), []);
 });
 
 test("a wrangler.toml's bindings are read, and its vars never reach a fact or the report", () => {

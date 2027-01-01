@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
 import { LeylineNetToolBackend } from "../../src/manifest/backends/leyline-net.ts";
 import type { Env } from "../../src/types.ts";

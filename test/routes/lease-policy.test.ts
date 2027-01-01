@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 // The lease check applies the policy the gateway declares (`[gateway.policy]`;
 // ADR-0007, amended 2026-12-23). The gateway is built from a declaration as it
 // is when it starts (`gatewayHandler`): the shipped declaration's routes, with

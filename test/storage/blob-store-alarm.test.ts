@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The blob store's alarm (ADR-0003, amended 2026-12-25). An upload nothing
 // has written to for a day is removed with its bytes, one to a run, and each

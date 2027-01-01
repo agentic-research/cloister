@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // Conformance for credential-isolation/v1's path-parsing vectors (cloister-1b2961),
 // driven by LLO's published cases rather than a hand-copy of them.

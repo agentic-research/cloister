@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The receipt table earlier versions of the trust store made
 // (`retireReceiptTable`, `src/trust-store.ts`). A receipt is kept by the peer

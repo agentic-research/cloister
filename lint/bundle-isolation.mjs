@@ -64,11 +64,11 @@
 //           an ES or CommonJS module, text, data, Wasm or JSON, each with
 //           its name and, for CommonJS, its named exports. A Python module
 //           runs only under `python_workers`, which a cluster-tier Worker
-//           cannot be given, and workerd installs a Python requirement
-//           before the Worker runs, in the schema's words. Neither is read
-//           as code, nor is the kind the schema keeps for an obsolete one.
-//           The kinds are not listed either: a kind or a field of a module
-//           that a later workerd adds is refused when set.
+//           cannot be given, and a bundled one is source of workerd's own,
+//           named and not written. Neither is read as code, nor is a place
+//           the schema keeps for a kind it retired. The kinds are not listed
+//           either: a kind or a field of a module that a later workerd adds
+//           is refused when set.
 //           tier=hypervisor is exempt, and Inv 22 holds where its own
 //           global fetch() goes.
 //
@@ -156,9 +156,12 @@
 //
 // Inv 21 holds what workerd applies to every Worker in its process, the
 // gateway's own included, to what the rails read (ADR-0013, amended
-// 2026-12-09). The config sets `services` and `sockets`, which the other
-// invariants read, and leaves every other field of workerd's `Config` as the
-// schema has it unset: `v8Flags`, `extensions`, `autogates` and the logging
+// 2026-12-09 and 2027-01-01). The config sets `services` and `sockets`, which
+// the other invariants read, and `tracing`, to name no collector: a config
+// that leaves it out has workerd read a collector's address from its
+// environment, and send it what each Worker does and logs. It leaves every
+// other field of workerd's `Config` as the schema has it unset: `v8Flags`,
+// `extensions`, `autogates`, `cluster`, `shutdownDelayMs` and the logging
 // fields today. They are not listed, so a field a later workerd adds is
 // refused when set. workerd also turns every autogate on when its environment
 // holds WORKERD_ALL_AUTOGATES, whatever the value. A placement gives the
@@ -261,7 +264,7 @@ import { clusterDirectories, loadCluster } from "./lib/clusters.mjs";
 import { namedExits, retiredLabel, staleCitations } from "./lib/citations.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
 import { dateProblems, flagsAt } from "./lib/workerd-flags.mjs";
-import { WORKERD_VERSION } from "./lib/workerd-run.mjs";
+import { READ_DATE, WORKERD_VERSION } from "./lib/workerd-run.mjs";
 import {
   IMPLICIT_SERVICE,
   IMPLICIT_SERVICE_TEXT,
@@ -660,22 +663,34 @@ function checkInvariant20(cluster, host, template, config, violations) {
 
 /**
  * Inv 21 — what workerd applies to every Worker in its process is read
- * (ADR-0013, amended 2026-12-09).
+ * (ADR-0013, amended 2026-12-09 and 2027-01-01).
  *
  * workerd's Config holds, beside its services and its sockets, what the
  * process does to every Worker in it: flags for V8, extensions that give each
- * Worker modules, autogates that turn on code paths in workerd itself, and how
- * it writes its logs. No Worker's fields, flags or date name any of them, so
- * no other invariant sees them, and the gateway's own Worker runs under them
- * as a cluster-tier one would. The config sets the two fields the rails read,
- * and leaves every other as the schema has it unset. A list written empty is
- * a field set, as it is on a Worker.
+ * Worker modules, autogates that turn on code paths in workerd itself, how it
+ * writes its logs, and where it sends what each Worker did. No Worker's
+ * fields, flags or date name any of them, so no other invariant sees them, and
+ * the gateway's own Worker runs under them as a cluster-tier one would. The
+ * config sets the two fields the rails read, and that its traces go nowhere,
+ * and leaves every other as the schema has it unset. A list written empty is a
+ * field set, as it is on a Worker.
  *
  * @param {object} config gateway/config.capnp, evaluated
- * @param {object} unset a Config that sets nothing, evaluated (`unsetValue`)
- * @returns {number} the fields of Config it set beside services and sockets
+ * @param {{unset: object, untraced: object}} schema a Config that sets
+ *   nothing, and a `tracing` that names no collector, each evaluated
+ *   (`unsetValue`)
  */
-function checkInvariant21(config, unset, violations) {
+function checkInvariant21(config, { unset, untraced }, violations) {
+  if (!isDeepStrictEqual(config.tracing, untraced)) {
+    const said = config.tracing === undefined
+      ? "leaves tracing out, and workerd then reads a collector's address from its environment"
+      : `sets tracing to ${JSON.stringify(config.tracing)}`;
+    violations.push(
+      `lint-bundle-isolation: ${GATEWAY_CONFIG_FILE} ${said}. workerd sends a collector what each Worker in the process does and ` +
+        `logs, each URL it asks for whole, whatever the Worker's global outbound, so the config names none (Inv 21, ADR-0013 as ` +
+        `amended 2027-01-01). Write tracing = () in config.capnp, and nothing in it.`,
+    );
+  }
   const set = fieldsSetOutside(config, unset, CONFIG_FIELDS);
   for (const field of set) {
     violations.push(
@@ -685,7 +700,6 @@ function checkInvariant21(config, unset, violations) {
         `workerd's schema has it unset (Inv 21, ADR-0013 as amended 2026-12-09). Remove ${field} from config.capnp.`,
     );
   }
-  return set.length;
 }
 
 /**
@@ -919,9 +933,10 @@ const CLUSTER_MODULE_FIELDS = ["name", "namedExports", "esModule", "commonJsModu
 const CLUSTER_MODULE_KINDS_SAID = "code and data: an ES module, a CommonJS module, text, data, Wasm or JSON";
 
 // The fields of workerd's Config the rails read: the services, each read by
-// the invariants above for what it is, and the sockets, which Inv 19 reads.
-// Every other field acts on every Worker in the process (Inv 21).
-const CONFIG_FIELDS = ["services", "sockets"];
+// the invariants above for what it is, the sockets, which Inv 19 reads, and
+// where what the Workers do is sent, which Inv 21 holds to nowhere. Every
+// other field acts on every Worker in the process (Inv 21).
+const CONFIG_FIELDS = ["services", "sockets", "tracing"];
 
 /**
  * @param {{name: string, worker: object}} noNetwork the no-network Worker's
@@ -944,8 +959,8 @@ function checkInvariant1(workerSvc, tier, services, noNetwork, defaultOutbound, 
   if (typeof date !== "string") {
     violations.push(
       `${who} has no compatibility date. workerd starts no Worker without one, and Inv 1 reads a cluster-tier ` +
-      `Worker's date by the flags it turns on (ADR-0013). Give it one: the date the workerd package names turns on ` +
-      `only flags that have been read (lint/lib/workerd-flags.mjs).`,
+      `Worker's date by the flags it turns on (ADR-0013). Give it one: ${READ_DATE} turns on only flags that have ` +
+      `been read (lint/lib/workerd-flags.mjs).`,
     );
   } else {
     for (const problem of dateProblems(flagsByDate.get(date))) violations.push(`${who} ${problem}`);
@@ -2242,7 +2257,7 @@ async function checkDirectory(directory, shared) {
   }
 
   checkNoNetwork(config, template, shared.noNetwork, violations);
-  checkInvariant21(config, shared.unsetConfig, violations);
+  checkInvariant21(config, { unset: shared.unsetConfig, untraced: shared.untraced }, violations);
   const { rows, inputRows } = checkInvariant16Declared(cluster, template, config, names, shared.noNetwork, violations);
   const services = config.services ?? [];
   const credentialAllowList = buildCredentialAllowList(cluster);
@@ -2284,7 +2299,7 @@ async function checkDirectory(directory, shared) {
   held.unshift(`${workerCount} workerd Worker(s) in ${GATEWAY_CONFIG_FILE}, the config "${host}" serves`);
   held.push(
     `${heldToNoNetwork} cluster-tier Worker(s) held to the no-network Worker as their global outbound and to the fields Inv 1 reads, and ${workerCount - heldToNoNetwork} hypervisor-tier Worker(s) exempt`,
-    `${CONFIG_FIELDS.join(" and ")}, the fields of workerd's Config the rails read, and no other set in ${GATEWAY_CONFIG_FILE}, whose ` +
+    `${CONFIG_FIELDS.join(", ")}, the fields of workerd's Config the rails read, and no other set in ${GATEWAY_CONFIG_FILE}, and no collector named for what is done by the ` +
       `${workersIn(config).length} Worker(s) its process runs, for Inv 21`,
     `${flagsByDate.size} compatibility date(s) of cluster-tier Worker(s), each turning on only flags that have been read, by what workerd ${WORKERD_VERSION} said when asked, for Inv 1`,
     `${clusterBindingsRead} binding(s) of cluster-tier Worker(s), each of a kind an invariant reads, for Inv 17`,
@@ -2339,6 +2354,7 @@ async function main() {
       unset: unsetValue(REPO, "Worker"),
       unsetModule: unsetValue(REPO, "Worker.Module"),
       unsetConfig: unsetValue(REPO, "Config"),
+      untraced: unsetValue(REPO, "TracingOptions"),
       template: () => (template ??= evalConfig()),
       async flagsAt(date) {
         if (!dates.has(date)) {

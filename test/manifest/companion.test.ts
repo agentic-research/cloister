@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The one call the two companion backends make (`callThroughCompanion`,
 // src/manifest/backends/companion.ts): what neither backend's own suite holds,

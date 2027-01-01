@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { assert, beforeEach, describe, expect, it, vi } from "vitest";
 import leaseCounterVectors from "../../interlace-spec/0.1.0/test-vectors/lease-counter.json";

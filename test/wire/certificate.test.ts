@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // An Ed25519 certificate's bytes (src/wire/certificate.ts): one function
 // writes a certificate from its two parts, and a certificate is taken apart

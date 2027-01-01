@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 /**
  * Tests for McpProxyToolBackend's dynamic tools/list path (ADR-0006).
  *

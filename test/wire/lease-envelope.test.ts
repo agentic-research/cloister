@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The lease envelope's wire format (interlace-spec 0.1.0 §3): the canonical
 // bytes a lease signs, the reader that takes them apart again, and the rules a

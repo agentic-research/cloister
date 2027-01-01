@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // A repository's bead store shows a bead once TrustStore has the attestation
 // it is owed (ADR-0012, amended 2026-12-26). Until then the bead is staged,

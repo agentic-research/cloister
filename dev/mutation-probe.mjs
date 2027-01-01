@@ -22,8 +22,8 @@
 //
 // WHY NOT STRYKER
 //
-// Stryker cannot drive `vitest-pool-workers`, which executes tests inside real
-// workerd. That puts the entire ~20k-line src/ surface — every fail-closed
+// Stryker cannot drive `@cloudflare/vitest-plugin`, which executes tests inside
+// real workerd. That puts the entire ~20k-line src/ surface — every fail-closed
 // security property, i.e. the only place a surviving mutant is a FINDING — out
 // of its reach. It could only mutate the rails in lint/, which the curated
 // mutants below already reach. Broad, noisy coverage of the well-tested half

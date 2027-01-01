@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // Unit tests for the registry_blob_membership storage helpers
 // (cloister-7c0a0b, ADR-0029). Borrows a BEAD_STORE DO's real

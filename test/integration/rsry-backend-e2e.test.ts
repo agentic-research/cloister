@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // End-to-end exercise of the rsry_* mcpProxy backend (ADR-0033 / cloister-c2bd47).
 //

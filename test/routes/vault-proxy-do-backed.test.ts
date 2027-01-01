@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // End-to-end vault-DO-backed integration tests for the cred-iso/v1
 // route. Exercises the full path under workerd:

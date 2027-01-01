@@ -24,7 +24,9 @@
 // debug log under the home in any process it does not take for a test's
 // (`shouldLogToDisk` looks for a `vitest` global, which vitest's main
 // process, where the pool runs wrangler, does not have), so each run of the
-// worker tests left one there.
+// worker tests left one there. And Miniflare starts workerd with its own
+// environment, where workerd reads the address of a collector and sends it
+// what each Worker does and logs.
 //
 // wrangler reads each setting when it uses it, and logs from the moment its
 // module starts (a proxy the shell names, say, is a warning), and the pool
@@ -32,8 +34,8 @@
 // and a config takes the pool from here: one that imports the pool itself
 // imports it before its own code runs, wherever the import is written.
 //
-// dev/test/worker-test-config.test.mjs holds each to wrangler's and
-// Miniflare's own readers.
+// dev/test/worker-test-config.test.mjs holds each to wrangler's,
+// Miniflare's and workerd's own readers.
 
 import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -51,6 +53,8 @@ export const WORKER_TEST_SETTINGS = Object.freeze({
   CLOUDFLARE_CF_FETCH_ENABLED: "false",
   // wrangler writes no debug log under the home.
   WRANGLER_WRITE_LOGS: "false",
+  // workerd sends its traces nowhere: it reads an empty address as none.
+  OTEL_EXPORTER_OTLP_ENDPOINT: "",
 });
 
 /**
@@ -61,8 +65,8 @@ export const WORKER_TEST_SETTINGS = Object.freeze({
  *
  * @returns {Promise<{
  *   configPath: string,
- *   cloudflarePool: typeof import("@cloudflare/vitest-pool-workers").cloudflarePool,
- *   cloudflareTest: typeof import("@cloudflare/vitest-pool-workers").cloudflareTest,
+ *   cloudflarePool: typeof import("@cloudflare/vitest-plugin").cloudflarePool,
+ *   cloudflareTest: typeof import("@cloudflare/vitest-plugin").cloudflareTest,
  * }>}
  */
 export async function workerTestPool() {
@@ -71,6 +75,6 @@ export async function workerTestPool() {
   process.once("exit", () => rmSync(dir, { recursive: true, force: true }));
   const configPath = join(dir, "wrangler.toml");
   symlinkSync(CHECKOUT_CONFIG, configPath);
-  const { cloudflarePool, cloudflareTest } = await import("@cloudflare/vitest-pool-workers");
+  const { cloudflarePool, cloudflareTest } = await import("@cloudflare/vitest-plugin");
   return { configPath, cloudflarePool, cloudflareTest };
 }

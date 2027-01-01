@@ -19,10 +19,10 @@
 // (lint/lib/gateway-program.mjs), with TypeScript's checker. `Headers` is the
 // type `contentType` takes, as @cloudflare/workers-types declares it, and each
 // of its members is classified (HEADERS_MEMBERS): it reads the header a name
-// names, says whether one is present, writes one, or reads every header. A
-// member the class declares and the table does not classify is refused, and
-// so is an entry the class no longer declares, so a workers-types that adds a
-// way to read a header fails here until it is read.
+// names, says whether one is present, writes one, reads every header, or reads
+// the one its own name says. A member the class declares and the table does not
+// classify is refused, and so is an entry the class no longer declares, so a
+// workers-types that adds a way to read a header fails here until it is read.
 //
 // Outside the reader's file, the rail refuses a call of a member that reads
 // the header a name names, from a value that may be a `Headers`, whose name's
@@ -58,12 +58,14 @@ export const HEADER = "content-type";
 /**
  * What each member of `Headers` does with a header's name: reads the header
  * it names ("named"), says whether one is present ("presence"), writes one
- * ("writes"), or reads every header, taking no name ("every"). A member a
- * symbol keys is named as TypeScript writes it.
+ * ("writes"), or, taking no name, reads every header ("every") or the one its
+ * own name says ("own"). A member a symbol keys is named as TypeScript writes
+ * it.
  */
 export const HEADERS_MEMBERS = Object.freeze({
   get: "named",
   getAll: "named",
+  getSetCookie: "own",
   has: "presence",
   set: "writes",
   append: "writes",
@@ -116,7 +118,7 @@ export function collectContentTypeReads(root = ROOT) {
     if (!Object.hasOwn(HEADERS_MEMBERS, name)) {
       problems.push(
         `\`Headers\` declares \`${name}\`, which HEADERS_MEMBERS does not classify: ` +
-          "say whether it reads the header a name names, says whether one is present, writes one, or reads every header",
+          "say whether it reads the header a name names, says whether one is present, writes one, or reads every header or the one its own name says",
       );
     }
   }

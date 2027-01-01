@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeAll, describe, it, expect, vi } from "vitest";
 import { BLOB_CHUNK_SIZE, BLOB_PART_SIZE, WorkerdBlobStore, WorkerdRefStore } from "../../src/storage/workerd.ts";

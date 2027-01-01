@@ -64,7 +64,7 @@ export const IMPLICIT_SERVICE = "internet";
  * How that service checks the certificate of a server it reaches over TLS,
  * as the schema writes it: against the authorities "that browsers normally
  * trust". The pinned workerd reads those from the place it runs in
- * (TRUSTED_CERTIFICATES, cli/lib/cluster/trusted-certificates.mjs), and a network
+ * (CERTIFICATE_VARIABLES, cli/lib/cluster/trusted-certificates.mjs), and a network
  * service that sets no `tlsOptions` has no TLS at all
  * (lint/test/workerd-outbound-tls.test.mjs runs both).
  */

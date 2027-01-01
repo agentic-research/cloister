@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // RECEIPTS.md §7.1 conformance — the cross-implementation pin for
 // `canonicalCbor(commitmentCborMap(...))` (cloister-35ccf7).

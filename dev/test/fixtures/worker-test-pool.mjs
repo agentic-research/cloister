@@ -35,11 +35,16 @@ const { workerOptions } = wrangler.unstable_getMiniflareWorkerOptions(configPath
   overrides: { enableContainers: false },
 });
 
-const { Miniflare } = createRequire(import.meta.resolve("@cloudflare/vitest-pool-workers"))("miniflare");
+const { Miniflare } = createRequire(import.meta.resolve("@cloudflare/vitest-plugin"))("miniflare");
+const contents = "export default { fetch: (request) => Response.json(request.cf) }";
 const miniflare = new Miniflare({
-  modules: true,
-  compatibilityDate: "2025-01-01",
-  script: "export default { fetch: (request) => Response.json(request.cf) }",
+  workers: [{
+    config: {
+      name: "worker",
+      compatibilityDate: "2025-01-01",
+      manifest: { mainModule: "worker.js", modules: { "worker.js": { type: "esm", contents } } },
+    },
+  }],
 });
 let cf;
 try {

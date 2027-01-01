@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The trust store's alarm (ADR-0012, amended 2026-12-24 and 2026-12-26). Each
 // run sweeps the nonce ledger and lands the pending attestations that are

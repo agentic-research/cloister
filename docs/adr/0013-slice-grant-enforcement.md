@@ -441,7 +441,9 @@ Which flags a date turns on is asked of workerd, and not worked out from its
 schema. The rail starts the pinned workerd on two Workers of the date, one
 that sets no flag and one that sets `experimental`, and reads what each is
 told (1). The second is told of every flag, and the rail refuses a date at
-which the two disagree. It asks once for each date a cluster-tier Worker is
+which the two disagree. *(Since 2027-01-01 each Worker is told of every flag,
+so the rail starts one: the amendment of that date.)* It asks once for each
+date a cluster-tier Worker is
 written on, and a config with no such Worker starts no workerd. The npm
 package does not ship the schema the flags are declared in, so the binary is
 the one account of them a checkout has.
@@ -452,6 +454,8 @@ it: one comes on for a cluster-tier Worker only by a date, and only once it
 has been read. So a flag that no date turns on is never on for one, and
 `nodejs_compat` is such a flag.
 
+*(Amended 2027-01-01, in the amendment of that date: the list is held at a
+date of this repository's own, and not at the package's.)*
 **The list is held to the date the workerd package names, and not to the
 newest date the binary takes.** By (3) workerd refuses a date ahead of the
 clock, and a binary takes dates later than the day it was built. A test
@@ -585,6 +589,7 @@ writes its logs.
 
 **A config sets `services` and `sockets`, the fields the rails read, and
 leaves every other field of workerd's `Config` as the schema has it unset.**
+*(Since 2027-01-01 it says `tracing = ()` too: the amendment of that date.)*
 This is Inv 21, and it holds every config the rails read, whatever the tier
 of the Workers in it. What a field of `Config` does, it does to every Worker
 in the process, and the gateway's own is one of them: by (1) an autogate
@@ -690,7 +695,9 @@ the schema's text.
 
 1. **A `network` service that sets no `tlsOptions` has no TLS.** A Worker's
    request for an `https://` URL through it throws, and the server sees no
-   connection. Its request for an `http://` URL is answered.
+   connection. Its request for an `http://` URL is answered. *(Since
+   2027-01-01's workerd the server sees a connection, and nothing sent on
+   it.)*
 2. **The service workerd defines itself has them.** The schema, on
    `Config.services`:
 
@@ -719,7 +726,8 @@ the schema's text.
    place and `SSL_CERT_DIR` a directory in the second's: given one, workerd
    does not ask for what it replaces. `workerd serve` has no flag for
    either, and the config's own field, `trustedCertificates`, adds
-   certificates the config carries.
+   certificates the config carries. *(Since 2027-01-01's workerd each of the
+   two stands for all that workerd reads: the amendment of that date, (6).)*
 
 ### Decision
 
@@ -808,6 +816,103 @@ and they are renewed with the place.
 - **What `goodDefault` is.** The service's `minVersion` is the schema's
   default, which names no version. The oldest protocol version workerd
   accepts is the pinned workerd's to say.
+
+## Amendment 2027-01-01 — an update of workerd is read by what it gives a Worker of a date that has been read
+
+The pinned workerd moved from 1.20260511.1 to 1.20261217.1
+([ADR-0001](0001-workerd-mcp-gateway.md), amended the same day). The amendments
+above say what was watched of the first. This one says what the second does
+otherwise, and how an update is read from now on.
+
+### What workerd does
+
+1. **It tells a Worker of every flag it has**, 218 of them, the experimental
+   ones too, whether or not the Worker sets `experimental`. So the rail asks one
+   Worker of each date (`flagsAt`, `lint/lib/workerd-flags.mjs`).
+2. **What it turns on at a date is what the release before did, and a later date
+   turns on more.** At `2025-01-01`, the date of each Worker here, 43 flags are
+   on. At `2026-05-11`, the date of the package before, 83 are: the ones the
+   list has. At `2026-12-17`, this package's, 129 are, and nobody has read 46 of
+   them.
+3. **It gives a Worker some things whatever its date.** There is one more
+   global, `QuotaExceededError`, and `ctx` has `abort()`, `access`,
+   `mapVirtualHost()` and the members of `tracing`. `mapVirtualHost()` takes the
+   stub of a service the Worker is bound to and gives a name for it, by which
+   that Worker's own `connect()` reaches what the stub does. It makes no way
+   out: another Worker that asks for the name reaches its own global outbound.
+4. **A Worker can end the process it runs in.** `abortIsolate()`, of the module
+   `cloudflare:workers`, does, and took `experimental` before. In both releases
+   memory that a Worker takes without end does too, and a loop without an end
+   keeps every other Worker in the process from running. workerd's help says of
+   it: "workerd is not a hardened sandbox; run untrusted code in a VM."
+5. **It sends what its Workers do to a collector that its environment names.**
+   Given `OTEL_EXPORTER_OTLP_ENDPOINT`, workerd posts there each request its
+   Workers make, with its whole URL, each span they open and each line they log,
+   whatever way out they have. Where the config says anything of `tracing`, it
+   ignores the variable, and says so.
+6. **It reads the certificates it trusts once, as it starts, and does not start
+   where it finds none.** Given `SSL_CERT_FILE` it reads that file and no other.
+   Given `SSL_CERT_DIR` it reads each file of that directory, whatever its name.
+   Given both it trusts what either holds. Given neither it looks in the places
+   systems keep them.
+7. **Its config says more, and its modules are of other kinds.** `Config` has
+   `cluster`, `tracing` and `shutdownDelayMs`. A module may be one that workerd
+   brings (`bundled`), with `--experimental`. The Python requirement is retired,
+   and a Worker with one does not start.
+
+### Decision
+
+**The list of flags is held at a date of this repository's own.** It was held at
+the date the package names, so each update waited until somebody had read every
+flag that the newer date turns on, 46 for this one, though no Worker here is of
+that date. Which flags a Worker runs under follows from its date alone (2). So
+the list is held at the newest date whose flags have all been read (`READ_DATE`,
+`lint/lib/workerd-run.mjs`), by the same test, both ways, asked of the pinned
+workerd. Inv 1 refuses a later date as before, for each flag it turns on that
+nobody has read. An update needs no reading, and a later date for a Worker does.
+What a release gives a Worker whatever its date is for the tests to watch, on
+the release that is pinned: its global scope, its `ctx`, `navigator`, and each
+way it has of asking.
+
+**The gateway's config names no collector, and says so: `tracing = ()`.** The
+URL of a request the vault makes can hold the credential, where the service is
+declared with `queryParam`
+([ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)).
+Left out of the config, where a trace goes would be for whoever sets the
+environment to say. Each launcher could leave the variable out of what it gives
+workerd, and the next one could forget to. The config is the one thing each of
+them starts, so the template says it, and Inv 21 holds every rendered config to
+it: a config that leaves `tracing` out is refused, and so is one that says
+anything in it.
+
+**Nothing changes in who names the certificates.** The image names its file, and
+a host its own, as the amendment of 2026-12-20 has it. A host that has none gets
+no gateway now, where it had one whose every `https://` request failed.
+
+### What holds it
+
+- `lint/test/workerd-flags.test.mjs` holds (1) and (2), what (3) adds, and what
+  `mapVirtualHost()` reaches and for whom.
+- `lint/test/workerd-start.test.mjs` runs (5), for a Worker held to the
+  no-network Worker, with and without `tracing = ()`.
+  `lint/test/bundle-isolation.test.mjs` has Inv 21 refuse a config that leaves
+  it out and each that says more, and refuse the fields and the kinds of module
+  of (7).
+- `lint/test/workerd-outbound-tls.test.mjs` runs (6), and watches which files
+  workerd asks for.
+- `dev/test/worker-test-config.test.mjs` holds that the worker tests' own
+  workerd is given no collector that a developer's shell names.
+
+### What is still open
+
+- **The 46 flags of (2).** They are read when a Worker is to have a later date.
+- **A Worker can end its process (4).** No cluster shipped here runs a
+  cluster-tier Worker inside the gateway's host. In one that did, the gateway
+  would stop with it. A program that the gateway must outlive is placed as a
+  bundle of its own
+  ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md)).
+- **A collector an operator wants.** It would be declared in `cluster.toml` and
+  written into `tracing`, once no URL that holds a credential reaches it.
 
 ## Context
 

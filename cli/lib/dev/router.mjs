@@ -8,7 +8,7 @@ import { assertConfigSourcesSafe as defaultAssertConfigSourcesSafe } from "./con
 import { wranglerBin as defaultWranglerBin } from "./wrangler-bin.mjs";
 import { checkoutWranglerConfig } from "./wrangler-config.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs } from "./wrangler-env-files.mjs";
-import { explorerSetting } from "./wrangler-explorer.mjs";
+import { explorerSettings } from "./wrangler-explorer.mjs";
 
 export class LocalDevError extends Error {}
 
@@ -70,6 +70,6 @@ export function startLocalRouter({
     cwd: checkout,
     stdio: "inherit",
     detached: true,
-    env: { ...env, ...explorerSetting(env), ...ENV_FILE_SETTINGS },
+    env: { ...env, ...explorerSettings(env), ...ENV_FILE_SETTINGS },
   });
 }

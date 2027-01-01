@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
 
 // What this repository's cluster declares, as src/generated/cluster.ts has it.

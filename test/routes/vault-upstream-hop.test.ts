@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // A request to an upstream goes to it alone (ADR-0082, amended 2026-12-21).
 //
@@ -17,6 +16,7 @@ import { describe, expect, it } from "vitest";
 import { VaultProxyRoute } from "../../src/routes/vault-proxy-route.ts";
 import type { InjectionStrategy, VaultProxyService } from "../../src/routes/vault-proxy.ts";
 import type { Env } from "../../src/types.ts";
+import { type Echoed, upstreamHeaders } from "../helpers/upstream-echo.ts";
 import { admitsAs } from "../helpers/vault-caller.ts";
 
 // Each test calls as a peer of its own, so no test spends another's share of
@@ -29,16 +29,6 @@ function nextPeer(): string {
 const REDIRECTING_BASE = "https://redirect.test";
 const ECHOED_BASE = "https://api.anthropic.com";
 const SECRET = "sk-vaulted-secret";
-
-/** Headers the runtime adds to every outbound request (credential-isolation-conformance.test.ts). */
-const TRANSPORT_HEADERS = new Set(["host", "content-length", "cf-worker"]);
-
-interface Echoed {
-  method: string;
-  url: string;
-  headers: Array<[string, string]>;
-  body: string;
-}
 
 function service(name: string, upstreamBaseUrl: string, injection: InjectionStrategy): VaultProxyService {
   return { name, upstreamBaseUrl, injection, defaultAllowedSubs: ["*"], rateLimitPerMinute: 0, credentialBinding: "" };
@@ -64,13 +54,6 @@ function call(name: string, headers: Array<[string, string]> = [], method: "GET"
     headers: [["content-type", "application/json"], ...headers],
     ...(method === "POST" ? { body: JSON.stringify({ model: "m" }) } : {}),
   });
-}
-
-/** What the echo says the upstream received: its headers, the runtime's transport set aside, sorted. */
-function received(echoed: Echoed): Array<[string, string]> {
-  return echoed.headers
-    .filter(([name]) => !TRANSPORT_HEADERS.has(name.toLowerCase()))
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /**
@@ -141,7 +124,7 @@ describe("a request to an upstream carries none of the caller's hop", () => {
     expect(res.status).toBe(200);
     const echoed = (await res.json()) as Echoed;
     expect(echoed.url).toBe("https://api.anthropic.com/v1/messages?beta=true");
-    expect(received(echoed)).toEqual([
+    expect(upstreamHeaders(echoed.headers)).toEqual([
       ["anthropic-beta", "b"],
       ["content-type", "application/json"],
       ["x-api-key", SECRET],
@@ -154,7 +137,7 @@ describe("a request to an upstream carries none of the caller's hop", () => {
     expect(res.status).toBe(200);
     const echoed = (await res.json()) as Echoed;
     expect(echoed.url).toBe("https://api.anthropic.com/v1/messages?beta=true");
-    expect(received(echoed)).toEqual([
+    expect(upstreamHeaders(echoed.headers)).toEqual([
       ["anthropic-beta", "b"],
       ["authorization", "Bearer own-oauth"],
       ["content-type", "application/json"],

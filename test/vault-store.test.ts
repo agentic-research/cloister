@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // CredentialVault DO integration test — exercises the actual DO binding
 // (env.VAULT_STORE) under workerd, with real SQLite + real Web Crypto

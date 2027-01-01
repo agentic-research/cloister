@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The multi-tenant recipe's declaration, run by the gateway's runtime. The
 // recipe ships gateway/gateway.json, which `recipes:check` holds to what its
