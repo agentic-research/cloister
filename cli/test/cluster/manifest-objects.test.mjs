@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { readImports } from "../../../lint/lib/script-imports.mjs";
 import { trackedScripts } from "../../../lint/lib/scripts.mjs";
-import { manifestObjects } from "../../lib/cluster/manifest-objects.mjs";
+import { annotatedPods, manifestObjects } from "../../lib/cluster/manifest-objects.mjs";
 import { generated } from "../fixtures/generated-manifests.mjs";
 import { READS, probesOf } from "../fixtures/kubectl-reads.mjs";
 import { bundle, declared, held, lowered, to } from "../fixtures/kubernetes-cluster.mjs";
@@ -190,6 +190,69 @@ test("a key named __proto__ is a key as any other is", () => {
   const [{ data }] = read("apiVersion: v1\nkind: ConfigMap\none: &one {__proto__: {a: 1}}\ndata:\n  <<: *one\n");
   assert.deepEqual(Object.entries(data), [["__proto__", { a: 1 }]]);
   assert.equal(Object.getPrototypeOf(data), Object.prototype);
+});
+
+/** The start of a manifest whose Deployment has the template that follows. */
+const TEMPLATE = "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: gw}\nspec:\n  template:\n";
+const LABELLED = "    metadata:\n      labels: {app: gw}\n";
+/** Each way to write the metadata of a pod, by whether an annotation can be put in there: it is written out in its place, or comes from somewhere else. */
+const WRITTEN = {
+  "labels alone": TEMPLATE + LABELLED,
+  "an annotation first": `${TEMPLATE}    metadata:\n      annotations:\n        a: b # why\n      labels: {app: gw}\n`,
+  "annotations last, beneath a comment": `${TEMPLATE}${LABELLED}      annotations:\n\n        # Theirs.\n        a: b\n`,
+  "annotations of nothing": `${TEMPLATE}    metadata:\n      annotations: # none yet\n      labels: {app: gw}\n`,
+  "brackets": `${TEMPLATE}    metadata: {labels: {app: gw}}\n`,
+  "annotations in brackets": `${TEMPLATE}    metadata: {annotations: {"a": "b"}}\n`,
+  "no annotations in brackets": `${TEMPLATE}    metadata:\n      annotations: {}\n`,
+  "keys in quotes": `${TEMPLATE.replace("template", '"template"')}    'metadata':\n      "annotations": {a: b}\n`,
+  "an anchor that nothing names": `${TEMPLATE}    metadata: &m\n      labels: {app: gw}\n`,
+  "a merge of something else": `${TEMPLATE}    metadata:\n      <<: {finalizers: [x]}\n      labels: {app: gw}\n`,
+  "a document among others": `---\napiVersion: v1\nkind: Service\nmetadata: {name: gw}\n---\n${TEMPLATE}${LABELLED}`,
+  "an item of a list": "apiVersion: apps/v1\nkind: DeploymentList\nitems:\n- metadata: {name: gw}\n  spec:\n    template:\n      metadata:\n        labels: {app: gw}\n",
+  "JSON": JSON.stringify({ apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "gw" }, spec: { template: { metadata: { labels: { app: "gw" } } } } }, null, 2),
+  "JSON, with nothing said of the pod": JSON.stringify({ apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "gw" }, spec: { template: { metadata: {} } } }),
+  "lines that end as Windows has them": `${TEMPLATE}${LABELLED}`.replaceAll("\n", "\r\n"),
+};
+const ELSEWHERE = {
+  "an alias of the template": `${TEMPLATE.replace("spec:\n  template:\n", "x: &t\n  metadata: {labels: {app: gw}}\nspec:\n  template: *t\n")}`,
+  "metadata that another object has": "apiVersion: v1\nkind: List\nitems:\n" + ["&m {labels: {app: gw}}", "*m"].map((metadata, i) =>
+    `- {apiVersion: apps/v1, kind: Deployment, metadata: {name: ${i === 0 ? "gw" : "other"}}, spec: {template: {metadata: ${metadata}}}}\n`).join(""),
+  "a merge that gives annotations": `${TEMPLATE}    metadata:\n      <<: {annotations: {a: b}}\n      labels: {app: gw}\n`,
+  "a merge that gives the template": `${TEMPLATE.replace("  template:\n", "  <<: {template: {metadata: {labels: {app: gw}}}}\n")}`,
+  "no metadata": `${TEMPLATE}    spec: {}\n`,
+  "annotations that are a null": `${TEMPLATE}    metadata:\n      annotations: ~\n`,
+  "annotations that are text": `${TEMPLATE}    metadata:\n      annotations: ""\n`,
+};
+
+test("an annotation is put into a manifest where the pod's metadata is written out, and nothing else of it changes, or it is not put in", () => {
+  const annotation = { name: "example.com/digest", value: "sha256:ab", comment: "What it reads." };
+  const at = (text) => manifestObjects(text, "m").findIndex(({ kind, metadata }) => kind === "Deployment" && metadata.name === "gw");
+  for (const [what, text] of Object.entries(WRITTEN)) {
+    const copy = annotatedPods(text, at(text), annotation);
+    const meant = structuredClone(manifestObjects(text, "m"));
+    const { metadata } = meant[at(text)].spec.template;
+    metadata.annotations = { ...metadata.annotations, "example.com/digest": "sha256:ab" };
+    assert.deepEqual(manifestObjects(copy, "m"), meant, what);
+    // It is one piece of text more, in one place.
+    const added = copy.length - text.length;
+    const from = [...copy].findIndex((ch, i) => ch !== text[i]);
+    const before = Array.from({ length: from + 1 }, (_, i) => i).filter((i) => copy.slice(0, i) + copy.slice(i + added) === text);
+    assert.ok(before.length > 0, what);
+    // kubectl takes a manifest in JSON too, which has no comment, and no comma after the last.
+    if (text.startsWith("{")) assert.deepEqual([JSON.parse(copy)], meant, what);
+  }
+  for (const [what, text] of Object.entries(ELSEWHERE)) {
+    assert.ok(at(text) >= 0, what);
+    assert.equal(annotatedPods(text, at(text), annotation), null, what);
+  }
+  // A comment says it beneath the key, so one of its operator's stays above what it is about.
+  assert.equal(annotatedPods(WRITTEN["annotations last, beneath a comment"], 0, annotation), `${TEMPLATE}${LABELLED}      annotations:
+        # What it reads.
+        example.com/digest: "sha256:ab"
+
+        # Theirs.
+        a: b
+`);
 });
 
 test("a manifest is read in one place: each other script of the CLI's that loads the YAML package writes YAML", () => {

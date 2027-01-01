@@ -109,19 +109,16 @@ test("a gateway host placed where nothing gives it its gateway/ directory is ref
   // A microVM guest is given its state, and not the directory yet (§4).
   await assert.rejects(
     parseTomlToCluster(cluster(host({ external: `args = ${JSON.stringify(GATEWAY_ARGS)}\nstate = "edge-store"\nexecutionMode = "microvm"`, rest: `\n[[bundles.placements]]\nenv = "local"\nkind = "microvm"\n` }))),
-    (e) => e.message.includes(`its placement for env "local" places it on "microvm", which does not give it its gateway/ directory at ${GATEWAY_MOUNT}`),
+    (e) => e.message.includes(`its placement for env "local" places it on "microvm", which does not give it its gateway/ directory at ${GATEWAY_MOUNT}: only "compose" and "kubernetes" do, `),
   );
   await assert.rejects(
     parseTomlToCluster(cluster(host({ external: `args = ${JSON.stringify(GATEWAY_ARGS)}\nstate = "edge-store"\nexecutionMode = "microvm"` }))),
     (e) => e.message.includes(`with no placement rows, its executionMode places it on "microvm" in every environment, which does not give it`),
   );
-  // Nor is a pod on Kubernetes, which has its state by a claim.
-  await assert.rejects(
-    parseTomlToCluster(cluster(host({ rest: `\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "edge.yaml"\n` }))),
-    (e) => e.message.includes(`its placement for env "local" places it on "kubernetes", which does not give it its gateway/ directory at ${GATEWAY_MOUNT}`),
-  );
-  // compose gives it the directory.
-  assert.equal(gatewayHost(await parseTomlToCluster(cluster(host({ rest: `\n[[bundles.placements]]\nenv = "compose"\nkind = "compose"\n` })))).name, "edge");
+  // compose gives it the directory, and a pod on Kubernetes has its two files by a ConfigMap.
+  for (const row of [`env = "compose"\nkind = "compose"\n`, `env = "local"\nkind = "kubernetes"\nmanifest = "edge.yaml"\n`]) {
+    assert.equal(gatewayHost(await parseTomlToCluster(cluster(host({ rest: `\n[[bundles.placements]]\n${row}` })))).name, "edge", row);
+  }
 });
 
 test("two hosts that each name their own Worker the gateway's are refused, by name", async () => {

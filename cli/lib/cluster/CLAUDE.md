@@ -77,9 +77,9 @@ ADR-0075 §18): `CLOISTER_AUTHORITIES`, the authority a request through each
 binding names (`addressed`, `src/core-env.ts`), without which the gateway
 refuses to start, and `CLOISTER_NAMES`, the name its host has on its network, or
 the empty text where an address alone reaches it. The gateway reads `gateway/`
-once, as it starts: so a placement records the digest of both files
-(`servedDigest`) where its platform makes the gateway anew once that changes, as
-`cluster up` does in a label of its container (ADR-0090 §4).
+once, as it starts: so the digest of both files (`servedDigest`) goes where its
+platform makes the gateway anew once it changes: a label of its container
+(`cluster up`), an annotation of its pods (`cluster k8s`; ADR-0090 §4).
 
 ## Inputs wire by capability, not by hand
 
@@ -177,8 +177,8 @@ declaration, by the functions the resolver writes it with (ADR-0026, amended
   `k8s-privileges.mjs`: a rule for each such field, and a row of
   `cli/test/fixtures/pod-levels.mjs`), a token with no declared use (§14), what
   is the whole cluster's or undoes what holds a program (§15), a way in that no
-  port declares (`knative-routes.mjs`), and a start or a state not its bundle's
-  (`manifest-{scope,rights,starts,state}.mjs`).
+  port declares (`knative-routes.mjs`), and a start, a state or what the gateway
+  serves not its bundle's (`manifest-{scope,rights,starts,state,gateway}.mjs`).
 - **What follows the declaration on Kubernetes is one object a bundle, always
   written** (ADR-0070 §4). `kubectl apply` removes nothing it is no longer given,
   so with an object for each connection, one taken out would go on being admitted.

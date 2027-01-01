@@ -129,6 +129,12 @@ its bundle is its operator's. What `cluster.toml` declares the bundle is started
 with, the manifest states, or `cluster k8s` refuses it
 ([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4).
 
+*Amended the same day:* one manifest's copy says more than its operator's file
+does, the gateway's. `cluster k8s` writes what the gateway serves beside it, and
+says which that is in an annotation of its pods, so that the cluster makes the
+pod anew once it has changed
+([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md) §4).
+
 Three rules keep this from growing into a platform:
 - **Rendered manifests only.** Cloister runs no Helm, no Kustomize and no
   terraform.

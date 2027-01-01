@@ -14,11 +14,10 @@
 // pods has to make each once the last is gone. A StatefulSet does, and so does a Job
 // whose podReplacementPolicy is Failed. A Deployment does not wait for that.
 
-import { posix } from "node:path";
-
 import { ownMember } from "../../../src/wire/json-object.ts";
-import { documentText, yamlNode } from "../yaml-text.mjs";
+import { indentedYaml as block } from "../yaml-text.mjs";
 import { isObject } from "./manifest-objects.mjs";
+import { mountedAt } from "./manifest-pods.mjs";
 import { ownContainer } from "./manifest-starts.mjs";
 import { STATE_PATH, stateName } from "./state.mjs";
 
@@ -30,8 +29,6 @@ const STATEFUL_SET = Object.freeze({ group: "apps", kind: "StatefulSet" });
 
 const list = (value) => (Array.isArray(value) ? value : []);
 const quoted = (value) => JSON.stringify(value);
-/** What `value` holds by the first of `names`, what that holds by the next, and so on. */
-const within = (value, ...names) => names.reduce((held, name) => ownMember(held, name), value);
 
 /** The access mode by which a cluster lets one pod at a time have a claim. */
 const ONE_POD = "ReadWriteOncePod";
@@ -103,16 +100,15 @@ export function loweredState(bundle, metadata) {
  * claim, where it is one (`claim`), whether its StatefulSet makes that for the pod
  * (`own`), and whether it may not write there (`readOnly`).
  */
-function atStatePath({ object, spec }, container) {
-  const mount = list(container.spec.volumeMounts).find((one) => posix.resolve("/", String(ownMember(one, "mountPath"))) === STATE_PATH);
-  if (mount === undefined) return { has: "nothing" };
-  const volume = ownMember(mount, "name");
-  // A set's own claim is mounted by the name of its template, before a volume of that name.
-  const own = list(ownMember(object.spec, "volumeClaimTemplates")).some((one) => within(one, "metadata", "name") === volume);
-  const source = ownMember(list(spec.volumes).find((one) => ownMember(one, "name") === volume), "persistentVolumeClaim");
-  const claim = own ? `${volume}-${object.metadata?.name}-${within(object.spec, "ordinals", "start") ?? 0}` : ownMember(source, "claimName");
+function atStatePath(pod, container) {
+  const found = mountedAt(pod, container, STATE_PATH);
+  if (found === undefined) return { has: "nothing" };
+  const { mount, name, claimed: own, volume } = found;
+  const { metadata, spec } = pod.object;
+  const source = ownMember(volume, "persistentVolumeClaim");
+  const claim = own ? `${name}-${metadata?.name}-${ownMember(ownMember(spec, "ordinals"), "start") ?? 0}` : ownMember(source, "claimName");
   return {
-    has: claim === undefined ? `volume ${quoted(volume)}, which is no claim,` : `claim ${quoted(claim)}`,
+    has: claim === undefined ? `volume ${quoted(name)}, which is no claim,` : `claim ${quoted(claim)}`,
     claim, own, readOnly: [mount, source].some((one) => ownMember(one, "readOnly") === true),
   };
 }
@@ -133,9 +129,6 @@ function endsFirst({ strategy }) {
   const { maxSurge, maxUnavailable } = ownMember(strategy, "rollingUpdate") ?? {};
   return ownMember(strategy, "type") === "Recreate" || [0, "0%"].includes(maxSurge) || maxUnavailable >= 1 || maxUnavailable === "100%";
 }
-
-/** `value` as YAML, each of its lines indented. */
-const block = (value) => documentText([], yamlNode(value)).trimEnd().replace(/^/gm, "  ");
 
 /**
  * What a bundle's manifest says of the state it declares, held to ADR-0078 §4: its
