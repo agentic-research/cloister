@@ -13,16 +13,15 @@
 //      style/class line naming such a node, and an unquoted bracket inside an
 //      edge label.
 //
-// The parser runs in Node against a jsdom window: mermaid sanitises label
-// text through DOMPurify, which needs one. Nothing is rendered and no browser
-// is started. The earlier version of this file did check 2 only, on two named
-// files, because a real parse was thought to need a browser.
+// Nothing is drawn, so the parser runs in Node with no browser and no stand-in
+// of one.
 //
 // Usage: node lint/mermaid.mjs [file.md ...]
 //   With no files, every tracked markdown file is checked.
 // Exits non-zero on any error; logs file:line context.
 
 import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -44,15 +43,18 @@ export function mermaidBlocks(text) {
   return blocks;
 }
 
+/**
+ * What mermaid's parser is given for DOMPurify. The parser has it take out of
+ * each label what a page must not hold, which it does by a browser's own HTML
+ * parser. No page holds a label here, so each stays as it is written.
+ */
+const AS_WRITTEN = "data:text/javascript,export default { addHook() {}, sanitize: (text) => text };";
+
 let parser;
-/** mermaid's parser, loaded once. It reads `window` and `document` at import. */
+/** mermaid's parser, loaded once. It loads the code of each kind of diagram as it meets one. */
 async function mermaidParser() {
   if (parser) return parser;
-  const { JSDOM } = await import("jsdom");
-  const { window } = new JSDOM("<!doctype html><body></body>");
-  globalThis.window = window;
-  globalThis.document = window.document;
-  for (const name of ["Element", "HTMLElement", "Node", "DOMParser"]) globalThis[name] = window[name];
+  registerHooks({ resolve: (name, context, next) => (name === "dompurify" ? { url: AS_WRITTEN, shortCircuit: true } : next(name, context)) });
   parser = (await import("mermaid")).default;
   return parser;
 }
