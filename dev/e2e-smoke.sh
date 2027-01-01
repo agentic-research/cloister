@@ -113,18 +113,21 @@ MACHE_PID=$!
 
 echo "→ starting cloister wrangler dev on :$CLST_PORT"
 # The settings every launch of the gateway's Worker gives wrangler, read from
-# where they are written (ENV_FILE_SETTINGS,
-# cli/lib/dev/wrangler-env-files.mjs): it binds the files it is named, each as
-# written, and none of the variables of its own process.
+# where they are written. It binds the files it is named, each as written, and
+# none of the variables of its own process (ENV_FILE_SETTINGS,
+# wrangler-env-files.mjs), and its port answers as the Worker alone, unless
+# this shell says otherwise (explorerSetting, wrangler-explorer.mjs).
 WRANGLER_SETTINGS=()
 while IFS= read -r setting; do WRANGLER_SETTINGS+=("$setting"); done < <(
   node --input-type=module -e '
-    const { ENV_FILE_SETTINGS } = await import(process.argv[1]);
-    for (const [name, value] of Object.entries(ENV_FILE_SETTINGS)) console.log(name + "=" + value);
-  ' "$CLOISTER_DIR/cli/lib/dev/wrangler-env-files.mjs"
+    const { ENV_FILE_SETTINGS } = await import(process.argv[1] + "/wrangler-env-files.mjs");
+    const { explorerSetting } = await import(process.argv[1] + "/wrangler-explorer.mjs");
+    const settings = { ...explorerSetting(process.env), ...ENV_FILE_SETTINGS };
+    for (const [name, value] of Object.entries(settings)) console.log(name + "=" + value);
+  ' "$CLOISTER_DIR/cli/lib/dev"
 )
 if [[ ${#WRANGLER_SETTINGS[@]} -eq 0 ]]; then
-  echo "✗ could not read wrangler's settings from $CLOISTER_DIR/cli/lib/dev/wrangler-env-files.mjs"
+  echo "✗ could not read wrangler's settings from $CLOISTER_DIR/cli/lib/dev"
   exit 1
 fi
 # The config wrangler is named, read from where it is written

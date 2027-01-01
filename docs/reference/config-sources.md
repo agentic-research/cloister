@@ -49,6 +49,12 @@ a `--var`. A launch refuses a file with a vault beside it, since a file it
 names can set `DOTENV_KEY` before wrangler reads the next.
 `cli/test/dev/wrangler-env-files.test.mjs` holds this to wrangler's own reader.
 
+Each launch also turns off wrangler's local explorer, a page at the gateway's
+own port that reads and changes the gateway's stores. To have it under
+`task dev`, `cloister dev serve` or `task cluster:dev`, set
+`X_LOCAL_EXPLORER=true` in the shell. A run takes no such setting
+([ADR-0042](../adr/0042-turnkey-harness-dev-run.md)).
+
 Named no file, wrangler chooses: `.dev.vars` when one exists, else `.env` and
 `.env.local`. So what it bound once turned on which files existed: the
 `.dev.vars` a run wrote dropped every value of `.env.local`, the vault's key

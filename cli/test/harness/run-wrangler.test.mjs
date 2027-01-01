@@ -13,7 +13,10 @@
 // something holds, it serves nowhere and ends, which is why a run names each
 // of its own its port. Told where to listen, it listens there alone, whatever
 // the Worker's config says, which is why a run tells each companion Worker,
-// whose config is another repository's (ADR-0078 §5, amended 2026-12-26).
+// whose config is another repository's (ADR-0078 §5, amended 2026-12-26). And
+// with the environment a run states its port answers as the Worker alone, where
+// wrangler left to itself serves its explorer there too (ADR-0042, amended
+// 2027-01-01).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -208,6 +211,47 @@ test("a run's wrangler dev serves its Worker with the environment the run states
 
   // It ends on the run's stop, within the grace a run gives it.
   assert.equal(await stopGroup(child), "ended");
+});
+
+test("a Worker's port answers as the Worker alone under the environment a run states, where wrangler serves its explorer when it is asked to", async (t) => {
+  const { installed, dir, home, worker, dirs } = runDirectories();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Where wrangler serves it: the pinned one at the first, one from 4.177.0 at
+  // the second. The Worker answers every path it is asked for alike.
+  const paths = ["/cdn-cgi/explorer/", "/cdn-cgi/local/explorer/"];
+  /** What a `wrangler dev` started with `env` answers at each path, as a type and a body. */
+  const answers = async (/** @type {Record<string, string>} */ env) => {
+    const [port, inspectorPort] = await freePorts(2);
+    const child = spawn(process.execPath, [
+      installed.bin, "dev", "--config", join(worker, "wrangler.toml"),
+      "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(inspectorPort),
+    ], { cwd: worker, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    let output = "";
+    child.stdout.on("data", (chunk) => { output += chunk; });
+    child.stderr.on("data", (chunk) => { output += chunk; });
+    let exited = false;
+    child.once("exit", () => { exited = true; });
+    try {
+      assert.ok(await firstAnswer(`http://127.0.0.1:${port}/`, 90_000, () => exited), `wrangler dev served the Worker:\n${output}`);
+      return await Promise.all(paths.map(async (path) => {
+        const answer = await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(10_000) });
+        return { type: answer.headers.get("content-type"), body: await answer.text() };
+      }));
+    } finally {
+      await stopGroup(child);
+    }
+  };
+  const ofTheWorker = { type: "application/json", body: "[]" };
+
+  // The operator's shell asks for the explorer, and a run hands that on to none.
+  const env = wranglerEnvironment({ HOME: home, PATH: process.env.PATH ?? "", X_LOCAL_EXPLORER: "true" }, dirs);
+  assert.deepEqual(await answers(env), [ofTheWorker, ofTheWorker]);
+
+  // The control: the same wrangler, asked to, serves its page at one of them.
+  const asked = await answers({ ...env, X_LOCAL_EXPLORER: "true" });
+  const pages = asked.filter(({ type }) => type?.startsWith("text/html"));
+  assert.equal(pages.length, 1, `wrangler ${installed.version} serves its explorer at neither ${paths.join(" nor ")}, or reads another variable: ${JSON.stringify(asked.map(({ type }) => type))}`);
+  assert.deepEqual(asked.filter((answer) => !pages.includes(answer)), [ofTheWorker]);
 });
 
 test("a wrangler dev named a port something holds serves nowhere, says which address it could not bind, and ends", async (t) => {
