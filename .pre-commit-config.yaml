@@ -63,21 +63,6 @@ repos:
         name: task lint (tsc + worker tests + plugin tests)
         entry: task lint
         language: system
-        # Run on any TS/manifest change. Cheap (~2s).
+        # Run on any TS/manifest change.
         types_or: [ts, capnp]
         pass_filenames: false
-
-
-  # ── Mermaid validation: deliberately omitted ──────────────────────────
-  # Investigated 2026-05-09 — the available parsers don't fit a casual
-  # pre-commit use case:
-  #   - @mermaid-js/parser requires the caller to know the exact diagram
-  #     type (graph / flowchart / sequenceDiagram / etc.) and won't
-  #     auto-detect from the block; that's effectively a re-implementation
-  #     of mermaid's own front-matter detection per hook invocation.
-  #   - mermaid-cli (mmdc) bundles puppeteer to render to SVG/PNG —
-  #     order-of-magnitude heavier, and pre-commit hooks shouldn't take
-  #     ≥10s.
-  # GitHub's renderer is the de facto validator: a malformed block
-  # surfaces as a "Unable to render rich display" placeholder. If that
-  # bites we'll revisit (ADR or new bead) with a proper validator.
