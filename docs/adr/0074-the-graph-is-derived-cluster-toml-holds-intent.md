@@ -648,7 +648,9 @@ cannot show that nobody else is: a grant may be made in another module, at a
 wider scope, or by hand. So:
 
 - a row naming the caller's identity is **evidence** for the connection;
-- a row granting everyone **contradicts** a private connection;
+- a row granting everyone **contradicts** a private connection. *Amended
+  2027-01-01:* it is evidence for one into a port that `cluster.toml` lets
+  callers of any kind reach (`expose = "edge"`), since that is what it says;
 - a row for a workload with no declared connection is **undeclared**;
 - no row is **unknown**. It is never read as "refused".
 
@@ -1188,7 +1190,7 @@ own in.
 | A container the operator names, where the inputs do not say which is a workload's main one (`inspect --draft --container`, amendment of 2026-12-03) | built |
 | Edges from addresses and from configuration references | built for Cloud Run |
 | `ingress` beside a port's `expose` | built (`inspect --terraform --dir`) |
-| Access rows (invoker) | compared with declared connections: `evidenced` when the row names the caller's own service account, `contradicted` when the row is public, `undeclared` when a workload is granted with no connection, otherwise `unknown`. Never raises an edge's strength |
+| Access rows (invoker) | compared with declared connections: `evidenced` when the row names the caller's own service account, or is public where the port is too (`expose`), `contradicted` when the row is public and the port is not, `undeclared` when a workload is granted with no connection, otherwise `unknown`. Never raises an edge's strength |
 | Access from member and binding rows, each read with its condition (amendment of 2026-11-26) | built: a conditional grant is `unknown`, never `evidenced` |
 | Addresses in Kubernetes and Knative manifests, held to declared connections | built (`cluster k8s`) |
 | §5.1 Check a hand-written `cluster.toml` against the derived graph | built (`inspect --terraform --dir`) |

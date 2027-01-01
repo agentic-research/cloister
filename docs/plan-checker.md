@@ -283,6 +283,26 @@ connection name and what it runs. Where it writes none, the draft's header says
 why, and what to write by hand. That is so of a plan that makes an instance
 whose configuration states no region.
 
+## Who may call each service
+
+The plan of a Cloud Run service also says who may call it, and whether callers
+from outside reach it. The check holds both to `cluster.toml`, where a draft
+writes each port's `expose` from the service's `ingress`:
+
+| In the plan | In `cluster.toml` | Reported |
+|---|---|---|
+| The invoker role is granted to the service account that a workload runs as | a connection from its bundle | `evidenced` |
+| | no connection | `undeclared` |
+| The role is granted to anyone (`allUsers`), or the check is off (`invoker_iam_disabled`) | a connection into a port with `expose = "cluster"` | `contradicted` |
+| | a connection into a port with `expose = "edge"`, which callers of any kind may reach | `evidenced` |
+| No such grant | a connection | `unknown`, since a grant may be made elsewhere |
+| `ingress` admits the internet | a port with `expose = "cluster"` | `contradicted` |
+| `ingress` keeps callers from outside out | a port with `expose = "edge"` | `contradicted` |
+
+A grant made under a condition is `unknown`, since cloister doesn't evaluate the
+condition. So is an `ingress` that admits a load balancer's callers, since it
+doesn't read what the load balancer serves.
+
 ## What each workload runs
 
 The names differ; what each workload runs does not. That is the bundle,
