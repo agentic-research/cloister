@@ -1,0 +1,151 @@
+{
+  "format_version": "1.0",
+  "values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "google_cloud_run_v2_service.ping",
+          "mode": "managed",
+          "name": "ping",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "value_source": []
+                      }
+                    ],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": [
+              false,
+              false
+            ]
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "id": "projects/made-project/locations/us-central1/services/ping",
+            "ingress": "",
+            "invoker_iam_disabled": false,
+            "location": "us-central1",
+            "name": "ping",
+            "project": "made-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": null,
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "PONG",
+                        "value": "https://pong-333333333333.us-central1.run.app",
+                        "value_source": []
+                      }
+                    ],
+                    "image": "us-docker.pkg.dev/made-project/shop/app:1",
+                    "name": "",
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "service_account": "",
+                "volumes": []
+              }
+            ],
+            "uri": "https://ping-h4sh3dname-uc.a.run.app",
+            "urls": [
+              "https://ping-333333333333.us-central1.run.app",
+              "https://ping-h4sh3dname-uc.a.run.app"
+            ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service.pong",
+          "mode": "managed",
+          "name": "pong",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "value_source": []
+                      }
+                    ],
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "volumes": []
+              }
+            ],
+            "urls": [
+              false,
+              false
+            ]
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "id": "projects/made-project/locations/us-central1/services/pong",
+            "ingress": "",
+            "invoker_iam_disabled": false,
+            "location": "us-central1",
+            "name": "pong",
+            "project": "made-project",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": null,
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "PING",
+                        "value": "https://ping-333333333333.us-central1.run.app",
+                        "value_source": []
+                      }
+                    ],
+                    "image": "us-docker.pkg.dev/made-project/shop/app:1",
+                    "name": "",
+                    "ports": [],
+                    "resources": []
+                  }
+                ],
+                "service_account": "",
+                "volumes": []
+              }
+            ],
+            "uri": "https://pong-h4sh3dname-uc.a.run.app",
+            "urls": [
+              "https://pong-333333333333.us-central1.run.app",
+              "https://pong-h4sh3dname-uc.a.run.app"
+            ]
+          }
+        },
+        {
+          "address": "google_project.made",
+          "mode": "managed",
+          "name": "made",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {},
+          "type": "google_project",
+          "values": {
+            "number": "333333333333",
+            "project_id": "made-project"
+          }
+        }
+      ]
+    }
+  }
+}

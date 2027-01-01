@@ -165,10 +165,10 @@ test("a Worker with no bundle is listed as not in cluster.toml and yields no fin
   assert.ok(!report.findings.some((f) => f.from === "reports"));
 });
 
-test("types with no adapter are counted, not silently dropped; data sources are skipped", () => {
+test("types with no adapter are counted, not silently dropped; a data source that no mapping names is neither read nor counted", () => {
   const { skipped, facts } = importFacts(fixture());
   assert.deepEqual(skipped, { cloudflare_ruleset: 1 });
-  assert.ok(!facts.some((f) => f.type === "cloudflare_zone"));
+  assert.ok(!facts.some((f) => f.address.startsWith("data.")));
   assert.match(renderReport(buildReport(importFacts(fixture()), CLUSTER)), /Not read[\s\S]*1 {2}cloudflare_ruleset/);
 });
 
