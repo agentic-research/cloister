@@ -72,6 +72,7 @@ import { holdCalls, holdCallers, namespacesCalled, refuseWritten } from "./manif
 import { statedNamespace } from "./manifest-scope.mjs";
 import { SERVICE, publishedHostPort, servicesOf, wholeLabel } from "./manifest-services.mjs";
 import { heldStart } from "./manifest-starts.mjs";
+import { heldState } from "./manifest-state.mjs";
 import { tokensIn } from "./manifest-tokens.mjs";
 import { callsOutside, isApiServer } from "./outside.mjs";
 import { needsRoot, rightsKept } from "./privileges.mjs";
@@ -618,8 +619,9 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  *   `unread` are what the containers' own strings say about the graph, and
  *   what of it could not be read (see checkAddresses; `addressNotes` turns
  *   them into the notes `cluster k8s` prints). `startNotes` says what of a
- *   manifest's start of its bundle could not be held to cluster.toml, and what it
- *   withholds (`heldStart`, manifest-starts.mjs). `edgePorts` is each port
+ *   manifest's start of its bundle, and of the state it gives it, could not be held
+ *   to cluster.toml, and what it withholds (`heldStart`, manifest-starts.mjs, and
+ *   `heldState`, manifest-state.mjs). `edgePorts` is each port
  *   with `expose = "edge"`, but for one a microvm bundle dials, with the callers
  *   its bundle's manifest admits to it (`edgeNotes`, manifest-policies.mjs), and
  *   `published` each node port that a Service states for such a port. `images`
@@ -969,22 +971,23 @@ export function lowerK8s({ cluster: parsed, lock = {}, env, readManifest }) {
       content: yamlDocs([callsOf(b)]),
     });
   }
-  // What each bundle's manifest asks for, what its pods keep and hold, and what it
-  // starts, held to what the bundle declares. Its program answers a port that a
-  // Service carries where that sends it, and any other at the number the bundle gives it.
+  // What each bundle's manifest asks for, what its pods keep and hold, what it starts
+  // and the state it gives that, held to what the bundle declares. Its program answers
+  // a port that a Service carries where that sends it, and any other at the number the
+  // bundle gives it.
   const startNotes = [];
   holdManifests([...placed, ...knative].map((b) => {
     const info = inspected.get(b.name);
     const ports = b.ports.filter((p) => !isSocketPort(p)).flatMap((p) => (info?.podPorts.has(p.name) ? info.numbersIn(p.name) : [p.listen]));
     const { namespace = b.name, service } = checked.find((k) => k.bundle === b.name) ?? {};
     const needs = { root: needsRoot(b), rights: rightsKept({ root: needsRoot(b), ports }) };
-    const { differs, notes } = heldStart(parsed.bundles.find(({ name }) => name === b.name), {
-      cluster: parsed, lock, env, needs, pods: found.pods.get(b.name), reaches: (address) => found.reaches(b.name, address), dialled: found.dialled,
-    });
-    startNotes.push(...notes);
+    const [declared, pods, own] = [parsed.bundles.find(({ name }) => name === b.name), found.pods.get(b.name), ownFiles.get(b.name) ?? manifests.get(b.name)];
+    const start = heldStart(declared, { cluster: parsed, lock, env, needs, pods, reaches: (address) => found.reaches(b.name, address), dialled: found.dialled });
+    const state = heldState(declared, { env, pods, files: own });
+    startNotes.push(...start.notes, ...state.notes);
     return {
-      name: b.name, kind: placementFor(b, env), namespace, publishes: b.ports.some((p) => p.expose === "edge") ? service : undefined, ...needs, differs,
-      callsApi: serviceEdges.some((e) => e.dialer === b.name && isApiServer(e.service)), files: ownFiles.get(b.name) ?? manifests.get(b.name),
+      name: b.name, kind: placementFor(b, env), namespace, publishes: b.ports.some((p) => p.expose === "edge") ? service : undefined, ...needs,
+      callsApi: serviceEdges.some((e) => e.dialer === b.name && isApiServer(e.service)), files: own, differs: start.differs, unkept: state.differs,
     };
   }), env);
   // Where each written directory is applied: a kubernetes bundle in the

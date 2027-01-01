@@ -7,13 +7,14 @@
 // what must outlive a run. Every placement provides it or refuses by name;
 // nothing starts the bundle without it, and nothing drops the declaration.
 // This file is the declaration; how each placement gives the state is its
-// driver's: compose mounts a volume (compose-state.mjs), a launch plan for a
-// microvm or process refuses until the host runtime can give one
-// (commands/runtime-plan.mjs), and every other placement is refused here,
-// when cluster.toml is parsed (assertStates).
+// driver's: compose mounts a volume (compose-state.mjs), Kubernetes a claim
+// (manifest-state.mjs), a launch plan for a microvm or process refuses until
+// the host runtime can give one (commands/runtime-plan.mjs), and every other
+// placement is refused here, when cluster.toml is parsed (assertStates).
 //
 // The name is the state's, not the bundle's: renaming the bundle keeps its
-// state, and a new name starts empty. A perTenant bundle keeps one per
+// state, but on Kubernetes, where a bundle's claim is in a namespace of the
+// bundle's name. A new name starts empty. A perTenant bundle keeps one per
 // tenant, "<state>-<tenant>" (tenantStateName).
 //
 // It replaces a rule that gave state by name: compose mounted a store into
@@ -32,7 +33,7 @@ import { dnsLabelProblem } from "./names.mjs";
 export const STATE_PATH = "/data";
 
 /** The placements that give a bundle its declared state (or, for microvm, refuse it by name in the plan). */
-export const STATE_PLACEMENTS = Object.freeze(["compose", "microvm"]);
+export const STATE_PLACEMENTS = Object.freeze(["compose", "microvm", "kubernetes"]);
 
 /**
  * The bundle the retired rule mounted a store into by its name. Read only to
@@ -106,7 +107,7 @@ export function assertStates(bundles) {
       if (STATE_PLACEMENTS.includes(placement.kind)) continue;
       throw new Error(
         `bundle ${name} declares state = ${JSON.stringify(state)}, and its "${placement.kind}" placement for env ` +
-          `${JSON.stringify(placement.env)} does not give it one: only ${STATE_PLACEMENTS.map((k) => `"${k}"`).join(" and ")} ` +
+          `${JSON.stringify(placement.env)} does not give it one: of the placements, ${STATE_PLACEMENTS.map((k) => `"${k}"`).join(", ")} ` +
           `present a bundle's state at ${STATE_PATH} (ADR-0078 §4). Refusing rather than placing the bundle where what it ` +
           `keeps would end with each run`,
       );

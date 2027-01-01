@@ -8,22 +8,153 @@ permissions:
 jobs:
   newest:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
     - name: files
       run: |
-        cat > /tmp/state3.sh <<'END_OF_FILE'
-        # What a storage driver's volume is to a pod's group, and more of how one pod at a time has a claim.
+        mkdir -p /tmp/s4
+        cat > /tmp/s4/jobs.sh <<'END_OF_FILE'
+        # Whether a Job whose pod is deleted runs two at once on one claim: by its default, and where it waits for the last to end.
         set +e
-        K="kubectl --context kind-known"
-        IMAGE=docker.io/library/busybox:1.37
-        say() { echo; echo "== $*"; }
+        K="kubectl --context kind-known"; IMAGE=docker.io/library/busybox:1.37
         indent() { sed 's/^/  /' | cut -c1-420; }
-        $K version 2>/dev/null | grep Server | indent
         for n in 1 2 3; do docker pull -q $IMAGE > /dev/null && break; sleep 3; done
         kind load docker-image --name known $IMAGE > /dev/null 2>&1 || true
-        # The driver: its plugin, what registers it with the kubelet, and what makes its volumes.
-        cat > /tmp/driver.yaml <<'END'
+        cat > /tmp/program.sh <<'EOF'
+        trap '' TERM
+        while true; do read up rest < /proc/uptime; echo "$up $POD" >> /data/log; sleep 0.2; done
+        EOF
+        job() { # <namespace> <the spec's other fields, flow text>
+          $K create namespace "$1" > /dev/null
+          { printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: kept, namespace: "%s"}\nspec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}\n---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: program, namespace: "%s"}\ndata:\n  run.sh: |\n' "$1" "$1"; sed 's/^/    /' /tmp/program.sh
+            printf -- '---\napiVersion: batch/v1\nkind: Job\nmetadata: {name: app, namespace: "%s"}\nspec: {%stemplate: {metadata: {labels: {app: app}}, spec: {restartPolicy: Never, terminationGracePeriodSeconds: 25, containers: [{name: app, image: "%s", command: [sh, /program/run.sh], env: [{name: POD, valueFrom: {fieldRef: {fieldPath: metadata.uid}}}], volumeMounts: [{name: state, mountPath: /data}, {name: program, mountPath: /program}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: kept}}, {name: program, configMap: {name: program}}]}}}\n' "$1" "$2" "$IMAGE"; } | $K apply -f - 2>&1 | grep -v "created$" | indent
+        }
+        job default ""; job waits "podReplacementPolicy: Failed, "
+        for n in default waits; do $K -n $n wait --for=condition=Ready pod -l app=app --timeout=90s 2>&1 | tail -1 | grep -v "condition met" | indent; done; sleep 2
+        for n in default waits; do $K -n $n delete pod -l app=app --wait=false > /dev/null 2>&1; done; sleep 48
+        echo "== a Job's pod, which takes 25 s to end, deleted while it runs; its claim ReadWriteOnce"
+        for n in default waits; do
+          one=$($K -n "$n" get pods -l app=app --field-selector=status.phase=Running --sort-by=.metadata.creationTimestamp -o name | tail -1)
+          $K -n "$n" exec "$one" -- cat /data/log 2>/dev/null | awk -v of="$n" '
+            !($2 in first) { first[$2] = $1; order[++n] = $2 } { last[$2] = $1 }
+            END { printf "%s: %d pod(s) wrote", of, n
+                  for (i = 2; i <= n; i++) { a = order[i-1]; b = order[i]; gap = first[b] - last[a]; printf "; %s", (gap < 0 ? sprintf("TWO AT ONCE for %.1f s", -gap) : sprintf("the next began %.1f s after the last", gap)) }
+                  print "" }' | indent
+          $K -n "$n" get job app -o jsonpath='podReplacementPolicy {.spec.podReplacementPolicy}' | indent; echo
+        done
+        true
+        END_OF_FILE
+        cat > /tmp/s4/state4.sh <<'END_OF_FILE'
+        # A bundle's state by cloister's own commands, on a cluster whose default class gives each claim a directory of root's.
+        set +e
+        ROOT=$1; H=$(dirname "$0"); T=/tmp/t; mkdir -p $T
+        C="node $ROOT/bin/cloister.mjs"; K="kubectl --context kind-known"
+        say() { echo; echo "== $*"; }
+        indent() { sed 's/^/  /' | cut -c1-520; }
+        $K version 2>/dev/null | grep Server | indent
+        $K annotate storageclass standard storageclass.kubernetes.io/is-default-class=false --overwrite > /dev/null
+        $K apply -f "$H/driver.yaml" 2>&1 | grep -v "created$" | indent
+        $K -n driver wait --for=condition=Ready pod/driver --timeout=120s 2>&1 | tail -1 | indent
+        mkdir -p $T/notes-image; printf 'FROM docker.io/library/busybox:1.37\nUSER 65532\nCMD ["sh", "-c", "mkdir -p /data/own && chmod 700 /data/own && echo began >> /data/own/log && exec sleep 3600"]\n' > $T/notes-image/Dockerfile
+        docker build -q -t localhost/notes:1 $T/notes-image > /dev/null 2>&1
+        for i in docker.io/library/postgres:17 docker.io/library/redis:7; do for n in 1 2 3; do docker pull -q $i > /dev/null 2>&1 && break; sleep 3; done; done
+        for i in docker.io/library/postgres:17 docker.io/library/redis:7 localhost/notes:1; do kind load docker-image --name known $i > /dev/null 2>&1; done
+        bundle() { # <directory> <name> <image> <the external facet's other lines> [port and env, whole tables]
+          mkdir -p "$1"
+          [ -f "$1/cluster.toml" ] || printf '[metadata]\nname = "orders"\nversion = "0.0.1"\n' > "$1/cluster.toml"
+          printf '\n[[bundles]]\nname = "%s"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\nimage = "%s"\n%b\n%b\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "%s.yaml"\n' "$2" "$3" "$4" "$5" "$2" >> "$1/cluster.toml"
+        }
+        SQL='\n[[bundles.external.env]]\nname = "PGDATA"\nvalue = "/data/pgdata"\n\n[[bundles.external.env]]\nname = "POSTGRES_HOST_AUTH_METHOD"\nvalue = "trust"\n\n[[bundles.ports]]\nname = "sql"\nport = 5432\nappProtocol = "art.postgres"\nexpose = "cluster"\n'
+        database() { rm -f "$1/cluster.toml"; bundle "$1" "$2" docker.io/library/postgres:17 "needsRoot = true\n$3" "$SQL$4"; }
+        lower() { $C cluster lower --dir "$1" --env local > $T/said 2>&1; echo "  cluster lower ended $?"; grep -v "wrote\|next:" $T/said | indent; }
+        k8s() { $C cluster k8s --dir "$1" --env local --out "$1/out" --fail-on unknown > $T/said 2>&1; echo "  cluster k8s ended $?"; grep -v "wrote" $T/said | grep -v "kubectl\|apply.sh\|leftovers.sh\|kind create\|on a new kind" | indent; }
+        apply() { sh "$1/out/apply.sh" --context kind-known > $T/said 2>&1; echo "  apply.sh ended $?"; grep -v "unchanged" $T/said | indent; }
+        ready() { # <namespace> <what answers>
+          for n in $(seq 60); do $K -n "$1" exec "$2" -- pg_isready -q -h 127.0.0.1 2>/dev/null && return; sleep 1; done; echo "  $1 does not answer"; $K -n "$1" get pods,pvc 2>&1 | indent; $K -n "$1" logs "$2" --tail=5 2>&1 | indent
+        }
+        sql() { $K -n "$1" exec "$2" -- psql -qAt -U postgres -h 127.0.0.1 -c "$3" 2>&1 | indent; }
+        gone() { $K -n "$1" delete pod -l app.kubernetes.io/name="$1" > /dev/null 2>&1; }
+        pods() { $K -n "$1" get deployments,statefulsets,pods,pvc --no-headers 2>&1 | awk '{print $1, $2, $3}' | indent; }
+
+        say "a database with no state, its pod deleted"
+        D=$T/orders; database $D db ""; lower $D; k8s $D; apply $D; ready db deploy/db
+        sql db deploy/db "create table kept (note text); insert into kept values ('before')"; gone db; ready db deploy/db; sql db deploy/db "select * from kept"
+        say "the state declared, and the manifest as it was"
+        database $D db 'state = "orders"\n'; k8s $D
+        say "the manifest removed and lowered again"
+        rm $D/db.yaml; lower $D; k8s $D; apply $D; $K -n db rollout status deployment/db --timeout=90s 2>&1 | tail -1 | indent; ready db deploy/db; pods db
+        sql db deploy/db "create table kept (note text); insert into kept values ('first')"; gone db; ready db deploy/db; echo "  after its pod was deleted:"; sql db deploy/db "select * from kept"
+        say "a variable changed in cluster.toml, and the manifest lowered again"
+        database $D db 'state = "orders"\n' '\n[[bundles.external.env]]\nname = "LEVEL"\nvalue = "two"\n'; python3 - "$D/cluster.toml" <<'PY'
+        import sys
+        t = open(sys.argv[1]).read()
+        # An env row belongs before the ports, in its bundle's external facet.
+        row = '\n[[bundles.external.env]]\nname = "LEVEL"\nvalue = "two"\n'
+        open(sys.argv[1], "w").write(t.replace(row, "").replace("\n[[bundles.ports]]", row + "\n[[bundles.ports]]"))
+        PY
+        rm $D/db.yaml; lower $D; k8s $D; apply $D; $K -n db rollout status deployment/db --timeout=90s 2>&1 | tail -1 | indent; ready db deploy/db
+        sql db deploy/db "insert into kept values ('second'); select * from kept"; echo "  LEVEL is $($K -n db exec deploy/db -- printenv LEVEL)"
+        echo "  its directory: $($K -n db exec deploy/db -- ls -ldn /data /data/pgdata | awk '{print $1, $3, $4, $NF}' | tr '\n' ';')"
+        say "the bundle renamed: its namespace is another, and its claim"
+        V=$($K get pv -o jsonpath='{range .items[?(@.spec.claimRef.name=="orders")]}{.metadata.name}{end}')
+        $K patch pv "$V" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}' 2>&1 | indent
+        rm -r $D; database $D store 'state = "orders"\n'; lower $D; k8s $D
+        echo "  left on the cluster: $(sh $D/out/leftovers.sh --context kind-known 2>&1)"
+        $K delete namespace db 2>&1 | indent
+        $K patch pv "$V" -p '{"spec":{"claimRef":{"namespace":"store","name":"orders","uid":null,"resourceVersion":null}}}' 2>&1 | indent
+        apply $D; $K -n store rollout status deployment/store --timeout=90s 2>&1 | tail -1 | indent; ready store deploy/store; echo "  what it keeps, by $($K -n store get pvc orders -o jsonpath='{.spec.volumeName}') (was $V):"; sql store deploy/store "select * from kept"
+        say "an operator's own claim, of one node's pods, in a Deployment: as it runs before the state is declared"
+        D=$T/old; database $D old ""; lower $D; node "$H/edit.mjs" "$ROOT" $D/old.yaml by-hand; k8s $D; apply $D; ready old deploy/old; sql old deploy/old "create table kept (note text); insert into kept values ('by hand')"
+        say "its state declared by the claim's name"
+        database $D old 'state = "db-data"\n'; k8s $D
+        say "what that says, followed: a StatefulSet, and the Deployment deleted first"
+        node "$H/edit.mjs" "$ROOT" $D/old.yaml set; k8s $D; $K -n old delete deployment old 2>&1 | indent; apply $D; $K -n old rollout status statefulset/old --timeout=90s 2>&1 | tail -1 | indent; ready old old-0; pods old; sql old old-0 "select * from kept"; gone old; ready old old-0; echo "  after its pod was deleted:"; sql old old-0 "select * from kept"
+        say "redis, and a program whose image names a user that is not root"
+        D=$T/two; rm -rf $D; bundle $D cache docker.io/library/redis:7 'needsRoot = true\nstate = "cache"\n' '\n[[bundles.ports]]\nname = "redis"\nport = 6379\nappProtocol = "art.tcp"\nexpose = "cluster"\n'
+        bundle $D notes localhost/notes:1 'state = "notes"\n' ''
+        lower $D; k8s $D; apply $D; for n in cache notes; do $K -n $n rollout status deployment/$n --timeout=90s 2>&1 | tail -1 | indent; done; sleep 2
+        $K -n cache exec deploy/cache -- redis-cli set note kept 2>&1 | indent; gone cache; gone notes; for n in cache notes; do $K -n $n rollout status deployment/$n --timeout=90s > /dev/null 2>&1; done; sleep 3
+        echo "  redis, after its pod was deleted: $($K -n cache exec deploy/cache -- redis-cli get note 2>&1)"
+        echo "  notes, after its pod was deleted: $($K -n notes exec deploy/notes -- sh -c 'id -u; id -G; ls -ldn /data /data/own; cat /data/own/log' 2>&1 | tr '\n' ';')"
+        true
+        END_OF_FILE
+        cat > /tmp/s4/edit.mjs <<'END_OF_FILE'
+        // Edits a manifest as its operator would. Arguments: the checkout, the file, and which edit.
+        import { createRequire } from "node:module";
+        import { readFileSync, writeFileSync } from "node:fs";
+        const [root, file, which, claim = "db-data"] = process.argv.slice(2);
+        const { parseAllDocuments, stringify } = createRequire(`${root}/package.json`)("yaml");
+        const docs = parseAllDocuments(readFileSync(file, "utf8")).map((d) => d.toJS()).filter(Boolean);
+        const workload = docs.find((o) => o.spec?.template);
+        if (which === "by-hand") {
+          // A claim of its operator's, which one node's pods may have, and a Deployment that has it.
+          const pod = workload.spec.template.spec;
+          pod.volumes = [{ name: "files", persistentVolumeClaim: { claimName: claim } }];
+          pod.containers[0].volumeMounts = [{ name: "files", mountPath: "/data" }];
+          docs.unshift({ apiVersion: "v1", kind: "PersistentVolumeClaim", metadata: { name: claim, namespace: workload.metadata.namespace }, spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: "1Gi" } } } });
+        } else if (which === "set") {
+          workload.kind = "StatefulSet";
+          delete workload.spec.strategy;
+        } else throw new Error(which);
+        writeFileSync(file, docs.map((d) => stringify(d)).join("---\n"));
+        END_OF_FILE
+        cat > /tmp/s4/driver.yaml <<'END_OF_FILE'
         apiVersion: storage.k8s.io/v1
         kind: CSIDriver
         metadata: {name: hostpath.csi.k8s.io}
@@ -31,7 +162,7 @@ jobs:
         ---
         apiVersion: storage.k8s.io/v1
         kind: StorageClass
-        metadata: {name: driven}
+        metadata: {name: driven, annotations: {storageclass.kubernetes.io/is-default-class: "true"}}
         provisioner: hostpath.csi.k8s.io
         parameters: {csi.storage.k8s.io/fstype: ext4}
         reclaimPolicy: Delete
@@ -81,112 +212,165 @@ jobs:
             - {name: plugins, hostPath: {path: /var/lib/kubelet/plugins, type: Directory}}
             - {name: data, hostPath: {path: /var/lib/csi-hostpath-data, type: DirectoryOrCreate}}
             - {name: dev, hostPath: {path: /dev, type: Directory}}
-        END
-        $K apply -f /tmp/driver.yaml 2>&1 | grep -v "created$" | indent
-        $K -n driver wait --for=condition=Ready pod/driver --timeout=120s 2>&1 | tail -1 | indent
-        $K -n driver get pod driver -o jsonpath='{range .status.containerStatuses[*]}{.name}{" "}{.state}{"\n"}{end}' | cut -c1-200 | indent
-        claim() { # <namespace> <access mode> [class]
-          printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: kept, namespace: "%s"}\nspec: {%saccessModes: ["%s"], resources: {requests: {storage: 1Gi}}}\n' "$1" "${3:+storageClassName: $3, }" "$2"
-        }
-        LOOK='id -u; id -G; ls -ldn /data; touch /data/file && echo wrote; ls -ln /data; sleep 3600'
-        looker() { # <namespace> <access mode> <pod's securityContext, flow text>
-          $K create namespace "$1" > /dev/null
-          { claim "$1" "$2" driven; printf -- '---\napiVersion: v1\nkind: Pod\nmetadata: {name: look, namespace: "%s"}\nspec: {terminationGracePeriodSeconds: 1, securityContext: %s, containers: [{name: app, image: "%s", command: [sh, -c, "%s"], volumeMounts: [{name: state, mountPath: /data}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: kept}}]}\n' "$1" "$3" "$IMAGE" "$LOOK"; } | $K apply -f - 2>&1 | grep -v "created$" | indent
-        }
-        GROUP='{runAsUser: 65532, runAsGroup: 65532, fsGroup: 2000, fsGroupChangePolicy: OnRootMismatch}'; NONE='{runAsUser: 65532, runAsGroup: 65532}'
-        say "the kubelet, a pod's group and a driver's volume, where the driver states no policy: $($K get csidriver hostpath.csi.k8s.io -o jsonpath='{.spec.fsGroupPolicy}')"
-        looker driven-rwop ReadWriteOncePod "$GROUP"; looker driven-rwo ReadWriteOnce "$GROUP"; looker driven-rwx ReadWriteMany "$GROUP"; looker driven-none ReadWriteOncePod "$NONE"
-        for n in driven-rwop driven-rwo driven-rwx driven-none; do $K -n $n wait --for=condition=Ready pod/look --timeout=60s 2>&1 | tail -1 | grep -v "condition met" | indent; done; sleep 2
-        for n in driven-rwop driven-rwo driven-rwx driven-none; do echo "-- $n: $($K -n $n get pvc kept -o jsonpath='{.status.phase} {.spec.accessModes}')"; $K -n $n logs look 2>&1 | indent; done
-        # The program: says that it runs, every fifth of a second, in the state, by its pod's own id, and hears no stop.
-        cat > /tmp/program.sh <<'END'
-        trap '' TERM
-        while true; do read up rest < /proc/uptime; echo "$up $POD" >> /data/log; sleep 0.2; done
-        END
-        pod() { # <namespace> <state: yes or no> <restart policy> [command, flow text]
-          local volumes="{name: program, configMap: {name: program}}" mounts="{name: program, mountPath: /program}"
-          [ "$2" = yes ] && { volumes="$volumes, {name: state, persistentVolumeClaim: {claimName: kept}}"; mounts="$mounts, {name: state, mountPath: /data}"; }
-          [ "$2" = no ] && { volumes="$volumes, {name: state, emptyDir: {}}"; mounts="$mounts, {name: state, mountPath: /data}"; }
-          printf '{metadata: {labels: {app: app}}, spec: {restartPolicy: %s, terminationGracePeriodSeconds: 5, containers: [{name: app, image: "%s", command: %s, env: [{name: POD, valueFrom: {fieldRef: {fieldPath: metadata.uid}}}], volumeMounts: [%s]}], volumes: [%s]}}' "$3" "$IMAGE" "${4:-[sh, /program/run.sh]}" "$mounts" "$volumes"
-        }
-        program() { printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: program, namespace: "%s"}\ndata:\n  run.sh: |\n' "$1"; sed 's/^/    /' /tmp/program.sh; echo ---; }
-        deployment() { program "$1"; printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: app, namespace: "%s"}\nspec: {replicas: 1, %sselector: {matchLabels: {app: app}}, template: %s}\n' "$1" "$3" "$(pod "$1" "$2" Always)"; }
-        job() { program "$1"; printf 'apiVersion: batch/v1\nkind: Job\nmetadata: {name: app, namespace: "%s"}\nspec: {backoffLimit: 4, template: %s}\n' "$1" "$(pod "$1" yes Never "$2")"; }
-        made() { grep -v "created$\|unchanged$\|configured$" | indent; }
-        start() { $K create namespace "$1" > /dev/null; claim "$1" "$2" | $K apply -f - 2>&1 | made; }
-        start surge0 ReadWriteOncePod; deployment surge0 yes "strategy: {rollingUpdate: {maxSurge: 0}}, " | $K apply -f - 2>&1 | made
-        start down1 ReadWriteOncePod; deployment down1 yes "strategy: {rollingUpdate: {maxUnavailable: 1}}, " | $K apply -f - 2>&1 | made
-        start gains ReadWriteOncePod; deployment gains no "" | $K apply -f - 2>&1 | made
-        start job-rwop ReadWriteOncePod; job job-rwop "" | $K apply -f - 2>&1 | made
-        start job-rwo ReadWriteOnce; job job-rwo "" | $K apply -f - 2>&1 | made
-        start again ReadWriteOncePod; job again '[sh, -c, "echo began >> /data/log; [ $(wc -l < /data/log) -ge 3 ]"]' | $K apply -f - 2>&1 | made
-        for n in surge0 down1 gains job-rwop job-rwo; do $K -n $n wait --for=condition=Ready pod -l app=app --timeout=90s 2>&1 | tail -1 | grep -v "condition met" | indent; done; sleep 2
-        who() { # <namespace> <what was done>
-          local one; one=$($K -n "$1" get pods -l app=app --field-selector=status.phase=Running --sort-by=.metadata.creationTimestamp -o name | tail -1)
-          $K -n "$1" exec "$one" -- cat /data/log 2>/dev/null | awk -v of="$1" -v done="$2" '
-            !($2 in first) { first[$2] = $1; order[++n] = $2 } { last[$2] = $1 }
-            END { printf "%s, %s: %d pod(s) wrote", of, done, n
-                  for (i = 2; i <= n; i++) { a = order[i-1]; b = order[i]; gap = first[b] - last[a]; printf "; %s", (gap < 0 ? sprintf("TWO AT ONCE for %.1f s", -gap) : sprintf("the next began %.1f s after the last", gap)) }
-                  print "" }' | indent
-        }
-        say "a rolling update that makes no second pod first, and one that may end its pod first"
-        for n in surge0 down1; do $K -n $n set env deployment/app ROUND=2 > /dev/null; done
-        deployment gains yes "strategy: {type: Recreate}, " | $K apply -f - 2>&1 | made
-        for n in job-rwop job-rwo; do $K -n $n delete pod -l app=app --wait=false > /dev/null 2>&1; done; sleep 18
-        for n in surge0 down1; do who $n "changed"; $K -n $n rollout status deployment/app --timeout=5s 2>&1 | tail -1 | indent; done
-        say "a Deployment that ran with no state is given one, and Recreate"
-        $K -n gains get pods,replicasets --no-headers 2>&1 | indent; who gains "given its state"
-        say "a Job's pod deleted while it runs"
-        for n in job-rwop job-rwo; do who $n "deleted"; done
-        say "a Job whose program fails twice, its state a claim of one pod"
-        $K -n again get pods,jobs --no-headers 2>&1 | indent
-        say "another pod that asks for the claim of a program that runs"
-        printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: other, namespace: gains}\nspec: {terminationGracePeriodSeconds: 1, containers: [{name: app, image: "%s", command: [sleep, "3600"], volumeMounts: [{name: state, mountPath: /data}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: kept}}]}\n' "$IMAGE" | $K apply -f - 2>&1 | made
-        sleep 4; $K -n gains get pod other --no-headers 2>&1 | indent; $K -n gains get pod other -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].message}' | indent; echo
-        say "what an image ships where its state is given"
-        mkdir -p /tmp/shipped; printf 'FROM %s\nRUN mkdir -p /data && echo shipped > /data/from-the-image && chown -R 65532:65532 /data\n' "$IMAGE" > /tmp/shipped/Dockerfile
-        docker build -q -t localhost/shipped:1 /tmp/shipped > /dev/null 2>&1; kind load docker-image --name known localhost/shipped:1 > /dev/null 2>&1
-        echo "-- docker, a new named volume"; docker run --rm -v fresh:/data localhost/shipped:1 ls -ln /data 2>&1 | indent
-        docker save localhost/shipped:1 2>/dev/null | podman load -q > /dev/null 2>&1; echo "-- podman, a new named volume"; podman run --rm -v fresh:/data localhost/shipped:1 ls -ln /data 2>&1 | indent
-        start shipped ReadWriteOncePod
-        printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: look, namespace: shipped}\nspec: {restartPolicy: Never, containers: [{name: app, image: "localhost/shipped:1", imagePullPolicy: Never, command: [sh, -c, "ls -ln /data; echo end"], volumeMounts: [{name: state, mountPath: /data}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: kept}}]}\n' | $K apply -f - 2>&1 | made
-        $K -n shipped wait --for=jsonpath='{.status.phase}'=Succeeded pod/look --timeout=60s > /dev/null 2>&1; echo "-- Kubernetes, a new claim"; $K -n shipped logs look 2>&1 | indent
-        say "a volume that is there already, and the claim of one pod"
-        volume() { # <name> <access modes, flow text>
-          docker exec known-control-plane mkdir -p "/var/own/$1"
-          printf 'apiVersion: v1\nkind: PersistentVolume\nmetadata: {name: "%s"}\nspec: {capacity: {storage: 1Gi}, accessModes: %s, persistentVolumeReclaimPolicy: Retain, claimRef: {apiVersion: v1, kind: PersistentVolumeClaim, namespace: "%s", name: kept}, local: {path: "/var/own/%s"}, nodeAffinity: {required: {nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [known-control-plane]}]}]}}}\n' "$1" "$2" "$1" "$1" | $K apply -f - 2>&1 | indent
-        }
-        volume both '[ReadWriteOnce, ReadWriteOncePod]'; volume one '[ReadWriteOncePod]'
-        start one ReadWriteOncePod; deployment one yes "strategy: {type: Recreate}, " | $K apply -f - 2>&1 | made
-        $K -n one wait --for=condition=Ready pod -l app=app --timeout=60s 2>&1 | tail -1 | indent; $K -n one get pvc --no-headers 2>&1 | indent
-        say "a set's own claims"
-        $K create namespace own > /dev/null
-        printf 'apiVersion: apps/v1\nkind: StatefulSet\nmetadata: {name: orders, namespace: own}\nspec: {ordinals: {start: 3}, selector: {matchLabels: {app: app}}, volumeClaimTemplates: [{metadata: {name: data}, spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}}], template: {metadata: {labels: {app: app}}, spec: {containers: [{name: app, image: "%s", command: [sleep, "3600"], volumeMounts: [{name: data, mountPath: /data}]}]}}}\n' "$IMAGE" | $K apply -f - 2>&1 | made
-        sleep 6; $K -n own get pods,pvc --no-headers 2>&1 | indent
-        true
         END_OF_FILE
-    - name: ask
+    - name: cluster
       run: |
         kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-        bash /tmp/state3.sh
+    - name: state
+      run: |
+        bash /tmp/s4/state4.sh "$PWD"
+    - name: jobs
+      run: |
+        bash /tmp/s4/jobs.sh
   older:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
     - name: files
       run: |
-        cat > /tmp/state3.sh <<'END_OF_FILE'
-        # What a storage driver's volume is to a pod's group, and more of how one pod at a time has a claim.
+        mkdir -p /tmp/s4
+        cat > /tmp/s4/jobs.sh <<'END_OF_FILE'
+        # Whether a Job whose pod is deleted runs two at once on one claim: by its default, and where it waits for the last to end.
         set +e
-        K="kubectl --context kind-known"
-        IMAGE=docker.io/library/busybox:1.37
-        say() { echo; echo "== $*"; }
+        K="kubectl --context kind-known"; IMAGE=docker.io/library/busybox:1.37
         indent() { sed 's/^/  /' | cut -c1-420; }
-        $K version 2>/dev/null | grep Server | indent
         for n in 1 2 3; do docker pull -q $IMAGE > /dev/null && break; sleep 3; done
         kind load docker-image --name known $IMAGE > /dev/null 2>&1 || true
-        # The driver: its plugin, what registers it with the kubelet, and what makes its volumes.
-        cat > /tmp/driver.yaml <<'END'
+        cat > /tmp/program.sh <<'EOF'
+        trap '' TERM
+        while true; do read up rest < /proc/uptime; echo "$up $POD" >> /data/log; sleep 0.2; done
+        EOF
+        job() { # <namespace> <the spec's other fields, flow text>
+          $K create namespace "$1" > /dev/null
+          { printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: kept, namespace: "%s"}\nspec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}\n---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: program, namespace: "%s"}\ndata:\n  run.sh: |\n' "$1" "$1"; sed 's/^/    /' /tmp/program.sh
+            printf -- '---\napiVersion: batch/v1\nkind: Job\nmetadata: {name: app, namespace: "%s"}\nspec: {%stemplate: {metadata: {labels: {app: app}}, spec: {restartPolicy: Never, terminationGracePeriodSeconds: 25, containers: [{name: app, image: "%s", command: [sh, /program/run.sh], env: [{name: POD, valueFrom: {fieldRef: {fieldPath: metadata.uid}}}], volumeMounts: [{name: state, mountPath: /data}, {name: program, mountPath: /program}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: kept}}, {name: program, configMap: {name: program}}]}}}\n' "$1" "$2" "$IMAGE"; } | $K apply -f - 2>&1 | grep -v "created$" | indent
+        }
+        job default ""; job waits "podReplacementPolicy: Failed, "
+        for n in default waits; do $K -n $n wait --for=condition=Ready pod -l app=app --timeout=90s 2>&1 | tail -1 | grep -v "condition met" | indent; done; sleep 2
+        for n in default waits; do $K -n $n delete pod -l app=app --wait=false > /dev/null 2>&1; done; sleep 48
+        echo "== a Job's pod, which takes 25 s to end, deleted while it runs; its claim ReadWriteOnce"
+        for n in default waits; do
+          one=$($K -n "$n" get pods -l app=app --field-selector=status.phase=Running --sort-by=.metadata.creationTimestamp -o name | tail -1)
+          $K -n "$n" exec "$one" -- cat /data/log 2>/dev/null | awk -v of="$n" '
+            !($2 in first) { first[$2] = $1; order[++n] = $2 } { last[$2] = $1 }
+            END { printf "%s: %d pod(s) wrote", of, n
+                  for (i = 2; i <= n; i++) { a = order[i-1]; b = order[i]; gap = first[b] - last[a]; printf "; %s", (gap < 0 ? sprintf("TWO AT ONCE for %.1f s", -gap) : sprintf("the next began %.1f s after the last", gap)) }
+                  print "" }' | indent
+          $K -n "$n" get job app -o jsonpath='podReplacementPolicy {.spec.podReplacementPolicy}' | indent; echo
+        done
+        true
+        END_OF_FILE
+        cat > /tmp/s4/state4.sh <<'END_OF_FILE'
+        # A bundle's state by cloister's own commands, on a cluster whose default class gives each claim a directory of root's.
+        set +e
+        ROOT=$1; H=$(dirname "$0"); T=/tmp/t; mkdir -p $T
+        C="node $ROOT/bin/cloister.mjs"; K="kubectl --context kind-known"
+        say() { echo; echo "== $*"; }
+        indent() { sed 's/^/  /' | cut -c1-520; }
+        $K version 2>/dev/null | grep Server | indent
+        $K annotate storageclass standard storageclass.kubernetes.io/is-default-class=false --overwrite > /dev/null
+        $K apply -f "$H/driver.yaml" 2>&1 | grep -v "created$" | indent
+        $K -n driver wait --for=condition=Ready pod/driver --timeout=120s 2>&1 | tail -1 | indent
+        mkdir -p $T/notes-image; printf 'FROM docker.io/library/busybox:1.37\nUSER 65532\nCMD ["sh", "-c", "mkdir -p /data/own && chmod 700 /data/own && echo began >> /data/own/log && exec sleep 3600"]\n' > $T/notes-image/Dockerfile
+        docker build -q -t localhost/notes:1 $T/notes-image > /dev/null 2>&1
+        for i in docker.io/library/postgres:17 docker.io/library/redis:7; do for n in 1 2 3; do docker pull -q $i > /dev/null 2>&1 && break; sleep 3; done; done
+        for i in docker.io/library/postgres:17 docker.io/library/redis:7 localhost/notes:1; do kind load docker-image --name known $i > /dev/null 2>&1; done
+        bundle() { # <directory> <name> <image> <the external facet's other lines> [port and env, whole tables]
+          mkdir -p "$1"
+          [ -f "$1/cluster.toml" ] || printf '[metadata]\nname = "orders"\nversion = "0.0.1"\n' > "$1/cluster.toml"
+          printf '\n[[bundles]]\nname = "%s"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\nimage = "%s"\n%b\n%b\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "%s.yaml"\n' "$2" "$3" "$4" "$5" "$2" >> "$1/cluster.toml"
+        }
+        SQL='\n[[bundles.external.env]]\nname = "PGDATA"\nvalue = "/data/pgdata"\n\n[[bundles.external.env]]\nname = "POSTGRES_HOST_AUTH_METHOD"\nvalue = "trust"\n\n[[bundles.ports]]\nname = "sql"\nport = 5432\nappProtocol = "art.postgres"\nexpose = "cluster"\n'
+        database() { rm -f "$1/cluster.toml"; bundle "$1" "$2" docker.io/library/postgres:17 "needsRoot = true\n$3" "$SQL$4"; }
+        lower() { $C cluster lower --dir "$1" --env local > $T/said 2>&1; echo "  cluster lower ended $?"; grep -v "wrote\|next:" $T/said | indent; }
+        k8s() { $C cluster k8s --dir "$1" --env local --out "$1/out" --fail-on unknown > $T/said 2>&1; echo "  cluster k8s ended $?"; grep -v "wrote" $T/said | grep -v "kubectl\|apply.sh\|leftovers.sh\|kind create\|on a new kind" | indent; }
+        apply() { sh "$1/out/apply.sh" --context kind-known > $T/said 2>&1; echo "  apply.sh ended $?"; grep -v "unchanged" $T/said | indent; }
+        ready() { # <namespace> <what answers>
+          for n in $(seq 60); do $K -n "$1" exec "$2" -- pg_isready -q -h 127.0.0.1 2>/dev/null && return; sleep 1; done; echo "  $1 does not answer"; $K -n "$1" get pods,pvc 2>&1 | indent; $K -n "$1" logs "$2" --tail=5 2>&1 | indent
+        }
+        sql() { $K -n "$1" exec "$2" -- psql -qAt -U postgres -h 127.0.0.1 -c "$3" 2>&1 | indent; }
+        gone() { $K -n "$1" delete pod -l app.kubernetes.io/name="$1" > /dev/null 2>&1; }
+        pods() { $K -n "$1" get deployments,statefulsets,pods,pvc --no-headers 2>&1 | awk '{print $1, $2, $3}' | indent; }
+
+        say "a database with no state, its pod deleted"
+        D=$T/orders; database $D db ""; lower $D; k8s $D; apply $D; ready db deploy/db
+        sql db deploy/db "create table kept (note text); insert into kept values ('before')"; gone db; ready db deploy/db; sql db deploy/db "select * from kept"
+        say "the state declared, and the manifest as it was"
+        database $D db 'state = "orders"\n'; k8s $D
+        say "the manifest removed and lowered again"
+        rm $D/db.yaml; lower $D; k8s $D; apply $D; $K -n db rollout status deployment/db --timeout=90s 2>&1 | tail -1 | indent; ready db deploy/db; pods db
+        sql db deploy/db "create table kept (note text); insert into kept values ('first')"; gone db; ready db deploy/db; echo "  after its pod was deleted:"; sql db deploy/db "select * from kept"
+        say "a variable changed in cluster.toml, and the manifest lowered again"
+        database $D db 'state = "orders"\n' '\n[[bundles.external.env]]\nname = "LEVEL"\nvalue = "two"\n'; python3 - "$D/cluster.toml" <<'PY'
+        import sys
+        t = open(sys.argv[1]).read()
+        # An env row belongs before the ports, in its bundle's external facet.
+        row = '\n[[bundles.external.env]]\nname = "LEVEL"\nvalue = "two"\n'
+        open(sys.argv[1], "w").write(t.replace(row, "").replace("\n[[bundles.ports]]", row + "\n[[bundles.ports]]"))
+        PY
+        rm $D/db.yaml; lower $D; k8s $D; apply $D; $K -n db rollout status deployment/db --timeout=90s 2>&1 | tail -1 | indent; ready db deploy/db
+        sql db deploy/db "insert into kept values ('second'); select * from kept"; echo "  LEVEL is $($K -n db exec deploy/db -- printenv LEVEL)"
+        echo "  its directory: $($K -n db exec deploy/db -- ls -ldn /data /data/pgdata | awk '{print $1, $3, $4, $NF}' | tr '\n' ';')"
+        say "the bundle renamed: its namespace is another, and its claim"
+        V=$($K get pv -o jsonpath='{range .items[?(@.spec.claimRef.name=="orders")]}{.metadata.name}{end}')
+        $K patch pv "$V" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}' 2>&1 | indent
+        rm -r $D; database $D store 'state = "orders"\n'; lower $D; k8s $D
+        echo "  left on the cluster: $(sh $D/out/leftovers.sh --context kind-known 2>&1)"
+        $K delete namespace db 2>&1 | indent
+        $K patch pv "$V" -p '{"spec":{"claimRef":{"namespace":"store","name":"orders","uid":null,"resourceVersion":null}}}' 2>&1 | indent
+        apply $D; $K -n store rollout status deployment/store --timeout=90s 2>&1 | tail -1 | indent; ready store deploy/store; echo "  what it keeps, by $($K -n store get pvc orders -o jsonpath='{.spec.volumeName}') (was $V):"; sql store deploy/store "select * from kept"
+        say "an operator's own claim, of one node's pods, in a Deployment: as it runs before the state is declared"
+        D=$T/old; database $D old ""; lower $D; node "$H/edit.mjs" "$ROOT" $D/old.yaml by-hand; k8s $D; apply $D; ready old deploy/old; sql old deploy/old "create table kept (note text); insert into kept values ('by hand')"
+        say "its state declared by the claim's name"
+        database $D old 'state = "db-data"\n'; k8s $D
+        say "what that says, followed: a StatefulSet, and the Deployment deleted first"
+        node "$H/edit.mjs" "$ROOT" $D/old.yaml set; k8s $D; $K -n old delete deployment old 2>&1 | indent; apply $D; $K -n old rollout status statefulset/old --timeout=90s 2>&1 | tail -1 | indent; ready old old-0; pods old; sql old old-0 "select * from kept"; gone old; ready old old-0; echo "  after its pod was deleted:"; sql old old-0 "select * from kept"
+        say "redis, and a program whose image names a user that is not root"
+        D=$T/two; rm -rf $D; bundle $D cache docker.io/library/redis:7 'needsRoot = true\nstate = "cache"\n' '\n[[bundles.ports]]\nname = "redis"\nport = 6379\nappProtocol = "art.tcp"\nexpose = "cluster"\n'
+        bundle $D notes localhost/notes:1 'state = "notes"\n' ''
+        lower $D; k8s $D; apply $D; for n in cache notes; do $K -n $n rollout status deployment/$n --timeout=90s 2>&1 | tail -1 | indent; done; sleep 2
+        $K -n cache exec deploy/cache -- redis-cli set note kept 2>&1 | indent; gone cache; gone notes; for n in cache notes; do $K -n $n rollout status deployment/$n --timeout=90s > /dev/null 2>&1; done; sleep 3
+        echo "  redis, after its pod was deleted: $($K -n cache exec deploy/cache -- redis-cli get note 2>&1)"
+        echo "  notes, after its pod was deleted: $($K -n notes exec deploy/notes -- sh -c 'id -u; id -G; ls -ldn /data /data/own; cat /data/own/log' 2>&1 | tr '\n' ';')"
+        true
+        END_OF_FILE
+        cat > /tmp/s4/edit.mjs <<'END_OF_FILE'
+        // Edits a manifest as its operator would. Arguments: the checkout, the file, and which edit.
+        import { createRequire } from "node:module";
+        import { readFileSync, writeFileSync } from "node:fs";
+        const [root, file, which, claim = "db-data"] = process.argv.slice(2);
+        const { parseAllDocuments, stringify } = createRequire(`${root}/package.json`)("yaml");
+        const docs = parseAllDocuments(readFileSync(file, "utf8")).map((d) => d.toJS()).filter(Boolean);
+        const workload = docs.find((o) => o.spec?.template);
+        if (which === "by-hand") {
+          // A claim of its operator's, which one node's pods may have, and a Deployment that has it.
+          const pod = workload.spec.template.spec;
+          pod.volumes = [{ name: "files", persistentVolumeClaim: { claimName: claim } }];
+          pod.containers[0].volumeMounts = [{ name: "files", mountPath: "/data" }];
+          docs.unshift({ apiVersion: "v1", kind: "PersistentVolumeClaim", metadata: { name: claim, namespace: workload.metadata.namespace }, spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: "1Gi" } } } });
+        } else if (which === "set") {
+          workload.kind = "StatefulSet";
+          delete workload.spec.strategy;
+        } else throw new Error(which);
+        writeFileSync(file, docs.map((d) => stringify(d)).join("---\n"));
+        END_OF_FILE
+        cat > /tmp/s4/driver.yaml <<'END_OF_FILE'
         apiVersion: storage.k8s.io/v1
         kind: CSIDriver
         metadata: {name: hostpath.csi.k8s.io}
@@ -194,7 +378,7 @@ jobs:
         ---
         apiVersion: storage.k8s.io/v1
         kind: StorageClass
-        metadata: {name: driven}
+        metadata: {name: driven, annotations: {storageclass.kubernetes.io/is-default-class: "true"}}
         provisioner: hostpath.csi.k8s.io
         parameters: {csi.storage.k8s.io/fstype: ext4}
         reclaimPolicy: Delete
@@ -244,112 +428,165 @@ jobs:
             - {name: plugins, hostPath: {path: /var/lib/kubelet/plugins, type: Directory}}
             - {name: data, hostPath: {path: /var/lib/csi-hostpath-data, type: DirectoryOrCreate}}
             - {name: dev, hostPath: {path: /dev, type: Directory}}
-        END
-        $K apply -f /tmp/driver.yaml 2>&1 | grep -v "created$" | indent
-        $K -n driver wait --for=condition=Ready pod/driver --timeout=120s 2>&1 | tail -1 | indent
-        $K -n driver get pod driver -o jsonpath='{range .status.containerStatuses[*]}{.name}{" "}{.state}{"\n"}{end}' | cut -c1-200 | indent
-        claim() { # <namespace> <access mode> [class]
-          printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: kept, namespace: "%s"}\nspec: {%saccessModes: ["%s"], resources: {requests: {storage: 1Gi}}}\n' "$1" "${3:+storageClassName: $3, }" "$2"
-        }
-        LOOK='id -u; id -G; ls -ldn /data; touch /data/file && echo wrote; ls -ln /data; sleep 3600'
-        looker() { # <namespace> <access mode> <pod's securityContext, flow text>
-          $K create namespace "$1" > /dev/null
-          { claim "$1" "$2" driven; printf -- '---\napiVersion: v1\nkind: Pod\nmetadata: {name: look, namespace: "%s"}\nspec: {terminationGracePeriodSeconds: 1, securityContext: %s, containers: [{name: app, image: "%s", command: [sh, -c, "%s"], volumeMounts: [{name: state, mountPath: /data}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: kept}}]}\n' "$1" "$3" "$IMAGE" "$LOOK"; } | $K apply -f - 2>&1 | grep -v "created$" | indent
-        }
-        GROUP='{runAsUser: 65532, runAsGroup: 65532, fsGroup: 2000, fsGroupChangePolicy: OnRootMismatch}'; NONE='{runAsUser: 65532, runAsGroup: 65532}'
-        say "the kubelet, a pod's group and a driver's volume, where the driver states no policy: $($K get csidriver hostpath.csi.k8s.io -o jsonpath='{.spec.fsGroupPolicy}')"
-        looker driven-rwop ReadWriteOncePod "$GROUP"; looker driven-rwo ReadWriteOnce "$GROUP"; looker driven-rwx ReadWriteMany "$GROUP"; looker driven-none ReadWriteOncePod "$NONE"
-        for n in driven-rwop driven-rwo driven-rwx driven-none; do $K -n $n wait --for=condition=Ready pod/look --timeout=60s 2>&1 | tail -1 | grep -v "condition met" | indent; done; sleep 2
-        for n in driven-rwop driven-rwo driven-rwx driven-none; do echo "-- $n: $($K -n $n get pvc kept -o jsonpath='{.status.phase} {.spec.accessModes}')"; $K -n $n logs look 2>&1 | indent; done
-        # The program: says that it runs, every fifth of a second, in the state, by its pod's own id, and hears no stop.
-        cat > /tmp/program.sh <<'END'
-        trap '' TERM
-        while true; do read up rest < /proc/uptime; echo "$up $POD" >> /data/log; sleep 0.2; done
-        END
-        pod() { # <namespace> <state: yes or no> <restart policy> [command, flow text]
-          local volumes="{name: program, configMap: {name: program}}" mounts="{name: program, mountPath: /program}"
-          [ "$2" = yes ] && { volumes="$volumes, {name: state, persistentVolumeClaim: {claimName: kept}}"; mounts="$mounts, {name: state, mountPath: /data}"; }
-          [ "$2" = no ] && { volumes="$volumes, {name: state, emptyDir: {}}"; mounts="$mounts, {name: state, mountPath: /data}"; }
-          printf '{metadata: {labels: {app: app}}, spec: {restartPolicy: %s, terminationGracePeriodSeconds: 5, containers: [{name: app, image: "%s", command: %s, env: [{name: POD, valueFrom: {fieldRef: {fieldPath: metadata.uid}}}], volumeMounts: [%s]}], volumes: [%s]}}' "$3" "$IMAGE" "${4:-[sh, /program/run.sh]}" "$mounts" "$volumes"
-        }
-        program() { printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: program, namespace: "%s"}\ndata:\n  run.sh: |\n' "$1"; sed 's/^/    /' /tmp/program.sh; echo ---; }
-        deployment() { program "$1"; printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: app, namespace: "%s"}\nspec: {replicas: 1, %sselector: {matchLabels: {app: app}}, template: %s}\n' "$1" "$3" "$(pod "$1" "$2" Always)"; }
-        job() { program "$1"; printf 'apiVersion: batch/v1\nkind: Job\nmetadata: {name: app, namespace: "%s"}\nspec: {backoffLimit: 4, template: %s}\n' "$1" "$(pod "$1" yes Never "$2")"; }
-        made() { grep -v "created$\|unchanged$\|configured$" | indent; }
-        start() { $K create namespace "$1" > /dev/null; claim "$1" "$2" | $K apply -f - 2>&1 | made; }
-        start surge0 ReadWriteOncePod; deployment surge0 yes "strategy: {rollingUpdate: {maxSurge: 0}}, " | $K apply -f - 2>&1 | made
-        start down1 ReadWriteOncePod; deployment down1 yes "strategy: {rollingUpdate: {maxUnavailable: 1}}, " | $K apply -f - 2>&1 | made
-        start gains ReadWriteOncePod; deployment gains no "" | $K apply -f - 2>&1 | made
-        start job-rwop ReadWriteOncePod; job job-rwop "" | $K apply -f - 2>&1 | made
-        start job-rwo ReadWriteOnce; job job-rwo "" | $K apply -f - 2>&1 | made
-        start again ReadWriteOncePod; job again '[sh, -c, "echo began >> /data/log; [ $(wc -l < /data/log) -ge 3 ]"]' | $K apply -f - 2>&1 | made
-        for n in surge0 down1 gains job-rwop job-rwo; do $K -n $n wait --for=condition=Ready pod -l app=app --timeout=90s 2>&1 | tail -1 | grep -v "condition met" | indent; done; sleep 2
-        who() { # <namespace> <what was done>
-          local one; one=$($K -n "$1" get pods -l app=app --field-selector=status.phase=Running --sort-by=.metadata.creationTimestamp -o name | tail -1)
-          $K -n "$1" exec "$one" -- cat /data/log 2>/dev/null | awk -v of="$1" -v done="$2" '
-            !($2 in first) { first[$2] = $1; order[++n] = $2 } { last[$2] = $1 }
-            END { printf "%s, %s: %d pod(s) wrote", of, done, n
-                  for (i = 2; i <= n; i++) { a = order[i-1]; b = order[i]; gap = first[b] - last[a]; printf "; %s", (gap < 0 ? sprintf("TWO AT ONCE for %.1f s", -gap) : sprintf("the next began %.1f s after the last", gap)) }
-                  print "" }' | indent
-        }
-        say "a rolling update that makes no second pod first, and one that may end its pod first"
-        for n in surge0 down1; do $K -n $n set env deployment/app ROUND=2 > /dev/null; done
-        deployment gains yes "strategy: {type: Recreate}, " | $K apply -f - 2>&1 | made
-        for n in job-rwop job-rwo; do $K -n $n delete pod -l app=app --wait=false > /dev/null 2>&1; done; sleep 18
-        for n in surge0 down1; do who $n "changed"; $K -n $n rollout status deployment/app --timeout=5s 2>&1 | tail -1 | indent; done
-        say "a Deployment that ran with no state is given one, and Recreate"
-        $K -n gains get pods,replicasets --no-headers 2>&1 | indent; who gains "given its state"
-        say "a Job's pod deleted while it runs"
-        for n in job-rwop job-rwo; do who $n "deleted"; done
-        say "a Job whose program fails twice, its state a claim of one pod"
-        $K -n again get pods,jobs --no-headers 2>&1 | indent
-        say "another pod that asks for the claim of a program that runs"
-        printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: other, namespace: gains}\nspec: {terminationGracePeriodSeconds: 1, containers: [{name: app, image: "%s", command: [sleep, "3600"], volumeMounts: [{name: state, mountPath: /data}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: kept}}]}\n' "$IMAGE" | $K apply -f - 2>&1 | made
-        sleep 4; $K -n gains get pod other --no-headers 2>&1 | indent; $K -n gains get pod other -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].message}' | indent; echo
-        say "what an image ships where its state is given"
-        mkdir -p /tmp/shipped; printf 'FROM %s\nRUN mkdir -p /data && echo shipped > /data/from-the-image && chown -R 65532:65532 /data\n' "$IMAGE" > /tmp/shipped/Dockerfile
-        docker build -q -t localhost/shipped:1 /tmp/shipped > /dev/null 2>&1; kind load docker-image --name known localhost/shipped:1 > /dev/null 2>&1
-        echo "-- docker, a new named volume"; docker run --rm -v fresh:/data localhost/shipped:1 ls -ln /data 2>&1 | indent
-        docker save localhost/shipped:1 2>/dev/null | podman load -q > /dev/null 2>&1; echo "-- podman, a new named volume"; podman run --rm -v fresh:/data localhost/shipped:1 ls -ln /data 2>&1 | indent
-        start shipped ReadWriteOncePod
-        printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: look, namespace: shipped}\nspec: {restartPolicy: Never, containers: [{name: app, image: "localhost/shipped:1", imagePullPolicy: Never, command: [sh, -c, "ls -ln /data; echo end"], volumeMounts: [{name: state, mountPath: /data}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: kept}}]}\n' | $K apply -f - 2>&1 | made
-        $K -n shipped wait --for=jsonpath='{.status.phase}'=Succeeded pod/look --timeout=60s > /dev/null 2>&1; echo "-- Kubernetes, a new claim"; $K -n shipped logs look 2>&1 | indent
-        say "a volume that is there already, and the claim of one pod"
-        volume() { # <name> <access modes, flow text>
-          docker exec known-control-plane mkdir -p "/var/own/$1"
-          printf 'apiVersion: v1\nkind: PersistentVolume\nmetadata: {name: "%s"}\nspec: {capacity: {storage: 1Gi}, accessModes: %s, persistentVolumeReclaimPolicy: Retain, claimRef: {apiVersion: v1, kind: PersistentVolumeClaim, namespace: "%s", name: kept}, local: {path: "/var/own/%s"}, nodeAffinity: {required: {nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [known-control-plane]}]}]}}}\n' "$1" "$2" "$1" "$1" | $K apply -f - 2>&1 | indent
-        }
-        volume both '[ReadWriteOnce, ReadWriteOncePod]'; volume one '[ReadWriteOncePod]'
-        start one ReadWriteOncePod; deployment one yes "strategy: {type: Recreate}, " | $K apply -f - 2>&1 | made
-        $K -n one wait --for=condition=Ready pod -l app=app --timeout=60s 2>&1 | tail -1 | indent; $K -n one get pvc --no-headers 2>&1 | indent
-        say "a set's own claims"
-        $K create namespace own > /dev/null
-        printf 'apiVersion: apps/v1\nkind: StatefulSet\nmetadata: {name: orders, namespace: own}\nspec: {ordinals: {start: 3}, selector: {matchLabels: {app: app}}, volumeClaimTemplates: [{metadata: {name: data}, spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}}], template: {metadata: {labels: {app: app}}, spec: {containers: [{name: app, image: "%s", command: [sleep, "3600"], volumeMounts: [{name: data, mountPath: /data}]}]}}}\n' "$IMAGE" | $K apply -f - 2>&1 | made
-        sleep 6; $K -n own get pods,pvc --no-headers 2>&1 | indent
-        true
         END_OF_FILE
-    - name: ask
+    - name: cluster
       run: |
         kind create cluster --name known --wait 150s --image kindest/node:v1.34.0 > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-        bash /tmp/state3.sh
+    - name: state
+      run: |
+        bash /tmp/s4/state4.sh "$PWD"
+    - name: jobs
+      run: |
+        bash /tmp/s4/jobs.sh
   oldest:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
     - name: files
       run: |
-        cat > /tmp/state3.sh <<'END_OF_FILE'
-        # What a storage driver's volume is to a pod's group, and more of how one pod at a time has a claim.
+        mkdir -p /tmp/s4
+        cat > /tmp/s4/jobs.sh <<'END_OF_FILE'
+        # Whether a Job whose pod is deleted runs two at once on one claim: by its default, and where it waits for the last to end.
         set +e
-        K="kubectl --context kind-known"
-        IMAGE=docker.io/library/busybox:1.37
-        say() { echo; echo "== $*"; }
+        K="kubectl --context kind-known"; IMAGE=docker.io/library/busybox:1.37
         indent() { sed 's/^/  /' | cut -c1-420; }
-        $K version 2>/dev/null | grep Server | indent
         for n in 1 2 3; do docker pull -q $IMAGE > /dev/null && break; sleep 3; done
         kind load docker-image --name known $IMAGE > /dev/null 2>&1 || true
-        # The driver: its plugin, what registers it with the kubelet, and what makes its volumes.
-        cat > /tmp/driver.yaml <<'END'
+        cat > /tmp/program.sh <<'EOF'
+        trap '' TERM
+        while true; do read up rest < /proc/uptime; echo "$up $POD" >> /data/log; sleep 0.2; done
+        EOF
+        job() { # <namespace> <the spec's other fields, flow text>
+          $K create namespace "$1" > /dev/null
+          { printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: kept, namespace: "%s"}\nspec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}\n---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: program, namespace: "%s"}\ndata:\n  run.sh: |\n' "$1" "$1"; sed 's/^/    /' /tmp/program.sh
+            printf -- '---\napiVersion: batch/v1\nkind: Job\nmetadata: {name: app, namespace: "%s"}\nspec: {%stemplate: {metadata: {labels: {app: app}}, spec: {restartPolicy: Never, terminationGracePeriodSeconds: 25, containers: [{name: app, image: "%s", command: [sh, /program/run.sh], env: [{name: POD, valueFrom: {fieldRef: {fieldPath: metadata.uid}}}], volumeMounts: [{name: state, mountPath: /data}, {name: program, mountPath: /program}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: kept}}, {name: program, configMap: {name: program}}]}}}\n' "$1" "$2" "$IMAGE"; } | $K apply -f - 2>&1 | grep -v "created$" | indent
+        }
+        job default ""; job waits "podReplacementPolicy: Failed, "
+        for n in default waits; do $K -n $n wait --for=condition=Ready pod -l app=app --timeout=90s 2>&1 | tail -1 | grep -v "condition met" | indent; done; sleep 2
+        for n in default waits; do $K -n $n delete pod -l app=app --wait=false > /dev/null 2>&1; done; sleep 48
+        echo "== a Job's pod, which takes 25 s to end, deleted while it runs; its claim ReadWriteOnce"
+        for n in default waits; do
+          one=$($K -n "$n" get pods -l app=app --field-selector=status.phase=Running --sort-by=.metadata.creationTimestamp -o name | tail -1)
+          $K -n "$n" exec "$one" -- cat /data/log 2>/dev/null | awk -v of="$n" '
+            !($2 in first) { first[$2] = $1; order[++n] = $2 } { last[$2] = $1 }
+            END { printf "%s: %d pod(s) wrote", of, n
+                  for (i = 2; i <= n; i++) { a = order[i-1]; b = order[i]; gap = first[b] - last[a]; printf "; %s", (gap < 0 ? sprintf("TWO AT ONCE for %.1f s", -gap) : sprintf("the next began %.1f s after the last", gap)) }
+                  print "" }' | indent
+          $K -n "$n" get job app -o jsonpath='podReplacementPolicy {.spec.podReplacementPolicy}' | indent; echo
+        done
+        true
+        END_OF_FILE
+        cat > /tmp/s4/state4.sh <<'END_OF_FILE'
+        # A bundle's state by cloister's own commands, on a cluster whose default class gives each claim a directory of root's.
+        set +e
+        ROOT=$1; H=$(dirname "$0"); T=/tmp/t; mkdir -p $T
+        C="node $ROOT/bin/cloister.mjs"; K="kubectl --context kind-known"
+        say() { echo; echo "== $*"; }
+        indent() { sed 's/^/  /' | cut -c1-520; }
+        $K version 2>/dev/null | grep Server | indent
+        $K annotate storageclass standard storageclass.kubernetes.io/is-default-class=false --overwrite > /dev/null
+        $K apply -f "$H/driver.yaml" 2>&1 | grep -v "created$" | indent
+        $K -n driver wait --for=condition=Ready pod/driver --timeout=120s 2>&1 | tail -1 | indent
+        mkdir -p $T/notes-image; printf 'FROM docker.io/library/busybox:1.37\nUSER 65532\nCMD ["sh", "-c", "mkdir -p /data/own && chmod 700 /data/own && echo began >> /data/own/log && exec sleep 3600"]\n' > $T/notes-image/Dockerfile
+        docker build -q -t localhost/notes:1 $T/notes-image > /dev/null 2>&1
+        for i in docker.io/library/postgres:17 docker.io/library/redis:7; do for n in 1 2 3; do docker pull -q $i > /dev/null 2>&1 && break; sleep 3; done; done
+        for i in docker.io/library/postgres:17 docker.io/library/redis:7 localhost/notes:1; do kind load docker-image --name known $i > /dev/null 2>&1; done
+        bundle() { # <directory> <name> <image> <the external facet's other lines> [port and env, whole tables]
+          mkdir -p "$1"
+          [ -f "$1/cluster.toml" ] || printf '[metadata]\nname = "orders"\nversion = "0.0.1"\n' > "$1/cluster.toml"
+          printf '\n[[bundles]]\nname = "%s"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\nimage = "%s"\n%b\n%b\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "%s.yaml"\n' "$2" "$3" "$4" "$5" "$2" >> "$1/cluster.toml"
+        }
+        SQL='\n[[bundles.external.env]]\nname = "PGDATA"\nvalue = "/data/pgdata"\n\n[[bundles.external.env]]\nname = "POSTGRES_HOST_AUTH_METHOD"\nvalue = "trust"\n\n[[bundles.ports]]\nname = "sql"\nport = 5432\nappProtocol = "art.postgres"\nexpose = "cluster"\n'
+        database() { rm -f "$1/cluster.toml"; bundle "$1" "$2" docker.io/library/postgres:17 "needsRoot = true\n$3" "$SQL$4"; }
+        lower() { $C cluster lower --dir "$1" --env local > $T/said 2>&1; echo "  cluster lower ended $?"; grep -v "wrote\|next:" $T/said | indent; }
+        k8s() { $C cluster k8s --dir "$1" --env local --out "$1/out" --fail-on unknown > $T/said 2>&1; echo "  cluster k8s ended $?"; grep -v "wrote" $T/said | grep -v "kubectl\|apply.sh\|leftovers.sh\|kind create\|on a new kind" | indent; }
+        apply() { sh "$1/out/apply.sh" --context kind-known > $T/said 2>&1; echo "  apply.sh ended $?"; grep -v "unchanged" $T/said | indent; }
+        ready() { # <namespace> <what answers>
+          for n in $(seq 60); do $K -n "$1" exec "$2" -- pg_isready -q -h 127.0.0.1 2>/dev/null && return; sleep 1; done; echo "  $1 does not answer"; $K -n "$1" get pods,pvc 2>&1 | indent; $K -n "$1" logs "$2" --tail=5 2>&1 | indent
+        }
+        sql() { $K -n "$1" exec "$2" -- psql -qAt -U postgres -h 127.0.0.1 -c "$3" 2>&1 | indent; }
+        gone() { $K -n "$1" delete pod -l app.kubernetes.io/name="$1" > /dev/null 2>&1; }
+        pods() { $K -n "$1" get deployments,statefulsets,pods,pvc --no-headers 2>&1 | awk '{print $1, $2, $3}' | indent; }
+
+        say "a database with no state, its pod deleted"
+        D=$T/orders; database $D db ""; lower $D; k8s $D; apply $D; ready db deploy/db
+        sql db deploy/db "create table kept (note text); insert into kept values ('before')"; gone db; ready db deploy/db; sql db deploy/db "select * from kept"
+        say "the state declared, and the manifest as it was"
+        database $D db 'state = "orders"\n'; k8s $D
+        say "the manifest removed and lowered again"
+        rm $D/db.yaml; lower $D; k8s $D; apply $D; $K -n db rollout status deployment/db --timeout=90s 2>&1 | tail -1 | indent; ready db deploy/db; pods db
+        sql db deploy/db "create table kept (note text); insert into kept values ('first')"; gone db; ready db deploy/db; echo "  after its pod was deleted:"; sql db deploy/db "select * from kept"
+        say "a variable changed in cluster.toml, and the manifest lowered again"
+        database $D db 'state = "orders"\n' '\n[[bundles.external.env]]\nname = "LEVEL"\nvalue = "two"\n'; python3 - "$D/cluster.toml" <<'PY'
+        import sys
+        t = open(sys.argv[1]).read()
+        # An env row belongs before the ports, in its bundle's external facet.
+        row = '\n[[bundles.external.env]]\nname = "LEVEL"\nvalue = "two"\n'
+        open(sys.argv[1], "w").write(t.replace(row, "").replace("\n[[bundles.ports]]", row + "\n[[bundles.ports]]"))
+        PY
+        rm $D/db.yaml; lower $D; k8s $D; apply $D; $K -n db rollout status deployment/db --timeout=90s 2>&1 | tail -1 | indent; ready db deploy/db
+        sql db deploy/db "insert into kept values ('second'); select * from kept"; echo "  LEVEL is $($K -n db exec deploy/db -- printenv LEVEL)"
+        echo "  its directory: $($K -n db exec deploy/db -- ls -ldn /data /data/pgdata | awk '{print $1, $3, $4, $NF}' | tr '\n' ';')"
+        say "the bundle renamed: its namespace is another, and its claim"
+        V=$($K get pv -o jsonpath='{range .items[?(@.spec.claimRef.name=="orders")]}{.metadata.name}{end}')
+        $K patch pv "$V" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}' 2>&1 | indent
+        rm -r $D; database $D store 'state = "orders"\n'; lower $D; k8s $D
+        echo "  left on the cluster: $(sh $D/out/leftovers.sh --context kind-known 2>&1)"
+        $K delete namespace db 2>&1 | indent
+        $K patch pv "$V" -p '{"spec":{"claimRef":{"namespace":"store","name":"orders","uid":null,"resourceVersion":null}}}' 2>&1 | indent
+        apply $D; $K -n store rollout status deployment/store --timeout=90s 2>&1 | tail -1 | indent; ready store deploy/store; echo "  what it keeps, by $($K -n store get pvc orders -o jsonpath='{.spec.volumeName}') (was $V):"; sql store deploy/store "select * from kept"
+        say "an operator's own claim, of one node's pods, in a Deployment: as it runs before the state is declared"
+        D=$T/old; database $D old ""; lower $D; node "$H/edit.mjs" "$ROOT" $D/old.yaml by-hand; k8s $D; apply $D; ready old deploy/old; sql old deploy/old "create table kept (note text); insert into kept values ('by hand')"
+        say "its state declared by the claim's name"
+        database $D old 'state = "db-data"\n'; k8s $D
+        say "what that says, followed: a StatefulSet, and the Deployment deleted first"
+        node "$H/edit.mjs" "$ROOT" $D/old.yaml set; k8s $D; $K -n old delete deployment old 2>&1 | indent; apply $D; $K -n old rollout status statefulset/old --timeout=90s 2>&1 | tail -1 | indent; ready old old-0; pods old; sql old old-0 "select * from kept"; gone old; ready old old-0; echo "  after its pod was deleted:"; sql old old-0 "select * from kept"
+        say "redis, and a program whose image names a user that is not root"
+        D=$T/two; rm -rf $D; bundle $D cache docker.io/library/redis:7 'needsRoot = true\nstate = "cache"\n' '\n[[bundles.ports]]\nname = "redis"\nport = 6379\nappProtocol = "art.tcp"\nexpose = "cluster"\n'
+        bundle $D notes localhost/notes:1 'state = "notes"\n' ''
+        lower $D; k8s $D; apply $D; for n in cache notes; do $K -n $n rollout status deployment/$n --timeout=90s 2>&1 | tail -1 | indent; done; sleep 2
+        $K -n cache exec deploy/cache -- redis-cli set note kept 2>&1 | indent; gone cache; gone notes; for n in cache notes; do $K -n $n rollout status deployment/$n --timeout=90s > /dev/null 2>&1; done; sleep 3
+        echo "  redis, after its pod was deleted: $($K -n cache exec deploy/cache -- redis-cli get note 2>&1)"
+        echo "  notes, after its pod was deleted: $($K -n notes exec deploy/notes -- sh -c 'id -u; id -G; ls -ldn /data /data/own; cat /data/own/log' 2>&1 | tr '\n' ';')"
+        true
+        END_OF_FILE
+        cat > /tmp/s4/edit.mjs <<'END_OF_FILE'
+        // Edits a manifest as its operator would. Arguments: the checkout, the file, and which edit.
+        import { createRequire } from "node:module";
+        import { readFileSync, writeFileSync } from "node:fs";
+        const [root, file, which, claim = "db-data"] = process.argv.slice(2);
+        const { parseAllDocuments, stringify } = createRequire(`${root}/package.json`)("yaml");
+        const docs = parseAllDocuments(readFileSync(file, "utf8")).map((d) => d.toJS()).filter(Boolean);
+        const workload = docs.find((o) => o.spec?.template);
+        if (which === "by-hand") {
+          // A claim of its operator's, which one node's pods may have, and a Deployment that has it.
+          const pod = workload.spec.template.spec;
+          pod.volumes = [{ name: "files", persistentVolumeClaim: { claimName: claim } }];
+          pod.containers[0].volumeMounts = [{ name: "files", mountPath: "/data" }];
+          docs.unshift({ apiVersion: "v1", kind: "PersistentVolumeClaim", metadata: { name: claim, namespace: workload.metadata.namespace }, spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: "1Gi" } } } });
+        } else if (which === "set") {
+          workload.kind = "StatefulSet";
+          delete workload.spec.strategy;
+        } else throw new Error(which);
+        writeFileSync(file, docs.map((d) => stringify(d)).join("---\n"));
+        END_OF_FILE
+        cat > /tmp/s4/driver.yaml <<'END_OF_FILE'
         apiVersion: storage.k8s.io/v1
         kind: CSIDriver
         metadata: {name: hostpath.csi.k8s.io}
@@ -357,7 +594,7 @@ jobs:
         ---
         apiVersion: storage.k8s.io/v1
         kind: StorageClass
-        metadata: {name: driven}
+        metadata: {name: driven, annotations: {storageclass.kubernetes.io/is-default-class: "true"}}
         provisioner: hostpath.csi.k8s.io
         parameters: {csi.storage.k8s.io/fstype: ext4}
         reclaimPolicy: Delete
@@ -407,91 +644,13 @@ jobs:
             - {name: plugins, hostPath: {path: /var/lib/kubelet/plugins, type: Directory}}
             - {name: data, hostPath: {path: /var/lib/csi-hostpath-data, type: DirectoryOrCreate}}
             - {name: dev, hostPath: {path: /dev, type: Directory}}
-        END
-        $K apply -f /tmp/driver.yaml 2>&1 | grep -v "created$" | indent
-        $K -n driver wait --for=condition=Ready pod/driver --timeout=120s 2>&1 | tail -1 | indent
-        $K -n driver get pod driver -o jsonpath='{range .status.containerStatuses[*]}{.name}{" "}{.state}{"\n"}{end}' | cut -c1-200 | indent
-        claim() { # <namespace> <access mode> [class]
-          printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: kept, namespace: "%s"}\nspec: {%saccessModes: ["%s"], resources: {requests: {storage: 1Gi}}}\n' "$1" "${3:+storageClassName: $3, }" "$2"
-        }
-        LOOK='id -u; id -G; ls -ldn /data; touch /data/file && echo wrote; ls -ln /data; sleep 3600'
-        looker() { # <namespace> <access mode> <pod's securityContext, flow text>
-          $K create namespace "$1" > /dev/null
-          { claim "$1" "$2" driven; printf -- '---\napiVersion: v1\nkind: Pod\nmetadata: {name: look, namespace: "%s"}\nspec: {terminationGracePeriodSeconds: 1, securityContext: %s, containers: [{name: app, image: "%s", command: [sh, -c, "%s"], volumeMounts: [{name: state, mountPath: /data}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: kept}}]}\n' "$1" "$3" "$IMAGE" "$LOOK"; } | $K apply -f - 2>&1 | grep -v "created$" | indent
-        }
-        GROUP='{runAsUser: 65532, runAsGroup: 65532, fsGroup: 2000, fsGroupChangePolicy: OnRootMismatch}'; NONE='{runAsUser: 65532, runAsGroup: 65532}'
-        say "the kubelet, a pod's group and a driver's volume, where the driver states no policy: $($K get csidriver hostpath.csi.k8s.io -o jsonpath='{.spec.fsGroupPolicy}')"
-        looker driven-rwop ReadWriteOncePod "$GROUP"; looker driven-rwo ReadWriteOnce "$GROUP"; looker driven-rwx ReadWriteMany "$GROUP"; looker driven-none ReadWriteOncePod "$NONE"
-        for n in driven-rwop driven-rwo driven-rwx driven-none; do $K -n $n wait --for=condition=Ready pod/look --timeout=60s 2>&1 | tail -1 | grep -v "condition met" | indent; done; sleep 2
-        for n in driven-rwop driven-rwo driven-rwx driven-none; do echo "-- $n: $($K -n $n get pvc kept -o jsonpath='{.status.phase} {.spec.accessModes}')"; $K -n $n logs look 2>&1 | indent; done
-        # The program: says that it runs, every fifth of a second, in the state, by its pod's own id, and hears no stop.
-        cat > /tmp/program.sh <<'END'
-        trap '' TERM
-        while true; do read up rest < /proc/uptime; echo "$up $POD" >> /data/log; sleep 0.2; done
-        END
-        pod() { # <namespace> <state: yes or no> <restart policy> [command, flow text]
-          local volumes="{name: program, configMap: {name: program}}" mounts="{name: program, mountPath: /program}"
-          [ "$2" = yes ] && { volumes="$volumes, {name: state, persistentVolumeClaim: {claimName: kept}}"; mounts="$mounts, {name: state, mountPath: /data}"; }
-          [ "$2" = no ] && { volumes="$volumes, {name: state, emptyDir: {}}"; mounts="$mounts, {name: state, mountPath: /data}"; }
-          printf '{metadata: {labels: {app: app}}, spec: {restartPolicy: %s, terminationGracePeriodSeconds: 5, containers: [{name: app, image: "%s", command: %s, env: [{name: POD, valueFrom: {fieldRef: {fieldPath: metadata.uid}}}], volumeMounts: [%s]}], volumes: [%s]}}' "$3" "$IMAGE" "${4:-[sh, /program/run.sh]}" "$mounts" "$volumes"
-        }
-        program() { printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: program, namespace: "%s"}\ndata:\n  run.sh: |\n' "$1"; sed 's/^/    /' /tmp/program.sh; echo ---; }
-        deployment() { program "$1"; printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: app, namespace: "%s"}\nspec: {replicas: 1, %sselector: {matchLabels: {app: app}}, template: %s}\n' "$1" "$3" "$(pod "$1" "$2" Always)"; }
-        job() { program "$1"; printf 'apiVersion: batch/v1\nkind: Job\nmetadata: {name: app, namespace: "%s"}\nspec: {backoffLimit: 4, template: %s}\n' "$1" "$(pod "$1" yes Never "$2")"; }
-        made() { grep -v "created$\|unchanged$\|configured$" | indent; }
-        start() { $K create namespace "$1" > /dev/null; claim "$1" "$2" | $K apply -f - 2>&1 | made; }
-        start surge0 ReadWriteOncePod; deployment surge0 yes "strategy: {rollingUpdate: {maxSurge: 0}}, " | $K apply -f - 2>&1 | made
-        start down1 ReadWriteOncePod; deployment down1 yes "strategy: {rollingUpdate: {maxUnavailable: 1}}, " | $K apply -f - 2>&1 | made
-        start gains ReadWriteOncePod; deployment gains no "" | $K apply -f - 2>&1 | made
-        start job-rwop ReadWriteOncePod; job job-rwop "" | $K apply -f - 2>&1 | made
-        start job-rwo ReadWriteOnce; job job-rwo "" | $K apply -f - 2>&1 | made
-        start again ReadWriteOncePod; job again '[sh, -c, "echo began >> /data/log; [ $(wc -l < /data/log) -ge 3 ]"]' | $K apply -f - 2>&1 | made
-        for n in surge0 down1 gains job-rwop job-rwo; do $K -n $n wait --for=condition=Ready pod -l app=app --timeout=90s 2>&1 | tail -1 | grep -v "condition met" | indent; done; sleep 2
-        who() { # <namespace> <what was done>
-          local one; one=$($K -n "$1" get pods -l app=app --field-selector=status.phase=Running --sort-by=.metadata.creationTimestamp -o name | tail -1)
-          $K -n "$1" exec "$one" -- cat /data/log 2>/dev/null | awk -v of="$1" -v done="$2" '
-            !($2 in first) { first[$2] = $1; order[++n] = $2 } { last[$2] = $1 }
-            END { printf "%s, %s: %d pod(s) wrote", of, done, n
-                  for (i = 2; i <= n; i++) { a = order[i-1]; b = order[i]; gap = first[b] - last[a]; printf "; %s", (gap < 0 ? sprintf("TWO AT ONCE for %.1f s", -gap) : sprintf("the next began %.1f s after the last", gap)) }
-                  print "" }' | indent
-        }
-        say "a rolling update that makes no second pod first, and one that may end its pod first"
-        for n in surge0 down1; do $K -n $n set env deployment/app ROUND=2 > /dev/null; done
-        deployment gains yes "strategy: {type: Recreate}, " | $K apply -f - 2>&1 | made
-        for n in job-rwop job-rwo; do $K -n $n delete pod -l app=app --wait=false > /dev/null 2>&1; done; sleep 18
-        for n in surge0 down1; do who $n "changed"; $K -n $n rollout status deployment/app --timeout=5s 2>&1 | tail -1 | indent; done
-        say "a Deployment that ran with no state is given one, and Recreate"
-        $K -n gains get pods,replicasets --no-headers 2>&1 | indent; who gains "given its state"
-        say "a Job's pod deleted while it runs"
-        for n in job-rwop job-rwo; do who $n "deleted"; done
-        say "a Job whose program fails twice, its state a claim of one pod"
-        $K -n again get pods,jobs --no-headers 2>&1 | indent
-        say "another pod that asks for the claim of a program that runs"
-        printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: other, namespace: gains}\nspec: {terminationGracePeriodSeconds: 1, containers: [{name: app, image: "%s", command: [sleep, "3600"], volumeMounts: [{name: state, mountPath: /data}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: kept}}]}\n' "$IMAGE" | $K apply -f - 2>&1 | made
-        sleep 4; $K -n gains get pod other --no-headers 2>&1 | indent; $K -n gains get pod other -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].message}' | indent; echo
-        say "what an image ships where its state is given"
-        mkdir -p /tmp/shipped; printf 'FROM %s\nRUN mkdir -p /data && echo shipped > /data/from-the-image && chown -R 65532:65532 /data\n' "$IMAGE" > /tmp/shipped/Dockerfile
-        docker build -q -t localhost/shipped:1 /tmp/shipped > /dev/null 2>&1; kind load docker-image --name known localhost/shipped:1 > /dev/null 2>&1
-        echo "-- docker, a new named volume"; docker run --rm -v fresh:/data localhost/shipped:1 ls -ln /data 2>&1 | indent
-        docker save localhost/shipped:1 2>/dev/null | podman load -q > /dev/null 2>&1; echo "-- podman, a new named volume"; podman run --rm -v fresh:/data localhost/shipped:1 ls -ln /data 2>&1 | indent
-        start shipped ReadWriteOncePod
-        printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: look, namespace: shipped}\nspec: {restartPolicy: Never, containers: [{name: app, image: "localhost/shipped:1", imagePullPolicy: Never, command: [sh, -c, "ls -ln /data; echo end"], volumeMounts: [{name: state, mountPath: /data}]}], volumes: [{name: state, persistentVolumeClaim: {claimName: kept}}]}\n' | $K apply -f - 2>&1 | made
-        $K -n shipped wait --for=jsonpath='{.status.phase}'=Succeeded pod/look --timeout=60s > /dev/null 2>&1; echo "-- Kubernetes, a new claim"; $K -n shipped logs look 2>&1 | indent
-        say "a volume that is there already, and the claim of one pod"
-        volume() { # <name> <access modes, flow text>
-          docker exec known-control-plane mkdir -p "/var/own/$1"
-          printf 'apiVersion: v1\nkind: PersistentVolume\nmetadata: {name: "%s"}\nspec: {capacity: {storage: 1Gi}, accessModes: %s, persistentVolumeReclaimPolicy: Retain, claimRef: {apiVersion: v1, kind: PersistentVolumeClaim, namespace: "%s", name: kept}, local: {path: "/var/own/%s"}, nodeAffinity: {required: {nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [known-control-plane]}]}]}}}\n' "$1" "$2" "$1" "$1" | $K apply -f - 2>&1 | indent
-        }
-        volume both '[ReadWriteOnce, ReadWriteOncePod]'; volume one '[ReadWriteOncePod]'
-        start one ReadWriteOncePod; deployment one yes "strategy: {type: Recreate}, " | $K apply -f - 2>&1 | made
-        $K -n one wait --for=condition=Ready pod -l app=app --timeout=60s 2>&1 | tail -1 | indent; $K -n one get pvc --no-headers 2>&1 | indent
-        say "a set's own claims"
-        $K create namespace own > /dev/null
-        printf 'apiVersion: apps/v1\nkind: StatefulSet\nmetadata: {name: orders, namespace: own}\nspec: {ordinals: {start: 3}, selector: {matchLabels: {app: app}}, volumeClaimTemplates: [{metadata: {name: data}, spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}}], template: {metadata: {labels: {app: app}}, spec: {containers: [{name: app, image: "%s", command: [sleep, "3600"], volumeMounts: [{name: data, mountPath: /data}]}]}}}\n' "$IMAGE" | $K apply -f - 2>&1 | made
-        sleep 6; $K -n own get pods,pvc --no-headers 2>&1 | indent
-        true
         END_OF_FILE
-    - name: ask
+    - name: cluster
       run: |
         kind create cluster --name known --wait 150s --image kindest/node:v1.32.2 > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
-        bash /tmp/state3.sh
+    - name: state
+      run: |
+        bash /tmp/s4/state4.sh "$PWD"
+    - name: jobs
+      run: |
+        bash /tmp/s4/jobs.sh
