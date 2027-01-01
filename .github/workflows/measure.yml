@@ -8,7 +8,7 @@ permissions:
 jobs:
   newest:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -61,7 +61,7 @@ jobs:
           catch (e) { return new Response(`error: ${e.message.slice(0, 110)}`); }
         } };
         JS
-        printf 'FROM docker.io/library/debian:stable-slim\nCOPY workerd-now workerd-before /usr/bin/\nCOPY config.capnp main.js /\n' > $T/image/Dockerfile
+        printf 'FROM docker.io/library/debian:stable-slim\nCOPY workerd-now workerd-before /usr/bin/\nCOPY config.capnp main.js /\nCOPY ca.crt /etc/ssl/certs/ca-certificates.crt\n' > $T/image/Dockerfile; cp /etc/ssl/certs/ca-certificates.crt $T/image/ca.crt
         for n in 1 2 3; do docker build -q -t names:2 $T/image > $T/build.log 2>&1 && break; sleep 3; done; tail -1 $T/build.log | indent
         AGN=registry.k8s.io/e2e-test-images/agnhost:2.53
         for n in 1 2 3; do docker pull -q $AGN > /dev/null 2>&1 && break; sleep 3; done
@@ -95,7 +95,7 @@ jobs:
         # <seconds> <pod address> <name>: asks it every 100 ms, and says when its answer changes, and how often each was given.
         end=$((SECONDS + $1)); from=$(date +%s%N); last=; declare -A n
         while [ $SECONDS -lt $end ]; do
-          t=$(( ($(date +%s%N) - from) / 1000000 )); out=$(curl -s --max-time 5 "http://$2:8080/" | tr -d '\n' | head -c 150); [ -n "$out" ] || out="no answer in 5 s, or refused"
+          t=$(( ($(date +%s%N) - from) / 1000000 )); out=$(curl -s --max-time 5 "http://$2:8080/" | tr -d '\n' | sed 's/; reference = .*//' | head -c 150); [ -n "$out" ] || out="no answer in 5 s, or refused"
           n["$out"]=$(( ${n["$out"]:-0} + 1 ))
           if [ "$out" != "$last" ]; then echo "$3 at $t ms: $out"; last=$out; fi
           sleep 0.1
@@ -119,10 +119,11 @@ jobs:
         { pod now $NAME:8080; pod before $NAME:8080; } | $K apply -f - 2>&1 | indent
         for d in now before; do $K -n w rollout status deployment/$d --timeout=60s 2>&1 | tail -1 | indent; done
         if $K -n w get pods 2>&1 | grep -q "ErrImage\|ImagePull\|CrashLoop"; then $K -n w describe pods 2>&1 | grep -i "fail\|back-off" | head -3 | indent; $K -n w logs deploy/now | tail -3; exit 1; fi
+        for d in now before; do a=$(docker exec known-control-plane curl -s --max-time 9 -o /dev/null -w '%{http_code}' "http://$(ip $d):8080/"); echo "  $d answers $a"; [ "$a" != 000 ] || { $K -n w logs deploy/$d | tail -5; exit 1; }; done
         watching 45; sleep 5; service 10.96.77.1; said
-        say "the Service made anew, at another address, after 5 s"
+        say "the Service made anew, at another address, after 5 s, and its pod replaced after 20 s"
         $K -n w rollout restart deployment/before > /dev/null; $K -n w rollout status deployment/before --timeout=60s 2>&1 | tail -1 | indent
-        watching 50; sleep 5; $K -n peer delete service peer > /dev/null; service 10.96.77.2; said
+        watching 70; sleep 5; $K -n peer delete service peer > /dev/null; service 10.96.77.2; sleep 15; $K -n peer rollout restart deployment/peer > /dev/null; said
         say "how many questions 20 calls are, one after the other, and then 20 at once"
         mark() { date -u +%Y-%m-%dT%H:%M:%SZ; }
         sleep 2; m=$(mark); docker exec known-control-plane bash -c "for n in \$(seq 20); do curl -s --max-time 5 http://$(ip now):8080/ > /dev/null; done"; sleep 1; lookups "$m" now
@@ -158,7 +159,7 @@ jobs:
         bash /tmp/s5/names2.sh "$PWD"
   oldest:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -211,7 +212,7 @@ jobs:
           catch (e) { return new Response(`error: ${e.message.slice(0, 110)}`); }
         } };
         JS
-        printf 'FROM docker.io/library/debian:stable-slim\nCOPY workerd-now workerd-before /usr/bin/\nCOPY config.capnp main.js /\n' > $T/image/Dockerfile
+        printf 'FROM docker.io/library/debian:stable-slim\nCOPY workerd-now workerd-before /usr/bin/\nCOPY config.capnp main.js /\nCOPY ca.crt /etc/ssl/certs/ca-certificates.crt\n' > $T/image/Dockerfile; cp /etc/ssl/certs/ca-certificates.crt $T/image/ca.crt
         for n in 1 2 3; do docker build -q -t names:2 $T/image > $T/build.log 2>&1 && break; sleep 3; done; tail -1 $T/build.log | indent
         AGN=registry.k8s.io/e2e-test-images/agnhost:2.53
         for n in 1 2 3; do docker pull -q $AGN > /dev/null 2>&1 && break; sleep 3; done
@@ -245,7 +246,7 @@ jobs:
         # <seconds> <pod address> <name>: asks it every 100 ms, and says when its answer changes, and how often each was given.
         end=$((SECONDS + $1)); from=$(date +%s%N); last=; declare -A n
         while [ $SECONDS -lt $end ]; do
-          t=$(( ($(date +%s%N) - from) / 1000000 )); out=$(curl -s --max-time 5 "http://$2:8080/" | tr -d '\n' | head -c 150); [ -n "$out" ] || out="no answer in 5 s, or refused"
+          t=$(( ($(date +%s%N) - from) / 1000000 )); out=$(curl -s --max-time 5 "http://$2:8080/" | tr -d '\n' | sed 's/; reference = .*//' | head -c 150); [ -n "$out" ] || out="no answer in 5 s, or refused"
           n["$out"]=$(( ${n["$out"]:-0} + 1 ))
           if [ "$out" != "$last" ]; then echo "$3 at $t ms: $out"; last=$out; fi
           sleep 0.1
@@ -269,10 +270,11 @@ jobs:
         { pod now $NAME:8080; pod before $NAME:8080; } | $K apply -f - 2>&1 | indent
         for d in now before; do $K -n w rollout status deployment/$d --timeout=60s 2>&1 | tail -1 | indent; done
         if $K -n w get pods 2>&1 | grep -q "ErrImage\|ImagePull\|CrashLoop"; then $K -n w describe pods 2>&1 | grep -i "fail\|back-off" | head -3 | indent; $K -n w logs deploy/now | tail -3; exit 1; fi
+        for d in now before; do a=$(docker exec known-control-plane curl -s --max-time 9 -o /dev/null -w '%{http_code}' "http://$(ip $d):8080/"); echo "  $d answers $a"; [ "$a" != 000 ] || { $K -n w logs deploy/$d | tail -5; exit 1; }; done
         watching 45; sleep 5; service 10.96.77.1; said
-        say "the Service made anew, at another address, after 5 s"
+        say "the Service made anew, at another address, after 5 s, and its pod replaced after 20 s"
         $K -n w rollout restart deployment/before > /dev/null; $K -n w rollout status deployment/before --timeout=60s 2>&1 | tail -1 | indent
-        watching 50; sleep 5; $K -n peer delete service peer > /dev/null; service 10.96.77.2; said
+        watching 70; sleep 5; $K -n peer delete service peer > /dev/null; service 10.96.77.2; sleep 15; $K -n peer rollout restart deployment/peer > /dev/null; said
         say "how many questions 20 calls are, one after the other, and then 20 at once"
         mark() { date -u +%Y-%m-%dT%H:%M:%SZ; }
         sleep 2; m=$(mark); docker exec known-control-plane bash -c "for n in \$(seq 20); do curl -s --max-time 5 http://$(ip now):8080/ > /dev/null; done"; sleep 1; lookups "$m" now
@@ -306,3 +308,175 @@ jobs:
     - name: names
       run: |
         bash /tmp/s5/names2.sh "$PWD"
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: files
+      run: |
+        mkdir -p /tmp/s5
+        cat > /tmp/s5/names3.sh <<'END_OF_FILE'
+        # What two releases of workerd do with the name of a container on an engine's own network, as the container comes late and moves: the one this tree pins, and the one before.
+        set +e
+        ROOT=$1; E=$2; T=/tmp/n3-$E; mkdir -p $T/image $T/npm
+        say() { echo; echo "== $E: $*"; }
+        indent() { sed 's/^/  /' | cut -c1-260; }
+        $E --version | indent
+        cp $ROOT/node_modules/.pnpm/@cloudflare+workerd-linux-64@*/node_modules/@cloudflare/workerd-linux-64/bin/workerd $T/image/workerd-now
+        (cd $T/npm && npm pack --silent @cloudflare/workerd-linux-64@1.20260511.1 > name && echo "sha512-$(openssl dgst -sha512 -binary "$(cat name)" | base64 -w0)" > got && tar -xzf "$(cat name)")
+        [ "$(cat $T/npm/got)" = "sha512-5ZV6SHjU7WSsb9pRPSssckLJgDI5xemv7XpKWM023hMv9Q3jb4ZpkZEeIOGt2Q46E4/fcxfnXeQbL1nukDIpLg==" ] || { echo "another tarball"; exit 1; }
+        cp $T/npm/package/bin/workerd $T/image/workerd-before
+        cat > $T/image/config.capnp <<'CAPNP'
+        using Workerd = import "/workerd/workerd.capnp";
+        const config :Workerd.Config = (
+          sockets = [( name = "http", address = "*:8080", http = (), service = "main" )],
+          services = [
+            ( name = "main", worker = ( compatibilityDate = "2025-01-01", bindings = [( name = "PEER", service = "peer" )],
+              modules = [( name = "main.js", esModule = embed "main.js" )] ) ),
+            ( name = "peer", external = ( http = () ) ),
+          ],
+        );
+        CAPNP
+        cat > $T/image/main.js <<'JS'
+        export default { async fetch(request, env) {
+          try { const r = await env.PEER.fetch("http://peer/hostname"); return new Response(`${r.status} ${await r.text()}`); }
+          catch (e) { return new Response(`error: ${e.message.slice(0, 110)}`); }
+        } };
+        JS
+        printf 'FROM docker.io/library/debian:stable-slim\nCOPY workerd-now workerd-before /usr/bin/\nCOPY config.capnp main.js /\nCOPY ca.crt /etc/ssl/certs/ca-certificates.crt\n' > $T/image/Dockerfile; cp /etc/ssl/certs/ca-certificates.crt $T/image/ca.crt
+        for n in 1 2 3; do $E build -q -t names:3 $T/image > $T/build.log 2>&1 && break; sleep 3; done; tail -1 $T/build.log | indent
+        AGN=registry.k8s.io/e2e-test-images/agnhost:2.53
+        for n in 1 2 3; do $E pull -q $AGN > /dev/null 2>&1 && break; sleep 3; done
+        cat > $T/watch.sh <<'WATCH'
+        end=$((SECONDS + $1)); from=$(date +%s%N); last=; declare -A n
+        while [ $SECONDS -lt $end ]; do
+          t=$(( ($(date +%s%N) - from) / 1000000 )); out=$(curl -s --noproxy '*' --max-time 5 "http://127.0.0.1:$2/" | tr -d '\n' | sed 's/; reference = .*//' | head -c 150); [ -n "$out" ] || out="no answer in 5 s, or refused"
+          n["$out"]=$(( ${n["$out"]:-0} + 1 ))
+          if [ "$out" != "$last" ]; then echo "$3 at $t ms: $out"; last=$out; fi
+          sleep 0.1
+        done
+        for k in "${!n[@]}"; do echo "$3 in all ${n[$k]} x $k"; done
+        WATCH
+        $E network create --subnet 10.199.7.0/24 n3 2>&1 | cut -c1-20 | indent
+        peer() { $E run -d --name peer --hostname "peer-at-$1" --network n3 --ip 10.199.7.$1 $AGN netexec --http-port=8080 > $T/peer.log 2>&1 || tail -2 $T/peer.log | indent; }
+        start() { $E rm -f now before > /dev/null 2>&1; for v in now:18081 before:18082; do $E run -d --name ${v%:*} --network n3 -p 127.0.0.1:${v#*:}:8080 --entrypoint /usr/bin/workerd-${v%:*} names:3 serve --external-addr=peer=peer:8080 /config.capnp > $T/w.log 2>&1 || tail -2 $T/w.log | indent; done; }
+        watching() { bash $T/watch.sh "$1" 18081 now > $T/now.said 2>&1 & bash $T/watch.sh "$1" 18082 before > $T/before.said 2>&1 & }
+        said() { wait; cat $T/now.said $T/before.said | indent; }
+        say "started before the peer, which comes after 5 s"
+        start; sleep 2
+        for v in now:18081 before:18082; do a=$(curl -s --noproxy '*' --max-time 9 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${v#*:}/"); echo "  ${v%:*} answers $a"; [ "$a" != 000 ] || { $E logs ${v%:*} 2>&1 | tail -5; exit 1; }; done
+        watching 25; sleep 5; peer 10; said
+        say "what the engine's name server says of the peer"
+        $E run --rm --network n3 --entrypoint dig $AGN peer A 2>&1 | grep -v "^$" | grep -iE "^peer|status|SERVER" | indent
+        say "the peer made anew at another address, after 5 s"
+        start; sleep 2; watching 40; sleep 5; $E rm -f peer > /dev/null 2>&1; peer 20; said
+        say "the peer made anew at another address, where the old one is another container's that takes the call and never answers, after 5 s"
+        start; sleep 2; watching 40; sleep 5; $E rm -f peer > /dev/null 2>&1; $E run -d --name mute --network n3 --ip 10.199.7.20 --entrypoint /bin/sh $AGN -c 'while true; do nc -l -p 8080 > /dev/null < /dev/null; sleep 60; done' > /dev/null 2>&1; peer 30; said
+        $E rm -f now before peer mute > /dev/null 2>&1; $E network rm n3 > /dev/null 2>&1
+        true
+        END_OF_FILE
+    - name: names
+      run: |
+        bash /tmp/s5/names3.sh "$PWD" docker
+  podman:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+        cache: true
+        save-cache: false
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Dependencies
+      run: task deps:node > /tmp/deps.log 2>&1 || { cat /tmp/deps.log; exit 1; }
+    - name: files
+      run: |
+        mkdir -p /tmp/s5
+        cat > /tmp/s5/names3.sh <<'END_OF_FILE'
+        # What two releases of workerd do with the name of a container on an engine's own network, as the container comes late and moves: the one this tree pins, and the one before.
+        set +e
+        ROOT=$1; E=$2; T=/tmp/n3-$E; mkdir -p $T/image $T/npm
+        say() { echo; echo "== $E: $*"; }
+        indent() { sed 's/^/  /' | cut -c1-260; }
+        $E --version | indent
+        cp $ROOT/node_modules/.pnpm/@cloudflare+workerd-linux-64@*/node_modules/@cloudflare/workerd-linux-64/bin/workerd $T/image/workerd-now
+        (cd $T/npm && npm pack --silent @cloudflare/workerd-linux-64@1.20260511.1 > name && echo "sha512-$(openssl dgst -sha512 -binary "$(cat name)" | base64 -w0)" > got && tar -xzf "$(cat name)")
+        [ "$(cat $T/npm/got)" = "sha512-5ZV6SHjU7WSsb9pRPSssckLJgDI5xemv7XpKWM023hMv9Q3jb4ZpkZEeIOGt2Q46E4/fcxfnXeQbL1nukDIpLg==" ] || { echo "another tarball"; exit 1; }
+        cp $T/npm/package/bin/workerd $T/image/workerd-before
+        cat > $T/image/config.capnp <<'CAPNP'
+        using Workerd = import "/workerd/workerd.capnp";
+        const config :Workerd.Config = (
+          sockets = [( name = "http", address = "*:8080", http = (), service = "main" )],
+          services = [
+            ( name = "main", worker = ( compatibilityDate = "2025-01-01", bindings = [( name = "PEER", service = "peer" )],
+              modules = [( name = "main.js", esModule = embed "main.js" )] ) ),
+            ( name = "peer", external = ( http = () ) ),
+          ],
+        );
+        CAPNP
+        cat > $T/image/main.js <<'JS'
+        export default { async fetch(request, env) {
+          try { const r = await env.PEER.fetch("http://peer/hostname"); return new Response(`${r.status} ${await r.text()}`); }
+          catch (e) { return new Response(`error: ${e.message.slice(0, 110)}`); }
+        } };
+        JS
+        printf 'FROM docker.io/library/debian:stable-slim\nCOPY workerd-now workerd-before /usr/bin/\nCOPY config.capnp main.js /\nCOPY ca.crt /etc/ssl/certs/ca-certificates.crt\n' > $T/image/Dockerfile; cp /etc/ssl/certs/ca-certificates.crt $T/image/ca.crt
+        for n in 1 2 3; do $E build -q -t names:3 $T/image > $T/build.log 2>&1 && break; sleep 3; done; tail -1 $T/build.log | indent
+        AGN=registry.k8s.io/e2e-test-images/agnhost:2.53
+        for n in 1 2 3; do $E pull -q $AGN > /dev/null 2>&1 && break; sleep 3; done
+        cat > $T/watch.sh <<'WATCH'
+        end=$((SECONDS + $1)); from=$(date +%s%N); last=; declare -A n
+        while [ $SECONDS -lt $end ]; do
+          t=$(( ($(date +%s%N) - from) / 1000000 )); out=$(curl -s --noproxy '*' --max-time 5 "http://127.0.0.1:$2/" | tr -d '\n' | sed 's/; reference = .*//' | head -c 150); [ -n "$out" ] || out="no answer in 5 s, or refused"
+          n["$out"]=$(( ${n["$out"]:-0} + 1 ))
+          if [ "$out" != "$last" ]; then echo "$3 at $t ms: $out"; last=$out; fi
+          sleep 0.1
+        done
+        for k in "${!n[@]}"; do echo "$3 in all ${n[$k]} x $k"; done
+        WATCH
+        $E network create --subnet 10.199.7.0/24 n3 2>&1 | cut -c1-20 | indent
+        peer() { $E run -d --name peer --hostname "peer-at-$1" --network n3 --ip 10.199.7.$1 $AGN netexec --http-port=8080 > $T/peer.log 2>&1 || tail -2 $T/peer.log | indent; }
+        start() { $E rm -f now before > /dev/null 2>&1; for v in now:18081 before:18082; do $E run -d --name ${v%:*} --network n3 -p 127.0.0.1:${v#*:}:8080 --entrypoint /usr/bin/workerd-${v%:*} names:3 serve --external-addr=peer=peer:8080 /config.capnp > $T/w.log 2>&1 || tail -2 $T/w.log | indent; done; }
+        watching() { bash $T/watch.sh "$1" 18081 now > $T/now.said 2>&1 & bash $T/watch.sh "$1" 18082 before > $T/before.said 2>&1 & }
+        said() { wait; cat $T/now.said $T/before.said | indent; }
+        say "started before the peer, which comes after 5 s"
+        start; sleep 2
+        for v in now:18081 before:18082; do a=$(curl -s --noproxy '*' --max-time 9 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${v#*:}/"); echo "  ${v%:*} answers $a"; [ "$a" != 000 ] || { $E logs ${v%:*} 2>&1 | tail -5; exit 1; }; done
+        watching 25; sleep 5; peer 10; said
+        say "what the engine's name server says of the peer"
+        $E run --rm --network n3 --entrypoint dig $AGN peer A 2>&1 | grep -v "^$" | grep -iE "^peer|status|SERVER" | indent
+        say "the peer made anew at another address, after 5 s"
+        start; sleep 2; watching 40; sleep 5; $E rm -f peer > /dev/null 2>&1; peer 20; said
+        say "the peer made anew at another address, where the old one is another container's that takes the call and never answers, after 5 s"
+        start; sleep 2; watching 40; sleep 5; $E rm -f peer > /dev/null 2>&1; $E run -d --name mute --network n3 --ip 10.199.7.20 --entrypoint /bin/sh $AGN -c 'while true; do nc -l -p 8080 > /dev/null < /dev/null; sleep 60; done' > /dev/null 2>&1; peer 30; said
+        $E rm -f now before peer mute > /dev/null 2>&1; $E network rm n3 > /dev/null 2>&1
+        true
+        END_OF_FILE
+    - name: names
+      run: |
+        bash /tmp/s5/names3.sh "$PWD" podman
