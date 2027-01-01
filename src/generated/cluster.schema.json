@@ -629,14 +629,15 @@
     },
     "ConnectionTarget": {
       "type": "object",
-      "description": "What answers a connection in one environment: a bundle's port, or a Kubernetes Service cloister does not place.",
+      "description": "What answers a connection in one environment: a bundle's port, a Kubernetes Service cloister does not place, or a database that Cloud SQL runs.",
       "properties": {
         "env": { "type": "string", "description": "The environment, for example 'local'. Unique within a connection." },
-        "bundle": { "type": "string", "description": "The target bundle. Never the connection's own from bundle. Empty when the target is a kubernetesService." },
-        "port": { "type": "string", "description": "The name of a port on the target bundle whose expose is not 'none'. Empty when the target is a kubernetesService." },
-        "kubernetesService": { "$ref": "#/$defs/KubernetesServiceTarget", "description": "A Kubernetes Service cloister does not place, in place of bundle and port. Only a bundle placed kubernetes or knative in this env may name one.", "default": { "name": "", "namespace": "", "port": 0 } }
+        "bundle": { "type": "string", "description": "The target bundle. Never the connection's own from bundle. Empty when the target is no bundle's." },
+        "port": { "type": "string", "description": "The name of a port on the target bundle whose expose is not 'none'. Empty when the target is no bundle's." },
+        "kubernetesService": { "$ref": "#/$defs/KubernetesServiceTarget", "description": "A Kubernetes Service cloister does not place, in place of bundle and port. Only a bundle placed kubernetes or knative in this env may name one.", "default": { "name": "", "namespace": "", "port": 0 } },
+        "cloudSql": { "$ref": "#/$defs/CloudSqlTarget", "description": "A database that Cloud SQL runs, in place of bundle and port. Only a bundle placed cloudRun in this env may name one.", "default": { "instance": "", "port": 0 } }
       },
-      "required": ["env", "bundle", "port", "kubernetesService"],
+      "required": ["env", "bundle", "port", "kubernetesService", "cloudSql"],
       "additionalProperties": false
     },
     "KubernetesServiceTarget": {
@@ -648,6 +649,16 @@
         "port": { "type": "integer", "minimum": 0, "description": "The Service port a caller dials (its spec.ports[].port), 1-65535." }
       },
       "required": ["name", "namespace", "port"],
+      "additionalProperties": false
+    },
+    "CloudSqlTarget": {
+      "type": "object",
+      "description": "A database that Cloud SQL runs: its instance's connection name and the port a caller dials.",
+      "properties": {
+        "instance": { "type": "string", "description": "The instance's connection name, <project>:<region>:<instance>, as the Google Cloud console and the provider's connection_name give it." },
+        "port": { "type": "integer", "minimum": 0, "description": "The port a caller dials, 1-65535: 5432 of PostgreSQL, 3306 of MySQL." }
+      },
+      "required": ["instance", "port"],
       "additionalProperties": false
     },
     "InspectCrd": {

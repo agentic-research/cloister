@@ -1,277 +1,52 @@
-name: measure
-on:
-  push:
-    branches: [claude/measure-default-cluster]
-permissions:
-  contents: read
-concurrency:
-  group: measure
-  cancel-in-progress: true
-jobs:
-  sql:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    env:
-      TOFU_SHA256: c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6
-      CHECKPOINT_DISABLE: "1"
-    steps:
-      - name: the tool
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 --retry-all-errors -o tofu.zip https://github.com/opentofu/opentofu/releases/download/v1.10.7/tofu_1.10.7_linux_amd64.zip
-          echo "$TOFU_SHA256  tofu.zip" | sha256sum -c -
-          mkdir -p bin
-          unzip -q tofu.zip tofu -d bin
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: the configuration
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/measure"
-          cat > "$GITHUB_WORKSPACE/measure/google-database.tf" <<'TF'
-          # A program and the database that Cloud SQL runs for it, in each way the two
-          # are put together on Cloud Run (ADR-0069 §1, amendment of 2027-01-01).
-          terraform {
-            required_providers {
-              google = { source = "hashicorp/google", version = "6.50.0" }
-            }
+{
+  "name": "measure",
+  "on": {
+    "push": {
+      "branches": [
+        "claude/measure-default-cluster"
+      ]
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "concurrency": {
+    "group": "measure",
+    "cancel-in-progress": true
+  },
+  "jobs": {
+    "schema": {
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 10,
+      "steps": [
+        {
+          "uses": "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd",
+          "with": {
+            "persist-credentials": false
           }
-
-          provider "google" {
-            project      = "example-project"
-            region       = "us-central1"
-            access_token = "placeholder"
+        },
+        {
+          "uses": "pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1"
+        },
+        {
+          "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "with": {
+            "node-version": "24"
           }
-
-          resource "google_sql_database_instance" "orders" {
-            name             = "orders"
-            database_version = "POSTGRES_15"
-            settings {
-              tier = "db-f1-micro"
-              ip_configuration {
-                ipv4_enabled    = false
-                private_network = "projects/example-project/global/networks/default"
-              }
-            }
-          }
-
-          # At the instance's private address.
-          resource "google_cloud_run_v2_service" "api" {
-            name     = "api"
-            location = "us-central1"
-            ingress  = "INGRESS_TRAFFIC_INTERNAL_ONLY"
-            template {
-              containers {
-                image = "example.com/api:1"
-                env {
-                  name  = "DB_HOST"
-                  value = google_sql_database_instance.orders.private_ip_address
-                }
-                env {
-                  name  = "DB_PORT"
-                  value = "5432"
-                }
-              }
-            }
-          }
-
-          # At the socket that Cloud Run gives it, whose directory is the host of a
-          # PostgreSQL client.
-          resource "google_cloud_run_v2_service" "admin" {
-            name     = "admin"
-            location = "us-central1"
-            ingress  = "INGRESS_TRAFFIC_INTERNAL_ONLY"
-            template {
-              containers {
-                image = "example.com/admin:1"
-                env {
-                  name  = "DB_HOST"
-                  value = "/cloudsql/${google_sql_database_instance.orders.connection_name}"
-                }
-                volume_mounts {
-                  name       = "cloudsql"
-                  mount_path = "/cloudsql"
-                }
-              }
-              volumes {
-                name = "cloudsql"
-                cloud_sql_instance {
-                  instances = [google_sql_database_instance.orders.connection_name]
-                }
-              }
-            }
-          }
-
-          # An instance that another configuration makes, by the text of its name.
-          resource "google_cloud_run_v2_job" "report" {
-            name     = "report"
-            location = "us-central1"
-            template {
-              template {
-                containers {
-                  image = "example.com/report:1"
-                  args  = ["--from=host=/cloudsql/example-project:us-central1:archive user=report"]
-                  volume_mounts {
-                    name       = "cloudsql"
-                    mount_path = "/cloudsql"
-                  }
-                }
-                volumes {
-                  name = "cloudsql"
-                  cloud_sql_instance {
-                    instances = ["example-project:us-central1:archive"]
-                  }
-                }
-              }
-            }
-          }
-          TF
-      - name: sql
-        run: |
-          set +e -u
-          cd "$RUNNER_TEMP"
-          mkdir -p new known odd
-          cp "$GITHUB_WORKSPACE/measure/google-database.tf" new/main.tf
-          cp new/main.tf known/main.tf
-          cp new/main.tf odd/main.tf
-          cat >> odd/main.tf <<'TF'
-          resource "terraform_data" "suffix" {
-            input = "x"
-          }
-          resource "google_sql_database_instance" "suffixed" {
-            name             = "orders-${terraform_data.suffix.id}"
-            database_version = "MYSQL_8_0"
-            settings {
-              tier = "db-f1-micro"
-            }
-          }
-          resource "google_sql_database_instance" "unnamed" {
-            database_version = "MYSQL_8_0"
-            settings {
-              tier = "db-f1-micro"
-            }
-          }
-          resource "google_cloud_run_service" "older" {
-            name     = "older"
-            location = "us-central1"
-            template {
-              metadata {
-                annotations = {
-                  "run.googleapis.com/cloudsql-instances" = google_sql_database_instance.orders.connection_name
-                }
-              }
-              spec {
-                containers {
-                  image = "example.com/older:1"
-                }
-              }
-            }
-          }
-          resource "google_cloud_run_service" "older_text" {
-            name     = "older-text"
-            location = "us-central1"
-            template {
-              metadata {
-                annotations = {
-                  "run.googleapis.com/cloudsql-instances" = "example-project:us-central1:archive,example-project:us-central1:orders"
-                }
-              }
-              spec {
-                containers {
-                  image = "example.com/older:1"
-                }
-              }
-            }
-          }
-          resource "google_cloud_run_v2_service" "suffixed" {
-            name     = "suffixed"
-            location = "us-central1"
-            template {
-              containers {
-                image = "example.com/api:1"
-                env {
-                  name  = "INSTANCE_CONNECTION_NAME"
-                  value = google_sql_database_instance.suffixed.connection_name
-                }
-              }
-            }
-          }
-          TF
-          cat > known/terraform.tfstate <<'JSON'
-          {
-            "version": 4,
-            "terraform_version": "1.10.7",
-            "serial": 1,
-            "lineage": "00000000-0000-0000-0000-000000000001",
-            "outputs": {},
-            "resources": [
-              {
-                "mode": "managed",
-                "type": "google_sql_database_instance",
-                "name": "orders",
-                "provider": "provider[\"registry.opentofu.org/hashicorp/google\"]",
-                "instances": [
-                  {
-                    "schema_version": 0,
-                    "attributes": {
-                      "id": "orders",
-                      "name": "orders",
-                      "project": "example-project",
-                      "region": "us-central1",
-                      "database_version": "POSTGRES_15",
-                      "connection_name": "example-project:us-central1:orders",
-                      "private_ip_address": "10.20.0.3",
-                      "public_ip_address": "",
-                      "first_ip_address": "10.20.0.3",
-                      "dns_name": "",
-                      "ip_address": [{"ip_address": "10.20.0.3", "time_to_retire": "", "type": "PRIVATE"}],
-                      "deletion_protection": true,
-                      "instance_type": "CLOUD_SQL_INSTANCE",
-                      "settings": [
-                        {
-                          "tier": "db-f1-micro",
-                          "activation_policy": "ALWAYS",
-                          "availability_type": "ZONAL",
-                          "disk_autoresize": true,
-                          "disk_size": 10,
-                          "disk_type": "PD_SSD",
-                          "pricing_plan": "PER_USE",
-                          "ip_configuration": [
-                            {"ipv4_enabled": false, "private_network": "projects/example-project/global/networks/default"}
-                          ]
-                        }
-                      ]
-                    },
-                    "sensitive_attributes": []
-                  }
-                ]
-              }
-            ]
-          }
-          JSON
-          ask='[.planned_values.root_module.resources[] | {address, sql: (if .type == "google_sql_database_instance" then (.values | {name, project, region, database_version, connection_name, private_ip_address, public_ip_address, first_ip_address, ip_address, dns_name}) else null end), template: (if (.type | startswith("google_cloud_run")) then .values.template else null end)}]'
-          unknown='[.resource_changes[] | {address, actions: .change.actions, unknown: (.change.after_unknown | if has("connection_name") or has("name") or has("region") then {name, project, region, connection_name, private_ip_address, public_ip_address, first_ip_address, ip_address, dns_name} else (.template // .) end)}]'
-          for d in new known odd; do
-            cd "$d"
-            tofu init -input=false -no-color > init.txt 2>&1
-            echo "== $d init: exit $?"
-            tail -2 init.txt
-            tofu plan -refresh=false -input=false -no-color -out=p > out.txt 2>&1
-            echo "== $d plan: exit $?"
-            grep -m 6 -i "error\|warning\|Plan:\|must be replaced\|updated in-place" out.txt
-            tofu show -json p > p.json
-            echo "show: exit $?"
-            jq -c "$ask | .[]" p.json | cut -c1-900
-            jq -c "$unknown | .[]" p.json | cut -c1-700
-            jq -c '.configuration.root_module.resources[] | {address, expressions: (.expressions | {name, region, project, template})}' p.json | cut -c1-1200
-            cd ..
-          done
-          echo "== known state shown"
-          (cd known && tofu show -json terraform.tfstate > s.json; echo "exit $?"; jq -c '.values.root_module.resources[] | {address, v: (.values | {name, project, region, connection_name, private_ip_address, ip_address})}' s.json)
-          for d in new known odd; do
-            echo "== begin $d"
-            gzip -9 -n < "$d/p.json" | base64 -w 200
-            echo "== end $d"
-          done
-          echo "== begin state"
-          gzip -9 -n < known/s.json | base64 -w 200
-          echo "== end state"
+        },
+        {
+          "name": "OpenTofu 1.10.7, by the digest CI pins",
+          "run": "curl -fsSL --retry 3 --retry-all-errors -o /tmp/tofu.zip https://github.com/opentofu/opentofu/releases/download/v1.10.7/tofu_1.10.7_linux_amd64.zip\necho \"c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6  /tmp/tofu.zip\" | sha256sum -c -\nmkdir -p /tmp/tofu && unzip -q -o /tmp/tofu.zip tofu -d /tmp/tofu && sudo install /tmp/tofu/tofu /usr/local/bin/tofu\ntofu version | head -1\n"
+        },
+        {
+          "run": "pnpm install --frozen-lockfile > /tmp/install.txt 2>&1 || { tail -20 /tmp/install.txt; exit 1; }"
+        },
+        {
+          "name": "The kept schema, made again",
+          "shell": "bash -e {0}",
+          "run": "\nset +e -u\ndir=$(mktemp -d)\nversion=$(node -p 'JSON.parse(require(\"fs\").readFileSync(\"cli/lib/facts/spec/google.schema.json\")).version')\nprintf 'terraform {\\n  required_providers {\\n    google = { source = \"hashicorp/google\", version = \"%s\" }\\n  }\\n}\\n' \"$version\" > \"$dir/main.tf\"\n(cd \"$dir\" && tofu init -no-color > init.txt 2>&1); echo \"init $?\"\n(cd \"$dir\" && tofu providers schema -json > schema.json); echo \"schema $? $(wc -c < \"$dir/schema.json\")\"\nnode gen/facts-spec.mjs \"$dir/schema.json\" --provider hashicorp/google --version \"$version\" \\\n  --mapping cli/lib/facts/mappings/google.json --out cli/lib/facts/spec/google.schema.json; echo \"projected $?\"\ngit diff --stat -- cli/lib/facts/spec | cat\necho \"== begin google.schema.json\"\ngzip -9 -n < cli/lib/facts/spec/google.schema.json | base64 -w 200\necho \"== end google.schema.json\"\nsha256sum cli/lib/facts/spec/google.schema.json\n"
+        }
+      ]
+    }
+  }
+}

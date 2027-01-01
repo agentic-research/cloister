@@ -43,6 +43,28 @@ export function serviceNameProblem(name) {
 }
 
 /**
+ * Why `name` is not the connection name of a Cloud SQL instance, or null: the
+ * instance's project, its region and its ID, with a colon between each two
+ * ("The INSTANCE_CONNECTION_NAME uses the format project:region:instance-id",
+ * https://docs.cloud.google.com/sql/docs/postgres/connect-run). The ID is
+ * lowercase letters, numbers and hyphens, and starts with a letter
+ * (https://docs.cloud.google.com/sql/docs/postgres/instance-settings). What
+ * stands before the last two is the project's ID, whose form is the project's.
+ */
+export function instanceNameProblem(name) {
+  if (name === "") return "is empty";
+  const parts = name.split(":");
+  if (parts.length < 3 || parts.includes("")) return "is not a project, a region and an instance, with a colon between each two";
+  for (const [i, part] of parts.entries()) {
+    for (const ch of part) {
+      if (!isLabelCharacter(ch) && !(ch === "." && i < parts.length - 2)) return `contains ${JSON.stringify(ch)} (allowed: a-z, 0-9, hyphen)`;
+    }
+  }
+  const first = parts.at(-1)[0];
+  return first >= "a" && first <= "z" ? null : `gives the instance an ID that starts with ${JSON.stringify(first)}, not a letter`;
+}
+
+/**
  * Why `name` is not one compose runs a project under, or null: a-z, 0-9,
  * hyphen and underscore, the first a letter or a digit. Compose refuses any
  * other given on its command line. One a file gives it changes, and says

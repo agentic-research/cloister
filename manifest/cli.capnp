@@ -43,22 +43,27 @@ enum EdgeRole $Traits.doc("What the edge is, from the tiers of its two ends (ADR
   wire     @0 $Traits.doc("From the hypervisor tier to the cluster tier: the hypervisor reaching what it mediates (ADR-0011).");
   peer     @1 $Traits.doc("Both ends in one tier.");
   upward   @2 $Traits.doc("From the cluster tier to the hypervisor tier: a bundle reaching what mediates it, as a tool bundle reaches the vault (ADR-0013).");
-  unplaced @3 $Traits.doc("To a Kubernetes Service cloister does not place, which has no tier (ADR-0069 §1, amendment of 2026-12-08).");
+  unplaced @3 $Traits.doc("To what cloister does not place, which has no tier: a Kubernetes Service, or a database that Cloud SQL runs (ADR-0069 §1, amendments of 2026-12-08 and 2027-01-01).");
 }
 
-# A connection's target that is no bundle (ADR-0069 §1, amendment of
-# 2026-12-08), as the cluster names it. Every output that can name such a
-# target has this field beside `to`, with every field empty when the target
-# is a bundle.
-struct ServiceRef $Traits.doc("A Kubernetes Service cloister does not place, as a connection's target names it. Empty when the target is a bundle.") {
+# A connection's target that is no bundle (ADR-0069 §1, amendments of
+# 2026-12-08 and 2027-01-01), as the cluster or the cloud names it. Every
+# output that can name such a target has a field for each kind beside `to`,
+# with every field of it empty when the target is not of that kind.
+struct ServiceRef $Traits.doc("A Kubernetes Service cloister does not place, as a connection's target names it. Empty when the target is not one.") {
   name      @0 :Text   $Traits.doc("The Service's name.");
   namespace @1 :Text   $Traits.doc("The Service's namespace.");
   port      @2 :UInt16 $Traits.doc("The Service port a caller dials.");
 }
 
+struct CloudSqlRef $Traits.doc("A database that Cloud SQL runs, as a connection's target names it. Empty when the target is not one.") {
+  instance @0 :Text   $Traits.doc("The instance's connection name, <project>:<region>:<instance>.");
+  port     @1 :UInt16 $Traits.doc("The port a caller dials.");
+}
+
 struct GraphEdge $Traits.doc("One edge: what carries it where it runs, and what holds it.") {
   from         @0 :Text            $Traits.doc("The calling bundle.");
-  to           @1 :Text            $Traits.doc("The bundle called; empty when the target is a Service cloister does not place (service).");
+  to           @1 :Text            $Traits.doc("The bundle called; empty when the target is no bundle (service, cloudSql).");
   declaredAs   @2 :EdgeDeclaration $Traits.doc("How cluster.toml declares it.");
   name         @3 :Text            $Traits.doc("The connection's name.");
   carrier      @4 :Text            $Traits.doc("What carries it where it runs, in a phrase.");
@@ -68,6 +73,7 @@ struct GraphEdge $Traits.doc("One edge: what carries it where it runs, and what 
   why          @8 :Text            $Traits.doc("The mechanism, or the absence of one, in a sentence.");
   role         @9 :EdgeRole        $Traits.doc("What the edge is, from the tiers of its two ends. Not declared, derived.");
   service      @10 :ServiceRef     $Traits.doc("The Service called, when the target is one cloister does not place.");
+  cloudSql     @11 :CloudSqlRef    $Traits.doc("The database called, when the target is one that Cloud SQL runs.");
 }
 
 struct GraphElsewhere $Traits.doc("A connection with no target in this environment.") {
@@ -127,17 +133,19 @@ struct Dial $Traits.doc("Where a workload was seen to dial another.") {
 # (ADR-0075 §9), and the name its source read is an env row bound to it.
 struct WireRef $Traits.doc("A name a bundle reads through a connection: an env row bound to a connection, with one target the connection has.") {
   from    @0 :Text       $Traits.doc("The bundle with the env row.");
-  to      @1 :Text       $Traits.doc("A bundle the connection targets; empty when the target is a Service cloister does not place (service).");
+  to      @1 :Text       $Traits.doc("A bundle the connection targets; empty when the target is no bundle (service, cloudSql).");
   binding @2 :Text       $Traits.doc("The env row's name: the binding name a Worker reads.");
   service @3 :ServiceRef $Traits.doc("The Service the connection targets, when it is one cloister does not place.");
+  cloudSql @4 :CloudSqlRef $Traits.doc("The database the connection targets, when it is one that Cloud SQL runs.");
 }
 
 struct ConnectionRef $Traits.doc("A [[connections]] row's target in one environment.") {
   from    @0 :Text;
-  to      @1 :Text       $Traits.doc("The bundle the connection targets; empty when it targets a Service cloister does not place (service).");
+  to      @1 :Text       $Traits.doc("The bundle the connection targets; empty when it targets no bundle (service, cloudSql).");
   name    @2 :Text       $Traits.doc("The connection's name.");
   env     @3 :Text       $Traits.doc("The environment of the target.");
   service @4 :ServiceRef $Traits.doc("The Service the connection targets, when it is one cloister does not place.");
+  cloudSql @5 :CloudSqlRef $Traits.doc("The database the connection targets, when it is one that Cloud SQL runs.");
 }
 
 struct AccessRef $Traits.doc("A declared connection, beside the access rows that admit its caller.") {
@@ -170,11 +178,12 @@ struct BindingRef $Traits.doc("A binding the inputs give a Worker.") {
 
 struct DialRef $Traits.doc("A dial the inputs show.") {
   from    @0 :Text;
-  to      @1 :Text       $Traits.doc("The workload dialled; empty when it is a Service cloister does not place (service).");
+  to      @1 :Text       $Traits.doc("The workload, or the other resource, dialled; empty when it is a Service cloister does not place (service), or a database that is not in the inputs (cloudSql).");
   section @2 :Text;
   by      @3 :DialBasis;
   where   @4 :Text;
   service @5 :ServiceRef $Traits.doc("The Service dialled by its cluster DNS name, when cluster.toml names it as a target cloister does not place. Its port is 0 when the text gives none.");
+  cloudSql @6 :CloudSqlRef $Traits.doc("The database dialled, when it is one that Cloud SQL runs and the inputs give its connection name. Its port is 0: what a program is given of an instance seldom holds one.");
 }
 
 struct PlacementRef $Traits.doc("A bundle placed in the environment checked (--env), and the name it is looked for by there.") {
@@ -209,7 +218,7 @@ struct ValueRef $Traits.doc("One field of what a workload runs, beside what its 
 
 # Union variants carry no $Traits.doc: schema-bridge v0.30.0 maps no
 # annotation on a union variant. Their meanings are in the struct's doc.
-struct FindingSubject $Traits.doc("What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire (a name a bundle reads through a connection), connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload that no env row bound to a connection declares), dial (a dial no connection declares), placement (a bundle placed in the environment checked that no resource in the inputs is named for), value (one field of what a workload runs, beside its bundle).") {
+struct FindingSubject $Traits.doc("What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire (a name a bundle reads through a connection), connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload that no env row bound to a connection declares), dial (a dial no connection declares), placement (a bundle placed in the environment checked that no workload in the inputs is named for), value (one field of what a workload runs, beside its bundle).") {
   union {
     unchecked  @0 :Void;
     wire       @1 :WireRef;

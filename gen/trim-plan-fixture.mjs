@@ -4,7 +4,8 @@
 // Trim a `terraform show -json` document, a plan or a state, down to what the
 // facts mappings read (ADR-0073), so a real one can be committed as a fixture
 // without the rest. Keeps:
-//   - format_version;
+//   - format_version, and what a plan says of itself: that it failed
+//     (`errored`), or whether it has every resource (`complete`);
 //   - the resources that a mapping reads (`planned_values`, or a state's
 //     `values`), each with only what is at a path the mapping reads or on the
 //     way to one (a list, or the block around an attribute), and the same of
@@ -114,8 +115,10 @@ export function trimmed(document) {
   const configuration = (document.configuration.root_module.resources ?? [])
     .filter((r) => kept.has(r.address))
     .map((r) => ({ address: r.address, type: r.type, name: r.name, expressions: configured(r.expressions, kept.get(r.address)) }));
+  const ofItself = ["errored", "complete"].filter((key) => Object.hasOwn(document, key)).map((key) => [key, document[key]]);
   return sortKeys({
     format_version: document.format_version,
+    ...Object.fromEntries(ofItself),
     planned_values: values,
     resource_changes: changes,
     configuration: { root_module: { resources: configuration } },

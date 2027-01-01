@@ -286,7 +286,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
     if (!isRecord(report) || !isText(report.section) || !Array.isArray(report.show)) {
       throw new Error(`mapping: ${type}.report needs a "section" title and a "show" list`);
     }
-    onlyKeys(report, ["section", "show", "address", "hosts", "standsFor", "dials", "references", "bundle", "unchecked"], `${type}.report`);
+    onlyKeys(report, ["section", "show", "address", "hosts", "standsFor", "dials", "references", "bundle", "unchecked", "cloudSql"], `${type}.report`);
     // `unchecked`: a setting that turns an access check off (Cloud Run's
     // invoker_iam_disabled). When it is true, the label is granted to anyone
     // the network lets through. It must be a bool the entry reads, and the
@@ -301,6 +301,28 @@ function checkReport(type, entry, types = {}, attributes = {}) {
       }
       const labels = Object.values(types).filter((e) => e.access && (e.relations ?? []).some((r) => r.toType === type)).flatMap((e) => Object.values(e.access.roles));
       if (!labels.includes(unchecked.label)) throw new Error(`mapping: ${where} label "${unchecked.label}" is not one an access type gives ${type}`);
+    }
+    // `cloudSql`: this resource is a database Cloud SQL runs, whose ID is the
+    // name the entry reads (ADR-0069 §1, amendment of 2027-01-01). It says
+    // where the rest of its connection name is, and its version, and what each
+    // engine speaks by what its version starts with.
+    if (report.cloudSql !== undefined) {
+      const { cloudSql } = report;
+      const where = `${type}.report cloudSql`;
+      if (!isRecord(cloudSql)) throw new Error(`mapping: ${where} must be a table`);
+      onlyKeys(cloudSql, ["project", "region", "version", "engines"], where);
+      if (!(entry.ids ?? []).includes(cloudSql.project)) throw new Error(`mapping: ${where} project "${cloudSql.project}" is not in its "ids" list`);
+      for (const key of ["region", "version"]) {
+        if (!read.includes(cloudSql[key])) throw new Error(`mapping: ${where} ${key} "${cloudSql[key]}" is not in its "read" list`);
+      }
+      if (!isRecord(cloudSql.engines) || Object.keys(cloudSql.engines).length === 0) throw new Error(`mapping: ${where} needs a non-empty "engines" table`);
+      for (const [engine, speaks] of Object.entries(cloudSql.engines)) {
+        if (!isRecord(speaks)) throw new Error(`mapping: ${where} engine "${engine}" must be a table`);
+        onlyKeys(speaks, ["appProtocol", "port"], `${where} engine "${engine}"`);
+        const problem = validateAppProtocol(speaks.appProtocol);
+        if (problem) throw new Error(`mapping: ${where} engine "${engine}" appProtocol ${problem}`);
+        if (!Number.isInteger(speaks.port) || speaks.port < 1 || speaks.port > 65535) throw new Error(`mapping: ${where} engine "${engine}" port must be 1-65535`);
+      }
     }
     // `hosts`: names this resource answers to that are built from what it
     // reads. Every `{attribute}` must be one the entry reads, or `{name}`.

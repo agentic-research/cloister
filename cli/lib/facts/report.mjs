@@ -1111,7 +1111,9 @@ function joinByName(sections, cluster, env) {
     resources,
     renamed,
     bundleCalled,
-    named: (bundleName) => resources.filter((r) => r.bundleName === bundleName),
+    // The workloads of a bundle's name. A Kubernetes Service, a namespace or
+    // a database may have it too, and runs nothing.
+    named: (bundleName) => resources.filter((r) => r.bundleName === bundleName && r.bundle),
     // A bundle by the name it is looked for by here, and why a name in the
     // inputs is no bundle: none has it, or the bundle that does goes by another.
     lookedFor: (bundleName) => (goesBy.has(bundleName) ? `"${goesBy.get(bundleName)}" (what "${bundleName}" is called in "${env}")` : `"${bundleName}"`),
@@ -1169,7 +1171,7 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
         findings.push({
           kind: "unknown",
           placement: { bundle: b.name, env, name },
-          reason: `it is placed ${row.kind} in "${env}", and no resource in these inputs is named "${name}". If it goes by another name there, its "${env}" placement row says so: name = "<that name>"`,
+          reason: `it is placed ${row.kind} in "${env}", and no workload in these inputs is named "${name}". If it goes by another name there, its "${env}" placement row says so: name = "<that name>"`,
         });
       }
     }
@@ -1207,21 +1209,20 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
       continue;
     }
     const from = dialerFor(connection);
-    const sources = named(from).filter((r) => r.dialer);
-    const missing = sources.length === 0 ? from : !service && named(connection.to).length === 0 ? connection.to : null;
-    if (missing) {
+    const sources = named(from);
+    if (sources.length === 0) {
       // A source that declares the Worker it runs as is checked by that
       // Worker's bindings when the Worker is in the inputs. It is not, so say
       // which Worker was looked for as well, by the name the bundle declares.
-      const worker = missing === from ? declaredBundle(cluster, connection.from)?.workerdServiceName ?? "" : "";
+      const worker = declaredBundle(cluster, connection.from)?.workerdServiceName ?? "";
       const runs = from === connection.from ? "it" : `"${connection.from}"`;
       const alsoWorker = worker === "" ? "" : `, and no Worker "${worker}", the one ${runs} runs as (pass --wrangler <file>)`;
-      const where = missing === from && from !== connection.from ? `, the workload the Worker "${connection.from}" runs inside` : "";
-      findings.push({ kind: "unknown", connection, reason: `no resource named ${lookedFor(missing)} in these inputs${where}${alsoWorker}` });
+      const where = from === connection.from ? "" : `, the workload the Worker "${connection.from}" runs inside`;
+      findings.push({ kind: "unknown", connection, reason: `no workload named ${lookedFor(from)} in these inputs${where}${alsoWorker}` });
       continue;
     }
     if (sources.length > 1) {
-      findings.push({ kind: "unknown", connection, reason: `more than one resource named ${lookedFor(from)} in these inputs (${sources.map((r) => r.section).join(", ")})` });
+      findings.push({ kind: "unknown", connection, reason: `more than one workload named ${lookedFor(from)} in these inputs (${sources.map((r) => r.section).join(", ")})` });
       continue;
     }
     const [source] = sources;
@@ -1240,6 +1241,8 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
         connection,
         reason: `"${from}"${inside(connection, from)} names ${serviceLabel(service)} at port ${ports} (${atService.map(dialHow).join(", ")}), and the connection reaches port ${service.port}`,
       });
+    } else if (!service && named(connection.to).length === 0) {
+      findings.push({ kind: "unknown", connection, reason: `no workload named ${lookedFor(connection.to)} in these inputs` });
     } else {
       const withheld = notReadClause(source.dialsUnread[SENSITIVE], SENSITIVE) + notReadClause(source.dialsUnread[AFTER_APPLY], AFTER_APPLY);
       const declaredIn = inSecret.get(`${connection.from}\u0000${connection.name}`);
@@ -1399,7 +1402,7 @@ function compareRuns(join, cluster, env, lock, locked) {
     // A constructed placement is built by cloister, so no input describes it.
     if (!row || !FORWARDED_KINDS.includes(row.kind)) continue;
     // No workload of its name is the placement finding compareConnections makes.
-    const workloads = join.named(b.name).filter((r) => r.bundle);
+    const workloads = join.named(b.name);
     if (workloads.length === 0) continue;
     const name = placementName(checkable, env);
     if (workloads.length > 1) {
@@ -1504,7 +1507,7 @@ function addressOff(url, target, { reaches, join, env }, { named, is, binds, noS
   const bundle = join.bundleCalled(to);
   // A target no workload here is named for has no address in these inputs to
   // be compared with, as its connection finding says.
-  if (bundle === null && !join.named(target.bundle).some((r) => r.bundle)) {
+  if (bundle === null && join.named(target.bundle).length === 0) {
     return { kind: "unknown", reason: `${is} the address of "${to}", which is no bundle's name in "${env}", and no workload in these inputs is named ${join.lookedFor(target.bundle)}, which ${named} reaches there` };
   }
   return bundle === target.bundle
@@ -1824,7 +1827,7 @@ const valueField = (value) => (value.name ? `${value.field} "${value.name}"` : v
  * `lock` is the parsed cluster.lock.toml ({} when there is none), so a
  * bundle's image is compared as every placement runs it (ADR-0083).
  */
-export function buildReport({ facts, skipped, kind, formatVersion, registry }, cluster, { env, checkout = null, lock = {}, locked = false } = {}) {
+export function buildReport({ facts, skipped, kind, formatVersion, partial, registry }, cluster, { env, checkout = null, lock = {}, locked = false } = {}) {
   const byType = (type) => facts.filter((f) => f.type === type);
 
   // Workers: Terraform scripts, Terraform Workers with their versions, and
@@ -1883,10 +1886,11 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
     })),
   }));
 
+  const findings = [...(partial ? [`${partial}. What it leaves out is not checked`] : []), ...workerJoin.ambiguous]
+    .map((reason) => ({ kind: "unknown", unchecked: true, reason }));
   // A declared binding whose source is a Worker in these inputs is held to the
   // Worker's bindings. Any other source is a workload, and compareConnections
   // reads what it is started with.
-  const findings = workerJoin.ambiguous.map((reason) => ({ kind: "unknown", unchecked: true, reason }));
   const workerBundles = new Set(bundles.filter((b) => scriptOfBundle(b.name)).map((b) => b.name));
   for (const ref of refs) {
     const script = scriptOfBundle(ref.from);

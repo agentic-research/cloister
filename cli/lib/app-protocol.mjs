@@ -28,6 +28,9 @@ export const BLESSED_LABELS = Object.freeze([
   // ADR-0069 §2 / §3 amendment (cloister-991e65): the MySQL wire, spoken by
   // MySQL, Cloud SQL for MySQL, MariaDB, Vitess and Dolt's sql-server.
   "art.mysql",
+  // ADR-0069 §1, amendment of 2027-01-01: the PostgreSQL wire, spoken by
+  // PostgreSQL and Cloud SQL for PostgreSQL.
+  "art.postgres",
 ]);
 
 const BLESSED_SET = new Set(BLESSED_LABELS);

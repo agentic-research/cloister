@@ -82,6 +82,12 @@ test("a dial to the Service a connection names is evidenced, and so is the varia
   }
 });
 
+test("where nothing the caller is started with names the Service, the edge is unknown, and says by what it was looked for", async () => {
+  const edge = about(await reportOf(plan())).find((f) => f.connection);
+  assert.equal(edge.kind, "unknown");
+  assert.equal(edge.reason, `nothing "caller" is started with names ${SERVICE_LABEL} (ledger.ops.svc.cluster.local) in these inputs`);
+});
+
 test("at another port the edge is unknown, the dial undeclared, and the variable contradicted", async () => {
   const report = await reportOf(callerWith("http://ledger.ops.svc.cluster.local:9090"));
   assert.deepEqual(about(report), [

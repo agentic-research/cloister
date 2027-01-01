@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// A database that Cloud SQL runs, as a plan or a state shows it (ADR-0069 §1,
+// amendment of 2027-01-01): which instance a resource is, which ones a text
+// names, and whether two are one.
+//
+// An instance is `{project, region, id}`, each "" where the inputs do not give
+// it. Its ID is "used to uniquely identify your instance within the project"
+// (https://docs.cloud.google.com/sql/docs/postgres/instance-settings), and a
+// client is given its connection name, `<project>:<region>:<instance>`. A plan
+// of an instance that is not made yet gives its project and, where the
+// configuration states them, its ID and its region. It gives neither its
+// connection name nor an address.
+
+import { ownMember } from "../../../src/wire/json-object.ts";
+import { CLOUD_SQL_SOCKETS, instanceLabel } from "../cluster/connections.mjs";
+import { addressesIn } from "../cluster/manifest-addresses.mjs";
+import { instanceNameProblem } from "../cluster/names.mjs";
+import { entryOf } from "./facts.mjs";
+
+/** A socket's directory in a text: at its start, or after what ends the word before it. */
+const SOCKET = new RegExp(`(?<![A-Za-z0-9._-])${CLOUD_SQL_SOCKETS}([a-z0-9.:-]+)`, "g");
+
+/** What, beside a connection name in a text, makes the two one longer name. */
+const MORE_OF_A_NAME = /[A-Za-z0-9._:-]/;
+
+/** The instance a connection name names, or null where `name` is not one. */
+export function instanceNamed(name) {
+  if (instanceNameProblem(name) !== null) return null;
+  const parts = name.split(":");
+  return { project: parts.slice(0, -2).join(":"), region: parts.at(-2), id: parts.at(-1) };
+}
+
+/** The instance a resource is, or null where its mapping does not say that it is one (`report.cloudSql`). */
+export function instanceOf(fact) {
+  const rule = entryOf(fact)?.report?.cloudSql;
+  if (rule === undefined) return null;
+  const given = (value) => (typeof value === "string" ? value : "");
+  return { project: given(fact.attrs.ids?.[rule.project]), region: given(fact.attrs[rule.region]), id: fact.name };
+}
+
+/**
+ * What a resource that is an instance runs, as `{version, appProtocol, port}`,
+ * without the last two for an engine its mapping names no wire of. Null where
+ * the inputs do not give its version.
+ */
+export function engineOf(fact) {
+  const rule = entryOf(fact).report.cloudSql;
+  const version = fact.attrs[rule.version];
+  // "The database engine type and version", as POSTGRES_17
+  // (https://docs.cloud.google.com/sql/docs/postgres/admin-api/rest/v1/instances).
+  return typeof version === "string" ? { version, ...ownMember(rule.engines, version.split("_")[0]) } : null;
+}
+
+/** An instance's connection name, or "" where the inputs do not give all of it. */
+export const connectionNameOf = ({ project, region, id }) => (project && region && id ? `${project}:${region}:${id}` : "");
+
+/** How a message names an instance, by what the inputs give of its name. */
+export function instanceCalled(instance) {
+  const name = connectionNameOf(instance);
+  if (name !== "") return instanceLabel(name);
+  const where = instance.project === "" ? "" : ` of project "${instance.project}"`;
+  return instance.id === "" ? `a Cloud SQL instance${where} whose ID these inputs do not give` : `${instanceLabel(instance.id)}${where}`;
+}
+
+/** Whether two are one instance, or null where the inputs do not give enough to say. */
+export function sameInstance(a, b) {
+  if (["project", "region", "id"].some((part) => a[part] !== "" && b[part] !== "" && a[part] !== b[part])) return false;
+  return [a.project, b.project, a.id, b.id].includes("") ? null : true;
+}
+
+/**
+ * The instances `text` names: each whose socket's directory it holds, whatever
+ * the inputs have, and each of `known`, connection names, that it holds.
+ */
+export function instancesIn(text, known) {
+  const names = new Set([...text.matchAll(SOCKET)].map(([, name]) => name));
+  for (const name of known) {
+    for (let at = text.indexOf(name); at !== -1; at = text.indexOf(name, at + 1)) {
+      if (!MORE_OF_A_NAME.test((text[at - 1] ?? "") + (text[at + name.length] ?? ""))) names.add(name);
+    }
+  }
+  return [...names].map(instanceNamed).filter((instance) => instance !== null);
+}
+
+/**
+ * The instance that `host`, what a workload is given as one, belongs to: its
+ * socket's directory, or an address that one resource of these inputs is
+ * dialled at (`addressed`, the resources by host). Null where it is neither.
+ */
+export function instanceAt(host, addressed) {
+  if (host.startsWith(CLOUD_SQL_SOCKETS)) return instanceNamed(host.slice(CLOUD_SQL_SOCKETS.length));
+  const there = addressed.get(addressesIn(host)[0]?.host) ?? [];
+  return there.length === 1 ? instanceOf(there[0]) : null;
+}

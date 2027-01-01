@@ -38,7 +38,8 @@ export function parseShowJson(text) {
  *
  * `markers` say which values are not read: those the document marks
  * sensitive, and in a plan those it knows only after apply (UNKNOWN), which
- * its `resource_changes` mark (ADR-0073, amendment of 2026-12-04).
+ * its `resource_changes` mark (ADR-0073, amendment of 2026-12-04). `partial`
+ * is what a plan says of itself when it does not have every resource.
  */
 export function readShowJson(document) {
   if (!isRecord(document)) {
@@ -60,6 +61,14 @@ export function readShowJson(document) {
         `(this reader understands major version ${SUPPORTED_FORMAT_MAJOR})`,
     );
   }
+  // A plan that failed is rendered with what could be planned, and nothing but
+  // `errored` says that there was more.
+  if (document.errored) {
+    throw new Error(
+      "the plan failed (its `errored` is true), so what could not be planned is missing from it. " +
+        "Correct what `terraform plan` reported, then render the new plan",
+    );
+  }
   const root = document.planned_values?.root_module ?? document.values?.root_module;
   const kind = document.planned_values ? "plan" : "state";
   const resources = [];
@@ -68,6 +77,7 @@ export function readShowJson(document) {
   return {
     kind,
     formatVersion: document.format_version,
+    partial: document.complete === false ? "the plan is not complete (its `complete` is false), as when it is made with `-target`" : "",
     resources,
     references: document.configuration ? readReferences(document.configuration) : new Map(),
     expressions: document.configuration ? readExpressions(document.configuration) : new Map(),

@@ -32,7 +32,7 @@ import {
   placedConnections,
   placedEnvRows,
 } from "./hosts.mjs";
-import { dnsLabelProblem } from "./names.mjs";
+import { dnsLabelProblem, instanceNameProblem } from "./names.mjs";
 
 /** `expose` values. "" is accepted and means "none". */
 export const EXPOSE_VALUES = Object.freeze(["none", "cluster", "edge"]);
@@ -65,6 +65,10 @@ export function normalizeConnections(raw) {
         name: text(t?.kubernetesService?.name),
         namespace: text(t?.kubernetesService?.namespace),
         port: t?.kubernetesService?.port ?? 0,
+      },
+      cloudSql: {
+        instance: text(t?.cloudSql?.instance),
+        port: t?.cloudSql?.port ?? 0,
       },
     })),
   }));
@@ -192,8 +196,8 @@ export function bridgedConnections(bundles, connections, env) {
   const out = [];
   for (const c of placedConnections({ bundles, connections })) {
     const t = c.targets.find((x) => x.env === env);
-    // A Service cloister does not place is no bundle, and has no node port.
-    if (t && !isServiceTarget(t) && isBridged(kindOf(c.from), kindOf(t.bundle))) {
+    // What is no bundle has no node port.
+    if (t && isBundleTarget(t) && isBridged(kindOf(c.from), kindOf(t.bundle))) {
       out.push({ connection: c.name, from: c.from, dialer: dialerOf(c, byName), to: t.bundle, port: t.port });
     }
   }
@@ -818,7 +822,7 @@ function assertDialer(c, byName, env) {
 
 const externalOf = (bundle) => (bundle?.kind && "external" in bundle.kind ? bundle.kind.external : null);
 
-// ── A target that is no bundle (ADR-0069 §1, amendment of 2026-12-08) ─────
+// ── A target that is no bundle (ADR-0069 §1, amendments of 2026-12-08 and 2027-01-01) ──
 
 /**
  * True when target row `t` names a Kubernetes Service cloister does not
@@ -831,6 +835,14 @@ export function isServiceTarget(t) {
   return text(s?.name) !== "" || text(s?.namespace) !== "" || (s?.port ?? 0) !== 0;
 }
 
+/** True when target row `t` names a database that Cloud SQL runs, in place of a bundle's port, by the same rule. */
+export function isCloudSqlTarget(t) {
+  return text(t?.cloudSql?.instance) !== "" || (t?.cloudSql?.port ?? 0) !== 0;
+}
+
+/** True when target row `t` names a bundle, and nothing in place of one. */
+export const isBundleTarget = (t) => !isServiceTarget(t) && !isCloudSqlTarget(t);
+
 /**
  * The name a Service answers to inside its cluster, in the cluster's default
  * domain. `cluster lower` writes it, and `cluster k8s` reads it back with or
@@ -841,45 +853,103 @@ export const serviceHost = (s) => `${s.name}.${s.namespace}.svc.cluster.local`;
 /** How a message names a Service target. */
 export const serviceLabel = (s) => `Service "${s.name}" in namespace "${s.namespace}"`;
 
-/** How a message names one target of a connection: a bundle, or a Service. */
-export const targetLabel = (t) => (isServiceTarget(t) ? serviceLabel(t.kubernetesService) : `"${t.bundle}"`);
+/** How a message names a Cloud SQL instance, by its connection name. */
+export const instanceLabel = (instance) => `Cloud SQL instance "${instance}"`;
 
 /**
- * What an output that can name a connection's target carries beside `to` when
- * the target is a bundle: every field of `ServiceRef` (manifest/cli.capnp)
- * empty. The outputs are strict, so the field is always there.
+ * Where Cloud Run puts the sockets of the instances a workload is given: "All
+ * instances defined in the Volume will be available as /cloudsql/[instance]"
+ * (https://docs.cloud.google.com/run/docs/reference/rest/v2/Container). A
+ * client that takes a directory of sockets as its host is given the one there
+ * that has its instance's connection name.
+ */
+export const CLOUD_SQL_SOCKETS = "/cloudsql/";
+
+/** How a message names one target of a connection: a bundle, or what stands in place of one. */
+export const targetLabel = (t) => unplacedTarget(t)?.label ?? `"${t.bundle}"`;
+
+/**
+ * What an output that can name a connection's target carries beside `to` for
+ * each kind of target `to` does not name: every field of `ServiceRef` and of
+ * `CloudSqlRef` (manifest/cli.capnp) empty. The outputs are strict, so each is
+ * always there.
  */
 export const NO_SERVICE = Object.freeze({ name: "", namespace: "", port: 0 });
+export const NO_CLOUD_SQL = Object.freeze({ instance: "", port: 0 });
 
-/** Target row `t`'s Service, as an output carries it, or NO_SERVICE when `t` names a bundle. */
+/** Target row `t`'s Service, as an output carries it, or NO_SERVICE when `t` names none. */
 export const serviceOf = (t) => (isServiceTarget(t)
   ? { name: text(t.kubernetesService.name), namespace: text(t.kubernetesService.namespace), port: t.kubernetesService.port ?? 0 }
   : NO_SERVICE);
 
-/**
- * The far end of an output's edge, `{to, service}`, as a line names it: the
- * bundle, or the Service with its port where one is known.
- */
-export const toLabel = (e) => (e.service?.name ? `${serviceLabel(e.service)}${e.service.port ? `, port ${e.service.port}` : ""}` : e.to);
+/** Target row `t`'s Cloud SQL instance, as an output carries it, or NO_CLOUD_SQL when `t` names none. */
+export const cloudSqlOf = (t) => (isCloudSqlTarget(t) ? { instance: text(t.cloudSql.instance), port: t.cloudSql.port ?? 0 } : NO_CLOUD_SQL);
 
 /**
- * Why an edge to a Service cloister does not place is "none" (ADR-0070 §3).
- * Strength is about the target: can something that is not a declared caller
- * reach it? The policies cloister writes on callers are in the namespaces of
- * its kubernetes bundles, and the parser refuses such a namespace here. One
- * sentence, so the build's refusal and `cluster graph` give the same reason.
+ * The far end of an output's edge, `{to, service, cloudSql}`, as a line names
+ * it: the bundle, or what stands in place of one, with its port where one is
+ * known.
  */
-export function serviceWhy(s) {
-  return `${serviceLabel(s)} is no bundle, so no NetworkPolicy cloister writes says who may reach it, which is up to ` +
-    `policies cluster.toml does not state`;
+export function toLabel(e) {
+  const [label, port] = e.service?.name ? [serviceLabel(e.service), e.service.port] : e.cloudSql?.instance ? [instanceLabel(e.cloudSql.instance), e.cloudSql.port] : [e.to, 0];
+  return port ? `${label}, port ${port}` : label;
 }
 
 /**
- * A target that names a Kubernetes Service (`isServiceTarget`): what it names
- * is a Service a caller in the cluster can dial, and its caller is a pod in
- * that cluster. Throws by name.
+ * What target row `t` names in place of a bundle, or null where it names one:
  *
- * The Service's name is held to a DNS-1123 label, not the DNS-1035 label the
+ *   field    its table in cluster.toml, and `is` what such a target is
+ *   label    how a message names it, and `port` the number a caller dials
+ *   from     the placements whose bundles may name one, and `reached` why
+ *            those alone, by the amendment of ADR-0069 §1 of the date `since`
+ *   at       where a caller finds it
+ *   why      why the edge is "none" (ADR-0070 §3). Strength is about the
+ *            target: can something that is not a declared caller reach it? The
+ *            policies cloister writes on callers are in the namespaces of its
+ *            kubernetes bundles, and no such target is in one. One sentence, so
+ *            the build's refusal and `cluster graph` give the same reason
+ */
+export function unplacedTarget(t) {
+  if (isServiceTarget(t)) {
+    const s = t.kubernetesService;
+    return {
+      field: "kubernetesService",
+      is: "a Service cloister does not place",
+      label: serviceLabel(s),
+      port: s.port,
+      from: MANIFEST_KINDS,
+      reached: "is dialled at its cluster DNS name, which is answered inside the cluster",
+      since: "2026-12-08",
+      at: `at its cluster DNS name ${serviceHost(s)}`,
+      why: `${serviceLabel(s)} is no bundle, so no NetworkPolicy cloister writes says who may reach it, which is up to policies cluster.toml does not state`,
+    };
+  }
+  if (isCloudSqlTarget(t)) {
+    const label = instanceLabel(t.cloudSql.instance);
+    return {
+      field: "cloudSql",
+      is: "a database Cloud SQL runs",
+      label,
+      port: t.cloudSql.port,
+      from: ["cloudRun"],
+      reached: "is reached as its caller's deployment says, which cloister does not write",
+      since: "2027-01-01",
+      at: "at the address its caller's deployment gives",
+      why: `${label} is no bundle, so nothing cloister writes says who may reach it, which is up to settings in Google Cloud that cluster.toml does not state`,
+    };
+  }
+  return null;
+}
+
+/** The blessed wires of the engines Cloud SQL runs. SQL Server's has none, and is a vendor's label (ADR-0030 §A4). */
+const CLOUD_SQL_WIRES = Object.freeze(["art.postgres", "art.mysql"]);
+
+/**
+ * A target that names no bundle (`unplacedTarget`): that it names one thing,
+ * something a caller placed where its bundle is can reach, and no strength the
+ * edge has not. Throws by name.
+ *
+ * A Service's name is held to a DNS-1123 label, not the DNS-1035 label the
  * API requires by default. The Service exists already, and a cluster with
  * KEP-5311's relaxed validation (`RelaxedServiceNameValidation`) gives a
  * Service any DNS-1123 label (`ValidateServiceCreate`, `pkg/apis/core/validation`
@@ -887,35 +957,51 @@ export function serviceWhy(s) {
  * one cluster's settings. A namespace's name is a DNS-1123 label in every
  * cluster (`ValidateNamespaceName`).
  */
-function assertServiceTarget(c, t, tw, bundles, byName) {
-  const s = t.kubernetesService;
-  if (t.bundle !== "" || t.port !== "") {
+function assertUnplacedTarget(c, t, tw, bundles, byName) {
+  const { kubernetesService: s, cloudSql: { instance } } = t;
+  const named = [
+    ...(t.bundle !== "" || t.port !== "" ? [`bundle ${JSON.stringify(t.bundle)} and port ${JSON.stringify(t.port)}`] : []),
+    ...(isServiceTarget(t) ? ["a kubernetesService"] : []),
+    ...(isCloudSqlTarget(t) ? ["a cloudSql"] : []),
+  ];
+  if (named.length > 1) {
     throw new Error(
-      `${tw}: the target names bundle ${JSON.stringify(t.bundle)} and port ${JSON.stringify(t.port)} as well as a ` +
-        `kubernetesService. A target is a bundle's port or a Service cloister does not place, exactly one of the two`,
+      `${tw}: the target names ${named.join(" as well as ")}. A target is a bundle's port, a Service cloister does not place ` +
+        `(kubernetesService) or a database Cloud SQL runs (cloudSql), and exactly one of them`,
     );
   }
-  for (const [field, value] of [["name", s.name], ["namespace", s.namespace]]) {
-    const problem = dnsLabelProblem(value);
-    if (problem) throw new Error(`${tw}: kubernetesService ${field} ${JSON.stringify(value)} ${problem}. A Service's ${field} is a DNS label`);
+  const { field, is, label, port, from: kinds, reached, since, why } = unplacedTarget(t);
+  if (isServiceTarget(t)) {
+    for (const [part, value] of [["name", s.name], ["namespace", s.namespace]]) {
+      const problem = dnsLabelProblem(value);
+      if (problem) throw new Error(`${tw}: kubernetesService ${part} ${JSON.stringify(value)} ${problem}. A Service's ${part} is a DNS label`);
+    }
+  } else {
+    const problem = instanceNameProblem(instance);
+    if (problem) throw new Error(`${tw}: cloudSql instance ${JSON.stringify(instance)} ${problem}. It is the instance's connection name, <project>:<region>:<instance>`);
+    if (c.appProtocol.startsWith("art.") && !CLOUD_SQL_WIRES.includes(c.appProtocol)) {
+      throw new Error(
+        `${tw}: the connection speaks "${c.appProtocol}", and ${label} is a database. Cloud SQL runs MySQL (art.mysql), PostgreSQL (art.postgres) ` +
+          `and SQL Server, whose wire has an x-<vendor>-<protocol> label (ADR-0030 §A4)`,
+      );
+    }
   }
-  if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535) {
-    throw new Error(`${tw}: kubernetesService port must be 1-65535, the Service port a caller dials (got ${s.port})`);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`${tw}: ${field} port must be 1-65535, the port a caller dials (got ${port})`);
   }
   // A Worker inside a host dials through its host's process (ADR-0089 §4).
   const from = assertDialer(c, byName, t.env);
-  // The placements that run a bundle as pods in a cluster: the ones with a manifest.
   const kind = placementFor(from, t.env);
-  if (!MANIFEST_KINDS.includes(kind)) {
+  if (!kinds.includes(kind)) {
     throw new Error(
-      `${tw}: ${serviceLabel(s)} is dialled at its cluster DNS name, which is answered inside the cluster, and ` +
-        `"${from.name}"${from.name === c.from ? "" : `, whose workerd "${c.from}" runs in,`} is placed "${kind}" for env "${t.env}". Only a bundle placed ${MANIFEST_KINDS.join(" or ")} may ` +
-        `dial a Service cloister does not place (ADR-0069 §1, amendment of 2026-12-08)`,
+      `${tw}: ${label} ${reached}, and ` +
+        `"${from.name}"${from.name === c.from ? "" : `, whose workerd "${c.from}" runs in,`} is placed "${kind}" for env "${t.env}". Only a bundle placed ${kinds.join(" or ")} may ` +
+        `dial ${is} (ADR-0069 §1, amendment of ${since})`,
     );
   }
   // `cluster k8s` places a kubernetes bundle in a namespace named after it,
   // and only that bundle's manifest puts a Service there.
-  const owner = bundles.find((b) => b.name === s.namespace && placementFor(b, t.env) === "kubernetes");
+  const owner = isServiceTarget(t) ? bundles.find((b) => b.name === s.namespace && placementFor(b, t.env) === "kubernetes") : undefined;
   if (owner) {
     throw new Error(
       `${tw}: namespace "${s.namespace}" is bundle "${owner.name}"'s own: \`cluster k8s\` places a kubernetes bundle in ` +
@@ -923,7 +1009,7 @@ function assertServiceTarget(c, t, tw, bundles, byName) {
     );
   }
   if (c.minStrength !== "" && c.minStrength !== "none") {
-    throw new Error(`${tw}: minStrength "${c.minStrength}" is not met — the edge's strength is "none": ${serviceWhy(s)} (ADR-0070 §3)`);
+    throw new Error(`${tw}: minStrength "${c.minStrength}" is not met — the edge's strength is "none": ${why} (ADR-0070 §3)`);
   }
 }
 
@@ -1233,14 +1319,14 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       }
       envs.add(t.env);
       const tw = `${where} env "${t.env}"`;
-      if (isServiceTarget(t)) {
-        assertServiceTarget(c, t, tw, bundles, byName);
-        const s = t.kubernetesService;
+      if (!isBundleTarget(t)) {
+        assertUnplacedTarget(c, t, tw, bundles, byName);
+        const { label, port } = unplacedTarget(t);
         // A bundle target's key has a bundle name where this one has "".
-        const edge = `${c.from}\u0000${t.env}\u0000\u0000${s.namespace}\u0000${s.name}\u0000${s.port}`;
+        const edge = `${c.from}\u0000${t.env}\u0000\u0000${label}\u0000${port}`;
         if (edges.has(edge)) {
           throw new Error(
-            `connections "${edges.get(edge)}" and "${c.name}" (from "${c.from}") both reach ${serviceLabel(s)}, port ${s.port}, ` +
+            `connections "${edges.get(edge)}" and "${c.name}" (from "${c.from}") both reach ${label}, port ${port}, ` +
               `in env "${t.env}" — a duplicate edge; declare it once`,
           );
         }
@@ -1248,7 +1334,9 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
         continue;
       }
       if (t.bundle === "") {
-        throw new Error(`${tw}: the target names no bundle. Name a bundle and its port, or a Service cloister does not place (kubernetesService)`);
+        throw new Error(
+          `${tw}: the target names no bundle. Name a bundle and its port, a Service cloister does not place (kubernetesService) or a database Cloud SQL runs (cloudSql)`,
+        );
       }
       const target = byName.get(t.bundle);
       if (!target) throw new Error(`${tw}: target bundle "${t.bundle}" is not declared`);

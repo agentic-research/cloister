@@ -116,6 +116,12 @@ none of them as absent. The plan's changes (`resource_changes`) say which
 they are, so give the checker the whole output of `terraform show -json`: a
 plan without them is refused.
 
+Render a plan only after `terraform plan` succeeded. One that failed renders
+too, with what could be planned and no more, and it is refused. A plan made with
+`-target` is read, and the report and the draft say that it is not complete. Not
+every version writes these two down: Terraform 1.5 writes neither, and OpenTofu
+does not write the second.
+
 What it reads today: Google (Cloud Run and the like), Cloudflare and
 Kubernetes resources (the provider's typed resources, and Deployments,
 StatefulSets, DaemonSets, Jobs, Services, Namespaces and Knative Services
@@ -165,7 +171,7 @@ node cloister.mjs inspect --terraform staging.json --env staging --dir .
 
 Checked against staging's plan, the report then matches `orders-staging` to
 the bundle `orders` and speaks of `orders`. A bundle placed in the
-environment that no resource is named for is reported `unknown`, with the
+environment that no workload is named for is reported `unknown`, with the
 name it was looked for by. An environment `cluster.toml` places nothing in is
 reported unchecked. So a check in which nothing joined is never clean.
 

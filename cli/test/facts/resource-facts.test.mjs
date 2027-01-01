@@ -172,6 +172,26 @@ test("types with no adapter are counted, not silently dropped; data sources are 
   assert.match(renderReport(buildReport(importFacts(fixture()), CLUSTER)), /Not read[\s\S]*1 {2}cloudflare_ruleset/);
 });
 
+test("a plan that failed is refused, since it does not have what could not be planned", () => {
+  const doc = jsrDoc();
+  assert.throws(() => importFacts({ ...doc, errored: true }), new Error(
+    "the plan failed (its `errored` is true), so what could not be planned is missing from it. Correct what `terraform plan` reported, then render the new plan",
+  ));
+  assert.deepEqual(importFacts({ ...doc, errored: false }), importFacts(doc));
+});
+
+test("a plan that says it is not complete is read, and the report and the draft say so first", () => {
+  const doc = jsrDoc();
+  const said = "the plan is not complete (its `complete` is false), as when it is made with `-target`";
+  const [partial, whole] = [importFacts({ ...doc, complete: false }), importFacts({ ...doc, complete: true })];
+  assert.deepEqual(whole, importFacts(doc));
+  const [report, { findings }] = [buildReport(partial, CLUSTER), buildReport(whole, CLUSTER)];
+  assert.ok(findings.length > 0);
+  assert.deepEqual(report.findings, [{ kind: "unknown", unchecked: true, reason: `${said}. What it leaves out is not checked` }, ...findings]);
+  assert.match(renderReport(report), /\n {2}unknown: the plan is not complete /);
+  assert.deepEqual(draftCluster(partial, { env: "prod" }).notes, [`${said}. What it leaves out is not drafted`, ...draftCluster(whole, { env: "prod" }).notes]);
+});
+
 test("the reader refuses an unknown format version, a raw state file and a non-object", () => {
   assert.throws(() => readShowJson({ format_version: "2.0", values: {} }), /format_version "2\.0" is not supported/);
   assert.throws(() => readShowJson({ format_version: "0.2", values: {} }), /not supported/);
@@ -430,14 +450,14 @@ test("report: with no Worker in the inputs, each connection from a bundle that r
   // workload is, by what it is started with. Nothing here is named for it,
   // and the Worker it declares it runs as (workerdServiceName) is not here
   // either: the reason names that Worker, and where one is read from.
-  const reason = 'no resource named "cloister-router" in these inputs, and no Worker "cloister", the one it runs as (pass --wrangler <file>)';
+  const reason = 'no workload named "cloister-router" in these inputs, and no Worker "cloister", the one it runs as (pass --wrangler <file>)';
   assert.deepEqual(report.findings, [
     { kind: "unknown", connection: { from: "cloister-router", name: "mache-bundle", to: "mache", env: "compose" }, reason },
     { kind: "unknown", connection: { from: "cloister-router", name: "rosary-bundle", to: "rosary", env: "compose" }, reason },
   ]);
   assert.match(
     renderReport(report),
-    / {2}unknown {5}cloister-router → mache \(connection "mache-bundle", env compose\): no resource named "cloister-router" in these inputs, and no Worker "cloister", the one it runs as \(pass --wrangler <file>\)\n/,
+    / {2}unknown {5}cloister-router → mache \(connection "mache-bundle", env compose\): no workload named "cloister-router" in these inputs, and no Worker "cloister", the one it runs as \(pass --wrangler <file>\)\n/,
   );
 });
 
@@ -447,8 +467,8 @@ test("report: a source that declares no Worker is named alone when nothing in th
   delete cluster.bundles[0].workerdServiceName;
   const report = buildReport(imported, cluster);
   assert.deepEqual(report.findings.map((f) => f.reason), [
-    'no resource named "cloister-router" in these inputs',
-    'no resource named "cloister-router" in these inputs',
+    'no workload named "cloister-router" in these inputs',
+    'no workload named "cloister-router" in these inputs',
   ]);
 });
 
@@ -1293,7 +1313,7 @@ test("declared connections: evidenced, unknown, and a bundle the plan does not h
     { kind: "unknown", connection: { from: "reconciler", name: "callback", to: "workqueue", env: "local" },
       reason: 'nothing "reconciler" is started with names "workqueue" in these inputs' },
     { kind: "unknown", connection: { from: "workqueue", name: "legacy", to: "retired", env: "local" },
-      reason: 'no resource named "retired" in these inputs' },
+      reason: 'no workload named "retired" in these inputs' },
   ]);
   // The job is in the plan and nobody added it to cluster.toml.
   assert.deepEqual(report.unlisted, [{ name: "sweep", section: "Cloud Run jobs" }]);
@@ -1301,7 +1321,7 @@ test("declared connections: evidenced, unknown, and a bundle the plan does not h
   assert.match(text, /Declared connections \(cluster\.toml\):\n {2}workqueue → reconciler {2}as reconcile {2}\(env local\)\n/);
   assert.match(text, /In these inputs, with no bundle in cluster\.toml:\n {2}sweep {2}\(Cloud Run jobs\)\n/);
   assert.match(text, / {2}evidenced {3}workqueue → reconciler \(connection "reconcile", env local\): referenced by configuration in env RECONCILER_URL\n/);
-  assert.match(text, / {2}unknown {5}workqueue → retired \(connection "legacy", env local\): no resource named "retired" in these inputs\n/);
+  assert.match(text, / {2}unknown {5}workqueue → retired \(connection "legacy", env local\): no workload named "retired" in these inputs\n/);
 });
 
 test("an edge the plan implies from a declared bundle, with no connection for it, is undeclared", () => {

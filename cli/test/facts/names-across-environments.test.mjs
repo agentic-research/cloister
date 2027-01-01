@@ -6,7 +6,7 @@
 // Checking an environment whose names cluster.toml does not know joined
 // nothing: every workload was listed as having no bundle, and the report had
 // no findings, so a clean report said nothing. Now each bundle placed there
-// that no resource is named for is reported, with the name it was looked for
+// that no workload is named for is reported, with the name it was looked for
 // by, and an environment cluster.toml places nothing in is said to be
 // unchecked.
 
@@ -61,14 +61,34 @@ function nameRows(cluster, env, which) {
   return cluster;
 }
 
-test("a bundle placed in the environment checked, that no resource is named for, is reported with the name it was looked for by", async () => {
+test("a bundle placed in the environment checked, that no workload is named for, is reported with the name it was looked for by", async () => {
   const report = check(await drafted({ env: "a", local: "b" }), "b");
   assert.deepEqual(report.unlisted.map((r) => r.name), ["orders-b", "payments-b"]);
   assert.deepEqual(placementFindings(report).map((f) => [f.kind, f.placement]), [
     ["unknown", { bundle: "orders-a", env: "b", name: "orders-a" }],
     ["unknown", { bundle: "payments-a", env: "b", name: "payments-a" }],
   ]);
-  assert.match(placementFindings(report)[0].reason, /^it is placed kubernetes in "b", and no resource in these inputs is named "orders-a"\. If it goes by another name there, its "b" placement row says so: name = "<that name>"$/);
+  assert.match(placementFindings(report)[0].reason, /^it is placed kubernetes in "b", and no workload in these inputs is named "orders-a"\. If it goes by another name there, its "b" placement row says so: name = "<that name>"$/);
+});
+
+test("only a workload is a bundle by its name: a Service, a namespace or a database that has it is not", async () => {
+  const cluster = await drafted({ env: "a", local: "b" });
+  const name = "payments-a";
+  const others = {
+    kubernetes_service_v1: { metadata: [{ name, namespace: "shop" }], spec: [{ type: "ClusterIP", selector: { app: name } }] },
+    kubernetes_namespace_v1: { metadata: [{ name }] },
+    google_sql_database_instance: { name, database_version: "POSTGRES_15", region: "us-central1" },
+  };
+  for (const [type, values] of Object.entries(others)) {
+    const other = { address: `${type}.payments_a`, mode: "managed", type, name: "payments_a", values, sensitive_values: {} };
+    const said = (...resources) => {
+      const report = buildReport(importFacts(state(other, service("orders-a", name), ...resources)), cluster, { env: "b" });
+      const edge = report.findings.find((f) => f.connection);
+      return { unplaced: placementFindings(report).map((f) => f.placement.bundle), edge: edge.reason ?? edge.kind };
+    };
+    assert.deepEqual(said(), { unplaced: [name], edge: 'no workload named "payments-a" in these inputs' }, type);
+    assert.deepEqual(said(service(name)), { unplaced: [], edge: "evidenced" }, type);
+  }
 });
 
 test("an environment cluster.toml places nothing in is unchecked, never a clean report", async () => {
@@ -312,8 +332,10 @@ test("a resource called what a bundle is called elsewhere is not that bundle: in
   assert.deepEqual(report.findings.filter((f) => f.exposure).map((f) => [f.kind, f.exposure.bundle]).sort(), [["evidenced", "orders"], ["evidenced", "payments"]]);
 });
 
-test("a connection end no resource is named for says the name it was looked for by there", async () => {
+test("a connection end no workload is named for says the name it was looked for by there", async () => {
   const cluster = await parseTomlToCluster(draftAs(PROD, AS).toml);
-  const report = buildReport(importFacts(state(service("orders-prod"))), cluster, { env: "prod" });
-  assert.equal(report.findings.find((f) => f.connection).reason, `no resource named "payments-prod" (what "payments" is called in "prod") in these inputs`);
+  for (const [there, missing] of [["orders", "payments"], ["payments", "orders"]]) {
+    const report = buildReport(importFacts(state(service(`${there}-prod`))), cluster, { env: "prod" });
+    assert.equal(report.findings.find((f) => f.connection).reason, `no workload named "${missing}-prod" (what "${missing}" is called in "prod") in these inputs`);
+  }
 });

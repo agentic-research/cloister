@@ -20,6 +20,7 @@ import { draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { buildReport, renderReport } from "../../lib/facts/report.mjs";
 import { validateMapping } from "../../lib/facts/validate.mjs";
+import { withChanges } from "../fixtures/plan-changes.mjs";
 
 const plan = () => JSON.parse(readFileSync(fileURLToPath(new URL("../../../test/fixtures/terraform/google-plan.show.json", import.meta.url)), "utf8"));
 const resourcesOf = (doc) => doc.planned_values.root_module.resources;
@@ -31,6 +32,14 @@ test("a connection whose caller the plan grants invoker is evidenced, by the cal
   const findings = accessFindings(plan(), await drafted());
   const granted = findings.find((f) => f.access.from === "workqueue");
   assert.deepEqual(granted, { kind: "evidenced", access: { from: "workqueue", to: "reconciler", name: "reconciler", env: "prod", label: "invoker" }, principal: WORKQUEUE });
+});
+
+test("a database of the caller's name does not hide who the caller runs as", async () => {
+  const doc = plan();
+  const values = { name: "workqueue", database_version: "POSTGRES_15", region: "us-central1" };
+  resourcesOf(doc).push({ address: "google_sql_database_instance.queue", mode: "managed", type: "google_sql_database_instance", name: "queue", values, sensitive_values: {} });
+  const granted = accessFindings(withChanges(doc), await drafted()).find((f) => f.access.from === "workqueue");
+  assert.deepEqual([granted.kind, granted.principal], ["evidenced", WORKQUEUE]);
 });
 
 test("a principal holds the plan's service account as written, whatever it holds", async () => {
