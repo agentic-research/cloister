@@ -196,7 +196,10 @@ port      = 8080
    places may name one. `inspect` reads a value as the Service by its full
    cluster DNS name only, ending `.svc` or `.svc.cluster.local`. A short
    name may reach it through the pod's DNS search path, which a plan does not
-   state.
+   state. *Amended 2027-01-01:* or by the longer of the two with the root's
+   dot at its end, after which a lookup adds nothing to a name. With that dot
+   the shorter is no Service's name: a pod on Kubernetes 1.37.0 found the
+   Service by the longer, and nothing by the shorter.
 
 Each of these follows prior art that names a Service the platform does not
 run by what the cluster already calls it. Cilium's egress rule `toServices`

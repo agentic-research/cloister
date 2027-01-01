@@ -750,7 +750,9 @@ export const COMMANDS = [
       "workload and one connection per edge the inputs imply. A bundle carries what the " +
       "workload is started with: image, args, whether it is a service or a job, and env. " +
       "An env value is drafted as what it is: a literal, a binding to a connection (an " +
-      "address, which differs per placement), or a secret reference. A value taken from " +
+      "address, which differs per placement), or a secret reference. Where an argument, or " +
+      "a value with more in it, has such an address, the connection's name is drafted in " +
+      "its place. A value taken from " +
       "a variable is not drafted and is named in the header. From a plan, env is read " +
       "from the configuration, so it is found even when the provider marks the whole " +
       "block sensitive. --local <env> adds a kubernetes placement for a second " +

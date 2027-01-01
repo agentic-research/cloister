@@ -93,6 +93,22 @@ configuration, and the checker refuses a plan git tracks. Read the draft
 before you rely on it. Where the plan does not say something, the draft says
 so instead of guessing.
 
+A workload's address is another in each environment, so the draft names the
+connection that reaches it. A variable that is one URL is bound to the
+connection. In an argument, or among other text, the connection's name stands
+where the address was, and each environment's placement writes its own in:
+
+```toml
+args = [ "--upstream=${CLOISTER_CONNECTION_ADDR_server}" ]
+```
+
+An address that no connection gives is left as it is: the workload's own, one of
+a workload that is not drafted, one of a Service where the plan does not show
+which workload answers, or one at another port than the connection is dialled
+at. The header says whose each is and where, since that text is right only in
+the environment you drafted from. Any other host, such as a database's or a
+public API's, is copied, and the header does not name it.
+
 A plan does not know everything yet. An address, an image or an account made
 by the same apply is known only after it, and the plan leaves it out as if it
 were not set. The report and the draft say which values those are, and read
@@ -287,17 +303,17 @@ limit's: it is a number, not a secret, and both are given. Each bundle's
 evidenced fields are one line.
 
 The draft reads the plan the same way, so it checks clean against the plan it
-was drafted from, except for what its notes name. A value taken from a
-variable, which may differ by environment, is not written, and nor is text
-kubelet builds from one, unless it is a workload's address. The check reports
-each `undeclared` until you declare it. A value, a command or arguments that
-kubelet expands from what the plan does not show are not written either. A limit is written however the
-plan sets it: a bundle has one limit for every environment, so one that gives
-another is `contradicted` when it is checked. A secret read at no key or
-version, and a command of more than one word with no arguments, are written,
-and the notes say why the check reports them `unknown`. A limit the plan
-withholds, gives as a number, or states in a form cloister refuses is not
-written, and the notes say why.
+was drafted from, except for what its notes name. A value taken from a variable,
+which may differ by environment, is not written, and nor is text that kubelet
+builds from one. A workload's address is, wherever it is taken from. The check
+reports each that is not written `undeclared` until you declare it. A value, a
+command or arguments that kubelet expands from what the plan does not show are
+not written either. A limit is written however the plan sets it: a bundle has
+one limit for every environment, so one that gives another is `contradicted`
+when it is checked. A secret read at no key or version, and a command of more
+than one word with no arguments, are written, and the notes say why the check
+reports them `unknown`. A limit the plan withholds, gives as a number, or states
+in a form cloister refuses is not written, and the notes say why.
 
 ## Kinds cloister does not ship
 

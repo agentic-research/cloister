@@ -18,6 +18,7 @@
 // port that were recognised reach a message.
 
 import { isRecord } from "../../../src/wire/json-object.ts";
+import { URL_SCHEMES } from "./connections.mjs";
 import { kubeletExpand } from "./kubelet-values.mjs";
 import { isObject } from "./manifest-objects.mjs";
 import { podsIn } from "./manifest-pods.mjs";
@@ -209,20 +210,32 @@ const SCHEME_PORTS = Object.freeze({ http: 80, ws: 80, https: 443, wss: 443 });
 /** The port `scheme` means when an address states none, or null. */
 export const schemePort = (scheme) => (Object.hasOwn(SCHEME_PORTS, scheme) ? SCHEME_PORTS[scheme] : null);
 
-const HOST = /[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?/g;
-const PORT_AFTER = /^:(\d{1,5})(?![\d@])/;
-const USERINFO_AFTER = /^(?::[^/\s@]*)?@/;
-const SCHEME_BEFORE = /([a-z][a-z0-9+.-]*):\/\/(?:[^/\s@]*@)?$/;
+const HOST = /[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?/gi;
+// What stands around a host, each tried at its own place, so that a long text is read once.
+const SCHEME_BEFORE = /(?<=([a-z][a-z0-9+.-]*):\/\/([^/\s@]*@)?)/iy;
+const PORT_AFTER = /:(\d{1,5})(?!\d)/y;
+const USERINFO_END = /[/\s@]/g;
+
+/** What `pattern` matches of `text` at `place`, or from there on where it is not sticky, or null. */
+function matchAt(pattern, text, place) {
+  pattern.lastIndex = place;
+  return pattern.exec(text);
+}
 
 /**
- * Every host-shaped token in `value`, with the port it is given.
+ * Every host-shaped token in `text`, with the port it is given.
+ *
+ * A name may end with the root's dot, after which a lookup adds nothing to it
+ * (`orders.shop.svc.cluster.local.:8080`). `host` is given without it, and
+ * `written` is the name as the text has it. The token is `text.slice(at, end)`:
+ * that name, and the port the text states.
  *
  * `hostPosition` is true when the text around the token says it is a host: a
  * scheme before it (`scheme://`, with or without userinfo), an `@` before it
- * (unless a `(` follows, as in a `user@tcp(host)` DSN), or a `:port` after it. A short name such as `orders` is only treated as an
- * address in host position, because the same word may be a database or a user.
- * A token followed by `@`, with or without a `:password`, is a user and is
- * skipped.
+ * (unless a `(` follows, as in a `user@tcp(host)` DSN), or a `:port` after it.
+ * A short name such as `orders` is only treated as an address in host
+ * position, because the same word may be a database or a user. A token
+ * followed by `@`, with or without a `:password`, is a user and is skipped.
  *
  * `scheme` is the URL scheme written before the host, when there is one. It
  * says how the caller means to speak, which a port number alone does not.
@@ -235,37 +248,68 @@ const SCHEME_BEFORE = /([a-z][a-z0-9+.-]*):\/\/(?:[^/\s@]*@)?$/;
  * position by itself, since a path list has the same shape
  * (`/usr/local/bin:$PATH`).
  *
- * @returns {Array<{host: string, port: number | null, scheme: string | null, hostPosition: boolean}>}
+ * `portStated` says that the text itself has the port, and `isUrl` that the
+ * host stands right after its scheme, with no user between.
+ *
+ * @returns {Array<{host: string, written: string, at: number, end: number, port: number | null, portStated: boolean, scheme: string | null, isUrl: boolean, hostPosition: boolean}>}
  */
-export function addressesIn(value) {
-  const text = value.toLowerCase();
+export function addressesIn(text) {
   const out = [];
-  for (const match of text.matchAll(HOST)) {
-    const host = match[0];
-    const before = text.slice(0, match.index);
-    const after = text.slice(match.index + host.length);
+  let from = 0;
+  // The first "/", white space or "@" from there on, found once for all that stands before it.
+  let stop = -1;
+  for (let found; (found = matchAt(HOST, text, from)) !== null;) {
+    const { 0: name, index: at } = found;
+    const named = at + name.length;
+    const after = text[named] === "." ? named + 1 : named;
+    from = after;
+    if (stop < after) stop = matchAt(USERINFO_END, text, after)?.index ?? text.length;
     // `user@host` or `user:password@host`: this token is the user.
-    if (USERINFO_AFTER.test(after)) continue;
-    const stated = PORT_AFTER.exec(after);
-    const expanded = !stated && after.startsWith(":$");
-    const scheme = SCHEME_BEFORE.exec(before);
-    const implied = scheme && !expanded ? schemePort(scheme[1]) : null;
+    if (text[stop] === "@" && (stop === after || text[after] === ":")) continue;
+    const stated = matchAt(PORT_AFTER, text, after);
+    const expanded = !stated && text.startsWith(":$", after);
+    const before = matchAt(SCHEME_BEFORE, text, at);
+    const scheme = before ? before[1].toLowerCase() : null;
+    // A port is its host's, and no part of a name after it.
+    if (stated) from += stated[0].length;
     out.push({
-      host,
-      port: stated ? Number(stated[1]) : implied,
-      scheme: scheme ? scheme[1] : null,
+      host: name.toLowerCase(),
+      written: text.slice(at, after),
+      at,
+      end: from,
+      port: stated ? Number(stated[1]) : scheme !== null && !expanded ? schemePort(scheme) : null,
+      portStated: stated !== null,
+      scheme,
+      isUrl: before !== null && before[2] === undefined,
       // `user@tcp(host:3306)`: the word before "(" is a transport, not a host.
-      hostPosition: Boolean(stated || scheme || (before.endsWith("@") && !after.startsWith("("))),
+      hostPosition: Boolean(stated || before || (text[at - 1] === "@" && text[after] !== "(")),
     });
   }
   return out;
 }
 
-const CLUSTER_SUFFIXES = Object.freeze([".svc.cluster.local", ".svc"]);
+/**
+ * Which address token of a connection (ADR-0078 §5) stands for `address`, one
+ * of a text's (`addressesIn`), where the connection speaks `appProtocol`.
+ *
+ * It is the connection's URL where the text has one, by the scheme that URL
+ * has, or by that over TLS. Else it is the host, with the port where the text
+ * states one: a `ws://` or a `user@` before it is no part of the address.
+ *
+ * @returns {"URL" | "ADDR" | "HOST"}
+ */
+export function tokenForm({ scheme, isUrl, portStated }, appProtocol) {
+  const spoken = Object.hasOwn(URL_SCHEMES, appProtocol) ? URL_SCHEMES[appProtocol] : null;
+  if (isUrl && spoken !== null && [spoken, `${spoken}s`].includes(scheme)) return "URL";
+  return portStated ? "ADDR" : "HOST";
+}
+
+// To a name that ends with the root's dot a lookup adds nothing, so only the longer is a Service's with one.
+const CLUSTER_SUFFIXES = Object.freeze([".svc.cluster.local.", ".svc.cluster.local", ".svc"]);
 
 /**
  * `{service, namespace}` when `host` is a cluster DNS name under a Service
- * (`[...]<service>.<namespace>.svc[.cluster.local]`), else null.
+ * (`[...]<service>.<namespace>.svc[.cluster.local[.]]`), else null.
  *
  * Every name the specification of the cluster's DNS defines under `svc` has
  * the Service and its namespace as the two labels before it. The Service's
