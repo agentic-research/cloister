@@ -1112,6 +1112,15 @@ test("a name that ends with the root's dot is read without it, with the port tha
   for (const host of ["orders.shop.svc.", "orders.shop.", `${NAME}..`]) assert.equal(clusterService(host), null, host);
 });
 
+test("each address says where in the text it stands, as the text has it, with the port that the text states", () => {
+  for (const [text, ...pieces] of [
+    ["--to=http://Orders.Shop.svc.cluster.local.:8080/v1", ["Orders.Shop.svc.cluster.local.", ":8080"]],
+    ["app@tcp(orders.shop.svc:3306)/shop", ["orders.shop.svc", ":3306"]],
+    ["http://orders.shop.svc/v1,http://orders.shop.svc:$(PORT)", ["orders.shop.svc", ""], ["orders.shop.svc", ""]],
+    ["orders.shop.svc:8080db.data.svc:3306", ["orders.shop.svc", ":8080"], ["db.data.svc", ":3306"]],
+  ]) assert.deepEqual(addressesIn(text).filter(({ host }) => clusterService(host)).map(({ written, at, end }) => [written, text.slice(at, end)]), pieces.map(([name, port]) => [name, `${name}${port}`]), text);
+});
+
 test("a port is no part of the name that follows it", () => {
   assert.deepEqual(addressesIn("orders.shop.svc:8080db.data.svc:3306").map(({ host, port }) => [host, port]), [["orders.shop.svc", 8080], ["db.data.svc", 3306]]);
 });
