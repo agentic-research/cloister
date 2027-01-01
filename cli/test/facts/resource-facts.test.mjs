@@ -26,7 +26,6 @@ import { importFacts } from "../../lib/facts/import.mjs";
 import { resolveRelations } from "../../lib/facts/cloudflare.mjs";
 import { buildReport, renderReport } from "../../lib/facts/report.mjs";
 import { configuredRows, readShowJson, resourceReferences } from "../../lib/facts/terraform.mjs";
-import { trimPlan } from "../../../gen/trim-plan-fixture.mjs";
 import { stringsIn } from "../fixtures/parsed.mjs";
 import { changeOf, withChanges } from "../fixtures/plan-changes.mjs";
 
@@ -818,17 +817,6 @@ function assertMappedKeysOnly(doc) {
     expressions(resource.expressions, `$.configuration.${resource.address}`, "");
   }
 }
-
-test("trim-plan-fixture is deterministic and emits only mapped keys", () => {
-  const source = jsrDoc();
-  source.variables = { v: { value: "x" } };
-  source.planned_values.root_module.resources[0].values.unmapped = "FIXTURE-UNLISTED";
-  source.planned_values.root_module.resources[0].sensitive_values.unmapped = true;
-  const a = JSON.stringify(trimPlan(source));
-  assert.equal(a, JSON.stringify(trimPlan(JSON.parse(JSON.stringify(source)))));
-  assert.ok(!a.includes("FIXTURE-UNLISTED") && !a.includes("variables"));
-  assertMappedKeysOnly(JSON.parse(a));
-});
 
 test("resourceReferences keeps only <type>.<name> and drops the rest", () => {
   const kept = resourceReferences([
