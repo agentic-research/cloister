@@ -336,7 +336,7 @@ test("lowering refuses what it cannot write, by name", async () => {
     await assert.rejects(lowerDir({ root: dir, env: "local" }), /secret "Orders_DB" key "latest" cannot name a Kubernetes Secret and key/);
   });
   await inDir(HAND, async (dir) => {
-    await assert.rejects(lowerDir({ root: dir, env: "prod" }), /no bundle is placed "kubernetes", "knative" or "cloudRun" for env "prod"/);
+    await assert.rejects(lowerDir({ root: dir, env: "prod" }), /no bundle is placed "kubernetes" or "knative" for env "prod"/);
   });
 });
 

@@ -6,102 +6,48 @@ name: measure
 permissions:
   contents: read
 jobs:
-  guide:
-    name: guide
+  record:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      with:
-        persist-credentials: false
-    - name: Setup Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - name: Install pnpm (the version package.json pins)
-      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-    - name: Install Task
-      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Install Node dependencies
-      run: pnpm install --frozen-lockfile
-    - name: Install OpenTofu
-      uses: ./.github/actions/opentofu
-    - name: The guide
+    - name: tools
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+        curl -fsSL --retry 3 --retry-all-errors -o tofu.zip "https://github.com/opentofu/opentofu/releases/download/v1.10.7/tofu_1.10.7_linux_amd64.zip"
+        echo "c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6  tofu.zip" | sha256sum -c -
+        unzip -q -o tofu.zip tofu -d bin
+        curl -fsSL --retry 3 --retry-all-errors -O https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_amd64.zip
+        curl -fsSL --retry 3 --retry-all-errors -O https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_SHA256SUMS
+        grep " terraform_1.17.3_linux_amd64.zip$" terraform_1.17.3_SHA256SUMS | sha256sum -c -
+        unzip -q -o terraform_1.17.3_linux_amd64.zip terraform -d bin
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - name: files
+      run: |
+        mkdir -p /tmp/files && base64 -d <<'END_OF_FILES' | tar -xz -C /tmp/files
+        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
+        END_OF_FILES
+        ls -R /tmp/files | head -20
+    - name: ask
       shell: bash {0}
       run: |
-        # docs/deployment/cloud-run.md, by the letter: its two blocks as files, and each command it gives.
-        set +e -u
-        HERE=$PWD
-        cat > "$RUNNER_TEMP/blocks.mjs" <<'EOF'
-        import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-        import { pathToFileURL } from "node:url";
-        const [root, dir] = process.argv.slice(2);
-        const { codeBlocks } = await import(pathToFileURL(`${root}/lint/lib/markdown.mjs`));
-        const page = readFileSync(`${root}/docs/deployment/cloud-run.md`, "utf8");
-        mkdirSync(`${dir}/cloud-run`, { recursive: true });
-        writeFileSync(`${dir}/cluster.toml`, codeBlocks(page, "toml")[0]);
-        writeFileSync(`${dir}/cloud-run/main.tf`, codeBlocks(page, "hcl")[0]);
-        console.log(codeBlocks(page, "sh").join("\n----\n"));
-        EOF
-        cat > "$RUNNER_TEMP/stand.mjs" <<'EOF'
-        import { writeFileSync } from "node:fs";
-        import { pathToFileURL } from "node:url";
-        const [root, at] = process.argv.slice(2);
-        const { HOSTS, standIn } = await import(pathToFileURL(`${root}/dev/google-stand-in.mjs`));
-        const { testAuthority } = await import(pathToFileURL(`${root}/lint/lib/x509.mjs`));
-        const authority = testAuthority("guide");
-        writeFileSync(`${at}/authority.pem`, authority.certificate);
-        const google = await standIn(authority.issue([...HOSTS]));
-        writeFileSync(`${at}/url`, google.url);
-        process.on("SIGTERM", async () => {
-          for (const { method, path, status, body } of google.asked) if (method === "POST") console.log(status, method, path, JSON.stringify(body));
-          console.log("refused", JSON.stringify(google.refused));
-          await google.close();
-          process.exit(0);
-        });
-        EOF
-        mkdir -p "$RUNNER_TEMP/bin"
-        printf '#!/bin/sh\nexec node %s/bin/cloister.mjs "$@"\n' "$HERE" > "$RUNNER_TEMP/bin/cloister"
-        chmod +x "$RUNNER_TEMP/bin/cloister"
-        V=1.17.3
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_linux_amd64.zip"
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/sums" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_SHA256SUMS"
-        (cd "$RUNNER_TEMP" && grep "terraform_${V}_linux_amd64.zip" sums | sha256sum -c -) || exit 1
-        unzip -q -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" terraform -d "$RUNNER_TEMP/real"
-        ln -sf "$(command -v tofu)" "$RUNNER_TEMP/bin/as-tofu"
-        for tool in tofu terraform; do
-          echo "== the guide with $tool"
-          W="$RUNNER_TEMP/guide-$tool"; mkdir -p "$W/shop" "$W/bin"
-          node "$RUNNER_TEMP/blocks.mjs" "$HERE" "$W/shop" > "$W/commands"
-          [ "$tool" = tofu ] && ln -sf "$(command -v tofu)" "$W/bin/terraform" || ln -sf "$RUNNER_TEMP/real/terraform" "$W/bin/terraform"
-          ( cd "$W/shop"
-            export PATH="$W/bin:$RUNNER_TEMP/bin:$PATH"
-            terraform version | head -1
-            cloister cluster lower --env prod; echo "lower exit $?"
-            cd cloud-run && ls
-            terraform init -input=false -no-color > "$W/init" 2>&1; echo "init exit $?"; grep -i "installed\|installing\|error" "$W/init"
-            node "$RUNNER_TEMP/stand.mjs" "$HERE" "$W" > "$W/asked" 2>&1 & STAND=$!
-            for i in $(seq 1 50); do [ -s "$W/url" ] && break; sleep 0.2; done
-            export HTTPS_PROXY="$(cat "$W/url")" SSL_CERT_FILE="$W/authority.pem" GOOGLE_OAUTH_ACCESS_TOKEN=placeholder CHECKPOINT_DISABLE=1
-            export TF_VAR_subnetwork=projects/your-project/regions/us-central1/subnetworks/apps
-            terraform fmt -check -diff -no-color; echo "fmt exit $?"
-            terraform validate -no-color; echo "validate exit $?"
-            terraform plan -out plan.out -no-color > "$W/plan" 2>&1; echo "plan exit $?"; grep -E "^Plan:|Error|Warning|No changes" "$W/plan"
-            terraform show -json plan.out > plan.json; echo "show exit $?"
-            cloister inspect --terraform plan.json --dir .. --env prod \
-              --fail-on undeclared,contradicted; echo "inspect exit $?"
-            terraform apply -no-color plan.out > "$W/apply" 2>&1; echo "apply exit $?"; grep -E "^Apply|Error|Warning" "$W/apply"
-            terraform plan -no-color -detailed-exitcode > "$W/again" 2>&1; echo "a second plan exit $?"; grep -E "^Plan:|Error|No changes" "$W/again"
-            terraform show -json > state.json; cloister inspect --terraform state.json --dir .. --env prod --fail-on undeclared,contradicted; echo "inspect of the state exit $?"
-            kill -TERM "$STAND"; wait "$STAND"
-          )
-          echo "== asked by $tool"; cat "$W/asked"
-        done
-        echo "== the page's commands"; cat "$RUNNER_TEMP/guide-tofu/commands"
-        echo "== done"
+        kind create cluster --name known --wait 150s > /tmp/kind.log 2>&1 || tail -3 /tmp/kind.log
+        bash /tmp/files/record.sh 2>&1

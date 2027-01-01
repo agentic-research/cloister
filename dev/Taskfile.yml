@@ -305,11 +305,6 @@ tasks:
     cmds:
       - node dev/lowered-gateway.mjs
 
-  smoke:lowered-cloud-run:
-    desc: "Lower test/e2e/lowered-cloud-run/cluster.toml for Cloud Run (ADR-0070 §2), and apply what is written, by OpenTofu and Terraform's provider for Google, to a stand-in for Google's API on this machine: the files are laid out as `tofu fmt` has them, `cloister inspect` holds the plan and what is applied to cluster.toml, one apply makes all of it and a second plan changes nothing, and what Google is sent is what each bundle declares, character for character, with no other grant. It needs `tofu` on PATH, or TOFU=<path>, and no Google Cloud account."
-    cmds:
-      - node dev/lowered-cloud-run.mjs
-
   # ── OCI packaging (melange + apko) ───────────────────────────────────────
   #
   # `task apk:keygen` once, then `task image` whenever you want to rebuild.

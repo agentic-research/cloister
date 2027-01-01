@@ -118,47 +118,33 @@ export function clusterComposePath(dir) {
 }
 
 /**
- * `cloister cluster lower`: for each bundle placed "kubernetes", "knative" or
- * "cloudRun" in `env`, write the manifest its placement row names, from the
- * bundle as cluster.toml declares it (ADR-0074 §7): YAML for a cluster, and
- * Terraform for Cloud Run (ADR-0070 §2).
+ * `cloister cluster lower`: for each bundle placed "kubernetes" or "knative" in `env`,
+ * write the manifest its placement row names, from the bundle as cluster.toml
+ * declares it (ADR-0074 §7).
  *
  * A manifest that already exists is left alone: it may be one the operator
  * rendered, or a lowered one they have edited. Nothing is ever overwritten, and
  * no two bundles are written to one file.
- *
- * @returns {Promise<{written: string[], kept: string[], undescribed: string[], kinds: string[]}>}
- *   the files, by their paths in the cluster directory, the bundles placed on
- *   Cloud Run whose row names no file, which the operator's own configuration
- *   describes, and the kinds of placement that the files are of
  */
 export async function lowerDir({ root, env }) {
   const { checkableBundle } = await import("../lib/cluster/toml-to-cluster.mjs");
-  const { placementFor, placementManifest, requireManifest } = await import("../lib/cluster/connections.mjs");
-  const { kubernetesWorkload, knativeWorkload } = await import("../lib/cluster/emit-workload.mjs");
-  const { cloudRunWorkload } = await import("../lib/cluster/emit-cloud-run.mjs");
+  const { placementFor, requireManifest } = await import("../lib/cluster/connections.mjs");
+  const { kubernetesWorkload, knativeWorkload, LOWERED_KINDS } = await import("../lib/cluster/emit-workload.mjs");
   const { readResolvedCluster } = await import("../lib/cluster/cluster-lock.mjs");
   // A workload's image is decided from cluster.toml and the lock, as every
   // placement decides it, and run by digest (ADR-0083 §1).
   const { cluster, lock } = await readResolvedCluster(root);
   const bundles = cluster.bundles.map(checkableBundle);
   const connections = cluster.connections ?? [];
-  const writers = { kubernetes: kubernetesWorkload, knative: knativeWorkload, cloudRun: cloudRunWorkload };
   const written = [];
   const kept = [];
-  const undescribed = [];
-  const kinds = new Set();
   const pending = [];
   const writtenFor = new Map();
   for (const bundle of cluster.bundles) {
     const checkable = bundles.find((b) => b.name === bundle.name);
     const kind = placementFor(checkable, env);
-    if (!Object.hasOwn(writers, kind ?? "")) continue;
-    // What runs on Cloud Run may be described by the operator's own Terraform,
-    // and no command of ours needs a file of it.
-    if (kind === "cloudRun" && placementManifest(checkable, env) === "") { undescribed.push(bundle.name); continue; }
+    if (!LOWERED_KINDS.includes(kind)) continue;
     const manifest = requireManifest(checkable, env, "cloister cluster lower");
-    kinds.add(kind);
     const dest = resolve(root, manifest);
     if (existsSync(dest)) { kept.push(manifest); continue; }
     if (writtenFor.has(manifest)) {
@@ -168,24 +154,19 @@ export async function lowerDir({ root, env }) {
       );
     }
     writtenFor.set(manifest, bundle.name);
-    pending.push({ manifest, dest, content: writers[kind](bundle, { bundles, connections, env, lock: lock ?? {}, declared: cluster }) });
+    pending.push({ manifest, dest, content: (kind === "knative" ? knativeWorkload : kubernetesWorkload)(bundle, { bundles, connections, env, lock: lock ?? {}, declared: cluster }) });
   }
   // Every manifest is worked out before any is written: a bundle that cannot
   // be lowered stops the run with nothing half-done on disk.
   for (const { manifest, dest, content } of pending) {
     mkdirSync(dirname(dest), { recursive: true });
-    writeFileSync(dest, content, { flag: "wx" });
+    writeFileSync(dest, content);
     written.push(manifest);
   }
-  if (kinds.size === 0) {
-    throw new ClusterUsageError(
-      undescribed.length === 0
-        ? `no bundle is placed "kubernetes", "knative" or "cloudRun" for env "${env}"; those are the placements lowering writes a manifest for`
-        : `no placement row for env "${env}" names a manifest, so there is none to write. On Cloud Run a bundle that your own configuration describes needs none, and ` +
-          `\`cloister inspect\` holds its plan to cluster.toml. To have one written from cluster.toml, add \`manifest = "${undescribed[0]}.tf"\` to that row of "${undescribed[0]}"`,
-    );
+  if (written.length === 0 && kept.length === 0) {
+    throw new ClusterUsageError(`no bundle is placed "kubernetes" or "knative" for env "${env}"; those are the placements lowering writes a manifest for`);
   }
-  return { written, kept, undescribed, kinds: [...kinds] };
+  return { written, kept };
 }
 
 /**
@@ -436,15 +417,10 @@ export async function main(argv, deps = {}) {
   if (args.sub === "lower") {
     try {
       const env = args.env;
-      const { written, kept, undescribed, kinds } = await lowerDir({ root: selectedRoot, env });
+      const { written, kept } = await lowerDir({ root: selectedRoot, env });
       for (const f of written) log(`cloister cluster lower: wrote ${join(args.dir, f)}`);
       for (const f of kept) log(`cloister cluster lower: kept ${join(args.dir, f)} (it exists; a manifest is never overwritten)`);
-      for (const name of undescribed) log(`cloister cluster lower: wrote none for "${name}", whose placement row names no manifest: your own configuration describes it`);
-      if (kinds.some((kind) => kind !== "cloudRun")) log(`  next: cloister cluster k8s --dir ${args.dir} --env ${env} --out <dir>`);
-      if (kinds.includes("cloudRun")) {
-        log("  next: give the module the variables that each .tf file's header names, plan it, and hold the plan to cluster.toml:");
-        log(`    cloister inspect --terraform <plan.json> --dir ${args.dir} --env ${env}`);
-      }
+      log(`  next: cloister cluster k8s --dir ${args.dir} --env ${env} --out <dir>`);
       return 0;
     } catch (error) {
       errLog(`cloister cluster lower: ${error.message}`);

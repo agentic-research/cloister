@@ -424,7 +424,7 @@ type PlacementSpec struct {
 	Env string `json:"env"`
 	// Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it, 'compose' for env 'compose' alone. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own.
 	Kind string `json:"kind"`
-	// Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative', or to the Terraform file 'cluster lower' writes, for 'cloudRun'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'.
+	// Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'.
 	Manifest string `json:"manifest"`
 	// Ports that are different in this placement: dialled on another number or reached differently (forwarded kinds), or published on another host port (compose and microvm).
 	Ports []PlacementPort `json:"ports"`

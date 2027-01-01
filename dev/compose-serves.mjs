@@ -71,8 +71,7 @@ import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { testAuthority } from "../test/helpers/lease-cert.ts";
 import { engineAsked } from "./container-engine.mjs";
 import { answersWithNoLease } from "./gateway-answers.mjs";
-import { cloisterIn, reportOf, until } from "./live-check.mjs";
-import { BEADS, PYTHON, TITLE, callerOf, namesIn, page, withAuthority } from "./real-gateway.mjs";
+import { BEADS, PYTHON, TITLE, callerOf, cloisterIn, namesIn, page, reportOf, until, withAuthority } from "./real-gateway.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = join(ROOT, "bin/cloister.mjs");

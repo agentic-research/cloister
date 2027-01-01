@@ -512,7 +512,6 @@ any other ref.
 ## Then what
 
 The `cluster.toml` you leave with is the file the rest of cloister runs from.
-It can lower that file to Kubernetes manifests with NetworkPolicies, write a new
-service's [Terraform for Cloud Run](deployment/cloud-run.md), run it as a local
-cluster, or show every edge and what holds it. None of that is needed to check a
-plan. When you want it, start at the [README](../README.md).
+It can lower that file to Kubernetes manifests with NetworkPolicies, run it as
+a local cluster, or show every edge and what holds it. None of that is needed
+to check a plan. When you want it, start at the [README](../README.md).

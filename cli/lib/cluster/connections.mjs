@@ -336,7 +336,7 @@ export function placementManifest(bundle, env) {
   return (bundle?.placements ?? []).find((p) => p.env === env)?.manifest ?? "";
 }
 
-/** The kinds whose manifest `cluster k8s` reads, when the row names one: what it describes is pods. */
+/** Forwarded kinds whose manifest cloister reads, when the row names one. */
 export const MANIFEST_KINDS = Object.freeze(["kubernetes", "knative"]);
 
 /**
@@ -509,18 +509,16 @@ function assertPlacements(b) {
       if (problem) {
         throw new Error(`${where}: manifest ${JSON.stringify(p.manifest)} ${problem}; it must be relative to the cluster directory`);
       }
-      if (p.kind === "cloudRun" && !p.manifest.endsWith(".tf")) {
-        throw new Error(`${where}: manifest ${JSON.stringify(p.manifest)} does not end in ".tf". What \`cluster lower\` writes for a bundle placed on Cloud Run is Terraform (ADR-0070 §2)`);
-      }
     }
     // More files of the same manifest (ADR-0070 §2, amendment of 2026-12-08).
     // They add to `manifest`, so a row names that first, and a file is named
     // once: the path check leaves one spelling of each path, so two entries
     // that are equal are the same file.
     const extras = p.extraManifests ?? [];
-    if (!MANIFEST_KINDS.includes(p.kind) && extras.length > 0) {
+    if (CONSTRUCTED_KINDS.includes(p.kind) && extras.length > 0) {
       throw new Error(
-        `${where}: kind "${p.kind}" takes no extraManifests. It lists files that \`cluster k8s\` reads beside the manifest, and is for the kinds it reads one of: ${MANIFEST_KINDS.join(", ")}`,
+        `${where}: kind "${p.kind}" is constructed by cloister and takes no extraManifests ` +
+          `(extraManifests is for forwarded kinds: ${FORWARDED_KINDS.join(", ")})`,
       );
     }
     if (extras.length > 0 && p.manifest === "") {
@@ -2136,7 +2134,7 @@ export function refuseNonMicrovm(label, kind, env) {
   if (kind === "compose") {
     throw new Error(`${label} is placed "compose" for env "${env}"; it is a service in the compose file \`cloister cluster generate\` writes, not something \`runtime plan\` lowers. A launch plan is for a bundle placed "microvm"`);
   }
-  throw new Error(`${label} is placed "${kind}" for env "${env}"; lower it with \`cloister cluster lower\`, not \`runtime plan\``);
+  throw new Error(`${label} is placed "${kind}" for env "${env}", which is not lowered yet (ADR-0070 §4)`);
 }
 
 /**
@@ -2145,16 +2143,22 @@ export function refuseNonMicrovm(label, kind, env) {
  * LLO's broker at the target Service's node port (a bridged edge,
  * cloister-55424e), and kubernetes with knative, which share a cluster network
  * (ADR-0070 §2 amendment). Everything else is refused here, by name: an edge
- * into a microvm bundle from another placement, and one between a `cloudRun`
- * bundle and any other placement.
+ * into a microvm bundle from another placement, and any edge touching a
+ * `cloudRun` bundle.
  *
  * `dialer` is the bundle whose process dials `c` (`dialerOf`): the edge
  * joins its placement, and the message names the connection by the bundle
  * that declares it.
  */
 export function refuseCrossPlacement(c, dialer, fromKind, toName, toKind, env) {
+  const where = `${connectionLabel(c, dialer)} env "${env}"`;
+  for (const [end, kind] of [[dialer, fromKind], [toName, toKind]]) {
+    if (kind === "cloudRun") {
+      throw new Error(`${where}: "${end}" is placed "${kind}", which is not lowered yet (ADR-0070 §4)`);
+    }
+  }
   throw new Error(
-    `${connectionLabel(c, dialer)} env "${env}" joins "${dialer}" ` +
+    `${where} joins "${dialer}" ` +
       `(${fromKind}) to "${toName}" (${toKind}), and no lowering joins those two placements. ` +
       `Across placements, a microvm bundle may dial a kubernetes one, through LLO's broker (cloister-55424e)`,
   );

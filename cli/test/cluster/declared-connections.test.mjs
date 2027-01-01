@@ -712,7 +712,7 @@ test("lowerChannels: a kubernetes target yields a connect grant with the declare
   );
 });
 
-test("lowerChannels refuses kubernetes → microvm, and an edge with a cloudRun bundle at either end", () => {
+test("lowerChannels still refuses kubernetes → microvm and a cloudRun target", () => {
   const reverse = [
     { name: "app", kind: "external", executionMode: "", ports: [], placements: kPlace("kubernetes") },
     { name: "db", kind: "external", executionMode: "microvm", placements: [],
@@ -726,11 +726,6 @@ test("lowerChannels refuses kubernetes → microvm, and an edge with a cloudRun 
   cloud[1].placements = kPlace("cloudRun");
   assert.throws(
     () => lowerChannels(cloud, [bridgeConn()], { bundle: "app", env: "local", channelDir: CH }),
-    /^Error: connection "app-db" \(from "app"\) env "local" joins "app" \(microvm\) to "db" \(cloudRun\), and no lowering joins those two placements\. Across placements, a microvm bundle may dial a kubernetes one/,
-  );
-  cloud[0].placements = kPlace("cloudRun");
-  assert.throws(
-    () => lowerChannels(cloud, [bridgeConn()], { bundle: "app", env: "local", channelDir: CH }),
-    new Error('bundle "app" is placed "cloudRun" for env "local"; lower it with `cloister cluster lower`, not `runtime plan`'),
+    /"db" is placed "cloudRun", which is not lowered yet/,
   );
 });

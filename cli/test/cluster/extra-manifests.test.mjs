@@ -441,13 +441,10 @@ const MICROVM = `entryPoint = "/bin/web"\nexecutionMode = "microvm"\n`;
 const refusals = [
   ["on a microvm placement",
     HEAD + bundle("web", { kind: "microvm", manifest: null, extra: ["web-config.yaml"] }).replace('image = "example.com/web:1"\n', () => `image = "example.com/web:1"\n${MICROVM}`),
-    /^bundle "web" placement env "local": kind "microvm" takes no extraManifests\. It lists files that `cluster k8s` reads beside the manifest, and is for the kinds it reads one of: kubernetes, knative$/],
+    /^bundle "web" placement env "local": kind "microvm" is constructed by cloister and takes no extraManifests \(extraManifests is for forwarded kinds: kubernetes, knative, cloudRun\)$/],
   ["on a compose placement",
     HEAD + bundle("web", { env: "compose", kind: "compose", manifest: null, extra: ["web-config.yaml"] }),
-    /^bundle "web" placement env "compose": kind "compose" takes no extraManifests\. /],
-  ["on a Cloud Run placement, whose files Terraform reads",
-    HEAD + bundle("web", { kind: "cloudRun", manifest: "web.tf", extra: ["web-config.tf"] }),
-    /^bundle "web" placement env "local": kind "cloudRun" takes no extraManifests\. /],
+    /^bundle "web" placement env "compose": kind "compose" is constructed by cloister and takes no extraManifests /],
   ["with no manifest",
     toml({ web: { manifest: null, extra: ["web-config.yaml"] } }),
     /^bundle "web" placement env "local": extraManifests lists files that are part of the placement's manifest, and the row names no `manifest`\. Name one of them as `manifest`: it is the file `cluster lower` writes when it does not exist$/],
@@ -578,7 +575,7 @@ test("`cluster lower` writes `manifest` and never an extra file, which `cluster 
     '\n[[bundles.external.env]]\nname = "API_URL"\nconnection = "api"\nsecret = "web-env"\nsecretKey = "api-url"\n\n[[bundles.placements]]',
   );
   await inDir({ "cluster.toml": HEAD + bundle("api", { port: 8080 }) + web + CONNECTION }, async ({ root, out, err, k8s }) => {
-    assert.deepEqual(await lowerDir({ root, env: "local" }), { written: ["api.yaml", "web.yaml"], kept: [], undescribed: [], kinds: ["kubernetes"] });
+    assert.deepEqual(await lowerDir({ root, env: "local" }), { written: ["api.yaml", "web.yaml"], kept: [] });
     assert.deepEqual(readdirSync(root).sort(), ["api.yaml", "cluster.toml", "web.yaml"]);
     // What lowering wrote reads the Secret the env row names.
     const lowered = objectIn(objectsIn(readFileSync(join(root, "web.yaml"), "utf8")), "Deployment", "web");
@@ -599,7 +596,7 @@ test("`cluster lower` writes `manifest` and never an extra file, which `cluster 
       'cloister cluster k8s: evidenced: "web" container "web" env API_URL (Secret "web-env" key "api-url") names api.api.svc.cluster.local:8080: connection "api"',
     ]);
     // Lowering again leaves both files alone.
-    assert.deepEqual(await lowerDir({ root, env: "local" }), { written: [], kept: ["api.yaml", "web.yaml"], undescribed: [], kinds: ["kubernetes"] });
+    assert.deepEqual(await lowerDir({ root, env: "local" }), { written: [], kept: ["api.yaml", "web.yaml"] });
   });
 });
 

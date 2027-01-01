@@ -260,9 +260,9 @@ cloister writes enforces has strength `none`, so `cloudRun` is `none` today
 and a connection that sets a higher `minStrength` on it fails the build. A
 `cloudRun` end is checked against a rendered plan by `cloister inspect`; no
 emitter lowers it, and an edge that joins it to another placement is refused
-by `cluster k8s` as before. *(Since 2027-01-01 `cluster lower` does: below.)*
-§3's table gives `cloudRun` strength `policy` once its invoker row and ingress
-setting are compared with intent, which they are not yet.
+by `cluster k8s` as before. §3's table gives `cloudRun` strength `policy` once
+its invoker row and ingress setting are compared with intent, which they are
+not yet.
 
 **Amendment (2026-11-19): an https address to a Knative bundle is the same
 connection.** A Knative Service is dialled on 80. `cluster k8s` therefore
@@ -288,9 +288,7 @@ cluster may be described by a Terraform plan that declares the Deployment,
 and there is then no YAML to name. A row may now omit `manifest`. The
 requirement moves to the commands that work from one: `cluster lower` and
 `cluster k8s` refuse such a row by name, for the environment they are run
-for, and say what to add. *(Since 2027-01-01 `cluster lower` writes none for one
-on Cloud Run, and says so: below.)* `inspect` checks the placement against its
-plan.
+for, and say what to add. `inspect` checks the placement against its plan.
 Nothing is credited that was not written: `cluster graph` shows an edge with
 such an end as `none`, because cloister wrote no policy for it
 ([ADR-0075](0075-one-graph.md) §3).
@@ -946,151 +944,6 @@ lowered-knative job asks from a host outside the cluster. `site`, whose port has
 `expose = "edge"`, answers there by its own name and by the one that a
 DomainMapping gives it. `web`, whose port has not, has no name there.
 
-**Amendment (2027-01-01, `cloister-ca2582`): a bundle placed on Cloud Run is
-lowered to Terraform, as a file to review.**
-
-A plan of Cloud Run services could be drafted into a `cluster.toml`, and each
-bundle written for kind from there. There was no way back: a bundle that
-`cluster.toml` declared first, and that ran on kind, was written again by hand
-for Cloud Run. `cluster lower` writes it now, as it writes a manifest for
-Kubernetes (amendment of 2026-11-18): one file a bundle, where its placement row
-says, once. Its operator reads it, keeps it with their own configuration, and
-applies that. Cloister runs no Terraform and never reads the file again.
-`cloister inspect --env` holds the plan that it renders to `cluster.toml`, as it
-holds any.
-
-The file is Terraform, so its path ends in `.tf`. Of production, Google's page
-on Compose says "we recommend using Terraform" ([Deploy services using
-Compose](https://docs.cloud.google.com/run/docs/deploy-run-compose)). Terraform
-also has what this needs: an address can be a reference to what is made first, a
-grant is a resource like any other, and a comment says where each part came
-from.
-
-| `cluster.toml` declares | The file has |
-|---|---|
-| the bundle | a `google_cloud_run_v2_service`, or a `google_cloud_run_v2_job` for `runs = "job"`, and a `google_service_account` of its own that it runs as |
-| its image | the image by its digest ([ADR-0083](0083-every-placement-runs-images-by-digest-resolved-for-you.md)), without a tag: Cloud Run takes one "with a tag" or "with an exact digest" ([deploying](https://docs.cloud.google.com/run/docs/deploying)) |
-| its entry point, arguments and variables | the same, character for character |
-| a secret | its name and version in Secret Manager, and `roles/secretmanager.secretAccessor` on it for the bundle's account. Never a value |
-| a connection | the target's address, and `roles/run.invoker` on the target for the bundle's account |
-| its limits | the same, and `cpu_idle`: a service has a CPU only while it answers unless it is told otherwise, and giving it limits tells it otherwise |
-| its port | where its container listens, as `http1` or `h2c` by the port's `appProtocol` |
-| `expose = "cluster"` | `INGRESS_TRAFFIC_INTERNAL_ONLY` |
-| `expose = "edge"` | `INGRESS_TRAFFIC_ALL` and `invoker_iam_disabled`, "The recommended way to make a public service" ([public access](https://docs.cloud.google.com/run/docs/authenticating/public)) |
-
-**Its placement row says what it is called there.** On Kubernetes a bundle has a
-namespace, and what `cluster lower` writes is named after the bundle whatever
-its row's `name` says
-([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4). The
-services of a project and region share their names, so there a bundle may have
-to be called otherwise, and `name` says how. `inspect --env` looks for it under
-that name already. Its account has the same name, where Google takes it: one of
-6 to 30 characters. A shorter name has `-cloud-run` after it, and a longer one
-is cut, and told from another by eight digits of its SHA-256. Two bundles whose
-accounts would be one are refused. In the module each resource is called what
-the bundle is, so an operator's own files can refer to it.
-
-**A service is reached by https on port 443**, wherever its container listens,
-and its row says so (`[[bundles.placements.ports]]` with `port = 443`), as a
-Knative one's says 80. Its host is known once Google has made it. Where a bundle
-calls another whose file is in the same directory, the address is a reference,
-and Terraform makes the other first. Of two that call each other neither can be
-first, and a service that is described elsewhere is no resource of the module.
-Those are given the service's deterministic URL, which "lets you predict the
-service URL before the service is created" ([HTTPS
-requests](https://docs.cloud.google.com/run/docs/triggering/https-request)). It
-is made of the service's name, its project's number and its region. A text that
-has `http://` before an address is refused. `${CLOISTER_CONNECTION_URL_<name>}`
-is the whole URL, with each placement's own scheme.
-
-**Google asks two things of a call**: how it came, and then who makes it
-([ingress](https://docs.cloud.google.com/run/docs/securing/ingress)).
-
-- *How it came.* A call from Cloud Run to a service that is reached from inside
-  alone "must use the VPC network to be considered internal" ([private
-  networking](https://docs.cloud.google.com/run/docs/securing/private-networking)).
-  So a bundle that makes one sends all its traffic by a subnetwork, which its
-  operator names and which needs Private Google Access. What it sends to other
-  hosts leaves that way too. So where it declares `outside = "any"`, that
-  network needs a way out, such as Cloud NAT. Where it does not, this file keeps
-  it from no host, and says so
-  ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
-  §10).
-- *Who makes it.* Each connection is one grant to the caller's account, and
-  nobody else is given one. But the program has to say who it is: it sends a
-  Google-signed ID token with each call ([service to
-  service](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)),
-  and a call with none is answered 403
-  ([troubleshooting](https://docs.cloud.google.com/run/docs/troubleshooting)).
-  The same program needs none on kind, so the file's header names the services
-  that ask for one. Nothing adds the token for the program yet.
-
-**The module is its operator's.** It declares the region, the subnetwork and the
-project's number as variables, where the files need them: each header lists what
-its own asks for. The provider and its release, the secrets, scaling, domains,
-when a job runs and whether Terraform may delete a service are the operator's
-too. So is a bundle that they describe themselves, in one of two ways:
-
-- its row names their file, which is kept, in the same directory. There its
-  service is called `google_cloud_run_v2_service.<bundle>`, which is what the
-  others refer to;
-- its row names no file. Then it is made by another configuration, before this
-  one is applied, and `cluster lower` says that it wrote none for it.
-
-**What the file cannot give is refused by name:** a bundle that names a Worker,
-since a workerd dials its peers by plain HTTP; a connection to Cloud SQL, or to
-a bundle placed otherwise; a port that speaks no HTTP, more ports than one, or
-none; a local build, which no registry has; a name that Google does not take; a
-variable that Cloud Run sets itself, except a `PORT` that says the port it will;
-an empty argument, which the provider leaves out; and a text that is not in
-Unicode's composed form (NFC), which Terraform changes to it. A state, the
-workspace, an instance for each tenant and a `loopbackOnly` port were refused
-there already.
-
-**The strength of its edges stays `none`** (§3). The file is its operator's once
-it is written, and a plan that grants the role to one caller does not show that
-nobody else has it (ADR-0074 §4).
-
-**Tried on 2027-01-01, with no Google Cloud project.**
-`test/e2e/lowered-cloud-run` has five services and two jobs. One service is made
-elsewhere, two call each other, and a job's arguments are the strings that a
-shell, YAML or Terraform reads as something else. OpenTofu 1.10.7 and Terraform
-1.17.3, each with releases 6.50.0 and 8.12.0 of the provider, applied what was
-written of it to a stand-in for Google's API. Each made everything in one apply,
-and a second plan had nothing to change. The API was sent what `cluster.toml`
-declares: each argument, variable, limit, port and secret, and the grants that
-its connections and secrets call for and no other, each before the service that
-needs it. This shows what Google is asked for, and not what Google makes of it.
-
-`cli/test/cluster/emit-cloud-run.test.mjs` holds each part of the file and each
-refusal, and has a row for every field that a bundle can declare. CI's
-`lowered-cloud-run` job applies the example on every pull request, with
-OpenTofu.
-
-**Not built yet:**
-
-- what sends the ID token for a program that does not. Google has it for two
-  services, in preview, as an [express
-  link](https://docs.cloud.google.com/run/docs/configuring/express-links), and
-  release 8.12.0 of the provider has no resource for one. A part of cloister's
-  would hold a credential beside the program, which is for
-  [ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)'s
-  boundary to decide;
-- a connection to Cloud SQL, or to a service that cloister does not place;
-- a state, and a program that is a Worker.
-
-Rejected:
-
-- **The YAML that `gcloud run services replace` takes.** It describes one
-  service. Its account and its grants would be commands beside it, and each
-  address a text that is known once the other service is there.
-- **Ask the provider for the region** (`google_client_config`). It gives it, and
-  the plan then holds the access token that it was made with.
-- **Leave the invoker check off for a service that is reached from inside**, so
-  that no token is needed. Every workload of that network could call it.
-- **Refuse two bundles that call each other.** They run on Kubernetes, and their
-  addresses here can be predicted.
-
 ### 3. Channel strength is a property of the placement, and it is ordered
 
 ```
@@ -1393,9 +1246,6 @@ second port is reached by its declared caller, and that pod is refused it.
 source is a Worker is a service binding in its host's config, wherever the
 host is placed. What the binding targets, and what holds the edge, is that
 ADR's §4.*
-
-*Since 2027-01-01 `cluster lower` writes the `cloudRun` row, for an edge between
-two bundles placed there (§2, amendment of that date).*
 
 **Amendment (2026-12-08): `cluster k8s` writes how its directories are run.**
 It printed one `kubectl apply -n <namespace> -f <directory>` line for each
@@ -1871,14 +1721,13 @@ answered (tried on 2026-12-30).
   is refused by name, except kubernetes with knative, which share a cluster
   network (§2 amendment). A `workerd` row is refused by the parser
   ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §1). A
-  `cloudRun` row is `cluster lower`'s alone, and its bundle's connections reach
-  bundles placed there too (§2 amendment of 2027-01-01). A `knative` placement is
-  checked by `cluster k8s` and never lowered (§2 amendment).
+  `cloudRun` row parses, and every emitter refuses it as not lowered yet. A
+  `knative` placement is checked by `cluster k8s` and never lowered (§2
+  amendment).
 - Env lowering is `cluster lower`'s: it writes a connection's address into
   the manifest it writes for a bundle placed kubernetes or knative (§2
   amendment of 2026-11-18), the target's Service or a Service cloister does
-  not place, and into the Terraform it writes for one placed on Cloud Run. An
-  operator's own manifest carries the address by hand (the
+  not place. An operator's own manifest carries the address by hand (the
   demo's `orders.yaml` passes `-db dolt.dolt.svc.cluster.local:3306`), and a
   launch plan carries no workload env. That is also why colliding guest ports
   are refused rather than shifted.
@@ -1916,8 +1765,9 @@ answered (tried on 2026-12-30).
   to opening no other (§3 amendment of 2026-12-30). On a `knative` one it is the
   route Knative gives the Service (§2 amendment of 2026-11-18), and no other way
   in is taken (§2 amendment of 2026-12-31).
-- Not built: a `cloudRun` target, and the "no `cluster.toml` field duplicates a
-  forwarded spec field" rail beyond the Service-port check.
+- Not built: the `cloudRun` lowering, a `cloudRun` target, and the
+  "no `cluster.toml` field duplicates a forwarded spec field" rail beyond the
+  Service-port check.
 - Not built: ADR-0069 §2's rail "every connection resolves for every declared
   env". There is no env registry yet, so nothing knows which envs a cluster
   declares. A connection with no target for an env is refused only when that

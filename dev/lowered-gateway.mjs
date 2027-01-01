@@ -42,9 +42,8 @@ import { COMPOSE_ENV } from "../cli/lib/cluster/connections.mjs";
 import { runsGateway } from "../cli/lib/cluster/hosts.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { testAuthority } from "../test/helpers/lease-cert.ts";
-import { cloisterIn, reportOf, until } from "./live-check.mjs";
 import { publishNodePort } from "./publish-node-port.mjs";
-import { BEADS, callerOf, namesIn, page, withAuthority } from "./real-gateway.mjs";
+import { BEADS, callerOf, cloisterIn, namesIn, page, reportOf, until, withAuthority } from "./real-gateway.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const KIND = "cloister-lowered-gateway";
