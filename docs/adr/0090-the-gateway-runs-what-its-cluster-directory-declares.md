@@ -221,7 +221,8 @@ Read-only, at `/etc/cloister`:
 
 - **compose:** a bind mount of the cluster directory's `gateway/`.
 - **Kubernetes and Knative lowering:** a ConfigMap rendered from `gateway/`,
-  mounted there.
+  mounted there. *(Since 2027-01-01 on Kubernetes, rendered from `cluster.toml`:
+  the second amendment of that date.)*
 - **microVM:** when the gateway runs as a guest (ADR-0089; its exit is the
   `executionModeRationale` in `cluster.toml`), its root file system carries
   the directory. Not before.
@@ -312,6 +313,71 @@ Rejected:
   gives a file another time and the same text.
 
 Row P.10 of the [threat model](../security/threat-model.md) says what holds it.
+
+**Amended 2027-01-01, a second time: the gateway on Kubernetes.** The gateway's
+bundle may be placed `kubernetes`. The gateway keeps state, which a bundle is
+given there since the same day
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §4)
+and on Knative is not, so a gateway placed `knative` is refused.
+
+`cloister cluster k8s` renders what the gateway serves from `cluster.toml` as it
+is now. It reads no file of `gateway/`, so none can be out of date there.
+
+- **One ConfigMap holds both files,** `cloister-gateway`. Like the rest of what
+  follows the declaration it is written whole each time, and keeps its name
+  ([ADR-0070](0070-placements-and-channel-strength.md) §4). It holds no secret:
+  the config names a variable, and its value is the pod's (§5). It is applied
+  after the Namespace and right before the file with the gateway's workload, so
+  the pod that an edit starts finds the new files. A manifest with both of those
+  in one file is refused, and told to keep the Namespace in another.
+- **`cluster lower` writes the mount,** the whole of that ConfigMap at
+  `/etc/cloister`. `cluster k8s` holds a manifest that exists to it. It refuses
+  one whose gateway has something else there, one that holds the ConfigMap
+  itself, and one that has a Pod or a ReplicaSet run the gateway, which keeps
+  the pod it has once its template has changed.
+- **The copy of the manifest says what the gateway serves.** A Deployment makes
+  its pod anew once its template has changed, and not once a ConfigMap has. So
+  `cluster k8s` writes the digest of the amendment above into the template, in
+  the copy that is applied, as annotation `cloister.art/gateway-digest`. Nothing
+  else of any manifest is changed on its way to the cluster (ADR-0070 §2). Where
+  the metadata of the pods comes by an alias or a merge, there is no one place
+  for it, and the manifest is refused with what to write.
+- **One apply follows an edit.** It brings the new files and a new pod, by
+  whatever tool it is made, and `kubectl diff` shows both before it. An edit
+  that changes nothing the gateway serves changes neither.
+- **A program of the gateway's own bundle does not change them.** A Role that
+  would let it change or delete a ConfigMap there is refused, as one that lets a
+  program change what holds it is (ADR-0078 §15).
+
+It was tried with the gateway's own image on kind, on Kubernetes 1.37.0 and
+1.32.2, which answered alike. Each of 34 edits was followed by one new pod,
+whose first answer was by the new file: twenty by `kubectl apply`, six by turns
+with `--server-side`, and four each where a StatefulSet and a DaemonSet run the
+gateway. A Deployment was away for one to two seconds at each. An apply of what
+is there already left the pod. After its node was started again, the same pod
+answered 24 seconds later, and reached its tenant 8 seconds after that.
+
+Nothing in the gateway compares the files it reads with the annotation.
+`kubectl rollout undo` shows where the two come apart: it brings an earlier
+template back and no earlier ConfigMap, so the pod served what was applied last
+under the digest of what was applied before. The next apply mends that. To go
+back, undo the edit in `cluster.toml`, and apply it.
+
+Rejected:
+
+- *Adding the annotation after the apply,* by a server-side apply of that one
+  field, so that each manifest is copied as it is. It worked once. The cluster
+  refused each later one, as a Deployment with no selector and no containers.
+- *`kubectl rollout restart` in `apply.sh`.* Whoever applies the directories
+  with another tool would get no new pod, and `kubectl diff` would not show one.
+- *A ConfigMap named by its digest.* Each edit would leave one behind:
+  `kubectl apply` removes nothing that it is no longer given.
+- *An annotation for the operator to write.* Each edit of a route would have its
+  manifest refused until they had copied the digest into it.
+- *workerd's `--watch`,* as above. The kubelet changed the files of a mounted
+  ConfigMap about a minute after the apply.
+
+Row P.10 of the threat model says what holds this too.
 
 ### 5. A configuration value is the host's environment
 
@@ -751,8 +817,9 @@ says which.
 | Part | State |
 |---|---|
 | §2 `gateway/gateway.json`, §3 the one function, §7 `cloister.capnp` retires | built (slice 1). `cloister cluster generate` writes `gateway/gateway.json` after `readGatewayDeclaration` (`src/manifest/declaration.ts`) reads it, and `--check` compares it. `lint:recipes` reads each recipe's `gateway.json` through the same function. `lint:tenant-docs` reads the routes from `cluster.toml` through its parser, the routes `cloister.capnp` carried: `gateway.json` adds the lock's generated backends, which it did not check before (since 2026-12-27 it reads those too, from the lock). Slice 1 kept one entry, which imported this repository's `gateway.json` on both platforms; slice 2 split it |
-| §1 the image carries code, §2 `gateway/config.capnp`, §3's two entries, §4 compose, §6 | built (slice 2). The build writes `code.capnp` beside the modules wrangler bundles (`gen/emit-workerd-code.mjs`, through `codeCapnp` in `cli/lib/cluster/gateway-config.mjs`), and the image recipe installs the three under `/usr/share/cloister`. `gen/test/emit-workerd-code.test.mjs` runs the recipe's stage step and serves this repository's `gateway/` with what it installs, by the image's command; no CI job builds the image itself. That command is `GATEWAY_ARGS` (`cli/lib/cluster/gateway-host.mjs`), which `apko.yaml` and every gateway host's `args` are held to. `cloister cluster generate` renders `gateway/config.capnp` (`renderGatewayConfig`) for a cluster that runs the gateway's Worker in a bundle, and `--check`, `recipes:check` and `cluster up` compare it as they compare the compose file, and since 2026-12-31 so does whatever else has workerd serve it (§4). Since 2027-01-01 `cluster up` also makes a gateway that runs anew once what it serves has changed (§4). The workerd entry, `src/index.ts`, reads the declaration from `CLOISTER_GATEWAY` once the two digests agree (`renderedDeclaration`, `src/gateway.ts`); the Cloudflare entry, `src/cloudflare.ts`, imports `gateway/gateway.json`. The compose lowering mounts `gateway/` read-only at `/etc/cloister`, and so does `task image:run`; `task serve:local` serves `gateway/config.capnp` from the checkout, with the code `task build:local` builds. The parser refuses a gateway host that its placements do not give the directory (`assertGatewayHost`), and `hostStartProblem` reads `-I<dir>` only joined to its flag. `lint:binding-parity` counted the three bindings the render writes as declared on the workerd path alone, until it read the rendered config (§8). `recipes/multi-tenant-smoke`'s tenants stop at start, as Consequences says |
-| §4 Kubernetes and Knative | not built: `cluster lower` writes no ConfigMap of `gateway/` yet, so the parser refuses the placement. Since 2027-01-01 Kubernetes gives a bundle the state it declares, as the gateway's host does ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §4). Knative does not |
+| §1 the image carries code, §2 `gateway/config.capnp`, §3's two entries, §4 compose, §6 | built (slice 2). The build writes `code.capnp` beside the modules wrangler bundles (`gen/emit-workerd-code.mjs`, through `codeCapnp` in `cli/lib/cluster/gateway-config.mjs`), and the image recipe installs the three under `/usr/share/cloister`. `gen/test/emit-workerd-code.test.mjs` runs the recipe's stage step and serves this repository's `gateway/` with what it installs, by the image's command. Since 2026-12-27 CI builds the image itself too, and runs it (the jobs `compose-serves` and, since 2027-01-01, `lowered-gateway`). That command is `GATEWAY_ARGS` (`cli/lib/cluster/gateway-host.mjs`), which `apko.yaml` and every gateway host's `args` are held to. `cloister cluster generate` renders `gateway/config.capnp` (`renderGatewayConfig`) for a cluster that runs the gateway's Worker in a bundle, and `--check`, `recipes:check` and `cluster up` compare it as they compare the compose file, and since 2026-12-31 so does whatever else has workerd serve it (§4). Since 2027-01-01 `cluster up` also makes a gateway that runs anew once what it serves has changed (§4). The workerd entry, `src/index.ts`, reads the declaration from `CLOISTER_GATEWAY` once the two digests agree (`renderedDeclaration`, `src/gateway.ts`); the Cloudflare entry, `src/cloudflare.ts`, imports `gateway/gateway.json`. The compose lowering mounts `gateway/` read-only at `/etc/cloister`, and so does `task image:run`; `task serve:local` serves `gateway/config.capnp` from the checkout, with the code `task build:local` builds. The parser refuses a gateway host that its placements do not give the directory (`assertGatewayHost`), and `hostStartProblem` reads `-I<dir>` only joined to its flag. `lint:binding-parity` counted the three bindings the render writes as declared on the workerd path alone, until it read the rendered config (§8). `recipes/multi-tenant-smoke`'s tenants stop at start, as Consequences says |
+| §4 Kubernetes | built (2027-01-01, the second amendment of that date). `cluster k8s` writes the ConfigMap and the annotation from what `cluster.toml` renders (`servedGateway`, `cli/lib/cluster/generate.mjs`), `cluster lower` writes the mount, and a manifest is held to it (`cli/lib/cluster/manifest-gateway.mjs`). CI's `lowered-gateway` job places this repository's own gateway on a kind cluster, and takes a route out under it |
+| §4 Knative | not built. Knative is not given the state that the gateway's host declares ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §4), so the parser refuses the placement |
 | §4 microVM | not built. It waits on the gateway running as a guest; until then the parser refuses a microVM placement of the gateway's host |
 | §5 configuration values | built (slice 3). Under compose a secret of the gateway's host is taken from compose's environment (ADR-0074 §4, amendment of 2026-12-09), and a microVM refuses one (§5, "As built"). `renderGatewayConfig` keeps a binding the template takes `fromEnvironment` when the gateway's host declares the value (`gatewayValueRows`, `cli/lib/cluster/hosts.mjs`) and binds it to the empty text otherwise. Since §8's third amendment the actor's public key is not one of them: the render binds the text the declaration names for it the same way. Every placement sets the host's value rows through `placedEnvRows`: compose writes a literal, `task cluster:dev` passes one as `--var`, and `task serve:local` gives one to workerd with nothing else of the shell's environment, and a secret from the variable compose reads it from (ADR-0074 §4, amendment of 2026-12-19). `gen/test/emit-workerd-code.test.mjs` runs the image's workerd on three configs: a declared value it is given is read, a declared value its process lacks reads as unset, and the committed config, which declares none, reads none whatever the process has. Since 2026-12-20 the render binds the variable a literal `env://` key source of the host's names, a secret of the host's (§5, amended 2026-12-20), and `dev/test/serve-local.test.mjs` reads a key through it with the vault's own code |
 | §8 the rails read what runs | built. `lint:bundle-isolation` reads, for this repository's root and each recipe, the `gateway/config.capnp` its `cluster.toml` renders, evaluated with a `code.capnp` written from the template (`evalGatewayConfig`), and joins its Workers to the bundle that runs the gateway. It reads the template only for what a person writes there: Inv 16 (a), and Inv 19's names of a Worker the host runs for another bundle. A finding on the rendered file says whether the template declares what it found or the file is not what `cluster.toml` renders, and when the file is missing the rail runs the render to say why. A cluster directory whose gateway runs in no bundle renders no config, so no Worker is read for it, and an edge inside a host is refused there. `lint:no-dev-mode` reads each rendered config, and `lint:binding-parity` reads the gateway's Worker's bindings in the root's for the workerd path, in place of a pattern over the template and a model of the render. Since the amendment of 2026-12-09 it reads what the code reads by type, with each read's kind, which each path must declare (`lint/lib/env-reads.mjs`), and refuses a value of `CoreEnv` or `Env` that loses their properties anywhere but `bindingNamed`. Since its second amendment it holds each name a cluster directory's declaration gives on each path that binds it, as its kind, and refuses a name that reaches a reader from anywhere but the declaration. Since its third it refuses a binding a path declares that no code reads and the declaration names for no field of that path (`unreadBindingViolations`), and the render refuses an `httpProxy` route. The render writes the sockets, one for each port the host declares, and refuses one written in the template, which it would replace. `insideHostHold` and `leavingHostHold` name the config `cloister cluster generate` renders, and read an edge inside, or out of, any other host as `none`, since nothing renders or reads that host's config ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4, "only a rendered config holds an edge"). Since its amendment of 2026-12-21, a second time, `lint:binding-parity` holds each Durable Object binding to one class, followed through the module each path runs to its declaration, and to the class the code's type writes where it writes one (`namespaceClassViolations`) |

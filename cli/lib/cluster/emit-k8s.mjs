@@ -619,8 +619,8 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  *   several files has each copied, numbered in the order they are applied,
  *   and every copy has a name kubectl reads in a directory (`copyNames`). A
  *   knative bundle gets the same files but the quota, and its policy is on what
- *   its pods may call alone. The gateway's bundle has `<bundle>/05-configmap.yaml`
- *   too, what it serves, and the copy of its workload says which
+ *   its pods may call alone. The gateway's bundle has what it serves too, in a
+ *   file of its own before the copy of its workload, which says which that is
  *   (`heldGateway`, manifest-gateway.mjs).
  *   `applies` says which namespace each directory is applied in. `checked`
  *   lists each knative bundle with what a peer dials and the connections into
@@ -946,10 +946,14 @@ export function lowerK8s({ cluster: parsed, lock = {}, env, readManifest, served
   const serving = gateway && heldGateway(gateway, { env, pods: found.pods.get(gateway.name), files: manifests.get(gateway.name), digest: served.digest });
   // Each file of a bundle's manifest, copied under a name that keeps the order
   // they are applied in, and unchanged, but for what the gateway's says it serves.
+  // That is one file more, right before the one that has its workload.
   const copies = (b) => {
-    const own = manifests.get(b.name);
+    const own = manifests.get(b.name).flatMap((file) => {
+      const copy = serving?.copies.get(file);
+      return copy === undefined ? [file] : [{ path: GATEWAY_CONFIG_MAP_FILE, text: yamlDocs([gatewayFiles(served, writtenFor(b))]) }, { ...file, text: copy }];
+    });
     const names = copyNames(own);
-    return own.map((file, i) => ({ path: `${b.name}/${names[i]}`, content: serving?.copies.get(file) ?? file.text }));
+    return own.map(({ text }, i) => ({ path: `${b.name}/${names[i]}`, content: text }));
   };
   const levels = [];
   for (const b of placed) {
@@ -959,7 +963,6 @@ export function lowerK8s({ cluster: parsed, lock = {}, env, readManifest, served
     const written = namespaceObject(b.name, hostPorts(objects).length > 0 ? {} : GUESTS_ONLY);
     levels.push({ bundle: b.name, level: levelOf(objects.findLast((obj) => isObject(obj, NAMESPACE)) ?? written), declared: info.declaresNamespace });
     if (!info.declaresNamespace) files.push({ path: `${b.name}/00-namespace.yaml`, content: yamlDocs([written]) });
-    if (b === gateway) files.push({ path: `${b.name}/${GATEWAY_CONFIG_MAP_FILE}`, content: yamlDocs([gatewayFiles(served, writtenFor(b))]) });
     files.push(...copies(b), {
       path: `${b.name}/${POLICY_FILE}`,
       content: yamlDocs([defaultDeny(writtenFor(b)), admits(writtenFor(b), info.pods, callersOf(info)), callsOf(b)]),

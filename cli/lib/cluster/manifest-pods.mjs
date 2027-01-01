@@ -3,8 +3,8 @@
 // cli/lib/cluster/manifest-pods.mjs — the pods a manifest's objects run
 // (ADR-0070 §2).
 //
-// `cluster k8s` copies an operator's manifest unchanged, and checks what it says
-// of its pods: the images they run or have as volumes (ADR-0083 §5), the addresses
+// `cluster k8s` copies an operator's manifest, and checks what it says of its
+// pods: the images they run or have as volumes (ADR-0083 §5), the addresses
 // they are told (manifest-addresses.mjs), what they call and who calls them
 // (manifest-policies.mjs), and what they keep and ask for (k8s-privileges.mjs).
 // Each check reads the pods here, so none passes over one that another reads.

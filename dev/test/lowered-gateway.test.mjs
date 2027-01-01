@@ -35,9 +35,9 @@ test("this checkout's gateway and its notme are written for a kind cluster, whic
 
   const read = (...path) => readFileSync(join(out, ...path), "utf8");
   assert.deepEqual(parseYaml(read("kind.conf")).nodes[0].extraPortMappings, [{ containerPort: NODE_PORT, hostPort: NODE_PORT, listenAddress: "127.0.0.1", protocol: "TCP" }]);
-  const [container] = objectIn(objectsIn(read(gateway, `10-${gateway}.yaml`)), "Deployment", gateway).spec.template.spec.containers;
+  const [container] = objectIn(objectsIn(read(gateway, `10-2-${gateway}.yaml`)), "Deployment", gateway).spec.template.spec.containers;
   assert.equal(container.env.find(({ name }) => name === "INTERLACE_ROOT_PUBKEY").value, key);
-  const { data } = objectIn(objectsIn(read(gateway, "05-configmap.yaml")), "ConfigMap", "cloister-gateway");
+  const { data } = objectIn(objectsIn(read(gateway, "10-1-cloister-gateway.yaml")), "ConfigMap", "cloister-gateway");
   const { routes } = JSON.parse(data["gateway.json"]);
   assert.deepEqual(routes.map(({ kind }) => Object.keys(kind)[0]).sort(), ["health", "mcp", "serviceBindingProxy", "wellKnownMcpRegistry"]);
   for (const [name] of BEADS) assert.ok(toolsOf(document).includes(name), name);

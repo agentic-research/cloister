@@ -26,18 +26,16 @@ import { WORKLOADS, mountedAt } from "./manifest-pods.mjs";
 import { ownContainer } from "./manifest-starts.mjs";
 
 const CONFIG_MAP = Object.freeze({ group: "", kind: "ConfigMap" });
+const NAMESPACE = Object.freeze({ group: "", kind: "Namespace" });
 
-/** The ConfigMap that holds the two files. */
+/** The ConfigMap that holds the two files, and what a lowered pod calls the volume of it. */
 export const GATEWAY_CONFIG_MAP = "cloister-gateway";
 
-/** The file of the bundle's directory that it is in, which is applied before what has it. */
-export const GATEWAY_CONFIG_MAP_FILE = "05-configmap.yaml";
+/** The file that it is in, which is applied right before the one that has the gateway's workload. */
+export const GATEWAY_CONFIG_MAP_FILE = `${GATEWAY_CONFIG_MAP}.yaml`;
 
 /** The annotation that says, of the gateway's pod, which files it is started with. */
 export const DIGEST_ANNOTATION = "cloister.art/gateway-digest";
-
-/** What a lowered pod calls the volume. */
-const VOLUME = "gateway";
 
 const list = (value) => (Array.isArray(value) ? value : []);
 const quoted = (value) => JSON.stringify(value);
@@ -66,8 +64,8 @@ export const gatewayFiles = ({ gateway, gatewayConfig }, whose) => ({
 export function loweredGateway(bundle) {
   if (!runsGateway(bundle)) return { pod: {}, container: {}, lines: [] };
   return {
-    pod: { volumes: [{ name: VOLUME, configMap: { name: GATEWAY_CONFIG_MAP } }] },
-    container: { volumeMounts: [{ name: VOLUME, mountPath: GATEWAY_MOUNT, readOnly: true }] },
+    pod: { volumes: [{ name: GATEWAY_CONFIG_MAP, configMap: { name: GATEWAY_CONFIG_MAP } }] },
+    container: { volumeMounts: [{ name: GATEWAY_CONFIG_MAP, mountPath: GATEWAY_MOUNT, readOnly: true }] },
     lines: [
       `It reads what it serves at ${GATEWAY_MOUNT}, once, as it starts: ConfigMap "${GATEWAY_CONFIG_MAP}",`,
       "which `cloister cluster k8s` writes from cluster.toml. The copy of this file that it writes",
@@ -107,6 +105,15 @@ export function heldGateway(bundle, { env, pods, files, digest }) {
   if (container === undefined) return { differs, copies };
 
   const { object, objects, workload, metadata } = pod;
+  const file = files.find((one) => one.objects === objects);
+  // A file that holds the Namespace is the first of them, and this one goes after it.
+  if (file === files.find((one) => one.objects.some((o) => isObject(o, NAMESPACE)))) {
+    const namespace = `Namespace ${quoted(bundle.name)}`;
+    differ(
+      objects, `it holds ${namespace} in the file of ${workload}, and what the gateway serves is applied between the two`,
+      `Keep ${namespace} in a file of its own, and name that in its placement for env ${quoted(env)}: extraManifests = ["<its file>"].`,
+    );
+  }
   const its = `${workload} container ${quoted(container.name)}`;
   const found = mountedAt(pod, container, GATEWAY_MOUNT);
   const source = ownMember(found?.volume, "configMap");
@@ -134,7 +141,6 @@ export function heldGateway(bundle, { env, pods, files, digest }) {
     differ(objects, `${workload} says annotation ${DIGEST_ANNOTATION} of its pods itself`, `Take annotation ${DIGEST_ANNOTATION} out of the manifest: this command writes it.`);
     return { differs, copies };
   }
-  const file = files.find((one) => one.objects === objects);
   const copy = annotatedPods(file.text, objects.indexOf(object), {
     name: DIGEST_ANNOTATION, value: digest, comment: "What the gateway serves, by `cloister cluster k8s` (ADR-0090 §4).",
   });

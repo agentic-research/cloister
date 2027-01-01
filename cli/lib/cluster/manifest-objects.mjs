@@ -3,9 +3,11 @@
 // cli/lib/cluster/manifest-objects.mjs — the objects a manifest holds, as
 // kubectl reads it (ADR-0070 §2, amendment of 2026-12-30).
 //
-// `cluster k8s` checks what an operator's manifest says and copies it unchanged,
-// and kubectl applies the copy. So the text is read here as kubectl reads it, or
-// it is refused: a check of another reading says nothing of what is applied.
+// `cluster k8s` checks what an operator's manifest says and copies it, and kubectl
+// applies the copy. So the text is read here as kubectl reads it, or it is
+// refused: a check of another reading says nothing of what is applied. A copy is
+// the operator's text, but for the one annotation that the gateway's pods are
+// given (`annotatedPods`, ADR-0090 §4).
 //
 // kubectl's reader is no YAML 1.2 one (cli/lib/yaml-text.mjs). To it `yes`, `on`
 // and `y` are booleans, `0644` is in base eight, `1_000` is a number, and
@@ -339,13 +341,13 @@ export function annotatedPods(text, index, { name, value, comment }) {
   const metadata = ["spec", "template", "metadata"].reduce((pair, key) => pairIn(pair?.value, key), { value: nodes.get(found[index].written) });
   const annotations = pairIn(metadata?.value, "annotations");
   const { key, value: into } = annotations ?? metadata ?? {};
-  // One that is written with nothing beneath it holds nothing yet.
-  const isEmpty = isScalar(into) && into.source === "";
-  if (!isMap(into) && !isEmpty) return null;
+  // A key with nothing beneath it yet has an empty scalar. What comes of any other is refused below.
+  const isBare = isScalar(into);
+  if (!isMap(into) && !isBare) return null;
 
   const said = JSON.stringify(value);
-  const [start] = isEmpty ? key.range : into.range;
-  const indent = text.slice(text.lastIndexOf("\n", start) + 1, start) + (isEmpty ? "  " : "");
+  const [start] = isBare ? key.range : into.range;
+  const indent = text.slice(text.lastIndexOf("\n", start) + 1, start) + (isBare ? "  " : "");
   const lines = [`# ${comment}`, `${name}: ${said}`];
   const [place, added] = into.flow
     ? [start + 1, `${annotations ? `"${name}": ${said}` : `"annotations": {"${name}": ${said}}`}${into.items.length > 0 ? ", " : ""}`]

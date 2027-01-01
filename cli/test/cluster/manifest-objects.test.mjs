@@ -210,6 +210,7 @@ const WRITTEN = {
   "a document among others": `---\napiVersion: v1\nkind: Service\nmetadata: {name: gw}\n---\n${TEMPLATE}${LABELLED}`,
   "an item of a list": "apiVersion: apps/v1\nkind: DeploymentList\nitems:\n- metadata: {name: gw}\n  spec:\n    template:\n      metadata:\n        labels: {app: gw}\n",
   "JSON": JSON.stringify({ apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "gw" }, spec: { template: { metadata: { labels: { app: "gw" } } } } }, null, 2),
+  "JSON, with nothing said of the pod": JSON.stringify({ apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "gw" }, spec: { template: { metadata: {} } } }),
   "lines that end as Windows has them": `${TEMPLATE}${LABELLED}`.replaceAll("\n", "\r\n"),
 };
 const ELSEWHERE = {
@@ -237,6 +238,8 @@ test("an annotation is put into a manifest where the pod's metadata is written o
     const from = [...copy].findIndex((ch, i) => ch !== text[i]);
     const before = Array.from({ length: from + 1 }, (_, i) => i).filter((i) => copy.slice(0, i) + copy.slice(i + added) === text);
     assert.ok(before.length > 0, what);
+    // kubectl takes a manifest in JSON too, which has no comment, and no comma after the last.
+    if (text.startsWith("{")) assert.deepEqual([JSON.parse(copy)], meant, what);
   }
   for (const [what, text] of Object.entries(ELSEWHERE)) {
     assert.ok(at(text) >= 0, what);
