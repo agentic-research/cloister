@@ -63,7 +63,7 @@ import { LIMIT_FIELDS } from "../cluster/limits.mjs";
 import { decidedImage } from "../oci-artifact.mjs";
 import { printedLine } from "../printed-text.mjs";
 import { cloudRunAt, cloudRunCalled, cloudRunHost, cloudRunOf, projectsIn, sameCloudRun, unshownOf } from "./cloud-run.mjs";
-import { connectionNameOf, connectionNames, engineOf, instanceAt, instanceCalled, instanceNamed, instanceOf, instancesIn, sameInstance } from "./cloud-sql.mjs";
+import { connectionNameOf, connectionNames, engineOf, firstOfEach, instanceAt, instanceCalled, instanceNamed, instanceOf, instancesIn, sameInstance } from "./cloud-sql.mjs";
 import { PRESENT_BLOCKS, SHIPPED, WITHHELD_FIELDS, bindingTarget, isBlockAfterApply, isWorkloadBinding, pathWithheld, reasonOf, resolveBinding, resolveRelations, withheldSpots } from "./cloudflare.mjs";
 import { AFTER_APPLY, SENSITIVE, entryOf, pairedRow, rowAt, within } from "./facts.mjs";
 import { aliasesIn, sameSecret, secretCalled } from "./secret-names.mjs";
@@ -1036,6 +1036,8 @@ function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, co
   // host → the resources reached there, for every type that declares an address.
   const addressed = new Map();
   const projects = projectsIn(facts);
+  // A database that several of these resources are is listed once, and is at each address of any of them.
+  const firstOf = firstOfEach(facts);
   for (const [, entry] of entries) {
     if (!entry.report) continue;
     for (const fact of readBy(entry)) {
@@ -1051,7 +1053,7 @@ function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, co
       // And the one Google gives a service by its name and its project's number.
       const service = cloudRunOf(fact, projects);
       if (service) hosts.push(cloudRunHost(service));
-      for (const host of new Set(hosts.filter(Boolean))) addressed.set(host, [...(addressed.get(host) ?? []), fact]);
+      for (const host of hosts.filter(Boolean)) addressed.set(host, [...new Set([...(addressed.get(host) ?? []), firstOf(fact)])]);
     }
   }
   const known = new Set([...databases, ...connectionNames(facts)]);
@@ -1059,7 +1061,7 @@ function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, co
     if (!entry.report) continue;
     const accessTypes = entries.filter(([, e]) => e.access && (e.relations ?? []).some((r) => r.toType === type));
     const labels = [...new Set(accessTypes.flatMap(([, e]) => Object.values(e.access.roles)))];
-    const resources = readBy(entry).map((fact) => {
+    const resources = readBy(entry).filter((fact) => firstOf(fact) === fact).map((fact) => {
       const access = [];
       for (const [, accessEntry] of accessTypes) {
         const rule = accessEntry.access;

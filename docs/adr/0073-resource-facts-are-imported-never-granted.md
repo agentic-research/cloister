@@ -748,6 +748,14 @@ amendment of the same date). So:
   credential: a plan has the access token that `google_client_config` gives. Nor
   is it counted as a resource that was not read, since it is none of the
   configuration's.
+- **A database that Cloud SQL runs is read so too**
+  (`data.google_sql_database_instance`), by the entry of one that is made here.
+  Another configuration may have made it, and a program is given its address
+  from what this one looks up. Several resources may be one database: made here
+  and looked up as well, or looked up by two files. It is one then, listed once,
+  at each address that any of them shows. The provider marks the password of a
+  database that is made here sensitive, and not that of one that is looked up.
+  Neither is read.
 - **`project`, on an entry,** says that its resource is a project of Google's,
   whose ID is the name that the entry reads. It names the attribute that has the
   number.
@@ -783,7 +791,7 @@ amendment of the same date). So:
 | A plan that failed, refused; one that says it is not complete, said to be so (in the amendment of 2026-12-04) | built |
 | A database that Cloud SQL runs, by its addresses, its sockets and its connection name (amendment of 2027-01-01) | built |
 | Where a row's value comes from, and the names of a Secret Manager secret (amendment of 2027-01-01) | built |
-| What a configuration looks up, where a mapping names it: a project's ID and number (amendment of 2027-01-01) | built |
+| What a configuration looks up, where a mapping names it: a project's ID and number, a database that Cloud SQL runs (amendment of 2027-01-01) | built |
 | Other providers | not built |
 | Target resolution from facts; emitting a policy fragment | not built; each needs its own decision |
 
