@@ -329,9 +329,10 @@ const hiddenField = (row, field) => ownMember(hiddenIn(row), field);
  * draft can say the port was assumed and not read.
  *
  * What the document has and does not give is said, with why (marked
- * sensitive, or known only after apply), and never read as absent: a default
- * does not stand in for it, and an image, an argument or a port that is there
- * unread is not one that is not there (ADR-0073, amendment of 2026-12-04).
+ * sensitive, known only after apply, or not of the type meant), and never read
+ * as absent: a default does not stand in for it, and an image, an argument or
+ * a port that is there unread is not one that is not there (ADR-0073,
+ * amendments of 2026-12-04 and 2027-01-01).
  */
 function bundleOf(fact, rule, facts, withRun, addressed, named) {
   // A container the document does not give is one these inputs cannot choose, or draft.
@@ -359,7 +360,8 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
       const portWithheld = hiddenField(row, rule.ports.port);
       if (portWithheld) { portsWithheld = reasonOf([portsWithheld, portWithheld]); continue; }
       const port = row[rule.ports.port];
-      if (!Number.isInteger(port)) continue;
+      if (port === undefined) continue;
+      if (!Number.isInteger(port)) { portsWithheld = reasonOf([portsWithheld, "given as something other than a whole number"]); continue; }
       // An unnamed port is served the provider's default way. One whose name
       // is withheld is served a way these inputs do not show.
       const nameWithheld = hiddenField(row, rule.ports.name);
@@ -414,16 +416,17 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
     // Each variable, read once: as the value check holds it, and as the draft
     // carries it, and as kubelet gives it to a container it starts.
     const env = container.chosen ? readEnv(fact, rule.env, container.chosen, unpaired, facts, addressed, KUBELET_KINDS.includes(rule.placement)) : null;
-    // Arguments that are there unread are not no arguments. Nor are ones
-    // kubelet expands a reference in that these inputs cannot resolve: what
-    // the container is started with is then not known (`kubeletText`).
+    // Arguments that are there unread are not no arguments. Nor are ones of
+    // which one is no text, or ones kubelet expands a reference in that these
+    // inputs cannot resolve: what the container is started with is then not
+    // known (`kubeletText`).
     const startList = (ref, called) => {
       const list = strings(ref);
-      const withheld = unreadStrings(ref);
-      if (withheld || !env?.scope) return { list, withheld };
+      const withheld = list.every((item) => typeof item === "string") ? unreadStrings(ref) : "given with an item that is not text";
+      if (withheld) return { list: [], withheld };
+      if (!env?.scope) return { list };
       const out = [];
       for (const item of list) {
-        if (typeof item !== "string") { out.push(item); continue; }
         const started = kubeletText(item, env.scope, "of its env list");
         if (started.unknown) return { list: [], unknown: `kubelet expands ${started.unknown.ref} in its ${called}, and ${started.unknown.why}` };
         out.push(started.text);
@@ -813,7 +816,9 @@ function oneVariable(given, source, rule, fact, facts, addressed, expand = AS_WR
     if (!given) return {};
     const why = hiddenField(given, rule.value);
     if (why) return { withheld: why };
-    return typeof given[rule.value] === "string" ? { value: given[rule.value] } : {};
+    const value = given[rule.value];
+    if (value === undefined) return {};
+    return typeof value === "string" ? { value } : { withheld: "given as something other than text" };
   };
   const withheld = (why) => notShown(`its value is ${why} and was not read`, { kind: "unknown", from: [], withheld: why });
   if (rule.list !== undefined) {

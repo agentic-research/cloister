@@ -120,8 +120,9 @@ export const { mappedType, mappedEntries, readsHeldObject, entryFor } = SHIPPED;
  * Most resources are read as they are. A resource that holds an object of
  * another API whole (a mapping's `objects`) is read as that object, by the
  * entry for its kind: the type becomes `<resource type> <values of by>`, and
- * the values and sensitivity markers become the object's. The address stays
- * the resource's, so the configuration's references still find it.
+ * the values (`asGiven`) and sensitivity markers become the object's. The
+ * address stays the resource's, so the configuration's references still find
+ * it.
  *
  * Returns `{ skipped }`, the name to count as not read, when no entry reads
  * it: the resource type, or for a held object the type of its kind, so the
@@ -140,19 +141,17 @@ function entryIn(mappings, mappedTypeIn, resource) {
     if (!isRecord(value)) return unread;
     // The whole object marked sensitive, or a marker of any other shape: nothing in it is read.
     if (marker !== undefined && marker !== false && !isRecord(marker)) return unread;
-    const values = [];
+    const kind = [];
     for (const field of object.by) {
       const at = ownMember(value, field);
       if (typeof at !== "string" || !/^\S+$/.test(at) || isMarked(marker?.[field])) return unread;
-      values.push(at);
+      kind.push(at);
     }
-    const type = objectType(resource.type, values);
+    const type = objectType(resource.type, kind);
     const entry = ownMember(mapping.types, type);
     if (!entry) return { skipped: type };
-    return {
-      entry,
-      resource: { ...resource, type, values: value, markers: isRecord(marker) ? marker : {}, heldIn: object.attr },
-    };
+    const values = asGiven(value, ownMember(resource.values, object.given), ownMember(resource.markers, object.given));
+    return { entry, resource: { ...resource, type, values, markers: isRecord(marker) ? marker : {}, heldIn: object.attr } };
   }
   // A document's type is a Terraform identifier. One with a space would be
   // read as a kind of held object without the object saying what it is.
@@ -160,6 +159,37 @@ function entryIn(mappings, mappedTypeIn, resource) {
   const entry = mappedTypeIn(resource.type);
   return entry ? { entry, resource } : { skipped: resource.type };
 }
+
+/**
+ * `value`, an object of another API as its resource writes it, with each value
+ * in the type that API takes (ADR-0073, amendment of 2027-01-01). The resource
+ * leaves the object untyped, so one it writes `8080` is a number there, and
+ * the API is given "8080": `given`, the provider's own copy, says so. What the
+ * copy does not have, or is marked there, stays as it is written. The markers
+ * of what is written still hold: a sensitive value's copy has none.
+ *
+ * In a state the copy is what the API last answered, where another item may
+ * stand in the same place. So an item is the same one only where each value
+ * that both have in one type is equal.
+ */
+function asGiven(value, given, marker) {
+  // A marker of any other shape than its value is malformed, and marks it.
+  const marks = Array.isArray(value) ? Array.isArray(marker) && marker.length === value.length : isRecord(value) && isRecord(marker);
+  if (marker !== undefined && marker !== false && !marks) return value;
+  if (Array.isArray(value)) {
+    if (!Array.isArray(given) || given.length !== value.length || !agree(value, given)) return value;
+    return value.map((item, i) => (isRecord(item) && !agree(item, given[i]) ? item : asGiven(item, given[i], marker?.[i])));
+  }
+  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, asGiven(item, ownMember(given, key), ownMember(marker, key))]));
+  return isScalar(value) && isScalar(given) && typeof value !== typeof given ? given : value;
+}
+const isScalar = (value) => ["string", "number", "boolean"].includes(typeof value);
+/** Whether each value directly in both lists, or both objects, in one type is the same. */
+const agree = (value, given) => Object.entries(value).every(([key, item]) => {
+  const other = Array.isArray(given) ? given[key] : ownMember(given, key);
+  return !isScalar(item) || typeof item !== typeof other || item === other;
+});
+
 /** Fact types that count as a Worker when a relation targets a Worker script. */
 const WORKER_FACT_TYPES = new Set([WORKER_TYPE, "wrangler_worker", "cloudflare_worker"]);
 /** Fact types whose NAME is the Worker's script name. */
@@ -374,11 +404,10 @@ export function withheldSpots(fact, key, place) {
   return (fact.attrs.withheld?.lists?.[key] ?? []).filter(({ at }) => place === undefined || at === "" || at === place || place.startsWith(`${at}.`));
 }
 
-/** One reason for several: SENSITIVE when any is, AFTER_APPLY when all are, undefined for none. */
+/** One reason for several: SENSITIVE when any is, AFTER_APPLY when all are, otherwise the first of the rest. Undefined for none. */
 export const reasonOf = (reasons) => {
   const all = [...reasons].filter((why) => why !== undefined);
-  if (all.length === 0) return undefined;
-  return all.every((why) => why === AFTER_APPLY) ? AFTER_APPLY : SENSITIVE;
+  return all.includes(SENSITIVE) ? SENSITIVE : all.find((why) => why !== AFTER_APPLY) ?? all[0];
 };
 
 /** Why a fact's attribute at `path` (a read, strings or maps path, or its name) was not read, or undefined. */
@@ -446,9 +475,8 @@ export function importResource(resource, entry, references, expressions) {
           if (!(why === AFTER_APPLY && unset(rowWritten, name))) hidden[name] = why;
           continue;
         }
-        if (!Array.isArray(row[name])) continue;
-        const strings = row[name].filter((item) => typeof item === "string");
-        if (strings.length > 0) picked[name] = strings;
+        // An item that is no text is kept, and what reads the whole list says so.
+        if (Array.isArray(row[name]) && row[name].length > 0) picked[name] = [...row[name]];
       }
       // A map on the row (a container's resource limits). Each of its values
       // is one of its own: one marked withholds only itself, under its key,
@@ -485,7 +513,8 @@ export function importResource(resource, entry, references, expressions) {
   }
   // A map of strings read whole (a selector, a pod template's labels). Label
   // keys and values are not secrets, but the document's own marker is still
-  // obeyed: any marker on the map withholds all of it.
+  // obeyed: any marker on the map withholds all of it. A value that is no text
+  // is kept: a selector with one left out would select what it does not.
   for (const path of entry.maps ?? []) {
     const why = listReason(markerAt(markers, path));
     if (why !== undefined) {
@@ -494,7 +523,7 @@ export function importResource(resource, entry, references, expressions) {
     }
     const map = getPath(values, path);
     if (!isRecord(map)) continue;
-    const pairs = Object.entries(map).filter(([, v]) => typeof v === "string");
+    const pairs = Object.entries(map).filter(([, v]) => v !== null);
     if (pairs.length) (attrs.maps ??= {})[path] = Object.fromEntries(pairs);
   }
   // Configuration references (plan documents), for the attributes the mapping names only.

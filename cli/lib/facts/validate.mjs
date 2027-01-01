@@ -67,7 +67,8 @@ function scalar(attributes, path, label) {
  * resource holds whole (a mapping's `objects`; ADR-0073, amendment of
  * 2026-11-23). A type that reads such an object is checked against it, and
  * the declaration itself against the provider's schema: the attribute that
- * holds the object must be one the provider leaves untyped.
+ * holds the object, and the one that has it as the provider gives it to that
+ * API, must each be one the provider leaves untyped.
  */
 export function validateMapping(mapping, spec, objectSpecs = []) {
   // One projection or several (Kubernetes' own kinds, a CRD's): a kind must be in exactly one.
@@ -78,15 +79,20 @@ export function validateMapping(mapping, spec, objectSpecs = []) {
   for (const [type, object] of Object.entries(objects)) {
     const where = `objects.${type}`;
     if (!isRecord(object)) throw new Error(`mapping: ${where} must be a table`);
-    onlyKeys(object, ["attr", "by"], where);
+    onlyKeys(object, ["attr", "given", "by"], where);
     if (!isText(object.attr) || object.attr.includes(".")) throw new Error(`mapping: ${where} needs an "attr": the attribute that holds the object`);
+    if (!isText(object.given) || object.given.includes(".") || object.given === object.attr) {
+      throw new Error(`mapping: ${where} needs a "given": another attribute, which has the object as the provider gives it to its API`);
+    }
     if (!Array.isArray(object.by) || object.by.length === 0 || !object.by.every((f) => isText(f) && !/[\s.]/.test(f)) || new Set(object.by).size !== object.by.length) {
       throw new Error(`mapping: ${where} "by" must list the object's fields that say what it is, each once`);
     }
     if (Object.hasOwn(mapping.types ?? {}, type)) throw new Error(`mapping: ${type} is read as the objects it holds, and cannot also be a type`);
     if (!resources[type]) throw new Error(`mapping: unknown resource type "${type}" (${where}, not in the provider spec)`);
-    const held = lookup(resources[type].attributes, object.attr, `${type}.`);
-    if (held.type !== "dynamic") throw new Error(`mapping: ${type}.${object.attr} is typed by the provider; map its paths, not an object`);
+    for (const attr of [object.attr, object.given]) {
+      const held = lookup(resources[type].attributes, attr, `${type}.`);
+      if (held.type !== "dynamic") throw new Error(`mapping: ${type}.${attr} is typed by the provider; map its paths, not an object`);
+    }
   }
   const attrsOf = (type, where) => {
     const held = objectKind(mapping, type);
