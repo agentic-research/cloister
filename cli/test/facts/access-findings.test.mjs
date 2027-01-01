@@ -5,8 +5,9 @@
 // An access row is the provider's own enforcement of an edge. A plan can
 // show who IS granted. It cannot show that nobody else is: a grant may be
 // made in another module, at a wider scope, or by hand. So a row is evidence,
-// a public row is a contradiction, and no row is unknown. It is never read as
-// "refused", and it does not raise an edge's strength.
+// a public row is a contradiction unless cluster.toml lets callers of any kind
+// reach the port, and no row is unknown. It is never read as "refused", and it
+// does not raise an edge's strength.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -20,6 +21,7 @@ import { draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { buildReport, renderReport } from "../../lib/facts/report.mjs";
 import { validateMapping } from "../../lib/facts/validate.mjs";
+import { bundleIn, editToml } from "../fixtures/parsed.mjs";
 import { withChanges } from "../fixtures/plan-changes.mjs";
 
 const plan = () => JSON.parse(readFileSync(fileURLToPath(new URL("../../../test/fixtures/terraform/google-plan.show.json", import.meta.url)), "utf8"));
@@ -75,6 +77,57 @@ test("a public invoker row contradicts every private connection to that target",
   const findings = accessFindings(doc, await drafted());
   assert.deepEqual(findings.map((f) => [f.access.from, f.kind]), [["workqueue", "contradicted"], ["sweep", "contradicted"]]);
   assert.match(findings[0].reason, /invoker is granted to allUsers, so it is not only "workqueue" that may call it/);
+});
+
+test("where cluster.toml lets callers of any kind reach the port, a grant to anyone is what it declares", async () => {
+  const server = (doc) => resourcesOf(doc).find((r) => r.address === "google_cloud_run_v2_service.reconciler").values;
+  // The plan that is drafted: an ingress open to the internet makes the server's port `edge`.
+  const open = (edit = () => {}) => {
+    const doc = plan();
+    server(doc).ingress = "INGRESS_TRAFFIC_ALL";
+    edit(doc);
+    return withChanges(doc);
+  };
+  const { toml } = draftCluster(importFacts(open()), { env: "prod" });
+  // `placed` is what the port's row in the plan's environment says in place of `expose`.
+  const declaring = (expose, placed) => parseTomlToCluster(editToml(toml, (doc) => {
+    const { ports: [port], placements: [placement] } = bundleIn(doc, "reconciler");
+    assert.deepEqual([port.expose, placement.env], ["edge", "prod"]);
+    port.expose = expose;
+    if (placed) placement.ports = [{ name: port.name, expose: placed }];
+  }));
+  const said = async (doc, ...ports) => accessFindings(doc, await declaring(...ports)).map((f) => [f.access.from, f.kind, f.principal]);
+
+  const set = (values) => (doc) => { Object.assign(member(doc).values, values); };
+  const another = (values, sensitive_values = {}) => (doc) => {
+    const row = structuredClone(member(doc));
+    resourcesOf(doc).push({ ...row, address: `${row.address}_more`, name: `${row.name}_more`, values: { ...row.values, ...values }, sensitive_values });
+  };
+  const both = (...edits) => (doc) => { for (const edit of edits) edit(doc); };
+  const ANYONE = { member: "allUsers" };
+  const unread = another({ role: undefined }, { role: true });
+  const some = structuredClone(CONDITION);
+
+  for (const [what, edit, workqueue, sweep] of [
+    ["anyone", set(ANYONE), ["evidenced", "allUsers"], ["evidenced", "allUsers"]],
+    ["no check", (doc) => { server(doc).invoker_iam_disabled = true; }, ["evidenced", WORKQUEUE], ["evidenced", "anyone, since invoker_iam_disabled is true"]],
+    ["anyone, and a row that was not read", both(set(ANYONE), unread), ["evidenced", "allUsers"], ["evidenced", "allUsers"]],
+    ["workqueue, and a row that was not read", unread, ["evidenced", WORKQUEUE], ["unknown", undefined]],
+    // A condition is not evaluated, whoever it is that the row grants.
+    ["anyone under a condition", set({ ...ANYONE, condition: some }), ["unknown", undefined], ["unknown", undefined]],
+    ["anyone under a condition, and workqueue", both(another({ condition: [] }), set({ ...ANYONE, condition: some })), ["evidenced", WORKQUEUE], ["unknown", undefined]],
+    ["a member that was not read, and a caller whose account is not stated", (doc) => {
+      delete resourcesOf(doc).find((r) => r.address === "google_cloud_run_v2_service.workqueue").values.template[0].service_account;
+      Object.assign(member(doc), { values: { ...member(doc).values, member: undefined }, sensitive_values: { member: true } });
+    }, ["unknown", undefined], ["unknown", undefined]],
+  ]) assert.deepEqual(await said(open(edit), "edge"), [["workqueue", ...workqueue], ["sweep", ...sweep]], what);
+
+  // It is the port as the plan's environment has it, whatever it is in another.
+  for (const [ports, kind] of [[["edge"], "evidenced"], [["cluster"], "contradicted"], [["cluster", "edge"], "evidenced"], [["edge", "cluster"], "contradicted"]]) {
+    assert.deepEqual((await said(open(set(ANYONE)), ...ports)).map(([, found]) => found), [kind, kind], ports.join(", then "));
+  }
+  // One that is kept inside may be opened by a row that was not read.
+  assert.deepEqual((await said(open(unread), "cluster")).map(([, found]) => found), ["unknown", "unknown"]);
 });
 
 test("a row for a workload that declares no connection to the target is undeclared", async () => {

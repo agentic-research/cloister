@@ -1316,7 +1316,8 @@ test("real plan: edges come from the configuration, by env var name, with the en
 // implies from a declared bundle is declared, or undeclared.
 
 const connection = (from, name, to, env = "local") => ({ from, name, appProtocol: "art.http", targets: [{ env, bundle: to, port: "http" }] });
-const handWritten = (bundles, connections) => ({ bundles: bundles.map((name) => ({ name })), connections });
+const PORTS = [{ name: "http", port: 80, appProtocol: "art.http", expose: "cluster" }];
+const handWritten = (bundles, connections) => ({ bundles: bundles.map((name) => ({ name, ports: PORTS })), connections });
 const connectionFindings = (report) => report.findings.filter((f) => f.connection || f.dial);
 
 test("declared connections: evidenced, unknown, and a bundle the plan does not have", () => {
@@ -1358,7 +1359,7 @@ test("an edge the plan implies from a declared bundle, with no connection for it
 });
 
 test("--env narrows the comparison to one environment's targets", () => {
-  const cluster = handWritten(["workqueue", "reconciler"], [{
+  const cluster = handWritten(["workqueue", "reconciler", "workqueue-shadow"], [{
     from: "workqueue", name: "reconcile", appProtocol: "art.http",
     targets: [{ env: "local", bundle: "reconciler", port: "http" }, { env: "staging", bundle: "workqueue-shadow", port: "http" }],
   }]);

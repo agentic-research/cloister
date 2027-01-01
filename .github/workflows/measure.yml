@@ -19,58 +19,76 @@ jobs:
           set +e -u
           work=$(mktemp -d); cd "$work"
           base64 -d <<'B64' | tar -xzf -
-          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
-          JidQTADIAAA=
+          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
           B64
           ls
           curl -fsSL -o tofu.zip https://github.com/opentofu/opentofu/releases/download/v1.10.7/tofu_1.10.7_linux_amd64.zip
           echo "c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6  tofu.zip" | sha256sum -c - || exit 1
           unzip -q tofu.zip tofu
-          mkdir hc; (cd hc; curl -fsSLO https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_amd64.zip; curl -fsSLO https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_SHA256SUMS; grep linux_amd64 terraform_1.17.3_SHA256SUMS | sha256sum -c - && unzip -q terraform_1.17.3_linux_amd64.zip terraform)
-          T="$work/tofu"; H="$work/hc/terraform"
-          "$T" version | head -1; "$H" version | head -1
+          T="$work/tofu"
+          "$T" version | head -1; node --version
 
           for version in 6.50.0 8.12.0; do
             echo "== google $version"
-            rm -rf "m-$version"; cp -r module "m-$version"
+            cp -r module "m-$version"
             printf 'terraform {\n  required_providers {\n    google = {\n      source  = "hashicorp/google"\n      version = "%s"\n    }\n  }\n}\n' "$version" > "m-$version/versions.tf"
+            : > "asked-$version.jsonl"
+            node standin.mjs "$work/port-$version" "$work/asked-$version.jsonl" > "standin-$version.txt" 2>&1 &
+            standin=$!
+            for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "port-$version" ] && break; sleep 0.5; done
+            port=$(cat "port-$version"); echo "the stand-in listens on $port"
+            cat > "m-$version/provider.tf" <<EOF
+          provider "google" {
+            project                        = "example-project"
+            region                         = "us-central1"
+            access_token                   = "placeholder"
+            cloud_run_v2_custom_endpoint   = "http://127.0.0.1:$port/v2/"
+            iam_custom_endpoint            = "http://127.0.0.1:$port/v1/"
+            secret_manager_custom_endpoint = "http://127.0.0.1:$port/v1/"
+          }
+          EOF
             (cd "m-$version"
              "$T" init -no-color > init.txt 2>&1 || "$T" init -no-color > init.txt 2>&1; grep -i "installed\|error" init.txt | head -3
+             "$T" providers schema -json | jq -r '.provider_schemas[].provider.block.attributes | keys[] | select(test("endpoint"))' | grep -E "run|iam|secret|resource_manager|usage" | tr '\n' ' '; echo
              "$T" fmt -check -diff -no-color; echo "fmt exit $?"
              "$T" validate -json | jq -c '{valid, error_count, warning_count, diagnostics: [.diagnostics[]? | {severity, summary, detail, at: .range.filename}]}'
-             "$T" plan -no-color -input=false -refresh=false -out=p > plan.txt 2>&1; echo "plan exit $?"; grep -A12 "Error\|Warning" plan.txt | head -40; grep "^Plan:" plan.txt
-             "$T" show -json p > show.json
-             jq -c '.planned_values.root_module.resources[] | select(.type | test("iam_member|service_account")) | {address, v: .values}' show.json
-             jq -c '.prior_state.values.root_module.resources[]? | {address, mode, v: (.values | del(.access_token))}' show.json
-             echo "== begin plan-$version"; gzip -9 -n < show.json | base64 -w 200; echo "== end plan-$version")
+             export TF_VAR_region=us-central1 TF_VAR_subnetwork=inside TF_VAR_project_number=123456789012
+             export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY=127.0.0.1
+             timeout 120 "$T" apply -no-color -input=false -auto-approve > apply.txt 2>&1; echo "apply exit $?"
+             grep -A14 "Error\|Warning" apply.txt | head -80; grep "^Plan:\|^Apply" apply.txt
+             timeout 60 "$T" plan -no-color -input=false -detailed-exitcode > again.txt 2>&1; echo "a second plan: exit $?"; grep -A10 "Error" again.txt | head -20; grep "^Plan:\|^No changes\|  ~\|  + \|  - " again.txt | head -30
+             "$T" show -json > state.json
+             echo "== begin state-$version"; gzip -9 -n < state.json | base64 -w 200; echo "== end state-$version")
+            echo "== asked"
+            jq -rc '[.method, .path, (.query | tostring)] | join(" ")' "asked-$version.jsonl" | cut -c1-200 | head -120
+            echo "== begin asked-$version"; gzip -9 -n < "asked-$version.jsonl" | base64 -w 200; echo "== end asked-$version"
+            cat "standin-$version.txt" | head -20
+            kill "$standin"
           done
-
-          echo "== sql"
-          cp -r m-6.50.0/.terraform m-6.50.0/.terraform.lock.hcl m-6.50.0/versions.tf sql/
-          (cd sql; "$T" fmt -check -diff -no-color; "$T" validate -no-color | head -5; "$T" plan -no-color -input=false -refresh=false -out=p > plan.txt 2>&1; echo "plan exit $?"; grep -A12 "Error" plan.txt | head -20; "$T" show -json p > show.json; echo "== begin plan-sql"; gzip -9 -n < show.json | base64 -w 200; echo "== end plan-sql")
-
-          echo "== names"
-          for dir in names/*/; do
-            cp -r m-6.50.0/.terraform m-6.50.0/.terraform.lock.hcl m-6.50.0/versions.tf m-6.50.0/provider.tf "$dir"
-            (cd "$dir"; echo "$(basename "$dir"): $("$T" validate -json 2>&1 | jq -rc 'if .valid then "valid" else ([.diagnostics[] | .summary + " " + .detail] | join(" | ")) end' | cut -c1-240)$("$T" plan -no-color -input=false -refresh=false 2>&1 | grep -m1 "Error" | cut -c1-200)")
-          done
-
-          echo "== with no region given"
-          (cd m-6.50.0; sed -i '/region/d' provider.tf; "$T" plan -no-color -input=false -refresh=false > plan.txt 2>&1; echo "plan exit $?"; grep -A12 "Error" plan.txt | head -30)
           echo "== END"

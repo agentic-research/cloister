@@ -34,6 +34,7 @@ import {
   environmentsOf,
   cloudSqlOf,
   instanceLabel,
+  isBundleTarget,
   isCloudSqlTarget,
   isExposed,
   isServiceTarget,
@@ -1190,12 +1191,15 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
   const declared = [];
   // Of those that reach a database Cloud SQL runs: which one, and the wire.
   const databases = new Map();
+  // Of those that reach a bundle: whose port cluster.toml lets callers of any kind reach.
+  const forAnyone = new Set();
   for (const c of cluster?.connections ?? []) {
     for (const t of c.targets ?? []) {
       if (env !== undefined && t.env !== env) continue;
       const row = { from: c.from, name: c.name, env: t.env, ...farEnd(t) };
       declared.push(row);
       if (row.cloudSql) databases.set(row, { database: instanceNamed(row.cloudSql.instance), appProtocol: c.appProtocol });
+      if (isBundleTarget(t) && portsFor(checkableBundle(byName.get(t.bundle)), t.env).find((p) => p.name === t.port).expose === "edge") forAnyone.add(row);
     }
   }
   const inSecret = secretBorne(cluster?.bundles, env);
@@ -1384,7 +1388,9 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
   // What a document can show is who IS granted. It cannot show that nobody
   // else is: a grant may be made in another module, at a wider scope, or by
   // hand. So a row is evidence for an edge, a public row contradicts a
-  // private one, and the absence of a row is unknown, never "refused".
+  // private one, and the absence of a row is unknown, never "refused". Where
+  // cluster.toml lets callers of any kind reach the port (expose = "edge"), a
+  // public row is what it declares, and grants this caller too.
   for (const target of resources) {
     if (target.bundleName === null) continue;
     for (const label of target.accessLabels ?? []) {
@@ -1402,14 +1408,17 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
         const sources = named(caller);
         const identity = sources.length === 1 ? sources[0].identity : "";
         const granted = (a) => `${a.principal}${a.conditional ? " (under a condition)" : ""}`;
-        if (open.length) {
+        const anyone = forAnyone.has(connection);
+        const admitting = rows.filter((a) => (identity !== "" && a.principal === identity) || (anyone && a.public));
+        const held = admitting.find((a) => !a.conditional);
+        if (open.length && !anyone) {
           findings.push({ kind: "contradicted", access, reason: `${label} is granted to ${open.map(granted).join(", ")}, so it is not only "${caller}" that may call it` });
-        } else if (unread.length) {
+        } else if (unread.length && !(anyone && held)) {
           findings.push({ kind: "unknown", access, reason: `${unread.map(unreadRow).join("; ")}, so who may call it is not known from these inputs` });
-        } else if (identity !== "" && rows.some((a) => a.principal === identity && !a.conditional)) {
-          findings.push({ kind: "evidenced", access, principal: identity });
-        } else if (identity !== "" && rows.some((a) => a.principal === identity)) {
-          findings.push({ kind: "unknown", access, reason: `${label} is granted to ${identity} only under a condition, which cloister does not evaluate` });
+        } else if (held) {
+          findings.push({ kind: "evidenced", access, principal: held.principal });
+        } else if (admitting.length) {
+          findings.push({ kind: "unknown", access, reason: `${label} is granted to ${admitting[0].principal} only under a condition, which cloister does not evaluate` });
         } else if (identity === "") {
           const why = sources.length === 1 ? sources[0].identityWithheld : "";
           findings.push({ kind: "unknown", access, reason: why ? `who "${caller}" runs as is ${why}, so it was not read` : `these inputs do not state who "${caller}" runs as` });
