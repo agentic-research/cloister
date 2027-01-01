@@ -445,7 +445,8 @@ export const COMMANDS = [
       "relay presents, and that one has ended since, was started again, or is about to " +
       "be replaced: it is stopped, and made anew after the other (ADR-0091 §3). The " +
       "gateway goes on running while a bundle it dials is made anew, and finds it where " +
-      "it is then (ADR-0075 §24).\n\n" +
+      "it is then (ADR-0075 §24). It reads gateway/ as it starts, so it is made anew " +
+      "itself once an edit has changed what it serves, and `up` says so (ADR-0090 §4).\n\n" +
       "What cluster.toml no longer declares does not go on running (ADR-0071). Before " +
       "compose starts, `up` stops and removes the container of a bundle that has left, " +
       "or has another name, and a relay its bundle no longer needs. It removes each " +

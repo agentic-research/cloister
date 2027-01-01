@@ -16,11 +16,11 @@ import { test } from "node:test";
 import { parse as parseYaml } from "yaml";
 
 import {
-  IMAGE_LABELS, NO_SECRET, composeArgs, composeDrift, composeNames, composeServices, composeUp, contentTag, engineExec, engineFor, previousRecords, resolveRunImages, staleTags,
+  IMAGE_LABELS, NO_SECRET, SERVED_LABEL, composeArgs, composeDrift, composeNames, composeServices, composeUp, contentTag, engineExec, engineFor, previousRecords, resolveRunImages, staleTags,
 } from "../../lib/cluster/compose-up.mjs";
 import { readCompose } from "../../lib/cluster/compose-file.mjs";
 import { GATEWAY_ARGS } from "../../lib/cluster/gateway-host.mjs";
-import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
+import { gatewayDrift, generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
 import { LOCK_SCHEMA } from "../../lib/cluster/lockfile.mjs";
 import { main } from "../../commands/cluster.mjs";
 import { FROM_TOML, staleConfig, staleDeclaration } from "../fixtures/cluster-copy.mjs";
@@ -151,10 +151,14 @@ test("podman's bare-hex image ID is read as a sha256 content address", async () 
   assert.equal(resolved[0].digest, ID_A);
 });
 
-const recorded = (service, image, digest, by) => container(service, { labels: { [IMAGE_LABELS.image]: image, [IMAGE_LABELS.digest]: digest, [IMAGE_LABELS.by]: by } });
+const recorded = (service, image, digest, by, more = {}) => container(service, { labels: { [IMAGE_LABELS.image]: image, [IMAGE_LABELS.digest]: digest, [IMAGE_LABELS.by]: by, ...more } });
 
 test("the previous run's record is read back from its containers' labels", () => {
-  assert.deepEqual([...previousRecords([recorded("router", "cloister:0.1.0", ID_A, "id"), container("tool")])], [["router", { image: "cloister:0.1.0", digest: ID_A, by: "id" }]]);
+  const rows = [recorded("router", "cloister:0.1.0", ID_A, "id", { [SERVED_LABEL]: ID_B }), recorded("web", "web:dev", ID_B, "id"), container("tool")];
+  assert.deepEqual([...previousRecords(rows)], [
+    ["router", { image: "cloister:0.1.0", digest: ID_A, by: "id", served: ID_B }],
+    ["web", { image: "web:dev", digest: ID_B, by: "id", served: "" }],
+  ]);
 });
 
 test("a tag a local build ran under is stale once no service runs under it", () => {
@@ -254,6 +258,28 @@ test("up starts the committed file with an override that pins and records each i
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("up records what the gateway serves on its container, by which compose makes it anew once that has changed, and says so (ADR-0090 §4)", async (t) => {
+  const root = await clusterDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const run = async (served, ...ran) => {
+    const { exec } = engine({ images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] } }, containers: ran });
+    const { spawn, seen } = fakeCompose(0);
+    const logs = [];
+    assert.equal(await composeUp({ root, file: join(root, "cluster.compose.yaml"), compose: ["docker", "compose"], detach: true, served }, { exec, spawn, log: (l) => logs.push(l), errLog: (l) => logs.push(l), env: {} }), 0);
+    return { labels: parseYaml(seen.overrideText).services.router.labels.slice(3), says: logs.filter((line) => line.includes("gateway/")) };
+  };
+  const before = (...served) => recorded("router", "cloister:0.1.0", ID_A, "id", ...served.map((digest) => ({ [SERVED_LABEL]: digest })));
+  const labels = [`${SERVED_LABEL}=${ID_B}`];
+  const anew = (why) => `cloister cluster up: router is made anew: it reads gateway/ as it starts, and ${why} (ADR-0090 §4)`;
+  const serves = { bundle: "router", digest: ID_B };
+  assert.deepEqual(await run(serves, before(ID_B)), { labels, says: [] });
+  assert.deepEqual(await run(serves, before(MANIFEST)), { labels, says: [anew("that has changed since")] });
+  assert.deepEqual(await run(serves, before()), { labels, says: [anew("nothing says what it read")] });
+  assert.deepEqual(await run(serves), { labels, says: [] }, "none has run");
+  assert.deepEqual(await run({ bundle: "elsewhere", digest: ID_B }, before()), { labels: [], says: [] }, "compose does not run the gateway");
+  assert.deepEqual(await run(null, before()), { labels: [], says: [] });
 });
 
 test("up says which services their image starts as root with none of its rights, and what to declare for one that needs them (ADR-0078 §11)", async (t) => {
@@ -711,6 +737,10 @@ test("up refuses each file of gateway/ that cluster.toml does not render now, be
   const { spawn, seen } = fakeCompose(0);
   assert.equal((await up({ exec, spawn })).code, 0);
   assert.deepEqual(seen.args.slice(-2), ["up", "-d"]);
+  const { served } = await gatewayDrift(root);
+  const { services } = parseYaml(seen.overrideText);
+  assert.deepEqual([served.bundle, services.gw.labels.at(-1)], ["gw", `${SERVED_LABEL}=${served.digest}`]);
+  assert.equal(services.router.labels.length, 3, "router runs no gateway");
 });
 
 // ADR-0087: `up` starts the cluster cluster.toml declares, so the compose file
