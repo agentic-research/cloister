@@ -91,6 +91,7 @@ const MANIFEST_RIGHTS = "cli/test/cluster/manifest-rights.test.mjs";
 const KNATIVE_ROUTES = "cli/test/cluster/knative-routes.test.mjs";
 const MANIFEST_STARTS = "cli/test/cluster/manifest-starts.test.mjs";
 const MANIFEST_STATE = "cli/test/cluster/manifest-state.test.mjs";
+const MANIFEST_GATEWAY = "cli/test/cluster/manifest-gateway.test.mjs";
 const STATE = "cli/test/cluster/state.test.mjs";
 const WORKSPACE = "cli/test/cluster/workspace.test.mjs";
 const NO_DEV_MODE = "lint/test/no-dev-mode.test.mjs";
@@ -98,6 +99,7 @@ const VALUES = "cli/test/facts/values.test.mjs";
 const FAIL_ON = "cli/test/facts/fail-on.test.mjs";
 
 const STATE_REFUSED = test(STATE, "a placement that does not give state refuses the declaration, by name");
+const GATEWAY_REFUSED = test("cli/test/cluster/gateway-host.test.mjs", "a gateway host placed where nothing gives it its gateway/ directory is refused, by placement");
 const WORKSPACE_REFUSED = test(WORKSPACE, "a placement that does not give a workspace refuses the declaration, by name");
 const NOT_STATED = test(MANIFEST_STARTS, "what a manifest states otherwise, or leaves out, is refused by its field");
 const DECLARED_LATER = test(MANIFEST_STARTS, "each field that a bundle declares once its manifest was written is refused by its name, or is not the manifest's to state");
@@ -421,6 +423,7 @@ export const GUARANTEES = Object.freeze([
         test("cli/test/cluster/hosts.test.mjs", "a tenancy key the schema does not define is refused, not dropped"),
         STATE_REFUSED,
         WORKSPACE_REFUSED,
+        GATEWAY_REFUSED,
       ],
     },
     placements: {
@@ -444,6 +447,7 @@ export const GUARANTEES = Object.freeze([
       kubernetes: {
         checks: [
           test(MANIFEST_STATE, "a manifest that does not give its bundle the state it declares is refused, with what to write"),
+          test(MANIFEST_GATEWAY, "a manifest that gives the gateway something else to serve, or would keep its pod, is refused, with what to write"),
           WORKSPACE_REFUSED,
           NOT_STATED,
           DECLARED_LATER,

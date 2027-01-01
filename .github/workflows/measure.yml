@@ -9,38 +9,93 @@ concurrency:
   group: measure-default-cluster
   cancel-in-progress: true
 jobs:
-  schema:
+  trial:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: What the provider offers
+      - name: What OpenTofu makes of it
         shell: bash -e {0}
         run: |
           set +e -u
           work=$(mktemp -d); cd "$work"
+          base64 -d <<'B64' | tar -xzf -
+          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
+          B64
+          ls
           curl -fsSL -o tofu.zip https://github.com/opentofu/opentofu/releases/download/v1.10.7/tofu_1.10.7_linux_amd64.zip
           echo "c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6  tofu.zip" | sha256sum -c - || exit 1
           unzip -q tofu.zip tofu
-          schema() { # <dir> <provider source> <version>
-            mkdir -p "$1"; printf 'terraform {\n  required_providers {\n    %s = { source = "%s", version = "%s" }\n  }\n}\n' "$4" "$2" "$3" > "$1/main.tf"
-            (cd "$1" && ../tofu init -no-color > init.txt 2>&1 || ../tofu init -no-color > init.txt 2>&1; grep -i "installed\|error" init.txt | head -3; ../tofu providers schema -json > schema.json)
-          }
-          # A type's own attributes and blocks, each with what the provider says of it, one a line.
-          show='def rows($path): (.attributes // {} | to_entries[] | select(.value.computed != true or .value.optional == true or (.key | test("^(uri|urls|email|member|name|id|unique_id|ingress)$"))) | "\($path)\(.key) \(.value.type | tostring) \(if .value.required then "REQUIRED" elif .value.optional then "optional" else "computed" end) :: \((.value.description // "") | gsub("\n"; " ") | .[0:260])"), (.block_types // {} | to_entries[] | select(.key != "timeouts") | .key as $k | .value as $v | "\($path)\($k) [\($v.nesting_mode) \($v.min_items // 0)-\($v.max_items // "many")]", ($v.block | rows("\($path)\($k).")));'
-          schema six hashicorp/google 6.50.0 google
-          for type in google_cloud_run_v2_service google_cloud_run_v2_service_iam_member google_service_account google_secret_manager_secret_iam_member google_project_iam_member; do
-            echo "== begin $type"
-            jq -r --arg t "$type" "$show"' .provider_schemas[].resource_schemas[$t].block | rows("")' six/schema.json
-            echo "== end $type"
+          mkdir hc; (cd hc; curl -fsSLO https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_amd64.zip; curl -fsSLO https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_SHA256SUMS; grep linux_amd64 terraform_1.17.3_SHA256SUMS | sha256sum -c - && unzip -q terraform_1.17.3_linux_amd64.zip terraform)
+          T="$work/tofu"; H="$work/hc/terraform"
+          "$T" version | head -1; "$H" version | head -1
+
+          echo "== values"
+          for dir in values/*/; do
+            name=$(basename "$dir")
+            for tool in "$T" "$H"; do
+              (cd "$dir"
+               if "$tool" plan -no-color -input=false -out=p > plan.txt 2>&1; then
+                 "$tool" show -json p | jq -c '[.planned_values.outputs | to_entries | sort_by(.key)[] | .value.value]' > got.json
+                 "$tool" fmt -check -no-color > fmt.txt 2>&1; f=$?
+                 jq -rn --slurpfile want want.json --slurpfile got got.json --arg n "$name $(basename "$tool") (fmt exit $f)" '[range($want[0] | length) | select($want[0][.] != $got[0][.]) | "\(.): wrote \($want[0][.] | @json) got \($got[0][.] | @json)"] as $bad | "\($n): \($want[0] | length) values, \($bad | length) otherwise\(if $bad == [] then "" else " :: " + ($bad | .[0:8] | join(" ; ")) end)"'
+               else echo "$name $(basename "$tool"): REFUSED $(grep -m1 "Error" plan.txt)"; fi
+               rm -f p)
+            done
           done
-          echo "== begin google_cloud_run_v2_job"
-          jq -r "$show"' .provider_schemas[].resource_schemas.google_cloud_run_v2_job.block | rows("")' six/schema.json | cut -d: -f1
-          echo "== end google_cloud_run_v2_job"
-          for name in google google-beta; do
-            newest=$(curl -fsSL "https://registry.opentofu.org/v1/providers/hashicorp/$name/versions" | jq -r '.versions[].version | select(test("^[0-9.]+$"))' | sort -V | tail -1)
-            echo "== $name newest: $newest"
-            schema "new-$name" "hashicorp/$name" "$newest" "$name"
-            jq -r '.provider_schemas[].resource_schemas | keys[] | select(test("express|ambient|network_services"))' "new-$name/schema.json" | tr '\n' ' '; echo
-            jq -r '.provider_schemas[].resource_schemas.google_cloud_run_v2_service.block | [paths(type == "object")] | map(map(tostring) | join(".")) | .[]' "new-$name/schema.json" | grep -i "ambient\|express\|urls\|default_uri\|invoker_iam" | head -12
+
+          echo "== layout"
+          "$T" fmt -no-color - < messy.tf > laid.txt; "$H" fmt -no-color - < messy.tf | diff - laid.txt && echo "both lay it out alike"
+          echo "== begin laid"; cat laid.txt; echo "== end laid"
+
+          for version in 6.50.0 8.12.0; do
+            echo "== google $version"
+            rm -rf "m-$version"; cp -r module "m-$version"
+            printf 'terraform {\n  required_providers {\n    google = {\n      source  = "hashicorp/google"\n      version = "%s"\n    }\n  }\n}\n' "$version" > "m-$version/versions.tf"
+            (cd "m-$version"
+             "$T" init -no-color > init.txt 2>&1 || "$T" init -no-color > init.txt 2>&1; grep -i "installed\|error" init.txt | head -3
+             "$T" fmt -check -diff -no-color; echo "fmt exit $?"
+             "$T" validate -json | jq -c '{valid, error_count, warning_count, diagnostics: [.diagnostics[]? | {severity, summary, detail, at: .range.filename}]}'
+             "$T" plan -no-color -input=false -refresh=false -out=p > plan.txt 2>&1; echo "plan exit $?"; grep -A12 "Error\|Warning" plan.txt | head -40; grep "^Plan:" plan.txt
+             "$T" show -json p > show.json
+             jq -c '.planned_values.root_module.resources[] | select(.type | test("iam_member|service_account")) | {address, v: .values}' show.json
+             jq -c '.prior_state.values.root_module.resources[]? | {address, mode, v: (.values | del(.access_token))}' show.json
+             echo "== begin plan-$version"; gzip -9 -n < show.json | base64 -w 200; echo "== end plan-$version")
           done
+
+          echo "== with no region given"
+          (cd m-6.50.0; sed -i '/region/d' provider.tf; "$T" plan -no-color -input=false -refresh=false > plan.txt 2>&1; echo "plan exit $?"; grep -A12 "Error" plan.txt | head -30)
           echo "== END"

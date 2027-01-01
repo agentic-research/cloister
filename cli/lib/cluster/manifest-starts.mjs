@@ -50,18 +50,17 @@ const AS_DECLARED = "write it in the manifest as cluster.toml has it, or in clus
  * the one with a port, which is the one it serves.
  */
 export function ownContainer(bundle, env, pods) {
-  const uncompared = `so what it starts${stateName(bundle) === "" ? "" : ", and where it keeps its state,"} is not held to cluster.toml`;
   const name = placementName(bundle, env);
   const own = pods.length === 1 ? pods : pods.filter(({ object }) => object.metadata?.name === name);
   if (pods.length === 0) {
     return {
-      unknown: `its manifest has no workload that cloister reads, ${uncompared}`,
+      unknown: "its manifest has no workload that cloister reads",
       more: "a program that another controller runs is a Service cloister does not place: name it where a bundle calls it (kubernetesService, ADR-0069 §1)",
     };
   }
   if (own.length !== 1) {
     return {
-      unknown: `its manifest runs ${pods.map(({ workload }) => workload).join(", ")}, and ${own.length === 0 ? "none" : "more than one"} is named ${quoted(name)}, ${uncompared}`,
+      unknown: `its manifest runs ${pods.map(({ workload }) => workload).join(", ")}, and ${own.length === 0 ? "none" : "more than one"} is named ${quoted(name)}`,
       more: own.length === 0
         ? `say which is the bundle in its placement for env "${env}": name = "<its name>", and container = "<its name>" where that runs several`
         : "give the one that is the bundle a name of its own",
@@ -82,7 +81,7 @@ export function ownContainer(bundle, env, pods) {
   const only = app.length === 1 ? app : serving;
   if (only.length === 1) return { pod, container: only[0] };
   return {
-    unknown: `${pod.workload} runs containers ${names}, and nothing says which is the bundle, ${uncompared}`,
+    unknown: `${pod.workload} runs containers ${names}, and nothing says which is the bundle`,
     more: `say which in its placement for env "${env}": container = "<its name>"`,
   };
 }
@@ -133,7 +132,7 @@ export function heldStart(bundle, { cluster, lock, env, pods, reaches, dialled, 
   const { pod, container, refused, unknown, more } = ownContainer(bundle, env, pods);
   const note = (text, instead) => notes.push({ kind: "unknown", text: `${quoted(bundle.name)}: ${text}`, more: instead });
   const differ = (said, instead = []) => differs.push({ objects: pod.objects, said: `${pod.workload}${said}`, instead });
-  if (unknown !== undefined) note(unknown, more);
+  if (unknown !== undefined) note(`${unknown}, so what it starts${stateName(bundle) === "" ? "" : ", and where it keeps its state,"} is not held to cluster.toml`, more);
   if (refused !== undefined) differ(`: ${refused}`);
   if (container === undefined) return { differs, notes };
 
