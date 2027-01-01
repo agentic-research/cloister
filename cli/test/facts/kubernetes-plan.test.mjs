@@ -62,8 +62,8 @@ test("a workload that dials a Service's cluster name dials the workload behind i
   assert.deepEqual(named(doc, "caller", "Kubernetes deployments").dials.map((d) => [d.to, d.section]), [["server", "Kubernetes deployments"]]);
 });
 
-test("both cluster forms of the name are the same address", () => {
-  for (const host of ["server.shop.svc.cluster.local", "server.shop.svc"]) {
+test("each cluster form of the name is the same address", () => {
+  for (const host of ["server.shop.svc.cluster.local", "server.shop.svc.cluster.local.", "server.shop.svc"]) {
     const doc = plan();
     find(doc, "kubernetes_job_v1.probe").values.spec[0].template[0].spec[0].container[0].env[0].value = `http://${host}:8080`;
     assert.equal(named(doc, "probe", "Kubernetes jobs").dials[0]?.to, "server", host);
@@ -121,19 +121,21 @@ test("an env value is sorted into what it is: an address, a constant, a secret r
 });
 
 test("a literal address shows the path after it, and the draft carries it", () => {
-  const doc = plan();
-  const expressions = doc.configuration.root_module.resources.find((r) => r.address === "kubernetes_job_v1.probe").expressions;
-  expressions.spec[0].template[0].spec[0].container[0].env[0].value = { constant_value: "http://server.shop.svc.cluster.local:8080/v1/items?all=1" };
-  const row = named(doc, "probe", "Kubernetes jobs").bundle.run.env[0];
-  assert.deepEqual([row.kind, row.to, row.path], ["workload", "server", "/v1/items?all=1"]);
-  const { toml, notes } = draftCluster(importFacts(doc), { env: "prod" });
-  assert.match(toml, /name = "SERVER_URL"\nconnection = "server"\npath = "\/v1\/items\?all=1"/);
-  // The path is known, so nobody is asked to add one for this row.
-  assert.ok(!notes.some((n) => n.includes('"probe"') && n.includes("append a path")));
+  for (const host of ["server.shop.svc.cluster.local", "server.shop.svc.cluster.local."]) {
+    const doc = plan();
+    const expressions = doc.configuration.root_module.resources.find((r) => r.address === "kubernetes_job_v1.probe").expressions;
+    expressions.spec[0].template[0].spec[0].container[0].env[0].value = { constant_value: `http://${host}:8080/v1/items?all=1` };
+    const row = named(doc, "probe", "Kubernetes jobs").bundle.run.env[0];
+    assert.deepEqual([row.kind, row.to, row.path], ["workload", "server", "/v1/items?all=1"], host);
+    const { toml, notes } = draftCluster(importFacts(doc), { env: "prod" });
+    assert.match(toml, /name = "SERVER_URL"\nconnection = "server"\npath = "\/v1\/items\?all=1"/, host);
+    // The path is known, so nobody is asked to add one for this row.
+    assert.ok(!notes.some((n) => n.includes('"probe"') && n.includes("append a path")), host);
+  }
 });
 
-test("a literal that is not one whole URL, or carries credentials, stays a literal", () => {
-  for (const value of ["see http://server.shop.svc.cluster.local:8080 for details", "http://user:pw@server.shop.svc.cluster.local:8080"]) {
+test("a literal that is not one whole URL, carries credentials, or has a name no Service answers to, stays a literal", () => {
+  for (const value of ["see http://server.shop.svc.cluster.local:8080 for details", "http://user:pw@server.shop.svc.cluster.local:8080", "http://server.shop.svc.:8080"]) {
     const doc = plan();
     doc.configuration.root_module.resources.find((r) => r.address === "kubernetes_job_v1.probe").expressions.spec[0].template[0].spec[0].container[0].env[0].value = { constant_value: value };
     assert.equal(named(doc, "probe", "Kubernetes jobs").bundle.run.env[0].kind, "constant", value);

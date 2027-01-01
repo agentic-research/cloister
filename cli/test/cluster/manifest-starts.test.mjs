@@ -452,10 +452,10 @@ const SHOP = "shop.shop.svc.cluster.local";
 
 test("an address inside a text is held to the connection that the bundle's text names there, whichever way the manifest writes it", async () => {
   for (const [form, name, word, at, taken, others] of [
-    ["HOST", "db", "host", DB, [DB, "db.db.svc", "DB.db.svc"], [[SHOP, "shop"], ["db.example.com"], ["db"]]],
+    ["HOST", "db", "host", DB, [DB, `${DB}.`, "db.db.svc", "DB.db.svc"], [[SHOP, "shop"], ["db.example.com"], ["db"]]],
     ["PORT", "db", "port", "3306", ["3306"], [["3307"], ["8080"]]],
-    ["ADDR", "db", "address", `${DB}:3306`, [`${DB}:3306`, "db.db:3306"], [[`${SHOP}:8080`, "shop"], ["db.example.com:3306"]]],
-    ["URL", "shop", "address", `http://${SHOP}:8080`, [`http://${SHOP}:8080`, "http://shop.shop:8080"], [["https://shop.example.com"]]],
+    ["ADDR", "db", "address", `${DB}:3306`, [`${DB}:3306`, `${DB}.:3306`, "db.db:3306"], [[`${SHOP}:8080`, "shop"], ["db.example.com:3306"]]],
+    ["URL", "shop", "address", `http://${SHOP}:8080`, [`http://${SHOP}:8080`, `http://${SHOP}.:8080`, "http://shop.shop:8080"], [["https://shop.example.com"]]],
   ]) for (const kind of KINDS) {
     const texts = (given) => [`--at=${given};`, `app@tcp(${given})/orders`];
     const first = both(DIALS_DB, startedWith(...texts(token(form, name))));
@@ -506,7 +506,10 @@ test("where a text differs and the manifest's has an address of a connection, th
     ["http://me@shop.shop.svc:8080/v1", "ADDR", "shop", `http://me@${token("ADDR", "shop")}/v1`],
     ["http://me@shop.shop.svc/v1", "HOST", "shop", `http://me@${token("HOST", "shop")}/v1`, KNATIVE_SHOP],
     ["shop.shop.svc:8080", "ADDR", "shop", token("ADDR", "shop")],
+    [`${SHOP}.:8080`, "ADDR", "shop", token("ADDR", "shop")],
+    ["ws://shop.shop.svc:8080/live", "ADDR", "shop", `ws://${token("ADDR", "shop")}/live`],
     ["mysql://db.db.svc:3306/orders", "ADDR", "db", `mysql://${token("ADDR", "db")}/orders`],
+    ["http://db.db.svc:3306/health", "ADDR", "db", `http://${token("ADDR", "db")}/health`],
     ["db.db.svc", "HOST", "db", token("HOST", "db")],
   ]) for (const kind of KINDS) {
     const first = (written) => both(DIALS_DB, ...(shop === undefined ? [] : [shop]), startedWith(`--at=${written}`, written));
