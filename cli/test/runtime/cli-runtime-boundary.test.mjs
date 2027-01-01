@@ -164,7 +164,24 @@ test("startLocalRouter names the checkout's wrangler.toml, its port and .env.loc
   // holds the caller's variables and the settings, as the launch pins them.
   assert.deepEqual(calls[0][2].env, {
     BASE: "kept", CLOUDFLARE_INCLUDE_PROCESS_ENV: "false", CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "true", DOTENV_KEY: "",
+    X_LOCAL_EXPLORER: "false",
   });
+});
+
+test("startLocalRouter has the Worker's port answer as the Worker alone, unless the shell it is given turns wrangler's explorer on", () => {
+  for (const [shell, explorer] of /** @type {const} */ ([[{}, "false"], [{ X_LOCAL_EXPLORER: "true" }, "true"]])) {
+    /** @type {any[]} */
+    const calls = [];
+    startLocalRouter({
+      root: "/tmp/cloister-fixture",
+      env: shell,
+      existsSync: filesOnly,
+      assertConfigSourcesSafe: () => {},
+      wranglerBin: () => ({ bin: "/fixture/wrangler/bin/wrangler.js", version: "0.0.0-fixture" }),
+      spawn: (...args) => { calls.push(args); return fakeChild(); },
+    });
+    assert.equal(calls[0][2].env.X_LOCAL_EXPLORER, explorer, JSON.stringify(shell));
+  }
 });
 
 test("startLocalRouter refuses a checkout with no .env.local, and starts nothing", () => {

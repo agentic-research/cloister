@@ -34,6 +34,7 @@ import { declarationDrift } from "../cli/lib/cluster/generate.mjs";
 import { wranglerBin } from "../cli/lib/dev/wrangler-bin.mjs";
 import { checkoutWranglerConfig } from "../cli/lib/dev/wrangler-config.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs, localEnvFile } from "../cli/lib/dev/wrangler-env-files.mjs";
+import { explorerSetting } from "../cli/lib/dev/wrangler-explorer.mjs";
 import { addressInUse } from "../cli/lib/ports.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { wholeAnswer } from "../lint/lib/whole-answer.mjs";
@@ -130,7 +131,7 @@ export async function bench({ checkout = ROOT, stop, port = PORT, spawn }) {
   if (stale !== null) throw new Error(stale);
   const wrangler = wranglerBin(checkout);
   if (wrangler === null) throw new Error(`wrangler is not installed in ${checkout}: run task install`);
-  const env = { ...process.env, ...ENV_FILE_SETTINGS, NO_COLOR: "1" };
+  const env = { ...process.env, ...explorerSetting(process.env), ...ENV_FILE_SETTINGS, NO_COLOR: "1" };
 
   console.log("");
   console.log("BENCH RESULTS - cold-start cluster boot (cloister-e4daae surface 4)");

@@ -118,13 +118,15 @@ test("a run is the wrangler installed in the checkout, started there", async (t)
   const port = await freePort();
   const stop = new AbortController();
   const started = [];
-  const spawn = (command, args, { cwd }) => {
-    started.push({ command, args, cwd });
+  const spawn = (command, args, { cwd, env }) => {
+    started.push({ command, args, cwd, explorer: env.X_LOCAL_EXPLORER });
     stop.abort(new Error("one run shows it"));
     throw stop.signal.reason;
   };
   await assert.rejects(bench({ checkout: dir, port, stop: stop.signal, spawn }), { message: "one run shows it" });
-  assert.deepEqual(started, [{ command: process.execPath, args: [join(installed, "wrangler.js"), ...benchWranglerArgs(dir, port)], cwd: dir }]);
+  // Its port answers as the Worker alone, unless this shell says otherwise (ADR-0042, amended 2027-01-01).
+  const explorer = process.env.X_LOCAL_EXPLORER ?? "false";
+  assert.deepEqual(started, [{ command: process.execPath, args: [join(installed, "wrangler.js"), ...benchWranglerArgs(dir, port)], cwd: dir, explorer }]);
 });
 
 test("the bench runs wrangler dev named the checkout's wrangler.toml and .env.local, on port 8787, and an empty file where the checkout holds no .env.local", (t) => {
