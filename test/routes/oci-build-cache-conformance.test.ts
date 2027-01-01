@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 // build-cache/v1 conformance harness — cloister-667ea6.
 //
 // Loads the committed `leyline-schema-spec/build-cache/v1/vectors/` fixtures

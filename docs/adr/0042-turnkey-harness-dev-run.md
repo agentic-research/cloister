@@ -262,8 +262,10 @@ the gateway could not parse what it read. `--setup-only` kept the file.
   of its own process: where `DOTENV_KEY` is set, dotenv reads an encrypted
   vault, `<file>.vault`, in a file's place. A file wrangler is named can set
   `DOTENV_KEY` before it reads the next, so a launch refuses a file with a
-  vault beside it. wrangler also loads each into its own environment, which
-  it starts workerd with.
+  vault beside it *(amended 2027-01-01: wrangler 4.177.0 reads no vault,
+  whatever `DOTENV_KEY` holds, so a launch sets the first two alone and
+  refuses no file for what stands beside it)*. wrangler also loads each into
+  its own environment, which it starts workerd with.
 - **Each file a launch names exists** (amended 2026-12-24). Node reads the
   files too, before wrangler starts: it looks for `--env-file` among a
   program's arguments as well as its own, takes `NODE_OPTIONS` from each file,
@@ -444,7 +446,8 @@ the run states for it, and no other variable of the operator's environment
   error report, which wrangler asks for at the terminal, the harness's
   during a run, no `cf` object fetched, as the worker tests have it, no
   banner, which asks the npm registry for a newer wrangler, and no log file
-  (`WRANGLER_RUN_SETTINGS`; `wranglerEnvironment`). The gateway's is also
+  (`WRANGLER_RUN_SETTINGS`; `wranglerEnvironment`), and since 2027-01-01 for
+  no local explorer (below). The gateway's is also
   given the settings that it bind the files the run names
   (`ENV_FILE_SETTINGS`, above); a companion binds what its own checkout
   gives `wrangler dev`. Both directories are made by the run's setup in its
@@ -862,6 +865,51 @@ A run, and its dry run, refuse such a declaration before anything is made, with
 exit 1, and name the command that writes it
 ([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md) §4,
 amended the same day). `cli/test/harness/served-declaration.test.mjs` holds it.
+
+### A Worker's port answers as the Worker alone (amended 2027-01-01)
+
+`wrangler dev` answers more at a Worker's port than the Worker does. Beneath
+`/cdn-cgi/` it serves its local explorer, unless `X_LOCAL_EXPLORER` says
+`false`: a page, and the API the page calls, which list what a Worker is bound
+to, read it and change it. Asked with the pinned wrangler (4.91.0) at the port
+of a Worker that had written a row, the API named the Worker's Durable Object
+class and its one object, gave the row to a `SELECT`, and took an `INSERT`,
+which the Worker then read as its own. It asks for no credential. It answers a
+request whose `Host`, and whose `Origin` where it has one, names this machine.
+
+The gateway's own routes ask for a lease (ADR-0053), and its stores hold what an
+audit reads, so each `wrangler dev` that cloister starts is told to serve no
+explorer (`explorerSettings`, `cli/lib/dev/wrangler-explorer.mjs`):
+
+- **A run** tells the gateway's and each companion's, whatever the operator's
+  environment holds (`WRANGLER_RUN_SETTINGS`).
+- **`cloister dev serve`, `task cluster:dev`, the cold-start bench and
+  `task smoke`** tell each one they start, unless the shell sets the variable. A
+  developer who wants the explorer sets `X_LOCAL_EXPLORER=true`.
+
+A confined harness did not reach the explorer: it may dial the shim's port
+alone, and the shim forwards the paths it signs for and no other.
+
+Beneath `/cdn-cgi/` wrangler still runs a Worker's handler for a schedule or for
+an e-mail when it is asked to, and the gateway has neither. Its proxy for a Node
+program's bindings asks for a secret that the process keeps.
+
+**Amended the same day, with wrangler 4.177.0.** That one serves the explorer
+beneath `/cdn-cgi/local/`. It also keeps what the explorer shows of past
+requests in its state directory, the checkout's `.wrangler/state`, unless
+`X_LOCAL_OBSERVABILITY` says `false`. Read back from there, the record of one
+request held its URL and the URL of the `fetch` the Worker made, each with its
+query, and the line the Worker logged. It held none of their headers and bodies.
+The vault writes a credential into a query where its service is declared with
+`queryParam` (ADR-0082), so the record is off wherever the explorer is. A shell
+that turns the explorer on has both, unless it says otherwise of the record.
+
+`cli/test/harness/run-wrangler.test.mjs` starts the checkout's wrangler both
+ways, asks for the page, and looks for the record.
+`cli/test/harness/environment.test.mjs`,
+`cli/test/runtime/cli-runtime-boundary.test.mjs`,
+`dev/test/cluster-dev.test.mjs` and `dev/test/bench-cold-start.test.mjs` hold
+what each launcher sets.
 
 ## Consequences
 

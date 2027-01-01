@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { assert, describe, expect, it } from "vitest";
 import {
   CanonicalCborError,

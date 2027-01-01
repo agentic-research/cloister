@@ -13,27 +13,24 @@
 // does, which is why Inv 22 holds the config to the first:
 //
 //   - a network service that sets no `tlsOptions` has no TLS. A Worker's
-//     request for an https:// URL fails and nothing is dialled, while its
-//     request for an http:// URL is answered;
+//     request for an https:// URL fails with nothing sent, while its request
+//     for an http:// URL is answered;
 //   - with the options the config declares, the request is answered when an
 //     authority the place holds signed the server's certificate, and refused,
 //     after it is dialled and before any request is sent, when none did;
-//   - the authorities are the place's own files. workerd reads them where
-//     its TLS library looks: one file, and one directory it asks for a file
-//     named by a hash of the subject it is looking for. The two are built
-//     into it, and each is replaced by the one its variable names,
-//     SSL_CERT_FILE and SSL_CERT_DIR (TRUSTED_CERTIFICATES,
-//     cli/lib/cluster/trusted-certificates.mjs). A test cannot write the built-in ones, so
+//   - the authorities are the place's own files. workerd reads them as it
+//     starts, where systems keep them, or else from the file SSL_CERT_FILE
+//     names and the directory SSL_CERT_DIR does (CERTIFICATE_VARIABLES,
+//     cli/lib/cluster/trusted-certificates.mjs), and does not start where
+//     there are none. A test cannot write where a system keeps its own, so
 //     the authority is named here by a variable, and the same server is
 //     refused by a workerd that is given neither.
 //
 // The schema says where the authorities come from in four words, "that
-// browsers normally trust", so the last three tests watch: workerd runs
-// under strace, which writes down each system call that takes a file's name,
-// and they read which files it asked for. With neither variable it asks for
-// the built-in file and looks in the built-in directory. With one, it asks
-// for what the variable names and not for what that replaces, and the other
-// of the two is still the built-in one.
+// browsers normally trust", so some tests watch: workerd runs under strace,
+// which writes down each system call that takes a file's name, and they read
+// which files it asked for. With neither variable it asks where systems keep
+// them. With either, it asks for what that names and nowhere else.
 //
 // They need no network beyond loopback. The services under test allow local
 // addresses where the gateway's allows public ones, and take their
@@ -60,15 +57,16 @@ import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, get as httpsGet } from "node:https";
+import { createServer as createTcpServer } from "node:net";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
 import { GATEWAY_CONFIG_FILE } from "../../cli/lib/cluster/gateway-config.mjs";
-import { TRUSTED_CERTIFICATES } from "../../cli/lib/cluster/trusted-certificates.mjs";
+import { CERTIFICATE_VARIABLES } from "../../cli/lib/cluster/trusted-certificates.mjs";
 import { wholeAnswer } from "../lib/whole-answer.mjs";
 import { IMPLICIT_SERVICE, IMPLICIT_SERVICE_TEXT, IMPLICIT_TLS, evalGatewayConfig, evalWorkerdValue } from "../lib/workerd-config.mjs";
-import { FILE_CALLS, TARGET_BODY, compatibilityDate, getJson, sandbox, startWorkerd, stopWorkerd, target, watchGate } from "../lib/workerd-run.mjs";
+import { FILE_CALLS, TARGET_BODY, READ_DATE, getJson, sandbox, startWorkerd, stopWorkerd, target, watchGate } from "../lib/workerd-run.mjs";
 import { testAuthority } from "../lib/x509.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -153,7 +151,7 @@ async function withWorkerd(env, body, { watch = false } = {}) {
   let workerd;
   try {
     writeFileSync(join(dir, "probe.js"), PROBE);
-    const worker = (outbound) => `worker = ( compatibilityDate = "${compatibilityDate}", modules = [ ( name = "probe.js", esModule = embed "probe.js" ) ], globalOutbound = "${outbound}" )`;
+    const worker = (outbound) => `worker = ( compatibilityDate = "${READ_DATE}", modules = [ ( name = "probe.js", esModule = embed "probe.js" ) ], globalOutbound = "${outbound}" )`;
     writeFileSync(
       join(dir, "config.capnp"),
       `using Workerd = import "/workerd/workerd.capnp";
@@ -212,7 +210,10 @@ function asked(trace, prefix) {
   return [...names];
 }
 
-const { file: BUILT_IN_FILE, directory: BUILT_IN_DIRECTORY, fileVariable: FILE_VARIABLE, directoryVariable: DIRECTORY_VARIABLE } = TRUSTED_CERTIFICATES;
+const { file: FILE_VARIABLE, directory: DIRECTORY_VARIABLE } = CERTIFICATE_VARIABLES;
+
+/** The names workerd asked for beneath the directories systems keep certificates in. */
+const ofTheSystem = (trace) => [...asked(trace, "/etc/ssl"), ...asked(trace, "/etc/pki")];
 
 test(`gateway/config.capnp declares "${IMPLICIT_SERVICE}" as workerd's schema writes its own, with the tlsOptions these tests run`, () => {
   const config = evalGatewayConfig(join(ROOT, GATEWAY_CONFIG_FILE), ROOT);
@@ -223,23 +224,33 @@ test(`gateway/config.capnp declares "${IMPLICIT_SERVICE}" as workerd's schema wr
   assert.deepEqual(declared[0].network.tlsOptions, evalWorkerdValue(ROOT, "TlsOptions", IMPLICIT_TLS));
 });
 
-test("a network service that sets no tlsOptions has no TLS: an https:// URL fails with nothing dialled, and an http:// URL is answered", { timeout: 60_000 }, async () => {
-  const authority = testAuthority("held authority");
-  const held = authorityFile(authority);
-  const server = await tlsServer(authority);
+test("a network service that sets no tlsOptions has no TLS: an https:// URL fails with nothing sent, and an http:// URL is answered", { timeout: 60_000 }, async () => {
+  const held = authorityFile(testAuthority("held authority"));
   const plain = await target();
+  // The first byte of what reaches it on each connection, which it then ends.
+  const heard = [];
+  const listener = createTcpServer((socket) => {
+    socket.on("error", () => {});
+    socket.once("data", (data) => {
+      heard.push(data[0]);
+      socket.destroy();
+    });
+  });
+  await new Promise((done) => listener.listen(0, "127.0.0.1", done));
+  const url = `https://localhost:${listener.address().port}/`;
   try {
-    // The place holds the server's authority, so trust is not what fails.
+    // The place holds an authority, so what it trusts is not what fails.
     await withWorkerd({ [FILE_VARIABLE]: held.file }, async (ask, output) => {
-      assert.deepEqual(await ask("plain", server.url("/from-plain")), { threw: true }, `workerd wrote:\n${output()}`);
-      assert.equal(await server.own("/own"), ANSWER);
-      assert.equal(server.connections(), 1, "the one connection the server accepted is this test's own, made after the Worker's request failed");
-      assert.deepEqual(server.requests(), ["/own"]);
+      assert.deepEqual(await ask("plain", url), { threw: true }, `workerd wrote:\n${output()}`);
       assert.deepEqual(await ask("plain", `http://127.0.0.1:${plain.port}/from-plain`), { status: 200, body: TARGET_BODY }, "the same service reaches an http:// URL");
+      // The control: with TLS, the first byte the listener hears begins a
+      // handshake, and it has heard nothing before it.
+      assert.deepEqual(await ask("tls", url), { threw: true });
+      assert.deepEqual(heard, [22]);
     });
   } finally {
     plain.close();
-    await server.close();
+    await new Promise((done) => listener.close(done));
     held.remove();
   }
 });
@@ -289,28 +300,13 @@ test(`the authorities are the place's own files: a workerd not given ${FILE_VARI
 
 // ── Where workerd reads the authorities, watched ────────────────────────────
 
-test("given neither variable, workerd reads the certificates it trusts from the file and the directory built into it", { skip, timeout: 60_000 }, async () => {
+test("given neither variable, workerd reads the certificates it trusts from where systems keep them", { skip, timeout: 60_000 }, async () => {
   assertWatched();
-  const server = await tlsServer(testAuthority("an authority no place holds"));
-  try {
-    const trace = await withWorkerd(
-      {},
-      async (ask) => {
-        assert.deepEqual(await ask("tls", server.url("/built-in")), { threw: true });
-      },
-      { watch: true },
-    );
-    assert.ok(asked(trace, BUILT_IN_FILE).includes(BUILT_IN_FILE), `workerd asked for ${BUILT_IN_FILE}. Of /etc/ssl it asked for ${JSON.stringify(asked(trace, "/etc/ssl"))}`);
-    // The server's authority is in neither, so workerd looks for it in the
-    // directory, by the name a hash of its subject gives.
-    const looked = asked(trace, `${BUILT_IN_DIRECTORY}/`);
-    assert.ok(looked.length > 0, `workerd looked for the server's authority in ${BUILT_IN_DIRECTORY}. Of /etc/ssl it asked for ${JSON.stringify(asked(trace, "/etc/ssl"))}`);
-  } finally {
-    await server.close();
-  }
+  const trace = await withWorkerd({}, async () => {}, { watch: true });
+  assert.ok(ofTheSystem(trace).length > 0, `of /etc it asked for ${JSON.stringify(asked(trace, "/etc"))}`);
 });
 
-test(`the file ${FILE_VARIABLE} names is read in the built-in file's place, and the directory is still the built-in one`, { skip, timeout: 60_000 }, async () => {
+test(`given the file ${FILE_VARIABLE} names, workerd trusts the authorities in it, and reads none of the system's`, { skip, timeout: 60_000 }, async () => {
   assertWatched();
   const heldAuthority = testAuthority("held authority");
   const held = authorityFile(heldAuthority);
@@ -325,9 +321,8 @@ test(`the file ${FILE_VARIABLE} names is read in the built-in file's place, and 
       },
       { watch: true },
     );
-    assert.ok(asked(trace, held.file).includes(held.file), `workerd asked for the file ${FILE_VARIABLE} names`);
-    assert.ok(!asked(trace, BUILT_IN_FILE).includes(BUILT_IN_FILE), `workerd did not ask for ${BUILT_IN_FILE}, whose place the variable's file takes`);
-    assert.ok(asked(trace, `${BUILT_IN_DIRECTORY}/`).length > 0, `an authority the file does not hold is still looked for in ${BUILT_IN_DIRECTORY}`);
+    assert.deepEqual(asked(trace, held.file), [held.file]);
+    assert.deepEqual(ofTheSystem(trace), []);
   } finally {
     await trusted.close();
     await untrusted.close();
@@ -335,39 +330,56 @@ test(`the file ${FILE_VARIABLE} names is read in the built-in file's place, and 
   }
 });
 
-test(`the directory ${DIRECTORY_VARIABLE} names is searched in the built-in directory's place, and the file is still the built-in one`, { skip, timeout: 60_000 }, async () => {
+test(`given the directory ${DIRECTORY_VARIABLE} names, workerd trusts the authorities in each of its files, whatever they are called, and reads none of the system's`, { skip, timeout: 60_000 }, async () => {
   assertWatched();
-  const authority = testAuthority("held authority");
-  const server = await tlsServer(authority);
+  const authorities = [testAuthority("one authority"), testAuthority("another authority")];
+  const late = testAuthority("an authority added later");
+  const servers = await Promise.all([...authorities, late].map(tlsServer));
   const directory = sandbox("workerd-tls-dir-");
-  const env = { [DIRECTORY_VARIABLE]: directory };
   try {
-    // Empty, the directory holds no authority: the server is refused, and
-    // the watch says which names workerd asked it for.
-    const trace = await withWorkerd(
-      env,
-      async (ask) => {
-        assert.deepEqual(await ask("tls", server.url("/empty-directory")), { threw: true });
-      },
-      { watch: true },
-    );
-    const names = asked(trace, `${directory}/`);
-    assert.ok(names.length > 0, `workerd looked for the server's authority in the directory ${DIRECTORY_VARIABLE} names`);
-    assert.deepEqual(asked(trace, `${BUILT_IN_DIRECTORY}/`), [], `workerd looked for nothing in ${BUILT_IN_DIRECTORY}, whose place the variable's directory takes`);
-    assert.ok(asked(trace, BUILT_IN_FILE).includes(BUILT_IN_FILE), `the file is still ${BUILT_IN_FILE}`);
-
-    // The names are workerd's: a hash of a subject it looked for, which this
-    // test does not compute. With the authority's certificate at each, the
-    // same server is answered.
-    for (const name of names) {
-      assert.equal(dirname(name), directory, `${name} lies in the directory itself`);
-      writeFileSync(name, authority.certificate);
+    authorities.forEach((authority, i) => writeFileSync(join(directory, `authority ${i}.txt`), authority.certificate));
+    const env = { [DIRECTORY_VARIABLE]: directory };
+    const answersOf = async (ask) => {
+      const answers = [];
+      for (const server of servers) answers.push((await ask("tls", server.url("/"))).status ?? "refused");
+      return answers;
+    };
+    const trace = await withWorkerd(env, async (ask) => {
+      // They are read as workerd starts: one put there later is trusted by the
+      // next workerd to start.
+      writeFileSync(join(directory, "late.pem"), late.certificate);
+      assert.deepEqual(await answersOf(ask), [200, 200, "refused"]);
+    }, { watch: true });
+    assert.deepEqual(ofTheSystem(trace), []);
+    await withWorkerd(env, async (ask) => { assert.deepEqual(await answersOf(ask), [200, 200, 200]); });
+    // Given both, it trusts what either holds.
+    const other = sandbox("workerd-tls-dir-");
+    try {
+      writeFileSync(join(other, "one.pem"), authorities[1].certificate);
+      const both = { [FILE_VARIABLE]: join(directory, "authority 0.txt"), [DIRECTORY_VARIABLE]: other };
+      await withWorkerd(both, async (ask) => { assert.deepEqual(await answersOf(ask), [200, 200, "refused"]); });
+    } finally {
+      rmSync(other, { recursive: true, force: true });
     }
-    await withWorkerd(env, async (ask, output) => {
-      assert.deepEqual(await ask("tls", server.url("/filled-directory")), { status: 200, body: ANSWER }, `workerd wrote:\n${output()}`);
-    });
   } finally {
-    await server.close();
+    await Promise.all(servers.map((server) => server.close()));
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("workerd does not start where it finds no certificate to trust, and says so", { timeout: 60_000 }, async () => {
+  const directory = sandbox("workerd-tls-dir-");
+  try {
+    const empty = join(directory, "empty.pem");
+    writeFileSync(empty, "");
+    for (const env of [{ [FILE_VARIABLE]: join(directory, "absent.pem") }, { [FILE_VARIABLE]: empty }, { [DIRECTORY_VARIABLE]: directory }]) {
+      await assert.rejects(withWorkerd(env, async () => assert.fail("it served")), (error) => {
+        assert.equal(error.exited?.code, 1, JSON.stringify(env));
+        assert.match(error.output, /^service with-tls: TLS configuration: .*No CA certificates were loaded from the system$/m, JSON.stringify(env));
+        return true;
+      });
+    }
+  } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -384,7 +396,7 @@ test(`the image names the file its certificates are in by ${FILE_VARIABLE}, list
   const named = apko.environment?.[FILE_VARIABLE];
   assert.equal(typeof named, "string", `apko.yaml's environment sets ${FILE_VARIABLE}`);
   assert.ok(isAbsolute(named), `${FILE_VARIABLE} names a file by its whole path: ${named}`);
-  // Only the file is named: workerd's directory in the image is the built-in one.
+  // Only the file is named, so it holds all that the image's workerd trusts.
   assert.equal(apko.environment[DIRECTORY_VARIABLE], undefined, `apko.yaml's environment sets no ${DIRECTORY_VARIABLE}`);
 
   assert.ok(apko.contents.packages.includes(BUNDLE_PACKAGE), `apko.yaml lists ${BUNDLE_PACKAGE}`);

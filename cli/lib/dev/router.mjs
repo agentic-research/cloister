@@ -8,6 +8,7 @@ import { assertConfigSourcesSafe as defaultAssertConfigSourcesSafe } from "./con
 import { wranglerBin as defaultWranglerBin } from "./wrangler-bin.mjs";
 import { checkoutWranglerConfig } from "./wrangler-config.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs } from "./wrangler-env-files.mjs";
+import { explorerSettings } from "./wrangler-explorer.mjs";
 
 export class LocalDevError extends Error {}
 
@@ -28,10 +29,11 @@ export const ROUTER_PORT = 8787;
  * above (./wrangler-config.mjs), and its port, so it serves there or ends.
  * wrangler binds the checkout's `.env.local`, then each of `envFiles`, a later file's
  * value over an earlier one's, and no other file (./wrangler-env-files.mjs).
- * It is given `env` and the settings that it bind those files alone: a run
- * gives the environment it states for each `wrangler dev` it starts
- * (`wranglerEnvironment`, cli/lib/harness/environment.mjs), and `cloister dev
- * serve` the operator's.
+ * It is given `env`, the settings that it bind those files alone, and the one
+ * that its port answer as the Worker alone, unless `env` says otherwise
+ * (./wrangler-explorer.mjs): a run gives the environment it states for each
+ * `wrangler dev` it starts (`wranglerEnvironment`,
+ * cli/lib/harness/environment.mjs), and `cloister dev serve` the operator's.
  *
  * @param {{root?:string, env?:Record<string,string|undefined>, spawn?:Function,
  *          existsSync?:(path:string)=>boolean, assertConfigSourcesSafe?:Function,
@@ -68,6 +70,6 @@ export function startLocalRouter({
     cwd: checkout,
     stdio: "inherit",
     detached: true,
-    env: { ...env, ...ENV_FILE_SETTINGS },
+    env: { ...env, ...explorerSettings(env), ...ENV_FILE_SETTINGS },
   });
 }

@@ -23,7 +23,6 @@
 // cost, not lease-pipeline overhead. A separate bench would gate writes
 // to compare; not in this bead.
 
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env as testEnv } from "cloudflare:test";
 import { describe, it } from "vitest";
 

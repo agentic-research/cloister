@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
 import {
   Codec,

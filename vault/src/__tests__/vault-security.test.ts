@@ -369,10 +369,10 @@ describe("the upstream's response, as the caller receives it", () => {
     for (const status of [100, 101, 103, 199]) {
       let letGo = false;
       const content = new ReadableStream({ cancel() { letGo = true; } });
-      // workerd's `fetch` gives one, and no code can make one: the constructor takes a status from 200.
+      // workerd's `fetch` gives a 101, and no code can make one: the constructor takes a status from 200.
       const interim = Object.defineProperty(new Response(content), "status", { value: status });
       await expect(returnedResponse(interim, "vault"), String(status)).rejects.toThrow(
-        new InterimResponse(`the server's first response is an interim one, ${status}`),
+        new InterimResponse(`the server's response is an interim one, ${status}`),
       );
       expect(letGo, String(status)).toBe(true);
     }

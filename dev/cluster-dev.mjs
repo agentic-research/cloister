@@ -144,6 +144,7 @@ import { endWith, isRunning as childIsRunning, listenForStop, signalGroup as sig
 import { wranglerBin } from "../cli/lib/dev/wrangler-bin.mjs";
 import { WRANGLER_CONFIG_NAMES, checkoutWranglerConfig, wranglerConfigIn } from "../cli/lib/dev/wrangler-config.mjs";
 import { ENV_FILE_SETTINGS, envFileArgs, localEnvFile } from "../cli/lib/dev/wrangler-env-files.mjs";
+import { explorerSettings } from "../cli/lib/dev/wrangler-explorer.mjs";
 import { listenArgs } from "../cli/lib/dev/wrangler-listen.mjs";
 import { commandOnPath } from "../cli/lib/executable.mjs";
 import { signalStatus } from "../cli/lib/stop-signals.mjs";
@@ -387,6 +388,9 @@ for (const b of cluster.bundles) {
     // wrangler binds the files it is named, and none of its own variables.
     Object.assign(env, ENV_FILE_SETTINGS);
   }
+  // Each Worker's port answers as the Worker alone, unless this shell says
+  // otherwise (cli/lib/dev/wrangler-explorer.mjs).
+  if (worker !== null) Object.assign(env, explorerSettings(ENV));
 
   // `wrangler dev` listens at the one TCP port the bundle declares, on this
   // host's loopback as every bundle here does (ADR-0078 §5), whatever its
@@ -396,13 +400,7 @@ for (const b of cluster.bundles) {
   let note = null;
   let bound = [];
   if (gateway) {
-    let localEnv;
-    try {
-      localEnv = localEnvFile(REPO);
-    } catch (error) {
-      console.error(`cluster-dev: ${error.message}`);
-      process.exit(1);
-    }
+    const localEnv = localEnvFile(REPO);
     if (localEnv === devNull) {
       note = ".env.local: this checkout has none, so wrangler dev binds no value from it. `cloister dev bootstrap` writes one";
     }

@@ -19,6 +19,14 @@ using Workerd = import "/workerd/workerd.capnp";
 using Code = import "/cloister/code.capnp";
 
 const config :Workerd.Config = (
+  # What a Worker does and logs is sent to no collector: none is named here.
+  # Left out, the field is workerd's environment's to fill in
+  # (OTEL_EXPORTER_OTLP_ENDPOINT), and a collector is told each URL a Worker
+  # asks for whole, with the credential the vault writes into one where its
+  # service takes it there. lint:bundle-isolation Inv 21 holds the field to
+  # this (ADR-0013, amended 2027-01-01).
+  tracing = (),
+
   services = [
     ( name = "cloister",
       worker = .cloisterWorker,
@@ -300,7 +308,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:0226f311abfbc85e925f8c9b19b685fdbe9a66e1c4fda67b53949abff8823827" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:18730dfb54042d874623dfeb6367912d3bc0ff439234b533734df79228d55bf2" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # The authority the host dials each binding at, which every placement
     # sets in the host's environment from the addresses it gives. The gateway

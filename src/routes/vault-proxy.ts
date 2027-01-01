@@ -100,8 +100,8 @@ export type VaultOutcome =
  * Make a request to an upstream: what it answered, as the caller receives it
  * (`returnedResponse`, by whose credential the request carried), `stopped`
  * when it failed after its signal was aborted, or `unreached` when it failed
- * before an answer otherwise, or the upstream's first response was an interim
- * one. Every path that sends one sends it here, the vault's Durable Object's
+ * before an answer otherwise, or what the upstream gave is an interim response.
+ * Every path that sends one sends it here, the vault's Durable Object's
  * included, so a failed request is one outcome however it was made.
  *
  * A request carries its caller's signal (`outboundRequest`,

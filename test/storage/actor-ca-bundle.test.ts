@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The epochs the gateway publishes its receipt keys at (RECEIPTS.md §2.3):
 // each recorded once, with one key, before it signs (`recordEpochKey`;

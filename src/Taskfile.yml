@@ -26,7 +26,7 @@ tasks:
 
   test:
     # `worker:wasm` provides the wasm modules src/ imports; without them
-    # vitest-pool-workers fails every test file at module init.
+    # every test file fails at module init.
     #
     # `rs:test` runs the tests of cloister's own crates, and builds the
     # key helper from the commit it is pinned to (rs:sign:host). The

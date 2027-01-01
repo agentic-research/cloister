@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // cross-tenant-vault.test.ts — ADR-0030 §A3 + threat-model §13.7.2 +
 // §13.7.3 contract tests (cloister-0ffb3f vault-1).

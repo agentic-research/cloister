@@ -19,6 +19,7 @@ function headersDeclaration({ extra = [], missing = [] } = {}) {
   const members = {
     get: "  get(name: string): string | null;",
     getAll: "  getAll(name: string): string[];",
+    getSetCookie: "  getSetCookie(): string[];",
     has: "  has(name: string): boolean;",
     set: "  set(name: string, value: string): void;",
     append: "  append(name: string, value: string): void;",
@@ -114,13 +115,13 @@ test("a unit test beside the vault's code is not the gateway's code, and a scrip
 test("a member the table does not classify, and an entry the class no longer declares, keep the rail from passing", () => {
   const changed = gatewayCheckout(after, {
     files: {
-      "src/platform-headers.d.ts": headersDeclaration({ extra: ["  getSetCookie(): string[];"], missing: ["getAll"] }),
+      "src/platform-headers.d.ts": headersDeclaration({ extra: ["  getFirst(name: string): string;"], missing: ["getAll"] }),
       [READER.file]: READER_FILE,
     },
   });
   assert.deepEqual(problems(changed), [
-    "`Headers` declares `getSetCookie`, which HEADERS_MEMBERS does not classify: " +
-      "say whether it reads the header a name names, says whether one is present, writes one, or reads every header",
+    "`Headers` declares `getFirst`, which HEADERS_MEMBERS does not classify: " +
+      "say whether it reads the header a name names, says whether one is present, writes one, or reads every header or the one its own name says",
     "HEADERS_MEMBERS classifies `getAll`, which `Headers` no longer declares",
   ]);
 });
@@ -135,6 +136,6 @@ test("a checkout whose reader takes no Headers is refused, not passed reading no
 test("the shipped gateway reads a Content-Type only with the reader, and the table classifies the members workers-types declares", () => {
   assert.deepEqual(problems(), []);
   assert.deepEqual(Object.keys(HEADERS_MEMBERS).sort(), [
-    "[Symbol.iterator]", "append", "delete", "entries", "forEach", "get", "getAll", "has", "keys", "set", "values",
+    "[Symbol.iterator]", "append", "delete", "entries", "forEach", "get", "getAll", "getSetCookie", "has", "keys", "set", "values",
   ]);
 });

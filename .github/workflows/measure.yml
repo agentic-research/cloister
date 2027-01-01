@@ -1,75 +1,72 @@
 name: measure
 on:
   push:
-    branches: [claude/measure-default-cluster]
-permissions: {contents: read}
+    branches:
+      - claude/measure-default-cluster
+permissions:
+  contents: read
+concurrency:
+  group: measure
+  cancel-in-progress: true
 jobs:
-  since:
+  compose-serves:
+    name: compose-serves (start the default cluster and each recipe from the images they pin, and call their tools)
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with: {node-version: '22'}
-      - name: files
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Install pnpm (the version package.json pins)
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
+      - name: Install Task
+        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+        with:
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
+        with:
+          toolchain: 1.95.0
+          targets: wasm32-unknown-unknown
+      - name: Cache the cargo registry and the Rust build
+        uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
+        with:
+          workspaces: rs
+      - name: Setup Go, for the image's two build tools
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-version: stable
+          cache: false
+      - name: Install melange and apko
+        run: task image:tools
+      - name: Parse the image's two recipes
+        run: task image:check
+      - name: Install Node dependencies
+        run: task deps:node
+      - name: Show the container tooling
         run: |
-          mkdir -p /tmp/since
-          cat > /tmp/since/config.capnp <<'END_OF_FILE'
-          using Workerd = import "/workerd/workerd.capnp";
-          const config :Workerd.Config = (
-            services = [ (name = "main", worker = .main), (name = "peer", external = (http = ())) ],
-            sockets = [ (name = "http", address = "127.0.0.1:8100", http = (), service = "main") ],
-          );
-          const main :Workerd.Worker = (
-            modules = [ (name = "main.js", esModule = embed "main.js") ],
-            compatibilityDate = "2026-05-01",
-            bindings = [ (name = "BOUND", service = "peer") ],
-          );
-          END_OF_FILE
-          cat > /tmp/since/main.js <<'END_OF_FILE'
-          export default { async fetch(request, env) {
-            try { const r = await env.BOUND.fetch("http://somewhere.else/", { signal: AbortSignal.timeout(2000) }); return new Response(r.status + " " + await r.text()); }
-            catch (e) { return new Response("error: " + e.message + " retryable " + e.retryable, { status: 502 }); }
-          } };
-          END_OF_FILE
-          cat > /tmp/since/again.mjs <<'END_OF_FILE'
-          // Says of each workerd given whether it finds a peer whose name was not there when it started. Arguments: <dir of versions> <version>
-          import { spawn } from "node:child_process";
-          import { createServer } from "node:http";
-          import { writeFileSync } from "node:fs";
-          const [root, version] = process.argv.slice(2);
-          const at = `${root}/${version}`;
-          const hosts = (address) => writeFileSync("/etc/hosts", `127.0.0.1 localhost\n${address ? `${address} peer.test\n` : ""}`);
-          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-          const serve = (address, says) => new Promise((done) => { const s = createServer((q, r) => r.end(says)); s.listen(9000, address, () => done(s)); });
-          const ask = async () => { try { const r = await fetch("http://127.0.0.1:8100/", { signal: AbortSignal.timeout(5000) }); return `${r.status} ${(await r.text()).slice(0, 110)}`; } catch (e) { return `no answer: ${e.name}`; } };
-          hosts(null);
-          const w = spawn(`${at}/bin/workerd`, ["serve", "--experimental", "-I", at, "--external-addr=peer=peer.test:9000", "/tmp/since/config.capnp"], { stdio: ["ignore", "inherit", "ignore"] });
-          await wait(1500); const before = await ask();
-          hosts("127.0.0.2"); const first = await serve("127.0.0.2", "the first"); const then = await ask();
-          first.close(); first.closeAllConnections(); hosts("127.0.0.3"); const second = await serve("127.0.0.3", "the second"); const moved = []; for (let i = 0; i < 8; i += 1) { moved.push(await ask()); await wait(1000); }
-          w.kill("SIGKILL");
-          console.error(`${version}: not there: ${before} | there: ${then} | moved: ${[...new Set(moved)].join(" ; ")}`);
-          console.log(then.startsWith("200") ? "again" : "once");
-          process.exit(0);
-          END_OF_FILE
-          cat > /tmp/since/since.sh <<'END_OF_FILE'
-          set +e -u
-          cd /tmp/since
-          npm view workerd versions --json > versions.json
-          node -e 'const v = JSON.parse(require("fs").readFileSync("versions.json", "utf8")).filter((x) => /^1\.2026\d{4}\.\d+$/.test(x)).filter((x) => x >= "1.20260511.1" && x <= "1.20261229.9"); console.log(v.join("\n"))' > list
-          echo "== $(wc -l < list) releases, $(head -1 list) to $(tail -1 list)"
-          get() { [ -d "v/$1" ] && return 0; mkdir -p "v/$1/workerd"; (cd "v/$1" && for p in @cloudflare/workerd-linux-64 workerd; do f=$(npm pack --silent "$p@$1") || exit 1; if [ "$p" = workerd ]; then tar -xzf "$f" -C workerd --strip-components=1; else tar -xzf "$f" --strip-components=1; fi; rm -f "$f"; done); [ -x "v/$1/bin/workerd" ]; }
-          say() { get "$1" || { echo "could not fetch $1"; return 1; }; sudo "$(command -v node)" again.mjs /tmp/since/v "$1" 2>> said; }
-          cp /etc/hosts hosts.before
-          mapfile -t all < list
-          lo=0; hi=$(( ${#all[@]} - 1 ))
-          echo "$(say "${all[$lo]}") at ${all[$lo]}"; echo "$(say "${all[$hi]}") at ${all[$hi]}"
-          while [ $(( hi - lo )) -gt 1 ]; do mid=$(( (lo + hi) / 2 )); a=$(say "${all[$mid]}"); echo "$a at ${all[$mid]}"; if [ "$a" = again ]; then hi=$mid; else lo=$mid; fi; done
-          echo "== the last that looks once: ${all[$lo]}; the first that looks again: ${all[$hi]}"
-          for v in 1.20261217.1; do echo "$(say "$v") at $v"; done
-          sudo cp hosts.before /etc/hosts
-          echo "== said"; cut -c1-420 said
-          true
-          END_OF_FILE
-      - name: ask
-        run: bash /tmp/since/since.sh
+          docker version
+          docker compose version
+          podman version
+      - name: Build the gateway's image from this checkout
+        run: task image:load
+      - name: Start the default cluster, have its gateway serve every tool it declares, and start each container again once it is killed
+        run: task smoke:compose-serves
+      - name: Scaffold each recipe that declares an input, and do the same with it
+        run: |
+          task smoke:compose-serves -- agent-cluster
+          task smoke:compose-serves -- oss-launch-minimal
+          task smoke:compose-serves -- rosary-dev
+      - name: The default cluster again through podman
+        run: |
+          systemctl --user start podman.socket
+          task image:load ENGINE=podman
+          task smoke:compose-serves -- podman

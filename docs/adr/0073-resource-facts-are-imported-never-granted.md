@@ -203,7 +203,10 @@ A Worker's bindings live in its wrangler config, not in Terraform state, so
 as a second source. It reads only the keys listed in
 `mappings/wrangler.json` (service, Durable Object, KV, D1, R2 and queue
 bindings, and routes), each checked at load against wrangler's own config
-schema. It never reads `vars` or secrets. A wrangler config is normally
+schema *(since 2027-01-01 by the gate instead, in
+`cli/test/facts/resource-facts.test.mjs`: the list is cloister's own and no
+operator's, and a later wrangler exports no path to its schema)*. It never
+reads `vars` or secrets. A wrangler config is normally
 committed and holds nothing this tool reads, so the tracked-file refusal in §4
 applies to the Terraform document only. A Worker described by both sources is
 listed once.

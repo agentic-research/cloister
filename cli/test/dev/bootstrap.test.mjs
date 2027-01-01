@@ -331,19 +331,6 @@ test("a link to no file is refused, and nothing is made", async (t) => {
   assert.equal(existsSync(join(root, "missing.env")), false);
 });
 
-test("a file with a vault beside it, which dotenv can read in its place, is refused before it is read, and none is made beside a vault", async (t) => {
-  const VAULT = 'DOTENV_VAULT_DEVELOPMENT="fixture"\n';
-  const readEnvText = async () => assert.fail("nothing is read");
-  const root = checkout(t, "OPERATOR=kept\n");
-  writeFileSync(join(root, ".env.local.vault"), VAULT);
-  await assert.rejects(bootstrap(root, { readEnvText }), EnvFileError);
-  assert.equal(readFileSync(join(root, ".env.local"), "utf8"), "OPERATOR=kept\n");
-  const none = checkout(t);
-  writeFileSync(join(none, ".env.local.vault"), VAULT);
-  await assert.rejects(bootstrap(none, { readEnvText }), EnvFileError);
-  assert.equal(existsSync(join(none, ".env.local")), false);
-});
-
 test("a file that changes while bootstrap reads it is left as it changed", async (t) => {
   const root = checkout(t, "OPERATOR=first\n");
   const file = join(root, ".env.local");

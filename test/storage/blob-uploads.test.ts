@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // Uploads (src/storage/blob-uploads.ts; ADR-0003, amended 2026-12-25): what
 // has arrived of a blob, held in its store until a commit makes it one.

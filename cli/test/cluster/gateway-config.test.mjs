@@ -64,7 +64,7 @@ import { BINDINGS_MARKER, SERVICES_MARKER } from "../../lib/cluster/workerd-bind
 import { NO_NETWORK_SERVICE, capnpString, noNetworkServiceValue } from "../../lib/cluster/workerd-no-network.mjs";
 import { envReads } from "../../../lint/lib/env-reads.mjs";
 import { IMPLICIT_SERVICE, IMPLICIT_SERVICE_TEXT, evalCheckoutConfig, evalConstant, evalGatewayConfig, evalWorkerdConfig, evalWorkerdValue } from "../../../lint/lib/workerd-config.mjs";
-import { HELD, OUTBOUND_PROBE, TARGET_BODY, WORKERD_VERSION, compatibilityDate, get, getJson, sandbox, startWorkerd, stopWorkerd, target } from "../../../lint/lib/workerd-run.mjs";
+import { HELD, OUTBOUND_PROBE, TARGET_BODY, WORKERD_VERSION, READ_DATE, get, getJson, sandbox, startWorkerd, stopWorkerd, target } from "../../../lint/lib/workerd-run.mjs";
 import { SECRET_BINDINGS } from "../../../src/core-env.ts";
 import { HELPER_SCHEMES } from "../../../vault/src/kek-source.ts";
 import { bundleIn, editToml } from "../fixtures/parsed.mjs";
@@ -305,7 +305,7 @@ const BASE = `using Workerd = import "/workerd/workerd.capnp";
 
 # A comment may say modules = [ and is no list.
 const otherWorker :Workerd.Worker = (
-  compatibilityDate = "${compatibilityDate}",
+  compatibilityDate = "${READ_DATE}",
   modules = [
     ( name = "other.js", esModule = ${JSON.stringify(OTHER_MODULE)} ),
   ],
@@ -315,7 +315,7 @@ const otherWorker :Workerd.Worker = (
 );
 
 const cloisterWorker :Workerd.Worker = (
-  compatibilityDate = "${compatibilityDate}",
+  compatibilityDate = "${READ_DATE}",
   compatibilityFlags = [],
   modules = [
     ${BUILT_MODULES_MARKER}
@@ -986,6 +986,7 @@ export default {
 const HOST_TEMPLATE = `using Workerd = import "/workerd/workerd.capnp";
 
 const config :Workerd.Config = (
+  tracing = (),
   services = [
     ( name = "${GATEWAY_WORKER}", worker = .gatewayWorker ),
     ( name = "tool", worker = .toolWorker ),
@@ -1007,7 +1008,7 @@ const gatewayWorker :Workerd.Worker = (
     ( name = "worker",
       esModule = embed "dist/cloister/index.js" ),
   ],
-  compatibilityDate = "${compatibilityDate}",
+  compatibilityDate = "${READ_DATE}",
   compatibilityFlags = [],
   durableObjectNamespaces = [],
   bindings = [
@@ -1021,7 +1022,7 @@ const toolWorker :Workerd.Worker = (
     ( name = "worker",
       esModule = ${capnpString(TOOL_MODULE)} ),
   ],
-  compatibilityDate = "${compatibilityDate}",
+  compatibilityDate = "${READ_DATE}",
   bindings = [
     ${BINDINGS_MARKER} tool
   ],

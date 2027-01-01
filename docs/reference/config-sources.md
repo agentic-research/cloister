@@ -39,15 +39,18 @@ names `.env.local` and then its own file; every other launch names
 named exists, since the Node that runs wrangler ends at one that does not:
 `task dev` and `cloister run` refuse a checkout with no `.env.local`, and
 `task cluster:dev` names an empty file there, `/dev/null`, and says so in its
-plan. Each launch gives wrangler three settings over the shell's,
-`CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=true`,
-`CLOUDFLARE_INCLUDE_PROCESS_ENV=false` and an empty `DOTENV_KEY`, so the shell
-can neither turn the files off, nor have wrangler bind its own variables, nor
-have it bind an encrypted vault, `<file>.vault`, in a file's place: a value
-reaches the Worker only from a file it is named, as the file writes it, or as
-a `--var`. A launch refuses a file with a vault beside it, since a file it
-names can set `DOTENV_KEY` before wrangler reads the next.
+plan. Each launch gives wrangler two settings over the shell's,
+`CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=true` and
+`CLOUDFLARE_INCLUDE_PROCESS_ENV=false`, so the shell can neither turn the files
+off nor have wrangler bind its own variables: a value reaches the Worker only
+from a file it is named, as the file writes it, or as a `--var`.
 `cli/test/dev/wrangler-env-files.test.mjs` holds this to wrangler's own reader.
+
+Each launch also turns off wrangler's local explorer, a page at the gateway's
+own port that reads and changes the gateway's stores, and the record of past
+requests it shows. To have both under `task dev`, `cloister dev serve` or
+`task cluster:dev`, set `X_LOCAL_EXPLORER=true` in the shell. A run takes no
+such setting ([ADR-0042](../adr/0042-turnkey-harness-dev-run.md)).
 
 Named no file, wrangler chooses: `.dev.vars` when one exists, else `.env` and
 `.env.local`. So what it bound once turned on which files existed: the
@@ -83,9 +86,9 @@ compose reads it from, in the shell that runs the task, and the run stops
 while that variable is unset or empty (ADR-0074 §4). Nothing else of the
 shell's environment is given, but for `SSL_CERT_FILE` and `SSL_CERT_DIR`,
 each when it is set and not empty: they say where this host keeps the
-certificates the gateway checks an `https://` upstream against, in place of
-the file and the directory workerd has built in (`/etc/ssl/cert.pem`,
-`/etc/ssl/certs`; ADR-0013, amended 2026-12-20).
+certificates the gateway checks an `https://` upstream against, where that is
+not one of the places workerd looks in by itself (ADR-0013, amended
+2027-01-01).
 
 `task cluster:dev` runs the gateway through `wrangler dev`, so the rule
 above it applies there: it passes each literal `cloister-router` declares as

@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // What the trust store has added to its tables since it first made them
 // (`initSchema`, `src/trust-store.ts`). `CREATE TABLE IF NOT EXISTS` adds no

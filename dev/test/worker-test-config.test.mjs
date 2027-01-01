@@ -8,8 +8,10 @@
 // `Request.cf` from a file, as it does before it fetches one, wrangler told
 // to write its log, and a proxy named, which wrangler warns of as its module
 // starts, each in a home and a temp directory of the test's own. The proxy is
-// an address on this machine, so a request made through it leaves none. What
-// a child reports is names, never a value.
+// an address on this machine, so a request made through it leaves none. A
+// collector for workerd's traces is named by a text that is no address: a
+// workerd that reads it says so, and does not start. What a child reports is
+// names, never a value.
 //
 // Run with:
 //   node --test dev/test/worker-test-config.test.mjs
@@ -78,15 +80,19 @@ function shell(t) {
   };
 }
 
-/** What the pool's process reads, run with `env`, given `args`: its report, on descriptor 3. */
-function pool(env, ...args) {
-  const run = spawnSync(process.execPath, [POOL, ...args], {
+/** The pool's process, run with `env` and given `args`, to its end. */
+const poolRun = (env, ...args) =>
+  spawnSync(process.execPath, [POOL, ...args], {
     cwd: ROOT,
     env,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe", "pipe"],
     timeout: 60_000,
   });
+
+/** What the pool's process reads, run with `env`, given `args`: its report, on descriptor 3. */
+function pool(env, ...args) {
+  const run = poolRun(env, ...args);
   assert.equal(run.status, 0, `the pool's process ended ${run.signal ?? run.status}: ${run.error?.message ?? run.stderr}`);
   return JSON.parse(run.output[3]);
 }
@@ -122,6 +128,19 @@ test("Miniflare reads the Request.cf a shell names, under vitest's NODE_ENV too,
   assert.notEqual(pool({ ...fixture.env, ...WORKER_TEST_SETTINGS }, "wrangler", config).colo, SHELL_COLO);
 });
 
+/** A shell's variable that names a collector for traces, by a text that is no address. */
+const COLLECTOR = { OTEL_EXPORTER_OTLP_ENDPOINT: "the collector of the shell" };
+
+test("the workerd Miniflare starts reads the collector for its traces that a shell names, and none under the settings", (t) => {
+  const fixture = shell(t);
+  const config = join(fixture.project, "wrangler.toml");
+  const unset = poolRun({ ...fixture.env, ...COLLECTOR }, "wrangler", config);
+  assert.notEqual(unset.status, 0);
+  assert.ok(unset.stderr.includes(`OTEL_EXPORTER_OTLP_ENDPOINT=${COLLECTOR.OTEL_EXPORTER_OTLP_ENDPOINT}: expected an http(s) URL`), unset.stderr);
+  // It starts, and serves the Worker that reports.
+  pool({ ...fixture.env, ...COLLECTOR, ...WORKER_TEST_SETTINGS }, "wrangler", config);
+});
+
 test("a .dev.vars beside the config is bound whatever the settings say, so the config's directory holds nothing else", (t) => {
   const fixture = shell(t);
   writeFileSync(join(fixture.project, ".dev.vars"), "FROM_DEV_VARS=dev-vars\n");
@@ -132,7 +151,7 @@ test("a .dev.vars beside the config is bound whatever the settings say, so the c
 for (const file of ["vitest.config.ts", "vitest.bench.config.ts"]) {
   test(`${file} gives the pool the checkout's wrangler.toml alone in a directory made for its process, which binds its [vars] and nothing of the shell's, and leaves nothing`, (t) => {
     const fixture = shell(t);
-    const read = pool(fixture.env, "vitest", file);
+    const read = pool({ ...fixture.env, ...COLLECTOR }, "vitest", file);
 
     assert.equal(dirname(dirname(read.configPath)), fixture.temp, "the config's directory is not one made in the process's temp directory");
     assert.deepEqual(read.entries, ["wrangler.toml"]);

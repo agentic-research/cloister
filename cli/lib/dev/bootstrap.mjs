@@ -42,7 +42,7 @@ import {
 } from "../../../src/routes/actor-fingerprint.ts";
 import { ed25519PublicKeyBytes } from "../../../src/wire/public-key.ts";
 import { runInGroup } from "../child-processes.mjs";
-import { envFileText, refuseVault, wranglerReads } from "./wrangler-env-files.mjs";
+import { envFileText, wranglerReads } from "./wrangler-env-files.mjs";
 
 const KEY_VAR = "DEV_VAULT_KEK";
 const KEY_SOURCE_VAR = "VAULT_KEK_SOURCE";
@@ -359,8 +359,6 @@ export async function bootstrapLocalDev({
   readEnvText = (text) => wranglerReads({ checkout: root, text, spawn, stop }),
 } = {}) {
   const envLocal = resolve(root, ".env.local");
-  // A file each launch would refuse is refused before anything is read.
-  refuseVault(envLocal);
   const original = bytesAt(envLocal);
   const values = original === null ? new Map() : await readEnvText(original);
   const { additions, problems, notes } = await planEnvLocal(values, {

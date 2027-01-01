@@ -185,11 +185,11 @@ empty, and name it
 so export what it holds.
 
 The gateway checks an `https://` upstream against the certificates this host
-trusts. workerd reads them from `/etc/ssl/cert.pem` and `/etc/ssl/certs`. A
-host that keeps them elsewhere names the file in `SSL_CERT_FILE` or the
-directory in `SSL_CERT_DIR`, and `task serve:local` hands those two on from
-the shell
-([ADR-0013](docs/adr/0013-slice-grant-enforcement.md), amended 2026-12-20).
+trusts. workerd reads them once, as it starts, from the places systems keep them
+in, such as `/etc/ssl/certs`, and it does not start where it finds none. A host
+that keeps them elsewhere names the file in `SSL_CERT_FILE` or the directory in
+`SSL_CERT_DIR`, and `task serve:local` hands those two on from the shell
+([ADR-0013](docs/adr/0013-slice-grant-enforcement.md), amended 2027-01-01).
 
 **Where it listens:** at `127.0.0.1:8787`, so no other machine reaches it
 ([ADR-0078 §5](docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).

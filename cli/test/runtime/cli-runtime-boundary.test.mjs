@@ -21,9 +21,6 @@ function withoutComments(source) {
     .replace(/^\s*\/\/.*$/gm, "");
 }
 
-/** A disk that holds each file a launch names, and no vault beside one. */
-const filesOnly = (/** @type {string} */ path) => !path.endsWith(".vault");
-
 function fakeChild() {
   return {
     pid: 1234,
@@ -92,7 +89,7 @@ test("launchSession starts the local router as the checkout's wrangler, run by i
     // seams; a unit test must not require the developer's ignored .env.local.
     startLocalRouter: (options) => startLocalRouter({
       ...options,
-      existsSync: filesOnly,
+      existsSync: () => true,
       assertConfigSourcesSafe: () => {},
       wranglerBin: () => ({ bin: "/fixture/wrangler/bin/wrangler.js", version: "0.0.0-fixture" }),
     }),
@@ -137,11 +134,8 @@ test("startLocalRouter names the checkout's wrangler.toml, its port and .env.loc
     root: "/tmp/cloister-fixture",
     // The shell's own settings, which the launch pins: wrangler reads each
     // from its environment.
-    env: {
-      BASE: "kept", CLOUDFLARE_INCLUDE_PROCESS_ENV: "true", CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false",
-      DOTENV_KEY: "dotenv://:key_fixture@dotenv.local/vault/.env.vault?environment=development",
-    },
-    existsSync: filesOnly,
+    env: { BASE: "kept", CLOUDFLARE_INCLUDE_PROCESS_ENV: "true", CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false" },
+    existsSync: () => true,
     assertConfigSourcesSafe: (/** @type {string} */ root) => { checked.push(root); },
     wranglerBin: (/** @type {string} */ dir) => {
       looked.push(dir);
@@ -163,8 +157,33 @@ test("startLocalRouter names the checkout's wrangler.toml, its port and .env.loc
   // .env.local is wrangler's to read: the environment it is started with
   // holds the caller's variables and the settings, as the launch pins them.
   assert.deepEqual(calls[0][2].env, {
-    BASE: "kept", CLOUDFLARE_INCLUDE_PROCESS_ENV: "false", CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "true", DOTENV_KEY: "",
+    BASE: "kept", CLOUDFLARE_INCLUDE_PROCESS_ENV: "false", CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "true",
+    X_LOCAL_EXPLORER: "false", X_LOCAL_OBSERVABILITY: "false",
   });
+});
+
+test("startLocalRouter has the Worker's port answer as the Worker alone, unless the shell it is given turns wrangler's explorer on", () => {
+  // And what the explorer shows of past requests is kept where it is on,
+  // unless the shell says otherwise of that alone.
+  for (const [shell, explorer, record] of /** @type {const} */ ([
+    [{}, "false", "false"],
+    [{ X_LOCAL_EXPLORER: "true" }, "true", "true"],
+    [{ X_LOCAL_EXPLORER: "true", X_LOCAL_OBSERVABILITY: "false" }, "true", "false"],
+    [{ X_LOCAL_OBSERVABILITY: "true" }, "false", "true"],
+  ])) {
+    /** @type {any[]} */
+    const calls = [];
+    startLocalRouter({
+      root: "/tmp/cloister-fixture",
+      env: shell,
+      existsSync: () => true,
+      assertConfigSourcesSafe: () => {},
+      wranglerBin: () => ({ bin: "/fixture/wrangler/bin/wrangler.js", version: "0.0.0-fixture" }),
+      spawn: (...args) => { calls.push(args); return fakeChild(); },
+    });
+    const { X_LOCAL_EXPLORER, X_LOCAL_OBSERVABILITY } = calls[0][2].env;
+    assert.deepEqual([X_LOCAL_EXPLORER, X_LOCAL_OBSERVABILITY], [explorer, record], JSON.stringify(shell));
+  }
 });
 
 test("startLocalRouter refuses a checkout with no .env.local, and starts nothing", () => {
@@ -191,7 +210,7 @@ test("startLocalRouter refuses a checkout with no wrangler installed, after the 
     () => startLocalRouter({
       root: "/tmp/cloister-fixture",
       env: {},
-      existsSync: filesOnly,
+      existsSync: () => true,
       assertConfigSourcesSafe: (/** @type {string} */ root) => { checked.push(root); },
       wranglerBin: () => null,
       spawn: (...args) => { calls.push(args); return fakeChild(); },

@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // Multi-tenant reality smoke for ADR-0030 §A2 dispatch + adversarial cycle
 // 2026-06-22 fixes (cloister-92e846 / cloister-9339c0 / threat-model §13.7.6).

@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The rejection-shape invariant for /vault/proxy/*, made executable
 // (cloister-d97415 follow-on; formalizes the "third observation" recorded on

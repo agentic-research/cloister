@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLAIMED, gatewayReaching } from "../helpers/every-kind.ts";
 import { ROUTE_KINDS } from "../helpers/route-claims.ts";
@@ -167,8 +166,8 @@ describe("a request the gateway relays", () => {
   });
 
   it.each(RELAYS)("to %s is answered 502 when all the peer gave is an interim response, and nothing of it returns", async (_what, at, binding) => {
-    // One workerd's `fetch` gives, and no code can make: the constructor takes a status from 200.
-    const ask = gatewayReaching(async () => Object.defineProperty(new Response("what follows it"), "status", { value: 103 }));
+    // The one workerd's `fetch` gives, and no code can make: the constructor takes a status from 200.
+    const ask = gatewayReaching(async () => Object.defineProperty(new Response("what follows it"), "status", { value: 101 }));
     expect(await wholeAnswer(await ask(new Request(`${at}/a`)))).toEqual({
       status: 502, headers: { "content-type": "text/plain;charset=UTF-8" }, content: "bad gateway",
     });
@@ -203,8 +202,8 @@ describe("a request a route takes", () => {
   it("is answered, whatever its kind of route, with nothing a peer says of its connection, and no interim response", async () => {
     let asked = 0;
     const said = () => new Response("its own", { headers: { connection: "X-Hop", "proxy-authenticate": "Basic", "x-hop": "1" } });
-    // One workerd's `fetch` gives, and no code can make: the constructor takes a status from 200.
-    const interim = () => Object.defineProperty(new Response("what follows it"), "status", { value: 103 });
+    // The one workerd's `fetch` gives, and no code can make: the constructor takes a status from 200.
+    const interim = () => Object.defineProperty(new Response("what follows it"), "status", { value: 101 });
     for (const peers of [said, interim]) {
       const ask = gatewayReaching(async () => {
         asked += 1;

@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
 import vectors from "../../interlace-spec/0.1.0/test-vectors/ca-bundle.json";
 import {

@@ -2,24 +2,21 @@
 //
 // Wrangler config source for resource facts (ADR-0073 §6). A Worker's bindings
 // live in its wrangler config, not in Terraform state. Only the keys listed in
-// `mappings/wrangler.json` are read, and at load each is checked against
-// wrangler's published config schema. `vars`, secrets and everything else in
-// the file are never read.
+// `mappings/wrangler.json` are read, each a key of the pinned wrangler's own
+// schema of its config (cli/test/facts/resource-facts.test.mjs). `vars`,
+// secrets and everything else in the file are never read.
 
 import { readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
 
-// Imported, not read from disk, so a bundler carries them (see cloudflare.mjs).
+// Imported, not read from disk, so a bundler carries it (see cloudflare.mjs).
 import wranglerMapping from "./mappings/wrangler.json" with { type: "json" };
-import WRANGLER_CONFIG_SCHEMA from "wrangler/config-schema.json" with { type: "json" };
 
 import { parse as parseToml } from "smol-toml";
 
 import { makeFact } from "./facts.mjs";
-import { validateWranglerKeys } from "./validate.mjs";
 
 export const WRANGLER_MAPPING = Object.freeze(structuredClone(wranglerMapping));
-validateWranglerKeys(WRANGLER_MAPPING.keys, WRANGLER_CONFIG_SCHEMA);
 
 const KEYS = new Set(WRANGLER_MAPPING.keys);
 

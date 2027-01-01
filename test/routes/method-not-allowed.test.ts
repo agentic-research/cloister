@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { routeAnswerers } from "../../src/manifest/route-claims.ts";

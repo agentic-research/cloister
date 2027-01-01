@@ -40,7 +40,6 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -48,6 +47,7 @@ import { parse as parseToml } from "smol-toml";
 import ts from "typescript";
 
 import { LOOPBACK } from "../../cli/lib/cluster/connections.mjs";
+import { wranglerConfigSchema } from "../../cli/test/fixtures/wrangler-config-schema.mjs";
 import { lineOf, memberName, parseScript, trackedScripts } from "../lib/scripts.mjs";
 import { isTestFile, trackedFiles } from "../lib/tracked-files.mjs";
 import { repository } from "./fixtures/repository.mjs";
@@ -279,7 +279,7 @@ function inConfigs(read) {
 }
 
 /** The pinned wrangler's own schema of its config: each table's settings, by the table's name there. */
-const wranglerTables = () => createRequire(import.meta.url)("wrangler/config-schema.json").definitions;
+const wranglerTables = () => wranglerConfigSchema().definitions;
 
 test("no tracked wrangler.toml has wrangler dev listen anywhere but this machine's loopback, where the pinned wrangler listens when a config names no address", () => {
   assert.deepEqual(inConfigs((text) => devElsewhere(text).map((said) => `[dev] ${said}`)), []);

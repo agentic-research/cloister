@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // A text the gateway gives a client to bring back opens as what was given, to
 // whom and as what it was given, and nowhere else (src/routes/sealed-text.ts;

@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // interlace-spec 0.2.0-draft ORIGINS.md §6: the origin set's vectors. Each
 // canonical text and digest in the file was computed from the document by a

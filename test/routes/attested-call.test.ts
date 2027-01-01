@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // A call of a tool its route attests, through the edge (ADR-0012, amended
 // 2026-12-27; threat model §8 and §13.4): the row that names what was asked,

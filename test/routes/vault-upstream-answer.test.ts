@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // The upstream's answer reaches the caller as the upstream gave it
 // (credential-isolation/v1 `proxy-envelope.md`, "Response"; ADR-0082,

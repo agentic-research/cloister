@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // End-to-end smoke test for the production cross-DO bead_create
 // orchestrator (cloister-492c08) and the disclosure endpoint, on the gateway

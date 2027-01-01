@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 /// <reference types="vite/types/importMeta.d.ts" />
 //
 // ley-line-open's leyline-net/v1 test vectors, run against cloister's codecs.

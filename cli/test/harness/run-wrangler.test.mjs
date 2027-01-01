@@ -13,7 +13,11 @@
 // something holds, it serves nowhere and ends, which is why a run names each
 // of its own its port. Told where to listen, it listens there alone, whatever
 // the Worker's config says, which is why a run tells each companion Worker,
-// whose config is another repository's (ADR-0078 §5, amended 2026-12-26).
+// whose config is another repository's (ADR-0078 §5, amended 2026-12-26). And
+// with the environment a run states its port answers as the Worker alone, and
+// no record of its requests is kept, where wrangler left to itself serves its
+// explorer there too, and keeps what the explorer shows (ADR-0042, amended
+// twice 2027-01-01).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -31,6 +35,7 @@ import { wranglerBin } from "../../lib/dev/wrangler-bin.mjs";
 import { listenArgs } from "../../lib/dev/wrangler-listen.mjs";
 import { wranglerEnvironment } from "../../lib/harness/environment.mjs";
 import { anotherAddress, freePort, freePorts } from "../cluster/free-ports.mjs";
+import { eventually } from "../fixtures/stand-ins.mjs";
 
 /** This checkout, whose wrangler a run starts. */
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
@@ -208,6 +213,51 @@ test("a run's wrangler dev serves its Worker with the environment the run states
 
   // It ends on the run's stop, within the grace a run gives it.
   assert.equal(await stopGroup(child), "ended");
+});
+
+test("a Worker's port answers as the Worker alone under the environment a run states, and wrangler keeps no record of its requests, where it does both when it is asked to", async (t) => {
+  const { installed, dir, home, worker, dirs } = runDirectories();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Where wrangler serves its explorer, and where it keeps what the explorer
+  // shows of past requests. The Worker answers every path it is asked for alike.
+  const explorer = "/cdn-cgi/local/explorer/";
+  const record = join(worker, ".wrangler", "state", "v3", "observability");
+  const asked = "asked-of-the-worker";
+  // lint-allow-rawparse: each file of the record is looked through for one text, whatever its format.
+  const recorded = () => readdirSync(record, { recursive: true, withFileTypes: true })
+    .some((entry) => entry.isFile() && readFileSync(join(entry.parentPath, entry.name)).includes(asked));
+  /** What a `wrangler dev` started with `env` answers at the explorer's path, once the Worker has answered and `seen` has settled. */
+  const answer = async (/** @type {Record<string, string>} */ env, seen = async () => {}) => {
+    const [port, inspectorPort] = await freePorts(2);
+    const child = spawn(process.execPath, [
+      installed.bin, "dev", "--config", join(worker, "wrangler.toml"),
+      "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(inspectorPort),
+    ], { cwd: worker, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    let output = "";
+    child.stdout.on("data", (chunk) => { output += chunk; });
+    child.stderr.on("data", (chunk) => { output += chunk; });
+    let exited = false;
+    child.once("exit", () => { exited = true; });
+    try {
+      assert.ok(await firstAnswer(`http://127.0.0.1:${port}/?${asked}`, 90_000, () => exited), `wrangler dev served the Worker:\n${output}`);
+      const response = await fetch(`http://127.0.0.1:${port}${explorer}`, { signal: AbortSignal.timeout(10_000) });
+      const body = await response.text();
+      await seen();
+      return { type: response.headers.get("content-type"), body };
+    } finally {
+      await stopGroup(child);
+    }
+  };
+
+  // The operator's shell asks for both, and a run hands that on to none.
+  const env = wranglerEnvironment({ HOME: home, PATH: process.env.PATH ?? "", X_LOCAL_EXPLORER: "true", X_LOCAL_OBSERVABILITY: "true" }, dirs);
+  assert.deepEqual(await answer(env), { type: "application/json", body: "[]" });
+  assert.equal(existsSync(record), false);
+
+  // The control: the same wrangler, asked to, serves its page and keeps the URL.
+  const { type } = await answer({ ...env, X_LOCAL_EXPLORER: "true", X_LOCAL_OBSERVABILITY: "true" },
+    async () => { await eventually(recorded, () => `wrangler ${installed.version} keeps what it was asked for somewhere else than in ${record}, or reads another variable`, 30_000); });
+  assert.match(type ?? "", /^text\/html/, `wrangler ${installed.version} serves its explorer somewhere else than at ${explorer}, or reads another variable`);
 });
 
 test("a wrangler dev named a port something holds serves nowhere, says which address it could not bind, and ends", async (t) => {

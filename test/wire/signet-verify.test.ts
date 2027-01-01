@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { assert, describe, expect, it } from "vitest";
 import { makeRootKey, type RootKey } from "../helpers/ca-bundle.ts";
 import { tbsCertificate } from "../helpers/lease-cert.ts";

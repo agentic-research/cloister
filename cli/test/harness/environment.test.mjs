@@ -141,6 +141,8 @@ test("a wrangler is given the names every harness keeps, wrangler's own configur
     WRANGLER_REGISTRY_PATH: "/fixture/registry",
     WRANGLER_SEND_METRICS: "true",
     WRANGLER_HIDE_BANNER: "false",
+    X_LOCAL_EXPLORER: "true",
+    X_LOCAL_OBSERVABILITY: "true",
   };
   assert.deepEqual(wranglerEnvironment(env, dirs), {
     HOME: "/home/fixture",
@@ -157,10 +159,12 @@ test("a wrangler is given the names every harness keeps, wrangler's own configur
     CLOUDFLARE_CF_FETCH_ENABLED: "false",
     WRANGLER_HIDE_BANNER: "true",
     WRANGLER_WRITE_LOGS: "false",
+    X_LOCAL_EXPLORER: "false",
+    X_LOCAL_OBSERVABILITY: "false",
   });
   assert.deepEqual(Object.keys(WRANGLER_RUN_SETTINGS).sort(), [
     "CLOUDFLARE_CF_FETCH_ENABLED", "WRANGLER_HIDE_BANNER", "WRANGLER_SEND_ERROR_REPORTS",
-    "WRANGLER_SEND_METRICS", "WRANGLER_WRITE_LOGS",
+    "WRANGLER_SEND_METRICS", "WRANGLER_WRITE_LOGS", "X_LOCAL_EXPLORER", "X_LOCAL_OBSERVABILITY",
   ]);
   // From an empty environment, what the run sets alone.
   assert.deepEqual(wranglerEnvironment({}, dirs), {

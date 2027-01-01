@@ -106,8 +106,8 @@ jobs:
         # Required by `task worker:wasm` and `task rs:sign:host`, both
         # run by `task test` → `task lint`. worker:wasm runs `cloister dev
         # wasm`, which builds cloister_cas.wasm, loaded by
-        # src/wire/cas-hash.ts; without it, vitest-pool-workers fails every
-        # test file at module init. (leyline_sign.wasm is not built here:
+        # src/wire/cas-hash.ts; without it, every worker test file fails at
+        # module init. (leyline_sign.wasm is not built here:
         # `cloister dev wasm` fetches LLO's digest-pinned asset,
         # cloister-dbe9c3.)
         #

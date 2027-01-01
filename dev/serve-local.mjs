@@ -75,8 +75,8 @@
 //   set and not empty. The gateway asks for an https:// URL through
 //   config.capnp's "internet", which checks the server's certificate against
 //   the ones the place workerd runs in trusts (ADR-0013, amended
-//   2026-12-20). workerd reads those from a file and a directory built into
-//   it, or from the ones these two variables name (TRUSTED_CERTIFICATES,
+//   2026-12-20). workerd reads those as it starts, where systems keep them or
+//   else where these two variables say (CERTIFICATE_VARIABLES,
 //   cli/lib/cluster/trusted-certificates.mjs), and has no flag for either.
 //   The image names its file by the first (apko.yaml). A host that keeps its
 //   certificates elsewhere says so by the same two, to every program that
@@ -255,7 +255,7 @@ export function hostStore(env = process.env) {
  * GATEWAY_BINDINGS.authorities, and GATEWAY_BINDINGS.names is empty: the
  * run's network gives the host no name (ADR-0075 §18). The file and the directory
  * workerd reads the certificates it trusts from are the host's to name: each
- * of TRUSTED_CERTIFICATES's two variables is passed as `env` holds it, when
+ * of CERTIFICATE_VARIABLES is passed as `env` holds it, when
  * it is set and not empty (ADR-0013, amended 2026-12-20). workerd reads other
  * variables of its own, which no placement sets, so the rest of `env` is
  * left out.

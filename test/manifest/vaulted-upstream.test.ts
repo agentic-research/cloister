@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // An `mcpProxy` backend that names a vault service (ADR-0092; threat model rows
 // W.21–W.23): the vault makes each of its requests, with the credential the

@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
 import { bundleRootProblem } from "../../src/storage/bundle-canonical.ts";
 import { verifyCertChain } from "../../src/wire/signet-verify.ts";

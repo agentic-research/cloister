@@ -31,7 +31,6 @@
 // reported for the full dispatch to show tail behavior under workerd's
 // 1ms clock quantization.
 
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { SELF, createExecutionContext } from "cloudflare:test";
 import { describe, it } from "vitest";
 

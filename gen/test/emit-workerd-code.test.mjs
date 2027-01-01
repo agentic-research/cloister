@@ -479,7 +479,7 @@ test("a HEAD is answered with its GET's status and fields, the content's length 
   }
 });
 
-test("the gateway answers to its names alone, in every form of Host workerd hands on, and logs each it refuses (ADR-0002, amended 2026-12-26)", { timeout: 180_000 }, async () => {
+test("the gateway answers to its names alone, in every form of Host workerd hands on, and logs each it refuses (ADR-0002, amended 2026-12-26 and 2027-01-01)", { timeout: 180_000 }, async () => {
   const dir = join(work, "names");
   mkdirSync(dir);
   const run = cluster(dir);
@@ -489,7 +489,14 @@ test("the gateway answers to its names alone, in every form of Host workerd hand
   writeFileSync(run.config, renderGatewayConfig(TEMPLATE, await clusterDeclaring(declared), DECLARATION));
   const workerd = await serve(run, {}, { ...process.env, ...declared, [GATEWAY_BINDINGS.names]: "cloister-router" });
   const ask = (path, ...hosts) => onTheWire(run.sockets[0], "GET", path, hosts.map((host) => `Host: ${host}`));
-  const refused = ["gateway.example", "localhost.", "app.localhost", "api.app.example", "router", "localhost:99999"];
+  const refused = ["gateway.example", "localhost.", "app.localhost", "api.app.example", "router"];
+  // None of these names a host: a port no port can be, more than a host and a
+  // port, and two hosts.
+  const unnamed = [
+    ["localhost:99999"], ["localhost/health"], ["localhost?x"], ["localhost#x"], ["localhost\\x"], ["user@localhost"], ["local\thost"],
+    ["localhost", "gateway.example"], ["gateway.example", "localhost"], ["localhost", "localhost"],
+    ["localhost/", "gateway.example"], ["gateway.example", "user@localhost"],
+  ];
   try {
     for (const host of [
       "localhost", "LocalHost:8787", "127.0.0.1:8787", "127.1", "[::1]:8787", "cloister-router:8787", "app.example", "APP.example:443",
@@ -500,17 +507,15 @@ test("the gateway answers to its names alone, in every form of Host workerd hand
     const nothing = await ask("/no/such/path", "localhost");
     assert.match(nothing.head, /^HTTP\/1\.1 404 Not Found\r\n/);
     for (const host of refused) assert.deepEqual(await ask("/health", host), nothing, host);
-    // workerd hands on no request that names no host, or two.
-    for (const hosts of [[], ["localhost", "gateway.example"], ["gateway.example", "localhost"]]) {
-      assert.match((await ask("/health", ...hosts)).head, /^HTTP\/1\.1 [45]\d\d /, `${hosts.length} hosts`);
-    }
+    for (const hosts of unnamed) assert.deepEqual(await ask("/health", ...hosts), nothing, JSON.stringify(hosts));
+    // One with no Host, or an empty one, workerd answers itself.
+    for (const hosts of [[], [""]]) assert.match((await ask("/health", ...hosts)).head, /^HTTP\/1\.1 400 /, JSON.stringify(hosts));
   } finally {
     await stopWorkerd(workerd);
   }
   const logged = workerd.output().split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
-  // A host whose port no port can be is in no URL, so there is none to name.
-  assert.deepEqual(logged.filter((event) => event.target === "router"), refused.map((host) => (
-    { target: "router", op: "name", outcome: "refused", host: host === "localhost:99999" ? null : host }
+  assert.deepEqual(logged.filter((event) => event.target === "router"), [...refused, ...unnamed.map(() => null)].map((host) => (
+    { target: "router", op: "name", outcome: "refused", host }
   )));
 });
 
@@ -610,15 +615,14 @@ test("a relayed request is answered as far as its peer goes, and 502 when the pe
     assert.match(moved.head, /^HTTP\/1\.1 302 Found\r\n(.*\r\n)*Location: \/length(\r\n|$)/);
     assert.equal((await ask("alice.cluster.example", "//bob/")).content, "alice's");
 
-    // An answer that has begun is relayed as far as it goes. Its client can
-    // tell that it stops short of its length. In chunks it cannot: workerd
-    // writes the last one all the same.
+    // An answer that has begun is relayed as far as it goes, and its client can
+    // tell that it stops short: of its length, or of its last chunk.
     const length = await ask("alice.cluster.example", "/length");
     assert.match(length.head, /^HTTP\/1\.1 200 OK\r\n(.*\r\n)*Content-Length: 10(\r\n|$)/);
     assert.equal(length.content, "part");
     const chunks = await ask("alice.cluster.example", "/chunks");
     assert.match(chunks.head, /^HTTP\/1\.1 200 OK\r\n/);
-    assert.equal(chunks.content, "4\r\npart\r\n0\r\n\r\n");
+    assert.equal(chunks.content, "4\r\npart\r\n");
 
     // A client that leaves ends its request at the peer, which is no failure of the peer's.
     const client = connect(gateway, () => client.write("GET /held HTTP/1.1\r\nHost: alice.cluster.example\r\n\r\n"));
@@ -634,9 +638,10 @@ test("a relayed request is answered as far as its peer goes, and 502 when the pe
   assert.deepEqual(logged.filter((event) => event.target === "relay"), ["T_ALICE", "T_ALICE", "T_BOB"].map(unreached));
 });
 
-test("a relay hands on no field of a connection, and no interim response (ADR-0002, amended 2026-12-26)", { timeout: 180_000 }, async (t) => {
+test("a relay hands on no field of a connection, and no interim response (ADR-0002, amended 2026-12-26 and 2027-01-01)", { timeout: 180_000 }, async (t) => {
   // alice's peer, by the path it is asked for. It says its connection's fields
-  // beside its answer's, answers before its answer, and opens a WebSocket.
+  // beside its answer's, answers before its answer and once more after it, gives
+  // no answer but an interim response, and opens a WebSocket.
   const answer = (content, ...lines) => ["HTTP/1.1 200 OK", `Content-Length: ${content.length}`, ...lines, "", content].join("\r\n");
   const early = answer("one") + answer("two");
   const asked = [];
@@ -655,6 +660,8 @@ test("a relay hands on no field of a connection, and no interim response (ADR-00
       if (path === "/told") socket.write(answer("told", "Connection: X-Hop", "X-Hop: 1", "Proxy-Authenticate: Basic", "Set-Cookie: a=1", "Set-Cookie: b=2"));
       if (path === "/early") socket.write(`HTTP/1.1 103 Early Hints\r\nContent-Length: ${early.length}\r\n\r\n${early}`);
       if (path === "/own") socket.write(answer("its own"));
+      if (path === "/hints") socket.end("HTTP/1.1 103 Early Hints\r\n\r\n");
+      if (path === "/unasked") socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
       if (path === "/chat") {
         const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
         socket.write(`HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
@@ -682,23 +689,32 @@ test("a relay hands on no field of a connection, and no interim response (ADR-00
   };
   const get = (path, ...lines) => [`GET ${path} HTTP/1.1`, "Host: alice.cluster.example", ...lines, "", ""].join("\r\n");
   try {
-    // A client that waits to be told to send its content sends it all the
-    // same, and what it said of its connection stays on it.
-    const told = await connected()([
+    // A client that waits to be told to send its content is told, by the
+    // gateway, and what it said of its connection stays on it.
+    const sending = connected();
+    const goOn = "HTTP/1.1 100 Continue\r\n\r\n";
+    assert.equal(await sending([
       "POST /told HTTP/1.1", "Host: alice.cluster.example", "Connection: X-Mine", "X-Mine: 1", "Expect: 100-continue",
-      "Proxy-Authorization: Basic eA==", "Content-Length: 9", "X-Kept: 2", "", "all of it",
-    ].join("\r\n"), "told");
+      "Proxy-Authorization: Basic eA==", "Content-Length: 9", "X-Kept: 2", "", "",
+    ].join("\r\n"), goOn), goOn);
+    const told = (await sending("all of it", "told")).slice(goOn.length);
     assert.deepEqual(asked.shift(), ["Content-Length: 9", "Host: localhost", "X-Kept: 2"]);
     assert.deepEqual(told.split("\r\n").sort(), ["", "Content-Length: 4", "HTTP/1.1 200 OK", "Set-Cookie: a=1", "Set-Cookie: b=2", "told"]);
 
-    // A response the peer gives before its answer is none, so its client gets
-    // the 502 and nothing of it, on a connection that then carries the answer
-    // to the client's next request.
+    // A response the peer gives before its answer is none, whatever length it
+    // states: its client gets the answer. What the peer says after that answers
+    // nobody, and the client's next request gets its own answer.
     const both = await connected()(get("/early") + get("/own"), "its own");
     assert.equal(both, [
-      "HTTP/1.1 502 Bad Gateway", "Content-Length: 11", "Content-Type: text/plain;charset=UTF-8", "",
-      "bad gatewayHTTP/1.1 200 OK", "Content-Length: 7", "", "its own",
+      "HTTP/1.1 200 OK", "Content-Length: 3", "", "oneHTTP/1.1 200 OK", "Content-Length: 7", "", "its own",
     ].join("\r\n"));
+
+    // A peer that gives no other has given no answer, nor has one that changes
+    // the protocol unasked.
+    const none = [
+      "HTTP/1.1 502 Bad Gateway", "Content-Length: 11", "Content-Type: text/plain;charset=UTF-8", "", "bad gateway",
+    ].join("\r\n");
+    for (const path of ["/hints", "/unasked"]) assert.equal(await connected()(get(path), "bad gateway"), none, path);
     asked.length = 0;
 
     // A WebSocket is opened at both ends, and carries what each sends.
@@ -714,9 +730,9 @@ test("a relay hands on no field of a connection, and no interim response (ADR-00
     await stopWorkerd(run);
   }
   const logged = run.output().split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
-  assert.deepEqual(logged.filter((event) => event.target === "relay"), [
-    { target: "relay", op: "request", outcome: "unreached", binding: "T_ALICE", err_type: "InterimResponse" },
-  ]);
+  assert.deepEqual(logged.filter((event) => event.target === "relay"), ["Error", "InterimResponse"].map((err_type) => (
+    { target: "relay", op: "request", outcome: "unreached", binding: "T_ALICE", err_type }
+  )));
 });
 
 test("a value of the gateway's configuration is read from its host's environment when the host declares it, and never when it does not (§5)", { timeout: 180_000 }, async () => {
@@ -953,14 +969,27 @@ test("a request's body is held once the gate admits its certificate, up to its r
       assert.ok(held < size / 2, `${label}: the gateway's memory grew by ${held} bytes over the ${size} it was sent`);
     }
 
-    // One that waits to hear before it sends is told, and sends nothing.
-    const waiting = request({
-      socketPath: run.sockets[0], method: "POST", path: "/mcp", signal: AbortSignal.timeout(20_000),
-      headers: { host: "localhost", ...declared, expect: "100-continue" },
+    // One that waits to be told to send is told once its certificate is
+    // admitted. Refused before that, it is told why and nothing else.
+    const body = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }));
+    const { request: call } = await signedRequest({
+      method: "POST", url: "http://localhost/mcp", body, tsMs: Date.now(), nonce: randomBytes(16), certB64: await certified("*"),
     });
-    waiting.flushHeaders();
-    assert.equal((await wholeAnswer(waiting)).status, 401);
-    waiting.destroy();
+    for (const [status, told, headers] of [[401, false, declared], [200, true, { ...Object.fromEntries(call.headers), "content-length": body.length }]]) {
+      const waiting = request({
+        socketPath: run.sockets[0], method: "POST", path: "/mcp", signal: AbortSignal.timeout(20_000),
+        headers: { host: "localhost", ...headers, expect: "100-continue" },
+      });
+      let heard = false;
+      waiting.once("continue", () => {
+        heard = true;
+        waiting.end(body);
+      });
+      waiting.flushHeaders();
+      const answer = await wholeAnswer(waiting);
+      waiting.destroy();
+      assert.deepEqual([answer.status, heard], [status, told], answer.text);
+    }
   } finally {
     await stopWorkerd(workerd);
   }

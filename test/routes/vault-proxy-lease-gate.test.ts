@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // Gap-2 proof (cloister-caab2d / ADR-0040 named risk).
 //

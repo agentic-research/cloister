@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_PAGE_SIZE, DisclosureRoute, MAX_PAGE_REQUEST_BYTES } from "../../src/routes/disclosure.ts";

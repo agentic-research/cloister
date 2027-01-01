@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { createExecutionContext } from "cloudflare:test";
 import { describe, it, expect } from "vitest";
 import { McpEdgeRoute } from "../../src/routes/mcp.ts";

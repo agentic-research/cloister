@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
 import { blake3HexOfParts } from "../../src/wire/cas-hash.ts";
 import { CasWasmError } from "../../src/wire/cas-wasm.ts";

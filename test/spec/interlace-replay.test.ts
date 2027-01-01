@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // interlace-spec 0.2.0-draft REPLAY.md §4: the vectors of what a request and
 // a certificate are known by. The file is built from 0.1.0's vectors, value

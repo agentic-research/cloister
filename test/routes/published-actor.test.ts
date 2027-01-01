@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // published-actor — what the gateway publishes of itself. `declaredActor`
 // reads the actor the declaration names, whose key is the one its fingerprint

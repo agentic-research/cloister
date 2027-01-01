@@ -32,11 +32,12 @@ route carries its `claims`, and its `match` is `claimMatcher(claims)`
   beneath it, never resolved against it, and a prefix comes off a path by
   `pathBeneath`.
 - **Before it asks a route, the Router reads which host a request is for**
-  (amended 2026-12-26). A tenant's host is its row's at every path
-  (`HostClaim`). Any other must be one of the gateway's names (`unnamedHost`,
-  `src/routes/gateway-names.ts`): an address, `localhost`, the placement's
-  `CLOISTER_NAMES` or a host the operator's `ALLOWED_HOSTS` holds. A request for
-  one that is not gets the 404.
+  (`src/routes/gateway-names.ts`, amended 2026-12-26 and 2027-01-01). workerd
+  hands `Host` on unread, so one that says more than a host and a port names
+  none (`requestedHost`). A tenant's host is its row's at every path
+  (`HostClaim`). Any other must be one of the gateway's names (`unnamedHost`):
+  an address, `localhost`, the placement's `CLOISTER_NAMES` or a host the
+  operator's `ALLOWED_HOSTS` holds. A request for one that is not gets the 404.
 
 ## The lease gate
 

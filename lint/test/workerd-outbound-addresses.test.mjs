@@ -79,7 +79,8 @@ import {
   REACHED,
   REFUSED,
   arrivalsOf,
-  compatibilityDate,
+  READ_DATE,
+  dialsIn,
   getJson,
   sandbox,
   startWorkerd,
@@ -180,7 +181,7 @@ async function asked({ hosts, allowedLocal, watch = false }) {
   try {
     const names = [ASKING, ...(allowedLocal === undefined ? [] : [ALLOWED_LOCAL])];
     const socket = (name) => join(dir, `${name}.sock`);
-    const worker = (outbound) => `( compatibilityDate = "${compatibilityDate}", modules = [ ( name = "probe.js", esModule = embed "probe.js" ) ], globalOutbound = "${outbound}" )`;
+    const worker = (outbound) => `( compatibilityDate = "${READ_DATE}", modules = [ ( name = "probe.js", esModule = embed "probe.js" ) ], globalOutbound = "${outbound}" )`;
     writeFileSync(join(dir, "probe.js"), PROBE);
     writeFileSync(
       join(dir, "config.capnp"),
@@ -248,7 +249,7 @@ test("asked for an address that is not public, as workerd reads one, it dials no
   assertWatched();
   const run = await asked({ hosts: NOT_PUBLIC, watch: true });
   assertRefused(run, NOT_PUBLIC);
-  assert.equal(run.trace, "", `workerd made a system call that dials an address or sends to one:\n${run.trace}`);
+  assert.deepEqual(dialsIn(run.trace), [], `workerd made a system call that dials an address or sends to one:\n${run.trace}`);
   // What the listener says agrees: no request, and no connection without one.
   assert.deepEqual(run.arrived, []);
   assert.equal(run.silent, 0);
@@ -260,10 +261,7 @@ test("asked for loopback as only the system's resolver reads an address, what wo
   assertRefused(run, READ_BY_THE_RESOLVER);
   // Each call strace wrote names where it went, and each is to the kernel or
   // to a unix socket. A call that names neither fails here, whatever it is.
-  const elsewhere = run.trace
-    .split("\n")
-    .filter((line) => line !== "")
-    .filter((line) => !line.includes("sa_family=AF_NETLINK") && !line.includes("sa_family=AF_UNIX"));
+  const elsewhere = dialsIn(run.trace).filter((line) => !line.includes("sa_family=AF_NETLINK") && !line.includes("sa_family=AF_UNIX"));
   assert.deepEqual(elsewhere, [], `workerd made a system call that is neither to the kernel nor to a unix socket:\n${run.trace}`);
   assert.deepEqual(run.arrived, []);
   assert.equal(run.silent, 0);

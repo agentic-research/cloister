@@ -9,7 +9,7 @@
 // Called through a stub, the method that writes the rows is not `async`, or
 // awaits something before it writes them. The pool's wrapper of a Durable
 // Object returns the promise a method gives it with no `await`
-// (`getRPCPropertyCallableThenable`, @cloudflare/vitest-pool-workers), so one
+// (`getRPCPropertyCallableThenable`, @cloudflare/vitest-plugin), so one
 // an `async` method has already rejected is without a handler for a
 // microtask, and vitest reports it, whatever the caller does with the call's.
 

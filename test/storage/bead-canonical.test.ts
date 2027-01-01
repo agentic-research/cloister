@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
 import { BEAD_CANONICAL_VERSION, beadCanonicalBytesV1 } from "../../src/storage/bead-canonical.ts";
 import type { Bead } from "../../src/types.ts";

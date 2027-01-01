@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
 // Cloister as an MCP client of an upstream (src/mcp-client.ts): the message
 // it writes (`messageInit`), the answer it reads (`readAnswer`), the response

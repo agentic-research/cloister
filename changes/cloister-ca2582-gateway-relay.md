@@ -7,8 +7,8 @@
   `Connection` names (RFC 9110 §7.6.1). What a client sees of it:
   - An upload sent with `Expect: 100-continue`, as curl sends a large one, gets
     its peer's answer. Where the peer replied `100 Continue`, it had got that.
-  - A peer whose first response is an interim one (1xx) gave no answer, so its
-    client gets the 502, and the gateway's log line says `InterimResponse`.
+  - A peer that gives an interim response (1xx), and no answer after it, gets its
+    client the 502.
   - A WebSocket opens through the gateway as before.
 - The vault reads an upstream's answer by the same rule: the fields of the
   upstream's connection no longer reach the caller.

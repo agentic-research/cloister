@@ -243,6 +243,8 @@ test("wranglerReads reads with the checkout's own reader, and refuses a checkout
 /**
  * A vault dotenv decrypts with `key`, holding `text`: AES-256-GCM, a nonce,
  * the ciphertext and its tag in base64, as dotenv 16's `decrypt` reads one.
+ * With the key in DOTENV_KEY, wrangler 4.91 bound it in place of the file it
+ * was named.
  */
 function vaultOf(text) {
   const key = randomBytes(32);
@@ -255,30 +257,19 @@ function vaultOf(text) {
   };
 }
 
-test("with DOTENV_KEY set, wrangler binds the vault beside a file in its place: a launch empties it, and refuses a file with a vault beside it", (t) => {
+test("wrangler binds a file it is named as written, though DOTENV_KEY is set and an encrypted vault stands beside it", (t) => {
   const m = machine(t);
-  const file = join(m.run, "first.env");
-  writeFileSync(file, envFileText({ FROM_FILE: "file" }));
   const { vault, dotenvKey } = vaultOf("FROM_VAULT=vault\n");
-  writeFileSync(`${file}.vault`, vault);
-  // The shell's key, and no setting over it: the vault is bound, the file not.
-  const fromShell = bound(m, [file], {
-    CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "true",
-    CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
-    DOTENV_KEY: dotenvKey,
-  });
-  assert.equal(fromShell.FROM_VAULT, "vault");
-  assert.equal(fromShell.FROM_FILE, undefined);
-  // The settings over the shell's, as each launch gives them: the file.
-  const launched = bound(m, [file], { DOTENV_KEY: dotenvKey, ...ENV_FILE_SETTINGS });
-  assert.equal(launched.FROM_FILE, "file");
-  assert.equal(launched.FROM_VAULT, undefined);
-  // A file a launch names can set DOTENV_KEY before wrangler binds the next
-  // one, so a launch names no file with a vault beside it.
-  assert.throws(
-    () => envFileArgs([file]),
-    (error) => error instanceof EnvFileError && error.message.includes(`${file}.vault`) && !error.message.includes(dotenvKey),
-  );
+  // The key is the shell's, and the first file's too, for the file after it.
+  const files = [join(m.run, "first.env"), join(m.run, "second.env")];
+  writeFileSync(files[0], envFileText({ FROM_FIRST: "first", DOTENV_KEY: dotenvKey }));
+  writeFileSync(files[1], envFileText({ FROM_SECOND: "second" }));
+  for (const file of files) writeFileSync(`${file}.vault`, vault);
+  for (const shell of [{}, { DOTENV_KEY: dotenvKey }]) {
+    const { DOTENV_KEY: key, ...rest } = bound(m, files, { ...shell, ...ENV_FILE_SETTINGS });
+    assert.deepEqual(rest, { ...FROM_CONFIG, FROM_FIRST: "first", FROM_SECOND: "second" });
+    assert.ok(key === dotenvKey, "the key is bound as any value is");
+  }
 });
 
 test("wrangler binds the files it is named, a later one over an earlier one and both over the config, and no other file and no variable of its process", (t) => {
@@ -349,21 +340,9 @@ test("wrangler dev is named each file by its absolute path, each one that exists
   assert.throws(() => envFileArgs(["/a/.env.local", "/b/gateway.env"], holding("/a/.env.local")), refusal("/b/gateway.env does not exist"));
 });
 
-test("wrangler dev is named no file dotenv reads a vault in place of", () => {
-  // The vault dotenv reads in a file's place: the file with `.vault` added,
-  // or the file itself when its name ends so.
-  const beside = holding("/a/.env.local", "/b/gateway.env", "/b/gateway.env.vault");
-  assert.deepEqual(envFileArgs(["/a/.env.local"], beside), ["--env-file", "/a/.env.local"]);
-  assert.throws(() => envFileArgs(["/a/.env.local", "/b/gateway.env"], beside), refusal("/b/gateway.env.vault is read in place of /b/gateway.env"));
-  assert.throws(() => envFileArgs(["/a/secrets.vault"], holding("/a/secrets.vault")), refusal("/a/secrets.vault is named as dotenv names an encrypted vault"));
-});
-
-test("a launch that needs no .env.local is given the checkout's, or an empty file where the checkout holds none, and is refused one with a vault beside it either way", () => {
+test("a launch that needs no .env.local is given the checkout's, or an empty file where the checkout holds none", () => {
   assert.equal(localEnvFile("/a", holding("/a/.env.local")), "/a/.env.local");
   assert.equal(localEnvFile("/a", holding("/a/.env", "/a/.dev.vars")), devNull);
-  for (const held of [["/a/.env.local.vault"], ["/a/.env.local", "/a/.env.local.vault"]]) {
-    assert.throws(() => localEnvFile("/a", holding(...held)), refusal("/a/.env.local.vault is read in place of /a/.env.local"));
-  }
 });
 
 test("wrangler starts in a checkout with no .env.local, and binds none of the files it binds when it is named none", (t) => {

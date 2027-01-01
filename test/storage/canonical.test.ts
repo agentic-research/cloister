@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
 import { algorithmOf, canonical, digestBytes, type Content } from "../../src/storage/canonical.ts";
 import { isDigest } from "../../src/storage/types.ts";
