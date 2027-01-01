@@ -679,6 +679,25 @@ configuration they were rendered from
   and a port that is not a whole number. No default stands in for such a port. A
   selector keeps the value, so its Service stands for no workload without it.
 
+**Amendment (2027-01-01): a database that Cloud SQL runs is known by a name of
+its own.** A connection may reach one ([ADR-0069](0069-declared-connections.md)
+§1, amendment of the same date). A mapping says which resource is one, and where
+a workload is given one:
+
+- **`report.cloudSql`, on the resource,** says which attributes are its project,
+  its region and its version, and, for what a version starts with (`POSTGRES`,
+  `MYSQL`), the protocol it speaks and the port its clients dial. Its ID is the
+  name the entry reads. What the table has no row for speaks no protocol
+  cloister has a label for.
+- **A dial that `names` `cloudSql`** holds the connection names of instances,
+  and no text to find an address in: the list of those whose sockets Cloud Run
+  puts in a container. The first version of its API has that list in an
+  annotation, as one text with a comma between each two, so such a dial may be a
+  `key` of one of the entry's `maps`.
+- An instance's private address, its public one and its DNS name are its
+  `report.address`, as a service's URL is one. Each is a host by itself, so a
+  whole value that is a host is read as one there.
+
 ## What exists today
 
 | Part | State |
@@ -688,8 +707,8 @@ configuration they were rendered from
 | §3 data mapping, validated against the provider schema; exact relations; Cloudflare types | built |
 | §6 wrangler.toml / wrangler.json source (`--wrangler`) | built |
 | §4 tracked-file refusal (Terraform document), synthetic-fixture test | built |
-| §5 `cloister inspect` report | built; wires only |
-| Declared connections (ADR-0069) in the comparison | not built |
+| §5 `cloister inspect` report | built |
+| Declared connections (ADR-0069) in the comparison | built |
 | Google types: Cloud Run services and jobs with invoker member rows, Cloud SQL, Cloud Tasks | built; own mapping and spec; report sections declared in the mapping |
 | Plan `configuration` references as a relation source | built; root module only |
 | Invoker evidence listing (`publicly invocable`, or unknown) | built; member rows are non-authoritative |
@@ -702,6 +721,7 @@ configuration they were rendered from
 | A value a plan knows only after apply, read from its changes, withheld and said (amendment of 2026-12-04) | built |
 | A value in an object held whole, read in the type its API is given (amendment of 2027-01-01) | built |
 | A plan that failed, refused; one that says it is not complete, said to be so (in the amendment of 2026-12-04) | built |
+| A database that Cloud SQL runs, by its addresses, its sockets and its connection name (amendment of 2027-01-01) | built |
 | Other providers | not built |
 | Target resolution from facts; emitting a policy fragment | not built; each needs its own decision |
 

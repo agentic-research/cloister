@@ -15,8 +15,9 @@
 //   why        the mechanism, or the absence of one, in a sentence
 //   role       wire, peer or upward, from the tiers of its two ends
 //              (ADR-0075 §9, §10); unplaced, to a Kubernetes Service
-//              cloister does not place, which has no tier (ADR-0069 §1,
-//              amendment of 2026-12-08)
+//              cloister does not place or a database Cloud SQL runs, which
+//              have no tier (ADR-0069 §1, amendments of 2026-12-08 and
+//              2027-01-01)
 //
 // A strength here is never a hope. It is what the emitter for that placement
 // writes today. Where nothing enforces an edge the answer is "none", with the
@@ -40,21 +41,18 @@
 
 import {
   MANIFEST_KINDS,
-  NO_SERVICE,
   STRENGTHS,
   checkableBundle,
+  cloudSqlOf,
   isBridged,
-  isServiceTarget,
   joinable,
   normalizeConnections,
   placementFor,
   placementManifest,
-  serviceHost,
-  serviceLabel,
   serviceOf,
-  serviceWhy,
   strengthsIn,
   toLabel,
+  unplacedTarget,
 } from "./connections.mjs";
 import { connectionEdgeOf, networkPlan, wayOutOf } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
@@ -95,7 +93,7 @@ const ROLE_PHRASE = {
   wire: "from the hypervisor tier to the cluster tier",
   peer: "both ends in one tier",
   upward: "from the cluster tier to the hypervisor tier",
-  unplaced: "to a Service cloister does not place, which has no tier",
+  unplaced: "to what cloister does not place, which has no tier",
 };
 
 
@@ -316,24 +314,25 @@ export function clusterGraph(cluster, env) {
     // the host's (`dialerOf`, ADR-0089 §4), and its source is still named.
     const dialer = dialerOf(c, declared);
     const through = dialer === c.from ? "" : ` (through "${dialer}")`;
-    // A Service cloister does not place. The parser lets only a bundle placed
-    // kubernetes or knative name one, and nothing cloister writes holds the
-    // edge (ADR-0069 §1, ADR-0070 §3, amendments of 2026-12-08).
-    if (isServiceTarget(target)) {
-      const s = target.kubernetesService;
+    // What the edge's far end is, where it is no bundle.
+    const named = { service: serviceOf(target), cloudSql: cloudSqlOf(target) };
+    // No bundle. The parser says which placements may name one, and nothing
+    // cloister writes holds the edge (ADR-0069 §1, ADR-0070 §3).
+    const unplaced = unplacedTarget(target);
+    if (unplaced) {
       const fromKind = placementFor(bundles.get(dialer), env);
       edges.push({
         from: c.from,
         to: "",
         declaredAs: "connection",
         name: c.name,
-        carrier: `${fromKind ?? "unplaced"}${through} → ${serviceLabel(s)}, port ${s.port}, at its cluster DNS name ${serviceHost(s)}`,
+        carrier: `${fromKind ?? "unplaced"}${through} → ${unplaced.label}, port ${unplaced.port}, ${unplaced.at}`,
         strength: "none",
         minStrength: c.minStrength || "none",
         meetsMinimum: STRENGTHS.indexOf("none") >= STRENGTHS.indexOf(c.minStrength || "none"),
-        why: serviceWhy(s),
+        why: unplaced.why,
         role: "unplaced",
-        service: serviceOf(target),
+        ...named,
       });
       continue;
     }
@@ -352,7 +351,7 @@ export function clusterGraph(cluster, env) {
         meetsMinimum: STRENGTHS.indexOf(inside.strength) >= STRENGTHS.indexOf(c.minStrength || "none"),
         why: inside.why,
         role: edgeRole(c.from, target.bundle, declared),
-        service: NO_SERVICE,
+        ...named,
       });
       continue;
     }
@@ -397,7 +396,7 @@ export function clusterGraph(cluster, env) {
         leaving?.why,
       ].filter(Boolean).join(". "),
       role: edgeRole(c.from, target.bundle, declared),
-      service: NO_SERVICE,
+      ...named,
     });
   }
 

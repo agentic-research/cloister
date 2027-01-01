@@ -1096,7 +1096,10 @@ policy `cluster.toml` does not state, so cloister cannot say the edge is
 `policy`, and it is `none` whatever the cluster holds. A `minStrength`
 above `none` fails the build with that reason, and `cluster graph` gives
 the same one. The kind job holds it: a pod with no declared connection
-reaches the Service.
+reaches the Service. *Amended 2027-01-01:* an edge to a database that Cloud SQL
+runs is `none` by the same rule. What admits a caller there is a setting in
+Google Cloud ([ADR-0069](0069-declared-connections.md) §1, amendment of that
+date).
 
 **Amendment (2026-12-30): a manifest's own policies are held to `cluster.toml`,
 and a port with `expose = "edge"` is the manifest's to open.** The
@@ -1619,10 +1622,12 @@ answered (tried on 2026-12-30).
 - The emitter lowering from `cluster.toml` for the `microvm` row of §4 is
   built (`cloister-991e65`). `cluster.toml` declares `[[bundles.ports]]` and
   `[[connections]]` with per-env `[[connections.targets]]` rows: a
-  bundle's port, or a Kubernetes Service cloister does not place
-  ([ADR-0069](0069-declared-connections.md) §1, amendment of 2026-12-08). `toml-to-cluster` checks them by name. `cloister runtime plan
-  --env <name> --channel-dir <abs>` lowers a microvm bundle's exposed ports to
-  §6 `bind` grants and its connections to connect grants, both with
+  bundle's port, a Kubernetes Service cloister does not place, or a database
+  that Cloud SQL runs ([ADR-0069](0069-declared-connections.md) §1, amendments
+  of 2026-12-08 and 2027-01-01). `toml-to-cluster` checks them by name.
+  `cloister runtime plan --env <name> --channel-dir <abs>` lowers a microvm
+  bundle's exposed ports to §6 `bind` grants and its connections to connect
+  grants, both with
   `guestPort`, on `<channel-dir>/<bundle>.<port>.sock`. The two ends of an
   edge get the same path, so separately emitted plans join with no broker. A
   `process` bundle with ports or connections is refused (guestPort is
@@ -1754,7 +1759,7 @@ answered (tried on 2026-12-30).
   to opening no other (§3 amendment of 2026-12-30). On a `knative` one it is the
   route Knative gives the Service (§2 amendment of 2026-11-18), and no other way
   in is taken (§2 amendment of 2026-12-31).
-- Not built: the `cloudRun` lowering, `cloudSql` / `cloudRun` targets, and the
+- Not built: the `cloudRun` lowering, a `cloudRun` target, and the
   "no `cluster.toml` field duplicates a forwarded spec field" rail beyond the
   Service-port check.
 - Not built: ADR-0069 §2's rail "every connection resolves for every declared

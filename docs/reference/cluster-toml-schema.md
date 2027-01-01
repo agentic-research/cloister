@@ -47,10 +47,15 @@ schema cannot:
   being a DNS label (ADR-0078 §7);
 - a connection's port existing on its target bundle, with the same
   `appProtocol`;
-- a target naming exactly one of a bundle's port and a `kubernetesService`,
-  whose name and namespace are DNS labels and whose port is 1 to 65535, from
-  a bundle placed kubernetes or knative in that env (ADR-0069 §1, amendment of
-  2026-12-08);
+- a target naming exactly one of a bundle's port, a `kubernetesService` and a
+  `cloudSql` (ADR-0069 §1);
+- a `kubernetesService` whose name and namespace are DNS labels and whose port
+  is 1 to 65535, from a bundle placed kubernetes or knative in that env
+  (amendment of 2026-12-08);
+- a `cloudSql` whose instance is a connection name
+  (`<project>:<region>:<instance>`) and whose port is 1 to 65535, from a bundle
+  placed cloudRun in that env, over a protocol that a database speaks (amendment
+  of 2027-01-01);
 - a `minStrength` that what holds the edge can meet: its two placements, or
   its host for an edge inside one workerd. On Kubernetes an edge into a port
   with `expose = "edge"`, or into one a microvm bundle dials, is `none`

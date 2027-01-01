@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import { clusterDirectories } from "../../../lint/lib/clusters.mjs";
 import { readCluster } from "../../lib/cluster/cluster-directory.mjs";
-import { clusterNameProblem, dnsLabelProblem, serviceNameProblem } from "../../lib/cluster/names.mjs";
+import { clusterNameProblem, dnsLabelProblem, instanceNameProblem, serviceNameProblem } from "../../lib/cluster/names.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 
 const cluster = (name, ...bundles) => `[metadata]\nname = ${JSON.stringify(name)}\nversion = "0.0.1"\n\n${bundles.join("\n")}`;
@@ -74,9 +74,10 @@ test("a bundle's name is a DNS label, whatever runs it and whether or not a conn
   }
 });
 
+/** A character of each kind a rule names, and the ones beside each range. */
+const characters = [..."`az{/09:-_.AZ@[ \u00e9"];
+
 test("each rule takes the names its pattern does, of every one of up to three characters", () => {
-  // A character of each kind a rule names, and the ones beside each range.
-  const characters = [..."`az{/09:-_.AZ@[ \u00e9"];
   const rules = [
     [dnsLabelProblem, /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/],
     [serviceNameProblem, /^[a-z]([a-z0-9-]*[a-z0-9])?$/],
@@ -88,6 +89,16 @@ test("each rule takes the names its pattern does, of every one of up to three ch
       for (const name of names) assert.equal(problem(name) === null, pattern.test(name), `${problem.name}(${JSON.stringify(name)})`);
     }
     names = names.flatMap((name) => characters.map((ch) => name + ch));
+  }
+});
+
+test("a Cloud SQL instance's connection name is taken as its pattern does, of two to four parts of at most a character", () => {
+  const parts = ["", ...characters];
+  const pattern = /^([a-z0-9.-]+:)+[a-z0-9-]+:[a-z][a-z0-9-]*$/;
+  let names = parts;
+  for (let more = 1; more <= 3; more++) {
+    names = names.flatMap((name) => parts.map((part) => `${name}:${part}`));
+    for (const name of names) assert.equal(instanceNameProblem(name) === null, pattern.test(name), JSON.stringify(name));
   }
 });
 

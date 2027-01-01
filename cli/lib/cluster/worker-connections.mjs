@@ -37,7 +37,7 @@
 // binding is read by nothing in any placement (ADR-0075 §14, ADR-0089 §3).
 
 import { BINDING_PROTOCOLS, argsOf, envRowsOf, hostNameIn, hostOf, isHosted, runsGateway } from "./hosts.mjs";
-import { isServiceTarget, targetLabel } from "./connections.mjs";
+import { isBundleTarget, targetLabel } from "./connections.mjs";
 import { GATEWAY_ARGS, GATEWAY_BINDINGS } from "./gateway-host.mjs";
 
 const text = (v) => (typeof v === "string" ? v : "");
@@ -170,9 +170,9 @@ export function workerConnections(cluster, of = () => true) {
       seen.set(key, b.name);
       // Inside is the same host, and never a Worker's name alone: a bundle
       // that names a Worker and runs its own image is another workerd.
-      // A Service cloister does not place is no bundle, and so is in no host.
+      // A target that is no bundle is in no host.
       const targets = [...new Set((c.targets ?? []).map(targetLabel))];
-      const bundles = [...new Set((c.targets ?? []).filter((t) => !isServiceTarget(t)).map((t) => t.bundle))];
+      const bundles = [...new Set((c.targets ?? []).filter(isBundleTarget).map((t) => t.bundle))];
       const inside = bundles.filter((t) => hostOf(byName.get(t), byName)?.name === host);
       if (inside.length > 0 && targets.length > 1) {
         throw new Error(

@@ -817,6 +817,10 @@ export const cluster: Cluster = {
             "name": "",
             "namespace": "",
             "port": 0
+          },
+          "cloudSql": {
+            "instance": "",
+            "port": 0
           }
         }
       ],
@@ -834,6 +838,10 @@ export const cluster: Cluster = {
           "kubernetesService": {
             "name": "",
             "namespace": "",
+            "port": 0
+          },
+          "cloudSql": {
+            "instance": "",
             "port": 0
           }
         }
@@ -853,6 +861,10 @@ export const cluster: Cluster = {
             "name": "",
             "namespace": "",
             "port": 0
+          },
+          "cloudSql": {
+            "instance": "",
+            "port": 0
           }
         }
       ],
@@ -870,6 +882,10 @@ export const cluster: Cluster = {
           "kubernetesService": {
             "name": "",
             "namespace": "",
+            "port": 0
+          },
+          "cloudSql": {
+            "instance": "",
             "port": 0
           }
         }

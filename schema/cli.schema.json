@@ -13,7 +13,7 @@
     "StorageKind": { "type": "string", "enum": ["kv", "d1", "r2"] },
     "ServiceRef": {
       "type": "object",
-      "description": "A Kubernetes Service cloister does not place, as a connection's target names it. Empty when the target is a bundle.",
+      "description": "A Kubernetes Service cloister does not place, as a connection's target names it. Empty when the target is not one.",
       "properties": {
         "name": { "type": "string", "description": "The Service's name." },
         "namespace": { "type": "string", "description": "The Service's namespace." },
@@ -22,12 +22,22 @@
       "required": ["name", "namespace", "port"],
       "additionalProperties": false
     },
+    "CloudSqlRef": {
+      "type": "object",
+      "description": "A database that Cloud SQL runs, as a connection's target names it. Empty when the target is not one.",
+      "properties": {
+        "instance": { "type": "string", "description": "The instance's connection name, <project>:<region>:<instance>." },
+        "port": { "type": "integer", "minimum": 0, "description": "The port a caller dials." }
+      },
+      "required": ["instance", "port"],
+      "additionalProperties": false
+    },
     "GraphEdge": {
       "type": "object",
       "description": "One edge: what carries it where it runs, and what holds it.",
       "properties": {
         "from": { "type": "string", "description": "The calling bundle." },
-        "to": { "type": "string", "description": "The bundle called; empty when the target is a Service cloister does not place (service)." },
+        "to": { "type": "string", "description": "The bundle called; empty when the target is no bundle (service, cloudSql)." },
         "declaredAs": { "$ref": "#/$defs/EdgeDeclaration", "description": "How cluster.toml declares it." },
         "name": { "type": "string", "description": "The connection's name." },
         "carrier": { "type": "string", "description": "What carries it where it runs, in a phrase." },
@@ -36,9 +46,10 @@
         "meetsMinimum": { "type": "boolean", "description": "False when strength is below minStrength." },
         "why": { "type": "string", "description": "The mechanism, or the absence of one, in a sentence." },
         "role": { "$ref": "#/$defs/EdgeRole", "description": "What the edge is, from the tiers of its two ends. Not declared, derived." },
-        "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service called, when the target is one cloister does not place." }
+        "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service called, when the target is one cloister does not place." },
+        "cloudSql": { "$ref": "#/$defs/CloudSqlRef", "description": "The database called, when the target is one that Cloud SQL runs." }
       },
-      "required": ["from", "to", "declaredAs", "name", "carrier", "strength", "minStrength", "meetsMinimum", "why", "role", "service"],
+      "required": ["from", "to", "declaredAs", "name", "carrier", "strength", "minStrength", "meetsMinimum", "why", "role", "service", "cloudSql"],
       "additionalProperties": false
     },
     "GraphElsewhere": {
@@ -95,7 +106,7 @@
       "properties": {
         "section": { "type": "string", "description": "The report section of the resource that dials." },
         "by": { "$ref": "#/$defs/DialBasis", "description": "How the address was found." },
-        "where": { "type": "string", "description": "Where: an env name, an argument, or the configuration path." }
+        "where": { "type": "string", "description": "Where: an env name, its arguments, the list of Cloud SQL instances (volumes, annotations), or the configuration path." }
       },
       "required": ["section", "by", "where"],
       "additionalProperties": false
@@ -105,11 +116,12 @@
       "description": "A name a bundle reads through a connection: an env row bound to a connection, with one target the connection has.",
       "properties": {
         "from": { "type": "string", "description": "The bundle with the env row." },
-        "to": { "type": "string", "description": "A bundle the connection targets; empty when the target is a Service cloister does not place (service)." },
+        "to": { "type": "string", "description": "A bundle the connection targets; empty when the target is no bundle (service, cloudSql)." },
         "binding": { "type": "string", "description": "The env row's name: the binding name a Worker reads." },
-        "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service the connection targets, when it is one cloister does not place." }
+        "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service the connection targets, when it is one cloister does not place." },
+        "cloudSql": { "$ref": "#/$defs/CloudSqlRef", "description": "The database the connection targets, when it is one that Cloud SQL runs." }
       },
-      "required": ["from", "to", "binding", "service"],
+      "required": ["from", "to", "binding", "service", "cloudSql"],
       "additionalProperties": false
     },
     "ConnectionRef": {
@@ -117,12 +129,13 @@
       "description": "A [[connections]] row's target in one environment.",
       "properties": {
         "from": { "type": "string" },
-        "to": { "type": "string", "description": "The bundle the connection targets; empty when it targets a Service cloister does not place (service)." },
+        "to": { "type": "string", "description": "The bundle the connection targets; empty when it targets no bundle (service, cloudSql)." },
         "name": { "type": "string", "description": "The connection's name." },
         "env": { "type": "string", "description": "The environment of the target." },
-        "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service the connection targets, when it is one cloister does not place." }
+        "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service the connection targets, when it is one cloister does not place." },
+        "cloudSql": { "$ref": "#/$defs/CloudSqlRef", "description": "The database the connection targets, when it is one that Cloud SQL runs." }
       },
-      "required": ["from", "to", "name", "env", "service"],
+      "required": ["from", "to", "name", "env", "service", "cloudSql"],
       "additionalProperties": false
     },
     "AccessRef": {
@@ -178,13 +191,14 @@
       "description": "A dial the inputs show.",
       "properties": {
         "from": { "type": "string" },
-        "to": { "type": "string", "description": "The workload dialled; empty when it is a Service cloister does not place (service)." },
+        "to": { "type": "string", "description": "The workload, or the other resource, dialled; empty when it is a Service cloister does not place (service), or a database that is not in the inputs (cloudSql)." },
         "section": { "type": "string" },
         "by": { "$ref": "#/$defs/DialBasis" },
         "where": { "type": "string" },
-        "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service dialled by its cluster DNS name, when cluster.toml names it as a target cloister does not place. Its port is 0 when the text gives none." }
+        "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service dialled by its cluster DNS name, when cluster.toml names it as a target cloister does not place. Its port is 0 when the text gives none." },
+        "cloudSql": { "$ref": "#/$defs/CloudSqlRef", "description": "The database dialled, when it is one that Cloud SQL runs and the inputs give its connection name. Its port is 0, since none is read of such a dial." }
       },
-      "required": ["from", "to", "section", "by", "where", "service"],
+      "required": ["from", "to", "section", "by", "where", "service", "cloudSql"],
       "additionalProperties": false
     },
     "PlacementRef": {

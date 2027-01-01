@@ -128,6 +128,12 @@ and namespaces, as the Kubernetes provider's resources or in a
 it does not read as skipped. An address that arrives through a secret
 reference is not in the plan, so that edge shows as `unknown`.
 
+A system may run its database in a container on a local cluster, and use Cloud
+SQL in Google Cloud. That is one connection with a target for each environment:
+a bundle's port in one, and the instance's connection name in the other. The
+program's settings name the connection, so they are the same in both ([an
+example](docs/plan-checker.md#a-database-that-cloud-sql-runs)).
+
 ### Kubernetes or Knative manifests
 
 ```sh

@@ -1378,7 +1378,7 @@
     },
     "ConnectionTarget": {
       "type": "object",
-      "description": "What answers a connection in one environment: a bundle's port, or a Kubernetes Service cloister does not place.",
+      "description": "What answers a connection in one environment: a bundle's port, a Kubernetes Service cloister does not place, or a database that Cloud SQL runs.",
       "additionalProperties": false,
       "properties": {
         "env": {
@@ -1387,11 +1387,11 @@
         },
         "bundle": {
           "type": "string",
-          "description": "The target bundle. Never the connection's own from bundle. Empty when the target is a kubernetesService."
+          "description": "The target bundle. Never the connection's own from bundle. Empty when the target is no bundle's."
         },
         "port": {
           "type": "string",
-          "description": "The name of a port on the target bundle whose expose is not 'none'. Empty when the target is a kubernetesService."
+          "description": "The name of a port on the target bundle whose expose is not 'none'. Empty when the target is no bundle's."
         },
         "kubernetesService": {
           "$ref": "#/$defs/KubernetesServiceTarget",
@@ -1399,6 +1399,14 @@
           "default": {
             "name": "",
             "namespace": "",
+            "port": 0
+          }
+        },
+        "cloudSql": {
+          "$ref": "#/$defs/CloudSqlTarget",
+          "description": "A database that Cloud SQL runs, in place of bundle and port. Only a bundle placed cloudRun in this env may name one.",
+          "default": {
+            "instance": "",
             "port": 0
           }
         }
@@ -1421,6 +1429,22 @@
           "type": "integer",
           "minimum": 0,
           "description": "The Service port a caller dials (its spec.ports[].port), 1-65535."
+        }
+      }
+    },
+    "CloudSqlTarget": {
+      "type": "object",
+      "description": "A database that Cloud SQL runs: its instance's connection name and the port a caller dials.",
+      "additionalProperties": false,
+      "properties": {
+        "instance": {
+          "type": "string",
+          "description": "The instance's connection name, <project>:<region>:<instance>, as the Google Cloud console and the provider's connection_name give it."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The port a caller dials, 1-65535: 5432 of PostgreSQL, 3306 of MySQL."
         }
       }
     },

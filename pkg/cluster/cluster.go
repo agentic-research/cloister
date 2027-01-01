@@ -796,16 +796,18 @@ type BodyFieldSpec struct {
 	Path string `json:"path"`
 }
 
-// What answers a connection in one environment: a bundle's port, or a Kubernetes Service cloister does not place.
+// What answers a connection in one environment: a bundle's port, a Kubernetes Service cloister does not place, or a database that Cloud SQL runs.
 type ConnectionTarget struct {
 	// The environment, for example 'local'. Unique within a connection.
 	Env string `json:"env"`
-	// The target bundle. Never the connection's own from bundle. Empty when the target is a kubernetesService.
+	// The target bundle. Never the connection's own from bundle. Empty when the target is no bundle's.
 	Bundle string `json:"bundle"`
-	// The name of a port on the target bundle whose expose is not 'none'. Empty when the target is a kubernetesService.
+	// The name of a port on the target bundle whose expose is not 'none'. Empty when the target is no bundle's.
 	Port string `json:"port"`
 	// A Kubernetes Service cloister does not place, in place of bundle and port. Only a bundle placed kubernetes or knative in this env may name one.
 	KubernetesService KubernetesServiceTarget `json:"kubernetesService"`
+	// A database that Cloud SQL runs, in place of bundle and port. Only a bundle placed cloudRun in this env may name one.
+	CloudSql CloudSqlTarget `json:"cloudSql"`
 }
 
 // A Service in the cluster that is no bundle: its name, its namespace and the port a caller dials.
@@ -815,6 +817,14 @@ type KubernetesServiceTarget struct {
 	// The Service's namespace: a DNS-1123 label. Not the namespace of a bundle placed kubernetes, which holds the Services of that bundle's manifest alone.
 	Namespace string `json:"namespace"`
 	// The Service port a caller dials (its spec.ports[].port), 1-65535.
+	Port uint16 `json:"port"`
+}
+
+// A database that Cloud SQL runs: its instance's connection name and the port a caller dials.
+type CloudSqlTarget struct {
+	// The instance's connection name, <project>:<region>:<instance>, as the Google Cloud console and the provider's connection_name give it.
+	Instance string `json:"instance"`
+	// The port a caller dials, 1-65535: 5432 of PostgreSQL, 3306 of MySQL.
 	Port uint16 `json:"port"`
 }
 

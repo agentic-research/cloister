@@ -126,6 +126,50 @@
         },
         "template": {
           "attributes": {
+            "metadata": {
+              "attributes": {
+                "annotations": {
+                  "sensitive": false,
+                  "type": [
+                    "map",
+                    "string"
+                  ]
+                },
+                "generation": {
+                  "sensitive": false,
+                  "type": "number"
+                },
+                "labels": {
+                  "sensitive": false,
+                  "type": [
+                    "map",
+                    "string"
+                  ]
+                },
+                "name": {
+                  "sensitive": false,
+                  "type": "string"
+                },
+                "namespace": {
+                  "sensitive": false,
+                  "type": "string"
+                },
+                "resource_version": {
+                  "sensitive": false,
+                  "type": "string"
+                },
+                "self_link": {
+                  "sensitive": false,
+                  "type": "string"
+                },
+                "uid": {
+                  "sensitive": false,
+                  "type": "string"
+                }
+              },
+              "nesting_mode": "list",
+              "sensitive": false
+            },
             "spec": {
               "attributes": {
                 "container_concurrency": {
@@ -652,6 +696,29 @@
                 "timeout": {
                   "sensitive": false,
                   "type": "string"
+                },
+                "volumes": {
+                  "attributes": {
+                    "cloud_sql_instance": {
+                      "attributes": {
+                        "instances": {
+                          "sensitive": false,
+                          "type": [
+                            "list",
+                            "string"
+                          ]
+                        }
+                      },
+                      "nesting_mode": "list",
+                      "sensitive": false
+                    },
+                    "name": {
+                      "sensitive": false,
+                      "type": "string"
+                    }
+                  },
+                  "nesting_mode": "list",
+                  "sensitive": false
                 }
               },
               "nesting_mode": "list",
@@ -1116,6 +1183,29 @@
             "timeout": {
               "sensitive": false,
               "type": "string"
+            },
+            "volumes": {
+              "attributes": {
+                "cloud_sql_instance": {
+                  "attributes": {
+                    "instances": {
+                      "sensitive": false,
+                      "type": [
+                        "set",
+                        "string"
+                      ]
+                    }
+                  },
+                  "nesting_mode": "list",
+                  "sensitive": false
+                },
+                "name": {
+                  "sensitive": false,
+                  "type": "string"
+                }
+              },
+              "nesting_mode": "list",
+              "sensitive": false
             }
           },
           "nesting_mode": "list",

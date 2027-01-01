@@ -962,17 +962,19 @@ export interface BodyFieldSpec {
   path: string;
 }
 
-/** What answers a connection in one environment: a bundle's port, or a Kubernetes Service cloister does not place. */
+/** What answers a connection in one environment: a bundle's port, a Kubernetes Service cloister does not place, or a database that Cloud SQL runs. */
 export const ConnectionTargetSchema: z.ZodType<ConnectionTarget> = z.lazy(() =>
   z.object({
     /** The environment, for example 'local'. Unique within a connection. */
     env: z.string().default(""),
-    /** The target bundle. Never the connection's own from bundle. Empty when the target is a kubernetesService. */
+    /** The target bundle. Never the connection's own from bundle. Empty when the target is no bundle's. */
     bundle: z.string().default(""),
-    /** The name of a port on the target bundle whose expose is not 'none'. Empty when the target is a kubernetesService. */
+    /** The name of a port on the target bundle whose expose is not 'none'. Empty when the target is no bundle's. */
     port: z.string().default(""),
     /** A Kubernetes Service cloister does not place, in place of bundle and port. Only a bundle placed kubernetes or knative in this env may name one. */
     kubernetesService: KubernetesServiceTargetSchema.default({ "name": "", "namespace": "", "port": 0 }),
+    /** A database that Cloud SQL runs, in place of bundle and port. Only a bundle placed cloudRun in this env may name one. */
+    cloudSql: CloudSqlTargetSchema.default({ "instance": "", "port": 0 }),
   }).strict());
 
 export interface ConnectionTarget {
@@ -980,6 +982,7 @@ export interface ConnectionTarget {
   bundle: string;
   port: string;
   kubernetesService: KubernetesServiceTarget;
+  cloudSql: CloudSqlTarget;
 }
 
 /** A Service in the cluster that is no bundle: its name, its namespace and the port a caller dials. */
@@ -996,6 +999,20 @@ export const KubernetesServiceTargetSchema: z.ZodType<KubernetesServiceTarget> =
 export interface KubernetesServiceTarget {
   name: string;
   namespace: string;
+  port: number;
+}
+
+/** A database that Cloud SQL runs: its instance's connection name and the port a caller dials. */
+export const CloudSqlTargetSchema: z.ZodType<CloudSqlTarget> = z.lazy(() =>
+  z.object({
+    /** The instance's connection name, <project>:<region>:<instance>, as the Google Cloud console and the provider's connection_name give it. */
+    instance: z.string().default(""),
+    /** The port a caller dials, 1-65535: 5432 of PostgreSQL, 3306 of MySQL. */
+    port: z.number().int().nonnegative().default(0),
+  }).strict());
+
+export interface CloudSqlTarget {
+  instance: string;
   port: number;
 }
 

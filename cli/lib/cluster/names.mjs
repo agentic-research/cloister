@@ -10,7 +10,8 @@
 //
 // Char scans, no regex (cloister-6f06cc).
 
-const isLabelCharacter = (ch) => (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9") || ch === "-";
+const isLetter = (ch) => ch >= "a" && ch <= "z";
+const isLabelCharacter = (ch) => isLetter(ch) || (ch >= "0" && ch <= "9") || ch === "-";
 
 /**
  * Why `name` is not a DNS-1123 label, or null: a-z, 0-9 and hyphen, 1-63
@@ -38,8 +39,29 @@ export function dnsLabelProblem(name) {
 export function serviceNameProblem(name) {
   const problem = dnsLabelProblem(name);
   if (problem) return problem;
-  const first = name[0];
-  return first >= "a" && first <= "z" ? null : `starts with ${JSON.stringify(first)}, not a letter`;
+  return isLetter(name[0]) ? null : `starts with ${JSON.stringify(name[0])}, not a letter`;
+}
+
+/**
+ * Why `name` is not the connection name of a Cloud SQL instance, or null: the
+ * instance's project, its region and its ID, with a colon between each two
+ * ("The INSTANCE_CONNECTION_NAME uses the format project:region:instance-id",
+ * https://docs.cloud.google.com/sql/docs/postgres/connect-run). The ID is
+ * lowercase letters, numbers and hyphens, and starts with a letter
+ * (https://docs.cloud.google.com/sql/docs/postgres/instance-settings). What
+ * stands before the last two is the project's ID, whose form is the project's.
+ */
+export function instanceNameProblem(name) {
+  if (name === "") return "is empty";
+  const parts = name.split(":");
+  if (parts.length < 3 || parts.includes("")) return "is not a project, a region and an instance, with a colon between each two";
+  for (const [i, part] of parts.entries()) {
+    for (const ch of part) {
+      if (!isLabelCharacter(ch) && !(ch === "." && i < parts.length - 2)) return `contains ${JSON.stringify(ch)} (allowed: a-z, 0-9, hyphen)`;
+    }
+  }
+  const id = parts.at(-1);
+  return isLetter(id[0]) ? null : `gives the instance an ID that starts with ${JSON.stringify(id[0])}, not a letter`;
 }
 
 /**

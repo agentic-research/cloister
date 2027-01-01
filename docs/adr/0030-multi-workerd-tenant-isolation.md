@@ -427,6 +427,8 @@ convention:
   Added 2026-11-10 by ADR-0069 §2–3 (`cloister-991e65`): `art.mysql`, the
   MySQL wire, which the first declared connection (a service to Dolt) uses.
   `art.postgres` and `art.redis` are added when a connection first needs them.
+  *Added 2027-01-01 by ADR-0069 §1:* `art.postgres`, the PostgreSQL wire, which
+  a connection to a database that Cloud SQL runs may speak.
 - **`x-<vendor>-*`** — operator-extensible experimental space. Substrate
   routes as opaque pass-through; no semantic claims. Operators may use
   for unblessed protocols (`x-myorg-redis`, `x-deploy-bespoke-rpc`).
