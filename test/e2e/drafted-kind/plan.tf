@@ -13,7 +13,8 @@ provider "google" {
 # A system that lives in GCP and is also started on a kind cluster. Every
 # image is the public Kubernetes test image. Each workload runs as its own
 # service account, and the server grants the role that invokes it to caller,
-# batch and probe: that is how Cloud Run enforces the graph.
+# batch and probe: that is how Cloud Run enforces the graph. The server takes
+# only what comes by its project's network, so each of the three sends by it.
 # `dev/lowered-kind.sh drafted` drafts a cluster.toml from the rendered plan,
 # checks the plan against it, lowers it, applies it to a kind cluster, and
 # checks that the cluster enforces the same graph.
@@ -76,6 +77,12 @@ resource "google_cloud_run_v2_service" "caller" {
         value = "info"
       }
     }
+    vpc_access {
+      egress = "ALL_TRAFFIC"
+      network_interfaces {
+        subnetwork = "inside"
+      }
+    }
   }
 }
 
@@ -108,6 +115,12 @@ resource "google_cloud_run_v2_job" "probe" {
           value = google_cloud_run_v2_service.server.uri
         }
       }
+      vpc_access {
+        egress = "ALL_TRAFFIC"
+        network_interfaces {
+          subnetwork = "inside"
+        }
+      }
     }
   }
 }
@@ -137,6 +150,12 @@ resource "google_cloud_run_v2_job" "batch" {
         env {
           name  = "SERVER_URL"
           value = google_cloud_run_v2_service.server.uri
+        }
+      }
+      vpc_access {
+        egress = "ALL_TRAFFIC"
+        network_interfaces {
+          subnetwork = "inside"
         }
       }
     }

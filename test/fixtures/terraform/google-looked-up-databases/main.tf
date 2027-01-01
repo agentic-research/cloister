@@ -39,7 +39,7 @@ locals {
   }
 }
 
-# At its address, with the port apart.
+# At its private address, which is in its network, with the port apart.
 resource "google_cloud_run_v2_service" "api" {
   name     = "api"
   location = "us-central1"
@@ -57,6 +57,11 @@ resource "google_cloud_run_v2_service" "api" {
         value = "5432"
       }
     }
+    vpc_access {
+      network_interfaces {
+        subnetwork = "inside"
+      }
+    }
   }
 }
 
@@ -71,6 +76,12 @@ resource "google_cloud_run_v2_service" "books" {
       env {
         name  = "LEDGER_DSN"
         value = "app@tcp(${local.cloud_sql["other-project:us-central1:ledger"]}:3306)/books"
+      }
+    }
+    vpc_access {
+      egress = "PRIVATE_RANGES_ONLY"
+      network_interfaces {
+        subnetwork = "inside"
       }
     }
   }

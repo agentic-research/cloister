@@ -215,8 +215,13 @@ function readReferences(configuration) {
       const refs = resourceReferences(found.flatMap((site) => site.references));
       if (refs.length === 0) continue;
       byAttr[attr] = refs;
-      // Where each one is written, for a reference inside a nested block.
-      sites[attr] = found.flatMap((site) => resourceReferences(site.references).map((address) => ({ address, where: site.where })));
+      // Where each one is written, for a reference inside a nested block, and
+      // which attributes of the resource it names.
+      sites[attr] = found.flatMap((site) => resourceReferences(site.references).map((address) => ({
+        address,
+        where: site.where,
+        named: site.references.filter((r) => typeof r === "string" && r.startsWith(`${address}.`)).map((r) => r.slice(address.length + 1)),
+      })));
     }
     // Not enumerable: `byAttr` stays exactly the attr → addresses table it was.
     Object.defineProperty(byAttr, SITES, { value: sites });
