@@ -33,8 +33,11 @@ export function parseShowJson(text) {
  * modules, each as `{address, type, name, provider, values, markers}`.
  *
  * A plan document is read from `planned_values`; a state document from
- * `values`. Data sources are skipped: they describe lookups, not resources
- * this configuration owns.
+ * `values`. A data source is no resource this configuration owns: it is what
+ * the configuration looked up. Each is in `lookups`, in the same form, its type
+ * written as Terraform begins its address, `data.<type>`. A plan has the ones
+ * it has read in `prior_state`, where its planned values have none of them
+ * (ADR-0073, amendment of 2027-01-01).
  *
  * `markers` say which values are not read: those the document marks
  * sensitive, and in a plan those it knows only after apply (UNKNOWN), which
@@ -71,14 +74,14 @@ export function readShowJson(document) {
   }
   const root = document.planned_values?.root_module ?? document.values?.root_module;
   const kind = document.planned_values ? "plan" : "state";
-  const resources = [];
-  if (root) collect(root, resources);
+  const resources = collect(root, "managed");
   if (kind === "plan") applyChanges(document.resource_changes, resources);
   return {
     kind,
     formatVersion: document.format_version,
     partial: document.complete === false ? "the plan is not complete (its `complete` is false), as when it is made with `-target`" : "",
     resources,
+    lookups: collect(kind === "plan" ? document.prior_state?.values?.root_module : root, "data"),
     references: document.configuration ? readReferences(document.configuration) : new Map(),
     expressions: document.configuration ? readExpressions(document.configuration) : new Map(),
   };
@@ -203,7 +206,7 @@ export function resourceReferences(references) {
 function readReferences(configuration) {
   const out = new Map();
   for (const resource of configuration.root_module?.resources ?? []) {
-    // No mode check: a data source's address starts with `data.` and no fact has it.
+    // No mode check: what a data source refers to is here too, and is not asked for.
     if (typeof resource?.address !== "string") continue;
     const byAttr = {};
     const sites = {};
@@ -306,13 +309,14 @@ function applyChanges(changes, resources) {
 /** The key under which a resource's reference table carries where each reference is written. */
 export const SITES = Symbol("reference sites");
 
-function collect(module, out) {
-  for (const resource of module.resources ?? []) {
-    if (resource?.mode !== "managed") continue;
+/** What of `mode` is in a module and the ones within it, resources or data sources; none where there is no module. */
+function collect(module, mode, out = []) {
+  for (const resource of module?.resources ?? []) {
+    if (resource?.mode !== mode) continue;
     if (typeof resource.type !== "string" || typeof resource.address !== "string") continue;
     out.push({
       address: resource.address,
-      type: resource.type,
+      type: mode === "data" ? `data.${resource.type}` : resource.type,
       name: typeof resource.name === "string" ? resource.name : "",
       provider: typeof resource.provider_name === "string" ? resource.provider_name : "",
       values: resource.values && typeof resource.values === "object" ? resource.values : {},
@@ -321,5 +325,6 @@ function collect(module, out) {
       markers: markersOf(resource.sensitive_values),
     });
   }
-  for (const child of module.child_modules ?? []) collect(child, out);
+  for (const child of module?.child_modules ?? []) collect(child, mode, out);
+  return out;
 }

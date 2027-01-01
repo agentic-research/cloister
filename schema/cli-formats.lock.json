@@ -89,7 +89,7 @@
       }
     },
     "InspectReport": {
-      "formatVersion": "1.10",
+      "formatVersion": "1.11",
       "shape": {
         "AccessApplication": {
           "fields": {
@@ -177,6 +177,14 @@
             "applies": "boolean"
           }
         },
+        "CloudRunRef": {
+          "fields": {
+            "name": "string",
+            "region": "string",
+            "projectNumber": "string",
+            "project": "string"
+          }
+        },
         "CloudSqlRef": {
           "fields": {
             "instance": "string",
@@ -221,7 +229,8 @@
             "by": "DialBasis",
             "where": "string",
             "service": "ServiceRef",
-            "cloudSql": "CloudSqlRef"
+            "cloudSql": "CloudSqlRef",
+            "cloudRun": "CloudRunRef"
           }
         },
         "DnsRecord": {

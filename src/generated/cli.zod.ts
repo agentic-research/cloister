@@ -327,11 +327,29 @@ export interface BindingRef {
   target: string;
 }
 
+/** A Cloud Run service, as an address of it gives it: <name>-<project number>.<region>.run.app. Empty when a dial is to anything else. */
+export const CloudRunRefSchema: z.ZodType<CloudRunRef> = z.lazy(() =>
+  z.object({
+    name: z.string().default(""),
+    region: z.string().default(""),
+    /** The number of its project. */
+    projectNumber: z.string().default(""),
+    /** The ID of its project; empty when the inputs do not show whose that number is. */
+    project: z.string().default(""),
+  }).strict());
+
+export interface CloudRunRef {
+  name: string;
+  region: string;
+  projectNumber: string;
+  project: string;
+}
+
 /** A dial the inputs show. */
 export const DialRefSchema: z.ZodType<DialRef> = z.lazy(() =>
   z.object({
     from: z.string().default(""),
-    /** The workload, or the other resource, dialled; empty when it is a Service cloister does not place (service), or a database that is not in the inputs (cloudSql). */
+    /** The workload, or the other resource, dialled; empty when it is a Service cloister does not place (service), a database that is not in the inputs (cloudSql), or a Cloud Run service that they do not show to be one of theirs (cloudRun). */
     to: z.string().default(""),
     section: z.string().default(""),
     by: DialBasisSchema.default("address"),
@@ -340,6 +358,8 @@ export const DialRefSchema: z.ZodType<DialRef> = z.lazy(() =>
     service: ServiceRefSchema,
     /** The database dialled, when it is one that Cloud SQL runs and the inputs give its connection name. Its port is 0, since none is read of such a dial. */
     cloudSql: CloudSqlRefSchema,
+    /** The Cloud Run service dialled, when its address says which one it is and the inputs do not show it to be one of theirs. */
+    cloudRun: CloudRunRefSchema,
   }).strict());
 
 export interface DialRef {
@@ -350,6 +370,7 @@ export interface DialRef {
   where: string;
   service: ServiceRef;
   cloudSql: CloudSqlRef;
+  cloudRun: CloudRunRef;
 }
 
 /** A bundle placed in the environment checked (--env), and the name it is looked for by there. */

@@ -9,7 +9,8 @@
 //   - the resources that a mapping reads (`planned_values`, or a state's
 //     `values`), each with only what is at a path the mapping reads or on the
 //     way to one (a list, or the block around an attribute), and the same of
-//     its sensitive_values;
+//     its sensitive_values; and so of the data sources that a mapping reads,
+//     which a plan has in `prior_state`;
 //   - of a plan, resource_changes for those addresses, with only
 //     `change.after_unknown`, reduced to the same paths: it says which of them
 //     the plan knows only after apply, and the importer refuses a plan without
@@ -42,7 +43,7 @@ import { startedAsScript } from "../cli/lib/started-as-script.mjs";
  * Its configuration is one expression.
  */
 function reads(resource) {
-  const { entry } = SHIPPED.entryFor(resource);
+  const { entry } = SHIPPED.entryFor(resource.mode === "data" ? { ...resource, type: `data.${resource.type}` } : resource);
   if (!entry) return undefined;
   const fields = (lists, keys) => (lists ?? []).flatMap((list) => keys.flatMap((key) => (list[key] ?? []).map((field) => `${list.path}.${field}`)));
   const values = [
@@ -91,24 +92,26 @@ const says = (value) => (Array.isArray(value) ? value.some(says) : Object.keys(v
 /** `document`, a parsed plan or state, with only what the facts mappings read of it. */
 export function trimmed(document) {
   const kept = new Map();
-  const resources = [];
-  const walk = (module) => {
-    for (const r of module.resources ?? []) {
-      const read = r.mode === "managed" ? reads(r) : undefined;
-      if (!read) continue;
-      kept.set(r.address, read);
-      resources.push({
+  const walk = (module, modes) => [
+    ...(module.resources ?? []).flatMap((r) => {
+      const read = modes.includes(r.mode) ? reads(r) : undefined;
+      if (!read) return [];
+      if (r.mode === "managed") kept.set(r.address, read);
+      return [{
         address: r.address, mode: r.mode, type: r.type, name: r.name, provider_name: r.provider_name,
         values: onTheWay(r.values, read.values),
         sensitive_values: onTheWay(r.sensitive_values, read.values),
-      });
-    }
-    for (const child of module.child_modules ?? []) walk(child);
-  };
-  walk((document.planned_values ?? document.values).root_module);
-  const values = { root_module: { resources } };
+      }];
+    }),
+    ...(module.child_modules ?? []).flatMap((child) => walk(child, modes)),
+  ];
+  const rooted = (resources) => ({ root_module: { resources } });
   // A state has no changes and no configuration.
-  if (!document.planned_values) return sortKeys({ format_version: document.format_version, values });
+  if (!document.planned_values) {
+    return sortKeys({ format_version: document.format_version, values: rooted(walk(document.values.root_module, ["managed", "data"])) });
+  }
+  const resources = walk(document.planned_values.root_module, ["managed"]);
+  const lookups = walk(document.prior_state?.values?.root_module ?? {}, ["data"]);
   const changes = document.resource_changes
     .filter((c) => kept.has(c.address) && !Object.hasOwn(c, "deposed"))
     .map((c) => ({ address: c.address, mode: c.mode, type: c.type, name: c.name, change: { after_unknown: onTheWay(c.change.after_unknown, kept.get(c.address).values) } }));
@@ -119,7 +122,8 @@ export function trimmed(document) {
   return sortKeys({
     format_version: document.format_version,
     ...Object.fromEntries(ofItself),
-    planned_values: values,
+    planned_values: rooted(resources),
+    ...(lookups.length > 0 ? { prior_state: { values: rooted(lookups) } } : {}),
     resource_changes: changes,
     configuration: { root_module: { resources: configuration } },
   });
