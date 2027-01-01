@@ -423,11 +423,11 @@ export const PlacementSpecSchema: z.ZodType<PlacementSpec> = z.lazy(() =>
     manifest: z.string().default(""),
     /** Ports that are different in this placement: dialled on another number or reached differently (forwarded kinds), or published on another host port (compose and microvm). */
     ports: z.array(PlacementPortSchema).readonly().default([]),
-    /** What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it. Forwarded kinds only. */
+    /** What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it, and 'cluster k8s' where a manifest runs several workloads. Forwarded kinds only. */
     name: z.string().default(""),
     /** Retired: a value is refused. Declare loopbackOnly on the port the bundle serves on loopback alone. */
     sharesNetworkOf: z.string().default(""),
-    /** Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only. */
+    /** Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' and 'cluster k8s' compare what that container runs with the bundle. Forwarded kinds only. */
     container: z.string().default(""),
     /** Variables the bundle reads from a secret in this environment, where its env row reads the secret under another name, key or version, or, on a forwarded kind, reads none. Under compose a name is the variable that holds the secret, with no key or version. Not for a microVM. */
     secrets: z.array(PlacementSecretSchema).readonly().default([]),

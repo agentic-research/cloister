@@ -707,7 +707,7 @@ test("the shipped tree parses every file with a parser it reads, or says why not
   const askers = new Set(flow.parses
     .filter((parse) => parse.sinkFile === lock.reader && parse.names.some((name) => name.toLowerCase().endsWith(lock.name)))
     .map((parse) => parse.readFile));
-  for (const asker of ["cli/commands/cluster.mjs", "cli/commands/init.mjs", "cli/lib/cluster/cluster-lock.mjs", "lint/bundle-isolation.mjs"]) {
+  for (const asker of ["cli/commands/init.mjs", "cli/lib/cluster/cluster-lock.mjs", "lint/bundle-isolation.mjs"]) {
     assert.ok(askers.has(asker), `${asker} reads the lock through ${lock.reader}, and the rail does not follow it there`);
   }
 

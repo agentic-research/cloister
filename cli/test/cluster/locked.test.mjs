@@ -238,7 +238,7 @@ const NAMED_BY_INPUT = LOWER.replace('image = "example.com/orders:1"\n', "").rep
 const INPUT_ROW = 'schema = "cloister/lockfile/v2"\n\n[inputs.orders]\nref = "file:///orders/server.json"\nfetchedFrom = "file:///orders/server.json"\n';
 const INPUT_LOCK = `${INPUT_ROW}\n[inputs.orders.oci]\nidentifier = "example.com/orders"\ndigest = "${A}"\n`;
 
-test("a bundle whose image its input names is lowered by the lock's digest, and --locked holds its manifest to it", async () => {
+test("a bundle whose image its input names is lowered by the lock's digest, and `cluster k8s` holds its manifest to it", async () => {
   await inDir({ "cluster.toml": NAMED_BY_INPUT, "cluster.lock.toml": INPUT_LOCK }, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
     const manifest = readFileSync(join(dir, "orders.yaml"), "utf8");
@@ -264,11 +264,16 @@ test("a bundle whose image its input names is lowered by the lock's digest, and 
     // The lock moves on: the manifest lowered before it runs another digest.
     writeFileSync(join(dir, "cluster.lock.toml"), INPUT_LOCK.replace(A, () => B));
     rmSync(out, { recursive: true, force: true });
-    const errors = [];
-    assert.equal(await main(["k8s", "--out", out, "--dir", dir, "--locked"], { log: () => {}, errLog: (l) => errors.push(l) }), 1);
-    assert.equal(errors[0],
-      `cloister cluster k8s: orders.yaml: Deployment "orders" container "orders" runs example.com/orders@${A}, but bundle "orders" runs ` +
-        `example.com/orders@${B} (ADR-0083 §1). Update the manifest, or remove it and lower it again (ADR-0083 §5)`);
+    for (const flags of [[], ["--locked"]]) {
+      const errors = [];
+      assert.equal(await main(["k8s", "--out", out, "--dir", dir, ...flags], { log: () => {}, errLog: (l) => errors.push(l) }), 1);
+      const [rule, found, ...rest] = errors.join("\n").split("\n");
+      assert.match(rule, /^cloister cluster k8s: a workload is started with what its bundle declares, in every environment/);
+      assert.equal(found, `  bundle "orders" manifest orders.yaml: Deployment "orders" container "orders" image: it runs example.com/orders@${A}, ` +
+        `and the bundle example.com/orders@${B} (ADR-0083 §1)`);
+      assert.equal(rest.length, 1);
+      assert.equal(existsSync(out), false);
+    }
   });
 });
 
