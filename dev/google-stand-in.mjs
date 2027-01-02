@@ -31,17 +31,18 @@ export const HOSTS = Object.freeze([
   "sqladmin.googleapis.com",
 ]);
 
-/** The number of each project, which is in the address that Google says it gives a service. */
-const PROJECT_NUMBER = "123456789012";
+/** Each project there is, by its ID, and its number, which is in the address that Google says it gives a service. */
+export const PROJECTS = Object.freeze({ "example-project": "123456789012", "other-project": "210987654321" });
 
 export const READS_SECRETS = "roles/secretmanager.secretAccessor";
 
 /**
- * The two hosts that answer for a service: the one Google says it gives a
- * service of that name, and the one that is known once the service is made
+ * The two hosts that answer for a service of `project`, which goes by its ID or
+ * its number: the one Google says it gives a service of that name, and the one
+ * that is known once the service is made
  * (https://docs.cloud.google.com/run/docs/triggering/https-request).
  */
-export const hostsOf = (service, region) => [`${service}-${PROJECT_NUMBER}.${region}.run.app`, `${service}-h4sh3dname-uc.a.run.app`];
+export const hostsOf = (service, region, project) => [`${service}-${PROJECTS[project] ?? project}.${region}.run.app`, `${service}-h4sh3dname-uc.a.run.app`];
 
 const DONE = Object.freeze({
   generation: "1", observedGeneration: "1", etag: '"1"', createTime: "2027-01-01T00:00:00Z", updateTime: "2027-01-01T00:00:00Z",
@@ -81,7 +82,9 @@ function googleHolding({ services = [], databases = [] }) {
     if (name === "userinfo") return [200, { sub: "1", email: "operator@example.com" }];
     const [, projectId, bill] = /^projects\/([^/:]+)(\/billingInfo)?$/.exec(name) ?? [];
     if (method === "GET" && projectId) {
-      return [200, bill ? { name, projectId, billingEnabled: false } : { projectId, projectNumber: PROJECT_NUMBER, name: projectId, lifecycleState: "ACTIVE" }];
+      // It says the same of a project that is not there as of one that may not be read.
+      if (!Object.hasOwn(PROJECTS, projectId)) return refusal(403, "PERMISSION_DENIED", `no project ${projectId}, or it may not be read`);
+      return [200, bill ? { name, projectId, billingEnabled: false } : { projectId, projectNumber: PROJECTS[projectId], name: projectId, lifecycleState: "ACTIVE" }];
     }
     const asked = /^(.*):(get|set)IamPolicy$/.exec(name);
     if (asked) {
@@ -106,7 +109,7 @@ function googleHolding({ services = [], databases = [] }) {
       const why = notYet(kind === "jobs" ? body.template.template : body.template, project);
       if (why) return refusal(400, "FAILED_PRECONDITION", `${object.name}: ${why}`);
       if (kind === "services") {
-        object.urls = hostsOf(id, region).map((host) => `https://${host}`);
+        object.urls = hostsOf(id, region, project).map((host) => `https://${host}`);
         object.uri = object.urls.at(-1);
       }
       made.set(object.name, object);

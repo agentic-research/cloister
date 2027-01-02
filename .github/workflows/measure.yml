@@ -1,8 +1,8 @@
 name: measure
-on:
+'on':
   push:
     branches:
-      - claude/measure-default-cluster
+    - claude/measure-default-cluster
 permissions:
   contents: read
 jobs:
@@ -11,86 +11,96 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: "22"
-      - name: Install pnpm (the version package.json pins)
-        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-        with:
-          install: false
-          node-version-file: false
-      - name: Install Task
-        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-        with:
-          version: 3.55.0
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Install Node dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Install OpenTofu
-        uses: ./.github/actions/opentofu
-      - name: Lower a cluster for Cloud Run, apply it, and hold what is made to cluster.toml
-        run: task smoke:lowered-cloud-run
-  kind:
-    name: kind
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: "22"
-      - name: Install pnpm (the version package.json pins)
-        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-        with:
-          install: false
-          node-version-file: false
-          cache: true
-          save-cache: false
-      - name: Install Task
-        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-        with:
-          version: 3.55.0
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Install Node dependencies
-        run: task deps:node
-      - name: Show the cluster tooling
-        run: |
-          kind version
-          kubectl version --client
-      - name: Lower, apply to kind, and observe the graph
-        run: task smoke:lowered-kind
-      - name: The same from a Terraform plan nobody edited (draft, lower, apply, observe)
-        run: task smoke:lowered-drafted
-  facts:
-    name: facts
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: "22"
-      - name: Install pnpm (the version package.json pins)
-        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-        with:
-          install: false
-          node-version-file: false
-      - name: Install Task
-        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-        with:
-          version: 3.55.0
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Install Node dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Install OpenTofu
-        uses: ./.github/actions/opentofu
-      - name: Every vendored facts projection is rebuilt from the release it records
-        run: task facts:sources:check
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      with:
+        persist-credentials: false
+    - name: Setup Node
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - name: Install pnpm (the version package.json pins)
+      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+    - name: Install Task
+      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Install Node dependencies
+      run: pnpm install --frozen-lockfile
+    - name: Install OpenTofu
+      uses: ./.github/actions/opentofu
+    - name: Lower a cluster for Cloud Run, apply it, and hold what is made to cluster.toml
+      run: task smoke:lowered-cloud-run
+    - name: More
+      if: ${{ !cancelled() }}
+      shell: bash {0}
+      run: |
+        # What the check leaves unprinted, and the same with another release of the provider and with Terraform.
+        set +e -u
+        python3 - <<'PY'
+        p = "dev/lowered-cloud-run.mjs"
+        t = open(p).read()
+        gone = "    rmSync(work, { recursive: true, force: true });\n"
+        assert t.count(gone) == 1
+        t = t.replace(gone, '    writeFileSync(join(work, "asked.json"), JSON.stringify(google?.asked ?? []));\n    console.log(`work ${work}`);\n')
+        open("dev/zz-measured.mjs", "w").write(t)
+        PY
+        dump() { # <name> <file>
+          echo "== begin $1"; gzip -9 -n < "$2" | base64 -w 200; echo "== end $1"
+        }
+        measured() { # <name>
+          node dev/zz-measured.mjs > "$RUNNER_TEMP/said-$1" 2>&1
+          echo "== $1 exit $?"
+          grep -v '^    | ' "$RUNNER_TEMP/said-$1" | grep -v '^work ' | tail -60
+          W=$(sed -n 's/^work //p' "$RUNNER_TEMP/said-$1")
+          for f in plan state asked; do if [ -f "$W/$f.json" ]; then dump "$1-$f" "$W/$f.json"; fi; done
+          dump "$1-said" "$RUNNER_TEMP/said-$1"
+        }
+        measured tofu-6.50.0
+        sed -i 's/version = "6.50.0"/version = "8.12.0"/' test/e2e/lowered-cloud-run/cloud-run/main.tf
+        measured tofu-8.12.0
+        V=1.17.3
+        mkdir -p "$RUNNER_TEMP/terraform"
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_linux_amd64.zip"
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/sums" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_SHA256SUMS"
+        (cd "$RUNNER_TEMP" && grep "terraform_${V}_linux_amd64.zip" sums | sha256sum -c -) || exit 1
+        unzip -q -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" terraform -d "$RUNNER_TEMP/terraform"
+        export TOFU="$RUNNER_TEMP/terraform/terraform"
+        measured terraform-8.12.0
+        sed -i 's/version = "8.12.0"/version = "6.50.0"/' test/e2e/lowered-cloud-run/cloud-run/main.tf
+        measured terraform-6.50.0
+
+        # What each tool says where whoever plans may not read the other team's project: the stand-in has no "no-project".
+        cat > "$RUNNER_TEMP/stand.mjs" <<'EOF2'
+        import { writeFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const [root, at] = process.argv.slice(2);
+        const { HOSTS, standIn } = await import(pathToFileURL(`${root}/dev/google-stand-in.mjs`));
+        const { testAuthority } = await import(pathToFileURL(`${root}/lint/lib/x509.mjs`));
+        const authority = testAuthority("unread");
+        writeFileSync(`${at}/authority.pem`, authority.certificate);
+        const google = await standIn(authority.issue([...HOSTS]));
+        writeFileSync(`${at}/url`, google.url);
+        process.on("SIGTERM", async () => {
+          for (const { method, path, status } of google.asked) console.log(status, method, path);
+          await google.close();
+          process.exit(0);
+        });
+        EOF2
+        for release in 6.50.0 8.12.0; do
+          for tool in tofu "$RUNNER_TEMP/terraform/terraform"; do
+            D=$(mktemp -d)
+            printf 'terraform {\n  required_providers {\n    google = {\n      source  = "hashicorp/google"\n      version = "%s"\n    }\n  }\n}\n\nprovider "google" {\n  project = "example-project"\n}\n\ndata "google_project" "store_other-project" {\n  project_id = "no-project"\n}\n\noutput "url" {\n  value = "https://rates-${data.google_project.store_other-project.number}.us-central1.run.app"\n}\n' "$release" > "$D/main.tf"
+            echo "== unread $(basename "$tool") $release"
+            "$tool" -chdir="$D" init -input=false -no-color > "$D/init" 2>&1; echo "init exit $?"
+            node "$RUNNER_TEMP/stand.mjs" "$PWD" "$D" > "$D/asked" 2>&1 & STAND=$!
+            for _ in $(seq 1 50); do [ -s "$D/url" ] && break; sleep 0.2; done
+            HTTPS_PROXY="$(cat "$D/url")" SSL_CERT_FILE="$D/authority.pem" GOOGLE_OAUTH_ACCESS_TOKEN=placeholder CHECKPOINT_DISABLE=1 \
+              "$tool" -chdir="$D" plan -no-color -input=false > "$D/plan" 2>&1; echo "plan exit $?"; grep -E "Error|Warning" -A 12 "$D/plan"
+            kill -TERM "$STAND"; wait "$STAND"; cat "$D/asked"
+          done
+        done
+        echo "== done"

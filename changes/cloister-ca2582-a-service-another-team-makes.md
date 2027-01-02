@@ -45,8 +45,8 @@ project = "other-project"
 
 **Upgrade.** Some calls that no connection reaches are `undeclared` now, where
 they were only listed or not read: one from a program on Cloud Run to a
-service that the inputs do not make, and one to a database whose lookup waits
-for the apply. A service that has a bundle's name in another region or another
-project is such a service too. That fails a check that runs with
-`--fail-on undeclared`, as cloister's GitHub action does by default. Declare
-the call: `inspect --draft` writes the row.
+service that the inputs do not make, or only look up, and one to a database
+whose lookup waits for the apply. A service that has a bundle's name in
+another region or another project is such a service too. That fails a check
+that runs with `--fail-on undeclared`, as cloister's GitHub action does by
+default. Declare the call: `inspect --draft` writes the row.

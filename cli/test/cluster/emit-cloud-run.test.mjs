@@ -76,6 +76,8 @@ const uri = (bundle) => ref(`google_cloud_run_v2_service.${bundle}.uri`);
 const host = (bundle) => ref(`trimprefix(google_cloud_run_v2_service.${bundle}.uri, "https://")`);
 /** The host that Google says it gives a service of that name, in the file of bundle `caller`. */
 const predicted = (name, caller) => `${name}-${ref(`data.google_project.${caller}.number`)}.${ref("var.region")}.run.app`;
+/** And the one of a service of another project, in a file that looks that project up as `project`. */
+const elsewhere = (name, project, region = "us-central1") => `${name}-${ref(`data.google_project.${project}.number`)}.${region}.run.app`;
 /** What a file looks up, and the bundles in whose address the number of its project is, by its header. */
 const lookedUp = (file) => ({
   blocks: file.blocks.filter((b) => b.type === "data").map(({ type: _type, ...block }) => block),
@@ -173,7 +175,9 @@ test("a service runs under an account of its own, with its image by digest, its 
   assert.deepEqual(blockIn(container, "ports").args, { name: "http1", container_port: 8080 });
   // Cloud Run keeps a CPU for a service with limits all the time unless it is told not to.
   assert.deepEqual(blockIn(container, "resources").args, { cpu_idle: true, limits: { cpu: "1", memory: "512Mi" } });
-  assert.deepEqual(variables(container), { MODE: "full", PIN: "version 3 of store-pin", RATES_KEY: "version latest of projects/other-project/secrets/rates-key" });
+  assert.deepEqual(variables(container), {
+    MODE: "full", PIN: "version 3 of store-pin", RATES_KEY: "version latest of projects/other-project/secrets/rates-key", RATES_URL: `https://${elsewhere("rates", "store_other-project")}`,
+  });
   assert.match(headerOf(store), /^Nothing written here:\n {2}- env PORT: Cloud Run sets it itself, to 8080$/m);
 
   // One that anyone may call, by HTTP/2, called otherwise there.
@@ -227,7 +231,7 @@ test("a program is given the address of a service that is made first as Terrafor
   assert.deepEqual(containerIn(web).args.args, ["--store", `${host("store")}:443`, "--name", 'the "shop"']);
   assert.deepEqual(variables(containerIn(web)), { STORE_URL: `${uri("store")}/v1`, FIRST_PAGE: `${uri("store")}/v1/items?page=1` });
   // Of two that call each other neither can be first.
-  assert.deepEqual(variables(containerIn(prices)), { STOCK: `${predicted("stock", "prices")}:443` });
+  assert.deepEqual(variables(containerIn(prices)), { STOCK: `${predicted("stock", "prices")}:443`, RATES: "rates-210987654321.us-central1.run.app" });
   assert.deepEqual(variables(containerIn(stock)), { PRICES: `${predicted("prices", "stock")}:443` });
   // The number of their project is looked up, where an address in the file has it.
   for (const [file, caller, callee] of [[prices, "prices", "stock"], [stock, "stock", "prices"], [sweep, "sweep", "ledger"]]) {
@@ -272,6 +276,60 @@ test("a program is given the address of a service that is made first as Terrafor
   assert.equal(containerIn(atTheRoot.sweep).args.args[1], `--ledger=https://${predicted("shop-ledger", "sweep")}`);
 });
 
+test("a program is given the address of a service that cloister does not place by the number of its project, which cluster.toml has or the file looks up", async (t) => {
+  const { store } = await lowered(t);
+  const project = (label, id, services) => ({ labels: ["google_project", label], note: [`Its number is in the address of ${services}.`], args: { project_id: id }, blocks: [] });
+  const right = (id, services) =>
+    `the right to read project "${id}", by the Cloud Resource Manager API: its number is in the address of ${services}. Where you have none, name the project by that number in cluster.toml`;
+  const rights = (file) => [...headerOf(file).matchAll(/^ {2}- (the right to read project .*)$/gm)].map(([, item]) => item);
+  assert.deepEqual([lookedUp(store).blocks, rights(store)], [[project("store_other-project", "other-project", 'the service "rates"')], [right("other-project", 'the service "rates"')]]);
+
+  const { sweep, orders, web } = await lowered(t, (doc) => {
+    const call = (from, name, cloudRun, appProtocol = "art.http") => doc.connections.push({ name, from, appProtocol, targets: [{ env: "prod", cloudRun: { region: "us-central1", ...cloudRun } }] });
+    // Two services of one project, and one of a project whose ID has a domain in it.
+    call("sweep", "rates", { name: "rates", project: "other-project" });
+    call("sweep", "quotes", { name: "quotes", project: "other-project", region: "europe-west1" }, "art.grpc");
+    call("sweep", "books", { name: "books", project: "example.com:shop" });
+    bundleIn(doc, "sweep").external.env = [
+      { name: "RATES", connection: "rates", path: "/v1" }, { name: "QUOTES", value: "${CLOISTER_CONNECTION_ADDR_quotes}" }, { name: "BOOKS", value: "${CLOISTER_CONNECTION_HOST_books}" },
+    ];
+    // One that no text has the host of needs no number.
+    call("orders", "rates", { name: "rates", project: "other-project" });
+    bundleIn(doc, "orders").external.env.push({ name: "RATES_PORT", value: "${CLOISTER_CONNECTION_PORT_rates}" });
+    // And by the number nothing is looked up.
+    call("web", "rates", { name: "rates", project: "210987654321" });
+    bundleIn(doc, "web").external.env.push({ name: "RATES", connection: "rates" });
+  });
+  assert.deepEqual(variables(containerIn(sweep)), {
+    RATES: `https://${elsewhere("rates", "sweep_other-project")}/v1`, QUOTES: `${elsewhere("quotes", "sweep_other-project", "europe-west1")}:443`, BOOKS: elsewhere("books", "sweep_example_com_shop"),
+  });
+  const two = 'the services "rates" and "quotes"';
+  assert.deepEqual(lookedUp(sweep).blocks.slice(1), [project("sweep_other-project", "other-project", two), project("sweep_example_com_shop", "example.com:shop", 'the service "books"')]);
+  assert.deepEqual(rights(sweep), [right("other-project", two), right("example.com:shop", 'the service "books"')]);
+  assert.deepEqual([variables(containerIn(orders)).RATES_PORT, lookedUp(orders).blocks, rights(orders)], ["443", [], []]);
+  assert.deepEqual([variables(containerIn(web)).RATES, lookedUp(web).blocks, rights(web)], ["https://rates-210987654321.us-central1.run.app", [], []]);
+});
+
+test("nothing is granted on a service that cloister does not place, and the header says what its owner grants and what a call of it needs", async (t) => {
+  const { store, prices, stock } = await lowered(t);
+  const says = (file, caller, label) => {
+    assert.ok(headerOf(file).includes(`\n  - from the owner of ${label}: roles/run.invoker on it for google_service_account.${caller}.member, unless anyone may call it\n`), headerOf(file));
+    for (const block of file.blocks) assert.doesNotMatch(JSON.stringify([block.labels, block.args.name]), /rates"?$/);
+  };
+  says(store, "store", 'Cloud Run service "rates" in us-central1 of project "other-project"');
+  says(prices, "prices", 'Cloud Run service "rates" in us-central1 of the project whose number is 210987654321');
+  const sends = (file) => /^Cloud Run answers 403 .*\n(account's with each call of .*:)\n.*\n(.*)$/m.exec(headerOf(file)).slice(1);
+  assert.deepEqual(sends(store), ['account\'s with each call of the service "rates":', "A service that anyone may call asks for none."]);
+  assert.deepEqual(sends(prices), ['account\'s with each call of "stock" and the service "rates":', "A service that anyone may call asks for none."]);
+  assert.deepEqual(sends(stock), ['account\'s with each call of "prices":', ""]);
+  const network = /^cluster\.toml does not say from where the service "rates" may be reached\. One whose ingress is\ninternal takes only what comes by a network that it counts as its own\. A call of such a one needs\na vpc_access here, with egress = "ALL_TRAFFIC" and a subnetwork of that network:\nhttps:\/\/docs\.cloud\.google\.com\/run\/docs\/securing\/ingress$/m;
+  const nowhere = /^Nothing here keeps its program from hosts outside, and cluster\.toml does not say that it calls any other\n\(ADR-0078 §10\)\.$/m;
+  for (const file of [store, prices]) for (const said of [network, nowhere]) assert.match(headerOf(file), said);
+  for (const said of [network, nowhere]) assert.doesNotMatch(headerOf(stock), said);
+  // It may be anyone's network, so none is written for it.
+  assert.deepEqual(blockIn(service(store), "template").blocks.map((b) => b.type), ["containers"]);
+});
+
 test("a bundle may call each one that cluster.toml has it call, and no other", async (t) => {
   const grants = (file) => file.blocks.filter((b) => b.labels[0] === "google_cloud_run_v2_service_iam_member").map((b) => ({ label: b.labels[1], note: b.note, ...b.args }));
   const files = await lowered(t);
@@ -309,16 +367,16 @@ test("a bundle may call each one that cluster.toml has it call, and no other", a
 });
 
 test("a bundle that calls a service inside the project's network sends all by it, and is told what its program and that network need", async (t) => {
-  const { web, store, sweep } = await lowered(t);
+  const { web, store, orders, sweep } = await lowered(t);
   const access = blockIn(service(web), "template", "vpc_access");
   assert.deepEqual([access.note, access.args, blockIn(access, "network_interfaces").args], [['"store" answers only what comes by the project\'s network.'], { egress: "ALL_TRAFFIC" }, { subnetwork: ref("var.subnetwork") }]);
   assert.deepEqual(blockIn(service(store), "template").blocks.map((b) => b.type), ["containers"]);
   assert.match(headerOf(web), /^Cloud Run answers 403 to a call that carries no ID token, so its program sends one of this\naccount's with each call of "store":\nhttps:\/\/docs\.cloud\.google\.com\/run\/docs\/authenticating\/service-to-service$/m);
   assert.match(headerOf(sweep), /^account's with each call of "store" and "ledger":$/m);
   assert.match(headerOf(web), /^It calls hosts outside \(outside = "any"\), and all that it sends leaves by that subnetwork, so its\nnetwork needs a way out, such as a Cloud NAT gateway\.$/m);
-  for (const file of [store, sweep]) assert.match(headerOf(file), /^Nothing here keeps its program from hosts outside, and cluster\.toml does not say that it calls any\n\(ADR-0078 §10\)\.$/m);
+  for (const file of [orders, sweep]) assert.match(headerOf(file), /^Nothing here keeps its program from hosts outside, and cluster\.toml does not say that it calls any\n\(ADR-0078 §10\)\.$/m);
   for (const file of [web, sweep]) assert.match(headerOf(file), /^ {2}- var\.subnetwork: a subnetwork of that region with Private Google Access$/m);
-  assert.doesNotMatch(headerOf(store), /subnetwork/);
+  assert.doesNotMatch(headerOf(store), /var\.subnetwork/);
 });
 
 test("a program dials a database at the address that the module has for it, by the network that has it", async (t) => {
@@ -401,7 +459,7 @@ test("its resources have the bundle's own name, and the service, its account and
     Object.assign(placement(doc, "3rd-stock"), { name: "stock" });
     doc.connections.find((c) => c.from === "stock").from = "3rd-stock";
     target(doc, "prices", "stock").bundle = "3rd-stock";
-    doc.connections.find((c) => c.from === "prices").targets = [target(doc, "prices", "stock")];
+    doc.connections.find((c) => c.from === "prices" && c.name === "stock").targets = [target(doc, "prices", "stock")];
   });
   assert.deepEqual(resourceIn(files.store, "google_service_account", "store").args, { account_id: "the-one-and-only-stor-77747ad4", display_name: "the-one-and-only-store-of-the-shop" });
   assert.equal(service(files.store).args.name, "the-one-and-only-store-of-the-shop");
@@ -435,7 +493,7 @@ test("the variables that Cloud Run sets are the ones `inspect` knows as the plat
 test("the same cluster.toml is lowered for a kind cluster, and only the addresses differ: each text, each limit and the image are the same", async (t) => {
   const root = exampleIn(t);
   const { written } = await lowerDir({ root, env: "local" });
-  assert.deepEqual(written, ["store", "web", "prices", "stock", "ledger", "orders", "postgres", "sweep"].map((name) => `kind/${name}.yaml`));
+  assert.deepEqual(written, ["store", "web", "prices", "stock", "ledger", "rates", "orders", "postgres", "sweep"].map((name) => `kind/${name}.yaml`));
   const there = await lowered(t);
   for (const name of ["store", "web", "prices", "stock", "orders", "sweep"]) {
     const pod = objectsIn(readFileSync(join(root, `kind/${name}.yaml`), "utf8")).find((o) => o.spec?.template).spec.template.spec.containers[0];
@@ -444,7 +502,8 @@ test("the same cluster.toml is lowered for a kind cluster, and only the addresse
       .replace(/http:\/\/([a-z]+)\.\1\.svc\.cluster\.local:\d+/, "<$1's URL>").replace(/([a-z]+)\.\1\.svc\.cluster\.local(:\d+)?/, (_all, a, port) => `<${a}'s ${port ? "address" : "host"}>`);
     const maskedCloud = (text) => text.replace(/⟨google_cloud_run_v2_service\.([a-z]+)\.uri⟩|https:\/\/(?:shop-)?([a-z]+)-⟨data\.google_project\.[a-z]+\.number⟩\.⟨var\.region⟩\.run\.app/, (_all, a, b) => `<${a ?? b}'s URL>`)
       .replace(/⟨trimprefix\(google_cloud_run_v2_service\.([a-z]+)\.uri, "https:\/\/"\)⟩:443|([a-z]+)-⟨data\.google_project\.[a-z]+\.number⟩\.⟨var\.region⟩\.run\.app:443/, (_all, a, b) => `<${a ?? b}'s address>`)
-      .replace(/⟨local\.cloud_sql_hosts\["example-project:us-central1:orders"\]⟩(:5432)?/, (_all, port) => `<postgres's ${port ? "address" : "host"}>`);
+      .replace(/⟨local\.cloud_sql_hosts\["example-project:us-central1:orders"\]⟩(:5432)?/, (_all, port) => `<postgres's ${port ? "address" : "host"}>`)
+      .replace(/(https:\/\/)?rates-(?:210987654321|⟨data\.google_project\.store_other-project\.number⟩)\.us-central1\.run\.app/, (_all, scheme) => `<rates's ${scheme ? "URL" : "host"}>`);
     assert.deepEqual((cloud.args.args ?? []).map(maskedCloud), (pod.args ?? []).map(masked), name);
     assert.deepEqual(cloud.args.command, pod.command, name);
     const sent = variables(cloud);
@@ -493,7 +552,7 @@ test("every field that a bundle may declare is written, said in the header, or r
       doc.connections = doc.connections.filter((c) => c.from !== "sweep");
     }, /^resource "google_cloud_run_v2_job" "store" \{$/m),
     outside: async () => {
-      const open = /^# Nothing here keeps its program from hosts outside, and cluster\.toml does not say that it calls any\n# \(ADR-0078 §10\)\.$/m;
+      const open = /^# Nothing here keeps its program from hosts outside, and cluster\.toml does not say that it calls any other\n# \(ADR-0078 §10\)\.$/m;
       assert.match(await text(), open);
       assert.doesNotMatch(await text(store((own) => { own.outside = "any"; })), open);
     },
