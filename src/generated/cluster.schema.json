@@ -629,15 +629,16 @@
     },
     "ConnectionTarget": {
       "type": "object",
-      "description": "What answers a connection in one environment: a bundle's port, a Kubernetes Service cloister does not place, or a database that Cloud SQL runs.",
+      "description": "What answers a connection in one environment: a bundle's port, or what cloister does not place: a Kubernetes Service, a database that Cloud SQL runs, or a service on Cloud Run.",
       "properties": {
         "env": { "type": "string", "description": "The environment, for example 'local'. Unique within a connection." },
         "bundle": { "type": "string", "description": "The target bundle. Never the connection's own from bundle. Empty when the target is no bundle's." },
         "port": { "type": "string", "description": "The name of a port on the target bundle whose expose is not 'none'. Empty when the target is no bundle's." },
         "kubernetesService": { "$ref": "#/$defs/KubernetesServiceTarget", "description": "A Kubernetes Service cloister does not place, in place of bundle and port. Only a bundle placed kubernetes or knative in this env may name one.", "default": { "name": "", "namespace": "", "port": 0 } },
-        "cloudSql": { "$ref": "#/$defs/CloudSqlTarget", "description": "A database that Cloud SQL runs, in place of bundle and port. Only a bundle placed cloudRun in this env may name one.", "default": { "instance": "", "port": 0 } }
+        "cloudSql": { "$ref": "#/$defs/CloudSqlTarget", "description": "A database that Cloud SQL runs, in place of bundle and port. Only a bundle placed cloudRun in this env may name one.", "default": { "instance": "", "port": 0 } },
+        "cloudRun": { "$ref": "#/$defs/CloudRunTarget", "description": "A service on Cloud Run that cloister does not place, in place of bundle and port. Only a bundle placed cloudRun in this env may name one.", "default": { "name": "", "region": "", "project": "" } }
       },
-      "required": ["env", "bundle", "port", "kubernetesService", "cloudSql"],
+      "required": ["env", "bundle", "port", "kubernetesService", "cloudSql", "cloudRun"],
       "additionalProperties": false
     },
     "KubernetesServiceTarget": {
@@ -659,6 +660,17 @@
         "port": { "type": "integer", "minimum": 0, "description": "The port a caller dials, 1-65535: 5432 of PostgreSQL, 3306 of MySQL." }
       },
       "required": ["instance", "port"],
+      "additionalProperties": false
+    },
+    "CloudRunTarget": {
+      "type": "object",
+      "description": "A service on Cloud Run that cloister does not place: its name, its region and its project.",
+      "properties": {
+        "name": { "type": "string", "description": "The service's name." },
+        "region": { "type": "string", "description": "The region it runs in, for example 'us-central1'." },
+        "project": { "type": "string", "description": "The project it is in, by its ID or its number." }
+      },
+      "required": ["name", "region", "project"],
       "additionalProperties": false
     },
     "InspectCrd": {

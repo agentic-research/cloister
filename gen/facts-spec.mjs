@@ -64,15 +64,33 @@ import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const REGISTRY = "registry.opentofu.org/";
 
-function projectAttributes(attributes) {
+/** What is left of each of `paths` that walks through `name`, past it. */
+const past = (paths, name) => paths.filter((p) => p[0] === name).map((p) => p.slice(1));
+
+/** Whether a type is an object, or a list, a set or a map of them. */
+const holdsObject = (type) => Array.isArray(type) && (type[0] === "object" || holdsObject(type[1]));
+
+/** Whether an attribute of `type`, `paths` of which walk through it, is one that is projected. */
+const projected = (type, paths) => !holdsObject(type) || paths.length > 0;
+
+/** `type`, without each object in it that no mapped path walks through. */
+function projectType(type, paths) {
+  if (!Array.isArray(type)) return type;
+  const [kind, of] = type;
+  if (kind !== "object") return [kind, projectType(of, paths)];
+  return [kind, Object.fromEntries(Object.entries(of).filter(([name, inner]) => projected(inner, past(paths, name))).map(([name, inner]) => [name, projectType(inner, past(paths, name))]))];
+}
+
+function projectAttributes(attributes, paths) {
   const out = {};
   for (const [name, attr] of Object.entries(attributes ?? {})) {
     const entry = { sensitive: attr.sensitive === true };
     if (attr.nested_type) {
       entry.nesting_mode = attr.nested_type.nesting_mode;
-      entry.attributes = projectAttributes(attr.nested_type.attributes);
+      entry.attributes = projectAttributes(attr.nested_type.attributes, past(paths, name));
     } else {
-      entry.type = attr.type;
+      if (!projected(attr.type, past(paths, name))) continue;
+      entry.type = projectType(attr.type, past(paths, name));
     }
     out[name] = entry;
   }
@@ -82,26 +100,24 @@ function projectAttributes(attributes) {
 /**
  * A block's attributes, plus the nested BLOCKS a mapped path walks through.
  *
- * A provider declares structure two ways. A nested attribute
+ * A provider declares structure three ways. A nested attribute
  * (`nested_type`) sits among the attributes and is always projected. A nested
  * block (`block_types`: a Cloud Run service's `template`, its `containers`,
  * their `env`) sits beside them, and a resource can have dozens. Only the
  * blocks on a path the mapping names are projected, each with all of its
  * attributes, so the spec holds what the mapping can read and not the whole
  * resource. A block is written like a nested attribute, which is how the
- * mapping validator already walks one.
+ * mapping validator already walks one. And what the provider itself fills in, as
+ * all that a data source gives, is an attribute typed as an object or a list of
+ * them, which is projected as a block is.
  */
 function projectBlock(block, paths) {
-  const out = projectAttributes(block.attributes);
+  const out = projectAttributes(block.attributes, paths);
   for (const [name, nested] of Object.entries(block.block_types ?? {})) {
-    const through = paths.filter((p) => p[0] === name);
+    const through = past(paths, name);
     if (through.length === 0) continue;
     if (Object.hasOwn(out, name)) throw new Error(`"${name}" is both an attribute and a block`);
-    out[name] = {
-      sensitive: false,
-      nesting_mode: nested.nesting_mode,
-      attributes: projectBlock(nested.block, through.map((p) => p.slice(1)).filter((p) => p.length > 0)),
-    };
+    out[name] = { sensitive: false, nesting_mode: nested.nesting_mode, attributes: projectBlock(nested.block, through) };
   }
   return out;
 }

@@ -90,7 +90,7 @@ test("a v2 service is dialled at any of its URLs, not only its main one", () => 
     urls: ["https://reconciler-1111111111-uc.a.run.app", "https://reconciler-111111111111.us-central1.run.app"],
   });
   const caller = v2("workqueue", {}, [{ name: "RECONCILER_URL", value: "https://reconciler-111111111111.us-central1.run.app" }]);
-  const dials = (doc) => workloads(doc).find((w) => w.name === "workqueue").dials.map((d) => d.cloudRun ?? d.to);
+  const dials = (doc) => workloads(doc).find((w) => w.name === "workqueue").dials.map((d) => d.to || d.cloudRun);
   assert.deepEqual(dials(state([target, caller])), ["reconciler"]);
   // Without urls, nothing shows whose the project's number in it is: it is the address of a service of that name, and not known to be this one's.
   const withoutUrls = structuredClone(target);

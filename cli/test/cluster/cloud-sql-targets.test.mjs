@@ -66,11 +66,12 @@ const prodOf = (doc) => connectionOf(doc).targets[1];
 
 test("a target that names a database is parsed as one, with no bundle and no port name", async () => {
   const { connections } = await parsed();
+  const cloudRun = { name: "", region: "", project: "" };
   assert.deepEqual(connections, [{
     from: "api", name: "db", appProtocol: "art.postgres", minStrength: "",
     targets: [
-      { env: "local", bundle: "postgres", port: "sql", kubernetesService: NO_SERVICE, cloudSql: NO_CLOUD_SQL },
-      { env: "prod", bundle: "", port: "", kubernetesService: NO_SERVICE, cloudSql: DATABASE },
+      { env: "local", bundle: "postgres", port: "sql", kubernetesService: NO_SERVICE, cloudSql: NO_CLOUD_SQL, cloudRun },
+      { env: "prod", bundle: "", port: "", kubernetesService: NO_SERVICE, cloudSql: DATABASE, cloudRun },
     ],
   }]);
   assert.deepEqual(connections[0].targets.map(cloudSqlOf), [NO_CLOUD_SQL, DATABASE]);
@@ -151,7 +152,7 @@ test("the connection speaks a database's wire: MySQL's, PostgreSQL's, or a vendo
 const target = (fields) => (doc) => Object.assign(prodOf(doc), fields);
 const instance = (name) => target({ cloudSql: { instance: name, port: 5432 } });
 const port = (number) => target({ cloudSql: { instance: DATABASE.instance, port: number } });
-const ONE_OF_THEM = "A target is a bundle's port, a Service cloister does not place (kubernetesService) or a database Cloud SQL runs (cloudSql), and exactly one of them";
+const ONE_OF_THEM = "A target is a bundle's port, a Service cloister does not place (kubernetesService), a database Cloud SQL runs (cloudSql) or a Cloud Run service cloister does not place (cloudRun), and exactly one of them";
 const AT = 'connection "db" (from "api") env "prod": ';
 const notAName = (name, why) => `cloudSql instance "${name}" ${why}. It is the instance's connection name, <project>:<region>:<instance>`;
 const THREE = "is not a project, a region and an instance, with a colon between each two";
@@ -196,7 +197,7 @@ test("only a bundle placed cloudRun may name a database, and each other placemen
 
 test("a target that names nothing is told each thing it may name", async () => {
   await assert.rejects(parsed((doc) => { delete prodOf(doc).cloudSql; }),
-    /env "prod": the target names no bundle\. Name a bundle and its port, a Service cloister does not place \(kubernetesService\) or a database Cloud SQL runs \(cloudSql\)/);
+    /env "prod": the target names no bundle\. Name a bundle and its port, a Service cloister does not place \(kubernetesService\), a database Cloud SQL runs \(cloudSql\) or a Cloud Run service cloister does not place \(cloudRun\)/);
 });
 
 test("two connections to one port of a database are one edge declared twice, and to another port they are not", async () => {

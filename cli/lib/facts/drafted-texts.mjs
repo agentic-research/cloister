@@ -5,11 +5,11 @@
 //
 // A bundle's args and an env row's value are one text for every environment, and
 // the address of what it calls is another in each. So where a text of the inputs
-// has the address of a drafted workload, or of a database Cloud SQL runs, the
-// draft has the connection to it there (`${CLOISTER_CONNECTION_ADDR_db}`,
-// ADR-0078 §5), and each placement writes its own address in. An address that no
-// connection gives stays the text it is, which is right in one environment, and
-// the draft says so.
+// has the address of a drafted workload, of a database Cloud SQL runs or of a
+// service on Cloud Run that none of them is, the draft has the connection to it
+// there (`${CLOISTER_CONNECTION_ADDR_db}`, ADR-0078 §5), and each placement
+// writes its own address in. An address that no connection gives stays the text
+// it is, which is right in one environment, and the draft says so.
 
 import { connectionToken } from "../cluster/connections.mjs";
 import { addressesIn, clusterService, tokenForm } from "../cluster/manifest-addresses.mjs";
@@ -23,13 +23,15 @@ const LIST = new Intl.ListFormat("en");
  * The texts of one workload, which is drafted from the placement `env`.
  *
  * `run` is what it is started with, and knows what an address reaches
- * (`reaches`, `isOwn`, `cloudRunAt`, `instanceAt`, `instancesIn`). `called` gives the bundle
- * that a workload is drafted as, by its name, and `connectionTo` the connection
- * drafted to one: `{name, appProtocol, port}`, where `port` is the number it is
- * dialled at in `env`, or undefined where none is drafted. `connectionToInstance`
- * gives the one to a database Cloud SQL runs.
+ * (`reaches`, `isOwn`, `cloudRunAt`, `instanceAt`, `instancesIn`). `called`
+ * gives the bundle that a workload is drafted as, by its name, and
+ * `connectionTo` the connection drafted to one: `{name, appProtocol, port}`,
+ * where `port` is the number it is dialled at in `env`, or undefined where none
+ * is drafted. `connectionToInstance` gives the one to a database Cloud SQL runs,
+ * and `connectionToService` the one to a service on Cloud Run that no workload
+ * of the inputs is.
  */
-export function draftedTexts({ run, env, called, connectionTo, connectionToInstance }) {
+export function draftedTexts({ run, env, called, connectionTo, connectionToInstance, connectionToService }) {
   /** What stands for `address`, which is `whose`, by the connection to it: as `standsFor`. */
   const byConnection = (address, whose, connection) => {
     if (connection === undefined) return { stays: `the address of ${whose}, which it has no drafted connection to` };
@@ -44,8 +46,8 @@ export function draftedTexts({ run, env, called, connectionTo, connectionToInsta
   /**
    * What stands for `address`, one of a text's (`addressesIn`), in a
    * declaration: a token of a connection, with the piece of the text it stands
-   * for; or `{stays}`, why it is left as it is; or null where it is the address
-   * of no workload, no Service and no database.
+   * for; or `{stays}`, why it is left as it is; or null where neither the inputs
+   * nor the address itself say what it is the address of.
    */
   const standsFor = (address) => {
     const instance = run.instanceAt(address.host);
@@ -56,7 +58,7 @@ export function draftedTexts({ run, env, called, connectionTo, connectionToInsta
       const named = clusterService(address.host);
       if (named !== null) return { stays: `an address of Service "${named.service}" in namespace "${named.namespace}", and these inputs do not show which workload answers there` };
       const service = run.cloudRunAt(`http://${address.host}`);
-      return service === null ? null : { stays: `an address of ${cloudRunCalled(service)}, which these inputs do not show to be one of theirs` };
+      return service && byConnection(address, cloudRunCalled(service), connectionToService(service));
     }
     const bundle = `"${called(to)}"`;
     // Not every platform's workload answers to its name with the root's dot.

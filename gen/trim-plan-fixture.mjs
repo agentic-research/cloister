@@ -10,7 +10,8 @@
 //     `values`), each with only what is at a path the mapping reads or on the
 //     way to one (a list, or the block around an attribute), and the same of
 //     its sensitive_values; and so of the data sources that a mapping reads,
-//     which a plan has in `prior_state`;
+//     which a plan has in `prior_state`, or, where one waits for the apply,
+//     among its planned values;
 //   - of a plan, resource_changes for those addresses, with only
 //     `change.after_unknown`, reduced to the same paths: it says which of them
 //     the plan knows only after apply, and the importer refuses a plan without
@@ -99,7 +100,7 @@ export function trimmed(document) {
     ...(module.resources ?? []).flatMap((r) => {
       const read = modes.includes(r.mode) ? reads(r) : undefined;
       if (!read) return [];
-      if (r.mode === "managed") kept.set(r.address, read);
+      kept.set(r.address, read);
       return [{
         address: r.address, mode: r.mode, type: r.type, name: r.name, provider_name: r.provider_name,
         values: onTheWay(r.values, read.values),
@@ -113,13 +114,13 @@ export function trimmed(document) {
   if (!document.planned_values) {
     return sortKeys({ format_version: document.format_version, values: rooted(walk(document.values.root_module, ["managed", "data"])) });
   }
-  const resources = walk(document.planned_values.root_module, ["managed"]);
+  const resources = walk(document.planned_values.root_module, ["managed", "data"]);
   const lookups = walk(document.prior_state?.values?.root_module ?? {}, ["data"]);
   const changes = document.resource_changes
     .filter((c) => kept.has(c.address) && !Object.hasOwn(c, "deposed"))
     .map((c) => ({ address: c.address, mode: c.mode, type: c.type, name: c.name, change: { after_unknown: onTheWay(c.change.after_unknown, kept.get(c.address).values) } }));
   const configuration = (document.configuration.root_module.resources ?? [])
-    .filter((r) => kept.has(r.address))
+    .filter((r) => r.mode !== "data" && kept.has(r.address))
     .map((r) => ({ address: r.address, type: r.type, name: r.name, expressions: configured(r.expressions, kept.get(r.address)) }));
   const ofItself = ["errored", "complete"].filter((key) => Object.hasOwn(document, key)).map((key) => [key, document[key]]);
   return sortKeys({

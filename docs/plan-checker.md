@@ -254,9 +254,9 @@ apply, and the finding says that the number is missing.
 
 An address of another service than a variable is bound to is `contradicted`, and
 so is one of a service with the same name in another region or another project.
-A service that is not in the plan is listed with what dials it, and not judged:
-another configuration may make it, and `cluster.toml` has no way to declare it
-yet. An address with a traffic tag (`<tag>---<service>-…`) is not read.
+One of a service that is not in the plan is of [one that another configuration
+makes](#a-service-that-another-configuration-makes). An address with a traffic
+tag (`<tag>---<service>-…`) is not read.
 
 The full name of a secret may have the number of its project in it too:
 `projects/<number>/secrets/<id>`. Where the plan shows whose number it is, that
@@ -323,6 +323,74 @@ A draft writes the connection where the plan gives the instance's whole
 connection name and what it runs. Where it writes none, the draft's header says
 why, and what to write by hand. That is so of a plan that makes an instance
 whose configuration states no region.
+
+## A service that another configuration makes
+
+A program may call a service on Cloud Run that another team's Terraform makes.
+No bundle is that service, so the connection names it by its name, its region
+and its project. In each other environment the connection names what stands in
+for it:
+
+```toml
+[[connections]]
+from = "orders"
+name = "rates"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "dev"
+bundle = "rates-stand-in"
+port = "http"
+
+[[connections.targets]]
+env = "prod"
+
+[connections.targets.cloudRun]
+name = "rates"
+region = "us-central1"
+project = "other-project"
+```
+
+The project goes by its ID or its number. So far only a bundle placed `cloudRun`
+in that environment may have such a target, and `cloister cluster lower` writes
+no file for a bundle that has one yet: [describe that service
+yourself](deployment/cloud-run.md#a-service-you-describe-yourself).
+
+What the program is given names the connection, and is declared once:
+
+```toml
+[[bundles.external.env]]
+name = "RATES_URL"
+connection = "rates"
+```
+
+The connection is `evidenced` where the plan gives the program an address of the
+service, if [its calls get there](#whether-a-call-gets-there). The address that
+[has its project's number](#the-address-of-a-cloud-run-service) says which
+service it is of. The other one does where the configuration looks the service
+up:
+
+```hcl
+data "google_cloud_run_v2_service" "rates" {
+  project  = "other-project"
+  name     = "rates"
+  location = "us-central1"
+}
+```
+
+Such a lookup also shows whose number that is, and the service's ingress.
+Without it the plan may have the number alone. The connection is `unknown` then,
+and the finding gives the number, which `cluster.toml` can name the project by.
+
+A lookup that depends on something the plan makes waits for the apply, and shows
+no address before. The connection is `evidenced` by what the configuration takes
+of the lookup, where that says its `project`.
+
+Another service's address is `contradicted`, and so is that of a service with
+the same name in another region or another project. A call to a service that no
+connection reaches is `undeclared`. A draft writes the connection for each such
+call, and names it in the program's settings in place of the address. It takes
+`art.http` for what the service speaks, and its header says so: check it.
 
 ## Whether a call gets there
 

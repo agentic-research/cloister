@@ -1378,7 +1378,7 @@
     },
     "ConnectionTarget": {
       "type": "object",
-      "description": "What answers a connection in one environment: a bundle's port, a Kubernetes Service cloister does not place, or a database that Cloud SQL runs.",
+      "description": "What answers a connection in one environment: a bundle's port, or what cloister does not place: a Kubernetes Service, a database that Cloud SQL runs, or a service on Cloud Run.",
       "additionalProperties": false,
       "properties": {
         "env": {
@@ -1408,6 +1408,15 @@
           "default": {
             "instance": "",
             "port": 0
+          }
+        },
+        "cloudRun": {
+          "$ref": "#/$defs/CloudRunTarget",
+          "description": "A service on Cloud Run that cloister does not place, in place of bundle and port. Only a bundle placed cloudRun in this env may name one.",
+          "default": {
+            "name": "",
+            "region": "",
+            "project": ""
           }
         }
       }
@@ -1445,6 +1454,25 @@
           "type": "integer",
           "minimum": 0,
           "description": "The port a caller dials, 1-65535: 5432 of PostgreSQL, 3306 of MySQL."
+        }
+      }
+    },
+    "CloudRunTarget": {
+      "type": "object",
+      "description": "A service on Cloud Run that cloister does not place: its name, its region and its project.",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The service's name."
+        },
+        "region": {
+          "type": "string",
+          "description": "The region it runs in, for example 'us-central1'."
+        },
+        "project": {
+          "type": "string",
+          "description": "The project it is in, by its ID or its number."
         }
       }
     },

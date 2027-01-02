@@ -78,7 +78,9 @@ const check = (doc, cluster) => buildReport(importFacts(doc), cluster, { env: "p
 const variablesOf = (report, bundle) => Object.fromEntries(report.findings.filter(({ value }) => value?.bundle === bundle && value.field === "env").map(({ kind, value, matched, reason }) => [value.name, [kind, matched ?? reason]]));
 /** What is found of each connection: [kind, where it is dialled or why]. */
 const connectionsOf = (report) => Object.fromEntries(report.findings.filter(({ connection }) => connection).map(({ kind, connection, dial, reason }) => [`${connection.from} → ${connection.to}`, [kind, dial ? dial.where : reason]]));
-const dialsOf = (report, name) => report.sections.flatMap((s) => s.resources).find((r) => r.name === name && r.dials.length > 0)?.dials.map(({ to, where, cloudRun }) => [cloudRun ?? to, where]) ?? [];
+/** Each call that cluster.toml does not declare: [who makes it, where it is given the address, why]. */
+const undeclaredOf = (report) => report.findings.filter(({ kind, dial }) => kind === "undeclared" && dial).map(({ from, dial, reason }) => [from, dial.where, reason]);
+const dialsOf = (report, name) => report.sections.flatMap((s) => s.resources).find((r) => r.name === name && r.dials.length > 0)?.dials.map(({ to, where, cloudRun }) => [to || cloudRun, where]) ?? [];
 
 /** A service, as a message names it. */
 const service = (name, { in: region = "us-central1", of = 'project "example-project"' } = {}) => `the Cloud Run service "${name}" in ${region} of ${of}`;
@@ -102,8 +104,8 @@ const CALLER = {
   TAGGED: [{ connection: "server" }, unwhole("server")],
   NUMBERED: [{ connection: "shop-2" }, reached("shop-2")],
   FIRST_VERSION: [{ connection: "first" }, reached("first")],
-  // The other address of a service that another configuration makes, as this one read it.
-  READ: [{ connection: "ledger" }, unwhole("ledger")],
+  // The other address of a service that another configuration makes, as this one looked it up.
+  READ: [{ connection: "ledger" }, unnamed("ledger")],
   READ_BY_NUMBER: [{ connection: "ledger" }, unnamed("ledger")],
   ITSELF: [{ connection: "server" }, another(service("caller"), service("server"))],
   LATE: [{ connection: "late" }, unnamed("late"), { later: reached("late") }],
@@ -132,7 +134,7 @@ test("a program given a Cloud Run address is held to the service it names, in a 
     "caller → server": ["evidenced", "env BY_DATA"],
     "caller → shop-2": ["evidenced", "env NUMBERED"],
     "caller → first": ["evidenced", "env FIRST_VERSION"],
-    "caller → ledger": ["unknown", dials("ledger", "env READ_BY_NUMBER")],
+    "caller → ledger": ["unknown", dials("ledger", "env READ")],
     "caller → late": ["unknown", dials("late", "env LATE")],
     "nightly → server": ["evidenced", "env SERVER"],
     "late → server": ["unknown", 'no workload named "late" in these inputs'],
@@ -147,8 +149,8 @@ test("a program given a Cloud Run address is held to the service it names, in a 
     assert.deepEqual(connectionsOf(report), { ...edges, ...(document === "later" ? late : {}) }, document);
     // An argument is held to it as a variable is.
     assert.ok(report.findings.some(({ kind, value }) => kind === "evidenced" && value?.bundle === "caller" && value.field === "command"), document);
-    // What it dials and cluster.toml has no way to declare is listed, and not judged.
-    assert.deepEqual(report.findings.filter(({ kind, dial }) => kind === "undeclared" && dial), [], document);
+    // A call to another service of a bundle's name is none to the bundle, and no connection is to that one.
+    assert.deepEqual(undeclaredOf(report), ["OTHER_PROJECT", "OTHER_REGION", "UNKNOWN_PROJECT"].map((name) => ["caller", `env ${name}`, "declares no such connection"]), document);
   }
 });
 
@@ -163,7 +165,7 @@ test("an address says which service is dialled, whether or not these inputs have
     ["shop-2", "env NUMBERED"],
     [{ name: "server", region, project: { id: "other-project", number: "210987654321" } }, "env OTHER_PROJECT"],
     [{ name: "server", region: "europe-west1", project }, "env OTHER_REGION"],
-    [{ name: "ledger", region, project }, "env READ_BY_NUMBER"],
+    [{ name: "ledger", region, project }, "env READ"],
     [{ name: "server", region, project: { id: "", number: "555555555555" } }, "env UNKNOWN_PROJECT"],
   ]);
   for (const line of [
@@ -192,6 +194,8 @@ test("where a plan shows no project's number, what it does not show is said, and
   assert.deepEqual(edges["nightly → server"], ["unknown", `"nightly" dials ${may("server").replace(", which", () => " (env SERVER), which")}`]);
   // The configuration takes one address from the service itself, which says more than the one that may be its.
   assert.deepEqual(edges["caller → server"], ["evidenced", "env BY_URI"]);
+  // Another that may be its all the same is not called undeclared, nor is the caller's own, or one that no workload here is called.
+  assert.deepEqual(undeclaredOf(report), [["caller", "env OTHER_REGION", "declares no such connection"]]);
   // One that two variables and an argument name is listed once, where it is dialled first.
   const dialled = dialsOf(report, "caller").filter(([to]) => to.name === "server" && to.region === "us-central1" && to.project.number === "123456789012");
   assert.deepEqual(dialled.map(([, where]) => where), ["env BY_DATA"]);
@@ -204,6 +208,8 @@ test("where a plan shows no project's number, what it does not show is said, and
   assert.deepEqual(variablesOf(check(unread(ADDRESSES.state()), cluster), "caller"), {
     ...foundOf(CALLER, "state"),
     OTHER_PROJECT: another(service("server", { of: "the project whose number is 210987654321" }), `${service("server")}, whose number is 123456789012`),
+    // Whose the other address of a service is, only what has the service says.
+    READ: unwhole("ledger"),
   });
   // So does a later plan, for a service that is not made yet too.
   const later = check(unread(ADDRESSES.later()), cluster);
@@ -267,6 +273,17 @@ test("a service whose region or project these inputs do not give may be the one 
   shownOf(region, "google_cloud_run_v2_service.server").values.location = "global";
   givenIn(region, "BY_DATA").value = "https://server-123456789012..run.app";
   assert.deepEqual(variablesOf(check(region, cluster), "caller").BY_DATA, unwhole("server"));
+  // What no region and no service is called says nothing in an address.
+  for (const host of ["server-123456789012.global", "2-server-123456789012.us-central1", `${"s".repeat(50)}-123456789012.us-central1`]) {
+    const doc = ADDRESSES.plan();
+    givenIn(doc, "BY_DATA").value = `https://${host}.run.app`;
+    assert.deepEqual(variablesOf(check(doc, cluster), "caller").BY_DATA, unwhole("server"), host);
+  }
+  // Each of two that the inputs know by their projects' numbers alone is called by its own, once.
+  const numbered = ADDRESSES.plan();
+  shownOf(numbered, "google_cloud_run_v2_service.server").values.project = "444444444444";
+  const by = (number) => service("server", { of: `the project whose number is ${number}` });
+  assert.deepEqual(variablesOf(check(numbered, cluster), "caller").UNKNOWN_PROJECT, another(by("555555555555"), by("444444444444")));
   // So is what the inputs call by the bundle's name and is no service.
   const job = without(ADDRESSES.plan(), "google_cloud_run_v2_service.server");
   shownOf(job, "google_cloud_run_v2_job.nightly").values.name = "server";
@@ -281,6 +298,15 @@ test("a service whose region or project these inputs do not give may be the one 
   const found = variablesOf(check(state, cluster), "caller");
   assert.deepEqual(found.OTHER_PROJECT, reached("server"));
   assert.deepEqual(found.NUMBERED, ["unknown", `it is the address of ${service("shop-2")}, which may be "shop-2": these inputs do not give its project`]);
+});
+
+test("a project whose lookup waits for the apply goes by the number that the address of a service here shows", async () => {
+  // In a later plan "late" is not made yet, and the address it is to have follows from what the others' show.
+  const doc = unread(ADDRESSES.later());
+  const lookup = { address: "data.google_project.here", mode: "data", type: "google_project", name: "here" };
+  rootOf(doc).resources.push({ ...lookup, provider_name: "registry.opentofu.org/hashicorp/google", values: { project_id: "example-project" }, sensitive_values: {} });
+  doc.resource_changes.push({ ...lookup, change: { after_unknown: { name: true, number: true } } });
+  assert.deepEqual(variablesOf(check(doc, await clusterOf(SHOP, CALLS)), "caller").LATE, reached("late"));
 });
 
 test("an address that two resources have is no one's", async () => {
@@ -324,23 +350,21 @@ test("a first-version service is dialled at the address its state gives it", () 
 
 test("a data source is read where a mapping names its type, from what a plan has read or a state holds", () => {
   const looked = (doc) => importFacts(doc).facts.filter((f) => f.address.startsWith("data.")).map(({ address, name, attrs }) => [address, name, attrs.number]);
-  const both = [["data.google_project.other", "other-project", "210987654321"], ["data.google_project.this", "example-project", "123456789012"]];
-  for (const [document, doc] of Object.entries(ADDRESSES)) assert.deepEqual(looked(doc()), both, document);
+  const all = [["data.google_cloud_run_v2_service.ledger", "ledger", undefined], ["data.google_project.other", "other-project", "210987654321"], ["data.google_project.this", "example-project", "123456789012"]];
+  for (const [document, doc] of Object.entries(ADDRESSES)) assert.deepEqual(looked(doc()), all, document);
   // In a module too, and what no mapping names is neither read nor counted as left out: it is not this configuration's.
-  // Nor is a service that it looked up one of its own.
   for (const document of ["plan", "state"]) {
     const doc = ADDRESSES[document]();
     const module = document === "plan" ? doc.prior_state.values.root_module : doc.values.root_module;
-    const [other, self] = module.resources.filter(({ mode }) => mode === "data");
+    const [other, self] = module.resources.filter(({ type }) => type === "google_project");
     module.resources = module.resources.filter((r) => r !== other);
     other.address = "module.names.data.google_project.other";
     module.child_modules = [{ address: "module.names", resources: [other] }];
     module.resources.push(
       { ...self, address: "data.google_secret_manager_secret.pin", type: "google_secret_manager_secret", values: { id: "projects/example-project/secrets/pin" } },
-      { ...self, address: "data.google_cloud_run_v2_service.ledger", type: "google_cloud_run_v2_service", values: { name: "ledger", location: "us-central1", project: "example-project" } },
     );
     const { facts, skipped } = importFacts(doc);
-    assert.deepEqual(facts.map((f) => f.address).filter((address) => address.includes("data.")).sort(), ["data.google_project.this", "module.names.data.google_project.other"], document);
+    assert.deepEqual(facts.map((f) => f.address).filter((address) => address.includes("data.")).sort(), ["data.google_cloud_run_v2_service.ledger", "data.google_project.this", "module.names.data.google_project.other"], document);
     assert.deepEqual(skipped, {}, document);
   }
   // A plan has what there was before it beside what it looked up, and no resource is read there.
@@ -351,7 +375,7 @@ test("a data source is read where a mapping names its type, from what a plan has
   // One the document marks sensitive is withheld, as any attribute is.
   const marked = ADDRESSES.plan();
   for (const r of marked.prior_state.values.root_module.resources) r.sensitive_values = { number: true };
-  assert.deepEqual(looked(marked).map(([, , number]) => number), [undefined, undefined]);
+  assert.deepEqual(looked(marked).map(([, , number]) => number), [undefined, undefined, undefined]);
 });
 
 // ── a draft ─────────────────────────────────────────────────────────────────
@@ -371,40 +395,41 @@ function draftOf(doc) {
 
 test("a draft connects what an address names, and says what it does not know of one", () => {
   const plan = draftOf(ADDRESSES.plan());
-  assert.deepEqual(plan.connections, ["caller → first", "caller → server", "caller → shop-2", "nightly → server", "server → caller"]);
+  assert.deepEqual(plan.connections, ["caller → first", "caller → late", "caller → ledger", "caller → server", "caller → shop-2", "nightly → server", "server → caller"]);
   assert.deepEqual(plan.env("caller"), {
     BY_DATA: { connection: "server" },
     BY_VAR: { connection: "server", path: "/v1" },
     BY_URI: { connection: "server" },
     FIRST_VERSION: { connection: "first" },
     NUMBERED: { connection: "shop-2" },
+    READ: { value: "${CLOISTER_CONNECTION_URL_ledger}" },
+    READ_BY_NUMBER: { value: "${CLOISTER_CONNECTION_URL_ledger}" },
+    LATE: { value: "${CLOISTER_CONNECTION_URL_late}" },
     PIN,
     PIN_BY_NUMBER: PIN,
   });
   assert.deepEqual(plan.args("caller"), ["--server=${CLOISTER_CONNECTION_ADDR_server}", "--last"]);
   const notDrafted = (notes) => notes.filter((note) => /^[a-z0-9-]+ → /.test(note));
-  const theirs = "is not drafted: these inputs do not show it to be one of theirs";
+  // A connection goes by the service's name, and "caller" has one of that name: what its operator is to write is said.
+  const named = (cloudRun) => `is not drafted: "caller" has a connection named "server". Write it by hand: a connection named "<a name>" with appProtocol = "art.http", whose target for env = "prod" has cloudRun = { ${cloudRun} }, and \${CLOISTER_CONNECTION_URL_<a name>} where the program is given its address`;
   assert.deepEqual(notDrafted(plan.notes), [
-    `caller → ${service("late")} (env LATE) ${theirs}`,
-    `caller → ${service("server", { of: 'project "other-project"' })} (env OTHER_PROJECT) ${theirs}`,
-    `caller → ${service("server", { in: "europe-west1" })} (env OTHER_REGION) ${theirs}`,
-    `caller → ${service("ledger")} (env READ_BY_NUMBER) ${theirs}`,
-    `caller → ${service("server", { of: "the project whose number is 555555555555" })} (env UNKNOWN_PROJECT) ${theirs}`,
+    `caller → ${service("server", { of: 'project "other-project"' })} (env OTHER_PROJECT) ${named('name = "server", region = "us-central1", project = "other-project"')}`,
+    `caller → ${service("server", { in: "europe-west1" })} (env OTHER_REGION) ${named('name = "server", region = "europe-west1", project = "example-project"')}`,
+    `caller → ${service("server", { of: "the project whose number is 555555555555" })} (env UNKNOWN_PROJECT) ${named('name = "server", region = "us-central1", project = "555555555555"')}`,
   ]);
 
   // Where the project's number is not shown, it says what would settle it, and what to write.
   const blind = draftOf(unread(ADDRESSES.plan()));
   const may = (name) => `it may be "${name}", and these inputs do not give the number of project "example-project". If it is, declare a connection to "${name}", and name it where the program is given the address`;
-  assert.deepEqual(blind.connections, ["caller → server"]);
+  assert.deepEqual(blind.connections, ["caller → late", "caller → ledger", "caller → server"]);
   const said = notDrafted(blind.notes);
   for (const note of [
     `server → ${service("caller", { of: NUMBER })} (env CALLER) is not drafted: ${may("caller")}`,
     `caller → ${service("shop-2", { of: NUMBER })} (env NUMBERED) is not drafted: ${may("shop-2")}`,
     `caller → ${service("caller", { of: NUMBER })} (env ITSELF) is not drafted: it may be "caller" itself, and these inputs do not give the number of project "example-project"`,
-    `caller → ${service("late", { of: NUMBER })} (env LATE) ${theirs}`,
   ]) assert.ok(said.includes(note), said.join("\n"));
   // In an argument the address stays as it is, and the draft says whose it is.
-  assert.ok(blind.notes.includes(`"caller": in its args is an address of ${service("server", { of: NUMBER })}, which these inputs do not show to be one of theirs. It stays as "prod" has it, in every environment`), blind.notes.join("\n"));
+  assert.ok(blind.notes.includes(`"caller": in its args is the address of ${service("server", { of: NUMBER })}, which it has no drafted connection to. It stays as "prod" has it, in every environment`), blind.notes.join("\n"));
   assert.deepEqual(blind.args("caller"), ["--server=server-123456789012.us-central1.run.app:443", "--last"]);
 
   // The name of one of several is no bundle's, so there is nothing to connect.
@@ -425,7 +450,7 @@ test("the JSON output has such a service in `cloudRun`, and of any other dial no
     ["shop-2", "env NUMBERED", NONE],
     ["", "env OTHER_PROJECT", { name: "server", region: "us-central1", projectNumber: "210987654321", project: "other-project" }],
     ["", "env OTHER_REGION", { name: "server", region: "europe-west1", projectNumber: "123456789012", project: "example-project" }],
-    ["", "env READ_BY_NUMBER", { name: "ledger", region: "us-central1", projectNumber: "123456789012", project: "example-project" }],
+    ["", "env READ", { name: "ledger", region: "us-central1", projectNumber: "123456789012", project: "example-project" }],
     ["", "env UNKNOWN_PROJECT", { name: "server", region: "us-central1", projectNumber: "555555555555", project: "" }],
   ]);
 });

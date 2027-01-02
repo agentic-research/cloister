@@ -3,8 +3,9 @@
 // `inspect` and a database that Cloud SQL runs, where the configuration looks
 // it up and another one made it (ADR-0073, amendment of 2027-01-01). The plan
 // is the first one of test/fixtures/terraform/google-looked-up-databases/main.tf,
-// and the state is the one after its apply. What is read of a database that a
-// configuration makes is in cloud-sql-targets.test.mjs.
+// and the state is the one after its apply. A lookup that waits for the apply
+// stands in a plan as a recorded one does (the amendment of 2027-01-02). What is
+// read of a database that a configuration makes is in cloud-sql-targets.test.mjs.
 //
 //   node --test cli/test/facts/looked-up-databases.test.mjs
 
@@ -85,7 +86,11 @@ test("a database is one, and listed once, however many of a configuration's reso
   const each = ["orders  POSTGRES_17  us-central1", "ledger  MYSQL_8_0  us-central1"];
   for (const name of DOCUMENTS) {
     assert.equal(rowsOf(recorded(name), "orders").length, 2, name);
-    assert.deepEqual(listed(await reportOf(recorded(name))), each, name);
+    const report = await reportOf(recorded(name));
+    assert.deepEqual(listed(report), each, name);
+    // Each program dials it once, by what it is given, whichever of the two the configuration takes that from.
+    const dials = report.sections.flatMap((s) => s.resources).filter((r) => r.dialer).map((r) => [r.name, r.dials.map(({ to, by, where }) => `${to} ${by} ${where}`)]);
+    assert.deepEqual(Object.fromEntries(dials), { api: ["orders address env DB_HOST"], books: ["ledger address env LEDGER_DSN"], report: ["orders address env INSTANCE_CONNECTION_NAME"] }, name);
   }
   // Made here and looked up as well: one file makes it, and another names it.
   const made = recorded("state");
@@ -106,6 +111,41 @@ test("an address that two looked-up databases have is neither's", async () => {
   rowsOf(doc, "ledger")[0].values.private_ip_address = "10.20.0.3";
   assert.equal(startsIn(await reportOf(doc))["api DB_HOST"],
     `unknown: these inputs do not show whether what it is given for connection "db" is the address of Cloud SQL instance "${ORDERS}", which that connection reaches in "prod"`);
+});
+
+/**
+ * The plan where the lookup of "ledger" waits for the apply, as one does that
+ * depends on what the plan makes: what the configuration gives of it is known,
+ * its project where `given` has one, and "books" is given its private address.
+ */
+function waiting(given = {}) {
+  const doc = recorded("plan");
+  const { resources } = doc.prior_state.values.root_module;
+  const [row] = rowsOf(doc, "ledger");
+  resources.splice(resources.indexOf(row), 1);
+  const { name, project: _, ...rest } = row.values;
+  doc.planned_values.root_module.resources.push({ ...row, values: { name, project: null, ...given } });
+  doc.resource_changes.push({ address: row.address, mode: row.mode, type: row.type, name: row.name, change: { after_unknown: Object.fromEntries(Object.keys(rest).map((attr) => [attr, true])) } });
+  const at = ({ template: [{ containers: [{ env: [variable] }] }] }) => variable;
+  const books = (rows) => rows.find((r) => r.address === "google_cloud_run_v2_service.books");
+  delete at(books(doc.planned_values.root_module.resources).values).value;
+  at(books(doc.resource_changes).change.after_unknown).value = true;
+  at(books(doc.configuration.root_module.resources).expressions).value = { references: [`${row.address}.private_ip_address`, row.address] };
+  return doc;
+}
+
+test("a database whose lookup waits for the apply is known by what the configuration gives of it", async () => {
+  const booksOf = async (doc, ledger) => connectionsIn(await reportOf(doc, ledger)).books;
+  // Its ID identifies it in its project, and its project is not always written.
+  const given = (await reportOf(waiting({ project: "other-project" }))).findings.find((f) => f.connection?.from === "books");
+  assert.deepEqual([given.kind, given.dial.by, given.dial.where], ["evidenced", "configuration", "env LEDGER_DSN"]);
+  assert.equal(await booksOf(waiting()), 'unknown: "books" dials Cloud SQL instance "ledger", whose project these inputs do not give (referenced by configuration in env LEDGER_DSN), which may be this one');
+  assert.equal(await booksOf(waiting(), "other-project:us-central1:archive"), 'unknown: nothing "books" is started with names Cloud SQL instance "other-project:us-central1:archive" in these inputs; its env is known only after apply and was not read');
+  assert.equal(startsIn(await reportOf(waiting()))["books LEDGER_DSN"], "unknown: its value is taken from data.google_sql_database_instance.ledger, and is known only after apply");
+  // The draft says what it lacks of one.
+  const noteOf = (doc) => draftCluster(importFacts(doc), { env: "prod", name: "drafted" }).notes.find((note) => note.startsWith("books → "));
+  assert.match(noteOf(waiting()), /^books → Cloud SQL instance "ledger", whose project these inputs do not give \(.*\) is not drafted: these inputs do not give its project and region, which its connection name has\. /);
+  assert.match(noteOf(waiting({ project: "other-project" })), /^books → Cloud SQL instance "ledger" of project "other-project" \(.*\) is not drafted: these inputs do not give its region, which its connection name has\. /);
 });
 
 test("of a looked-up database its name, its version and its addresses are read, and its password is not", () => {

@@ -4,6 +4,30 @@
     "root_module": {
       "resources": [
         {
+          "address": "data.google_cloud_run_v2_service.ledger",
+          "mode": "data",
+          "name": "ledger",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "urls": [
+              false,
+              false
+            ]
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "ingress": "INGRESS_TRAFFIC_ALL",
+            "location": "us-central1",
+            "name": "ledger",
+            "project": "example-project",
+            "uri": "https://ledger-h4sh3dname-uc.a.run.app",
+            "urls": [
+              "https://ledger-123456789012.us-central1.run.app",
+              "https://ledger-h4sh3dname-uc.a.run.app"
+            ]
+          }
+        },
+        {
           "address": "data.google_project.other",
           "mode": "data",
           "name": "other",

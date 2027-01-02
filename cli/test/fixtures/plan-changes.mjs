@@ -3,8 +3,8 @@
 // A plan's changes, for a test that builds or rewrites a plan (ADR-0073,
 // amendment of 2026-12-04).
 //
-// The importer refuses a plan that describes no change for a planned
-// resource: a plan's changes say what it knows only after apply, and without
+// The importer refuses a plan that describes no change for what it plans, a
+// lookup too: a plan's changes say what it knows only after apply, and without
 // them nothing absent can be told from unknown. A test about what a resource
 // holds gives it a change that knows every value before apply. A test about
 // what is not known yet writes `after_unknown` itself.
@@ -19,14 +19,14 @@ export const changeOf = (resource, afterUnknown = {}) => ({
 });
 
 /**
- * `doc`, given a change that knows every value before apply for each managed
- * resource it plans and describes no change for. The changes it has are kept,
- * and a change for a resource it no longer plans is dropped. Returns `doc`.
+ * `doc`, given a change that knows every value before apply for each resource
+ * and each lookup it plans and describes no change for. The changes it has are
+ * kept, and a change for one it no longer plans is dropped. Returns `doc`.
  */
 export function withChanges(doc) {
   const planned = [];
   const walk = (module) => {
-    for (const resource of module?.resources ?? []) if (resource?.mode === "managed") planned.push(resource);
+    planned.push(...(module?.resources ?? []));
     for (const child of module?.child_modules ?? []) walk(child);
   };
   walk(doc.planned_values?.root_module);

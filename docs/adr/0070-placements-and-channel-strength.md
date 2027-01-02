@@ -1144,8 +1144,10 @@ OpenTofu.
   would hold a credential beside the program, which is for
   [ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)'s
   boundary to decide;
-- a connection to a service that cloister does not place, or to a database of
-  Cloud SQL's that has a public address alone. Cloud Run reaches that one by a
+- a connection to a service that cloister does not place *(one may be declared
+  since 2027-01-02, and is refused by name here:
+  [ADR-0069](0069-declared-connections.md) §1)*, or to a database of Cloud SQL's
+  that has a public address alone. Cloud Run reaches that one by a
   socket in the program's container ([connect from Cloud
   Run](https://docs.cloud.google.com/sql/docs/postgres/connect-run)), which has
   a path and no host;
@@ -1327,7 +1329,8 @@ the same one. The kind job holds it: a pod with no declared connection
 reaches the Service. *Amended 2027-01-01:* an edge to a database that Cloud SQL
 runs is `none` by the same rule. What admits a caller there is a setting in
 Google Cloud ([ADR-0069](0069-declared-connections.md) §1, amendment of that
-date).
+date). *Amended 2027-01-02:* so is one to a service on Cloud Run that cloister
+does not place (the same section, amendment of that date).
 
 **Amendment (2026-12-30): a manifest's own policies are held to `cluster.toml`,
 and a port with `expose = "edge"` is the manifest's to open.** The
@@ -1853,9 +1856,10 @@ answered (tried on 2026-12-30).
 - The emitter lowering from `cluster.toml` for the `microvm` row of §4 is
   built (`cloister-991e65`). `cluster.toml` declares `[[bundles.ports]]` and
   `[[connections]]` with per-env `[[connections.targets]]` rows: a
-  bundle's port, a Kubernetes Service cloister does not place, or a database
-  that Cloud SQL runs ([ADR-0069](0069-declared-connections.md) §1, amendments
-  of 2026-12-08 and 2027-01-01). `toml-to-cluster` checks them by name.
+  bundle's port, a Kubernetes Service cloister does not place, a database that
+  Cloud SQL runs, or a service on Cloud Run cloister does not place
+  ([ADR-0069](0069-declared-connections.md) §1, amendments of 2026-12-08,
+  2027-01-01 and 2027-01-02). `toml-to-cluster` checks them by name.
   `cloister runtime plan --env <name> --channel-dir <abs>` lowers a microvm
   bundle's exposed ports to §6 `bind` grants and its connections to connect
   grants, both with
@@ -1991,8 +1995,8 @@ answered (tried on 2026-12-30).
   to opening no other (§3 amendment of 2026-12-30). On a `knative` one it is the
   route Knative gives the Service (§2 amendment of 2026-11-18), and no other way
   in is taken (§2 amendment of 2026-12-31).
-- Not built: a `cloudRun` target, and the "no `cluster.toml` field duplicates a
-  forwarded spec field" rail beyond the Service-port check.
+- Not built: the "no `cluster.toml` field duplicates a forwarded spec field"
+  rail beyond the Service-port check.
 - Not built: ADR-0069 §2's rail "every connection resolves for every declared
   env". There is no env registry yet, so nothing knows which envs a cluster
   declares. A connection with no target for an env is refused only when that

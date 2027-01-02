@@ -1,6 +1,234 @@
 {
   "provider": "hashicorp/google",
   "resources": {
+    "data.google_cloud_run_service": {
+      "attributes": {
+        "autogenerate_revision_name": {
+          "sensitive": false,
+          "type": "bool"
+        },
+        "id": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "location": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "metadata": {
+          "sensitive": false,
+          "type": [
+            "list",
+            [
+              "object",
+              {
+                "annotations": [
+                  "map",
+                  "string"
+                ],
+                "effective_annotations": [
+                  "map",
+                  "string"
+                ],
+                "effective_labels": [
+                  "map",
+                  "string"
+                ],
+                "generation": "number",
+                "labels": [
+                  "map",
+                  "string"
+                ],
+                "namespace": "string",
+                "resource_version": "string",
+                "self_link": "string",
+                "terraform_labels": [
+                  "map",
+                  "string"
+                ],
+                "uid": "string"
+              }
+            ]
+          ]
+        },
+        "name": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "project": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "status": {
+          "sensitive": false,
+          "type": [
+            "list",
+            [
+              "object",
+              {
+                "latest_created_revision_name": "string",
+                "latest_ready_revision_name": "string",
+                "observed_generation": "number",
+                "url": "string"
+              }
+            ]
+          ]
+        }
+      }
+    },
+    "data.google_cloud_run_v2_service": {
+      "attributes": {
+        "annotations": {
+          "sensitive": false,
+          "type": [
+            "map",
+            "string"
+          ]
+        },
+        "client": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "client_version": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "create_time": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "creator": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "custom_audiences": {
+          "sensitive": false,
+          "type": [
+            "list",
+            "string"
+          ]
+        },
+        "delete_time": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "deletion_protection": {
+          "sensitive": false,
+          "type": "bool"
+        },
+        "description": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "effective_annotations": {
+          "sensitive": false,
+          "type": [
+            "map",
+            "string"
+          ]
+        },
+        "effective_labels": {
+          "sensitive": false,
+          "type": [
+            "map",
+            "string"
+          ]
+        },
+        "etag": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "expire_time": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "generation": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "id": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "ingress": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "invoker_iam_disabled": {
+          "sensitive": false,
+          "type": "bool"
+        },
+        "labels": {
+          "sensitive": false,
+          "type": [
+            "map",
+            "string"
+          ]
+        },
+        "last_modifier": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "latest_created_revision": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "latest_ready_revision": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "launch_stage": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "location": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "name": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "observed_generation": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "project": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "reconciling": {
+          "sensitive": false,
+          "type": "bool"
+        },
+        "terraform_labels": {
+          "sensitive": false,
+          "type": [
+            "map",
+            "string"
+          ]
+        },
+        "uid": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "update_time": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "uri": {
+          "sensitive": false,
+          "type": "string"
+        },
+        "urls": {
+          "sensitive": false,
+          "type": [
+            "list",
+            "string"
+          ]
+        }
+      }
+    },
     "data.google_project": {
       "attributes": {
         "auto_create_network": {
@@ -78,25 +306,6 @@
             "string"
           ]
         },
-        "clone": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "allocated_ip_range": "string",
-                "database_names": [
-                  "list",
-                  "string"
-                ],
-                "point_in_time": "string",
-                "preferred_zone": "string",
-                "source_instance_name": "string"
-              }
-            ]
-          ]
-        },
         "connection_name": {
           "sensitive": false,
           "type": "string"
@@ -113,20 +322,6 @@
           "sensitive": false,
           "type": "string"
         },
-        "dns_names": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "connection_type": "string",
-                "dns_scope": "string",
-                "name": "string"
-              }
-            ]
-          ]
-        },
         "encryption_key_name": {
           "sensitive": false,
           "type": "string"
@@ -142,20 +337,6 @@
         "instance_type": {
           "sensitive": false,
           "type": "string"
-        },
-        "ip_address": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "ip_address": "string",
-                "time_to_retire": "string",
-                "type": "string"
-              }
-            ]
-          ]
         },
         "maintenance_version": {
           "sensitive": false,
@@ -193,62 +374,11 @@
           "sensitive": false,
           "type": "string"
         },
-        "replica_configuration": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "ca_certificate": "string",
-                "cascadable_replica": "bool",
-                "client_certificate": "string",
-                "client_key": "string",
-                "connect_retry_interval": "number",
-                "dump_file_path": "string",
-                "failover_target": "bool",
-                "master_heartbeat_period": "number",
-                "password": "string",
-                "ssl_cipher": "string",
-                "username": "string",
-                "verify_server_certificate": "bool"
-              }
-            ]
-          ]
-        },
         "replica_names": {
           "sensitive": false,
           "type": [
             "list",
             "string"
-          ]
-        },
-        "replication_cluster": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "dr_replica": "bool",
-                "failover_dr_replica_name": "string",
-                "psa_write_endpoint": "string"
-              }
-            ]
-          ]
-        },
-        "restore_backup_context": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "backup_run_id": "number",
-                "instance_id": "string",
-                "project": "string"
-              }
-            ]
           ]
         },
         "root_password": {
@@ -259,263 +389,9 @@
           "sensitive": false,
           "type": "string"
         },
-        "server_ca_cert": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "cert": "string",
-                "common_name": "string",
-                "create_time": "string",
-                "expiration_time": "string",
-                "sha1_fingerprint": "string"
-              }
-            ]
-          ]
-        },
         "service_account_email_address": {
           "sensitive": false,
           "type": "string"
-        },
-        "settings": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "activation_policy": "string",
-                "active_directory_config": [
-                  "list",
-                  [
-                    "object",
-                    {
-                      "domain": "string"
-                    }
-                  ]
-                ],
-                "advanced_machine_features": [
-                  "list",
-                  [
-                    "object",
-                    {
-                      "threads_per_core": "number"
-                    }
-                  ]
-                ],
-                "availability_type": "string",
-                "backup_configuration": [
-                  "list",
-                  [
-                    "object",
-                    {
-                      "backup_retention_settings": [
-                        "list",
-                        [
-                          "object",
-                          {
-                            "retained_backups": "number",
-                            "retention_unit": "string"
-                          }
-                        ]
-                      ],
-                      "binary_log_enabled": "bool",
-                      "enabled": "bool",
-                      "location": "string",
-                      "point_in_time_recovery_enabled": "bool",
-                      "start_time": "string",
-                      "transaction_log_retention_days": "number"
-                    }
-                  ]
-                ],
-                "collation": "string",
-                "connection_pool_config": [
-                  "set",
-                  [
-                    "object",
-                    {
-                      "connection_pooling_enabled": "bool",
-                      "flags": [
-                        "set",
-                        [
-                          "object",
-                          {
-                            "name": "string",
-                            "value": "string"
-                          }
-                        ]
-                      ]
-                    }
-                  ]
-                ],
-                "connector_enforcement": "string",
-                "data_cache_config": [
-                  "list",
-                  [
-                    "object",
-                    {
-                      "data_cache_enabled": "bool"
-                    }
-                  ]
-                ],
-                "database_flags": [
-                  "set",
-                  [
-                    "object",
-                    {
-                      "name": "string",
-                      "value": "string"
-                    }
-                  ]
-                ],
-                "deletion_protection_enabled": "bool",
-                "deny_maintenance_period": [
-                  "list",
-                  [
-                    "object",
-                    {
-                      "end_date": "string",
-                      "start_date": "string",
-                      "time": "string"
-                    }
-                  ]
-                ],
-                "disk_autoresize": "bool",
-                "disk_autoresize_limit": "number",
-                "disk_size": "number",
-                "disk_type": "string",
-                "edition": "string",
-                "effective_availability_type": "string",
-                "enable_dataplex_integration": "bool",
-                "enable_google_ml_integration": "bool",
-                "insights_config": [
-                  "list",
-                  [
-                    "object",
-                    {
-                      "query_insights_enabled": "bool",
-                      "query_plans_per_minute": "number",
-                      "query_string_length": "number",
-                      "record_application_tags": "bool",
-                      "record_client_address": "bool"
-                    }
-                  ]
-                ],
-                "ip_configuration": [
-                  "list",
-                  [
-                    "object",
-                    {
-                      "allocated_ip_range": "string",
-                      "authorized_networks": [
-                        "set",
-                        [
-                          "object",
-                          {
-                            "expiration_time": "string",
-                            "name": "string",
-                            "value": "string"
-                          }
-                        ]
-                      ],
-                      "custom_subject_alternative_names": [
-                        "set",
-                        "string"
-                      ],
-                      "enable_private_path_for_google_cloud_services": "bool",
-                      "ipv4_enabled": "bool",
-                      "private_network": "string",
-                      "psc_config": [
-                        "set",
-                        [
-                          "object",
-                          {
-                            "allowed_consumer_projects": [
-                              "set",
-                              "string"
-                            ],
-                            "network_attachment_uri": "string",
-                            "psc_auto_connections": [
-                              "list",
-                              [
-                                "object",
-                                {
-                                  "consumer_network": "string",
-                                  "consumer_service_project_id": "string"
-                                }
-                              ]
-                            ],
-                            "psc_enabled": "bool"
-                          }
-                        ]
-                      ],
-                      "server_ca_mode": "string",
-                      "server_ca_pool": "string",
-                      "ssl_mode": "string"
-                    }
-                  ]
-                ],
-                "location_preference": [
-                  "list",
-                  [
-                    "object",
-                    {
-                      "follow_gae_application": "string",
-                      "secondary_zone": "string",
-                      "zone": "string"
-                    }
-                  ]
-                ],
-                "maintenance_window": [
-                  "list",
-                  [
-                    "object",
-                    {
-                      "day": "number",
-                      "hour": "number",
-                      "update_track": "string"
-                    }
-                  ]
-                ],
-                "password_validation_policy": [
-                  "list",
-                  [
-                    "object",
-                    {
-                      "complexity": "string",
-                      "disallow_username_substring": "bool",
-                      "enable_password_policy": "bool",
-                      "min_length": "number",
-                      "password_change_interval": "string",
-                      "reuse_interval": "number"
-                    }
-                  ]
-                ],
-                "pricing_plan": "string",
-                "retain_backups_on_delete": "bool",
-                "sql_server_audit_config": [
-                  "list",
-                  [
-                    "object",
-                    {
-                      "bucket": "string",
-                      "retention_interval": "string",
-                      "upload_interval": "string"
-                    }
-                  ]
-                ],
-                "tier": "string",
-                "time_zone": "string",
-                "user_labels": [
-                  "map",
-                  "string"
-                ],
-                "version": "number"
-              }
-            ]
-          ]
         }
       }
     },
@@ -609,34 +485,9 @@
             [
               "object",
               {
-                "conditions": [
-                  "list",
-                  [
-                    "object",
-                    {
-                      "message": "string",
-                      "reason": "string",
-                      "status": "string",
-                      "type": "string"
-                    }
-                  ]
-                ],
                 "latest_created_revision_name": "string",
                 "latest_ready_revision_name": "string",
                 "observed_generation": "number",
-                "traffic": [
-                  "list",
-                  [
-                    "object",
-                    {
-                      "latest_revision": "bool",
-                      "percent": "number",
-                      "revision_name": "string",
-                      "tag": "string",
-                      "url": "string"
-                    }
-                  ]
-                ],
                 "url": "string"
               }
             ]
@@ -947,25 +798,6 @@
           "sensitive": false,
           "type": "string"
         },
-        "conditions": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "execution_reason": "string",
-                "last_transition_time": "string",
-                "message": "string",
-                "reason": "string",
-                "revision_reason": "string",
-                "severity": "string",
-                "state": "string",
-                "type": "string"
-              }
-            ]
-          ]
-        },
         "create_time": {
           "sensitive": false,
           "type": "string"
@@ -1026,20 +858,6 @@
         "last_modifier": {
           "sensitive": false,
           "type": "string"
-        },
-        "latest_created_execution": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "completion_time": "string",
-                "create_time": "string",
-                "name": "string"
-              }
-            ]
-          ]
         },
         "launch_stage": {
           "sensitive": false,
@@ -1281,25 +1099,6 @@
           "nesting_mode": "list",
           "sensitive": false
         },
-        "terminal_condition": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "execution_reason": "string",
-                "last_transition_time": "string",
-                "message": "string",
-                "reason": "string",
-                "revision_reason": "string",
-                "severity": "string",
-                "state": "string",
-                "type": "string"
-              }
-            ]
-          ]
-        },
         "terraform_labels": {
           "sensitive": false,
           "type": [
@@ -1437,25 +1236,6 @@
           "sensitive": false,
           "type": "string"
         },
-        "conditions": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "execution_reason": "string",
-                "last_transition_time": "string",
-                "message": "string",
-                "reason": "string",
-                "revision_reason": "string",
-                "severity": "string",
-                "state": "string",
-                "type": "string"
-              }
-            ]
-          ]
-        },
         "create_time": {
           "sensitive": false,
           "type": "string"
@@ -1585,19 +1365,6 @@
                 "base_image_uri": {
                   "sensitive": false,
                   "type": "string"
-                },
-                "build_info": {
-                  "sensitive": false,
-                  "type": [
-                    "list",
-                    [
-                      "object",
-                      {
-                        "function_target": "string",
-                        "source_location": "string"
-                      }
-                    ]
-                  ]
                 },
                 "command": {
                   "sensitive": false,
@@ -1799,46 +1566,11 @@
           "nesting_mode": "list",
           "sensitive": false
         },
-        "terminal_condition": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "execution_reason": "string",
-                "last_transition_time": "string",
-                "message": "string",
-                "reason": "string",
-                "revision_reason": "string",
-                "severity": "string",
-                "state": "string",
-                "type": "string"
-              }
-            ]
-          ]
-        },
         "terraform_labels": {
           "sensitive": false,
           "type": [
             "map",
             "string"
-          ]
-        },
-        "traffic_statuses": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "percent": "number",
-                "revision": "string",
-                "tag": "string",
-                "type": "string",
-                "uri": "string"
-              }
-            ]
           ]
         },
         "uid": {
@@ -2078,20 +1810,6 @@
           "sensitive": false,
           "type": "string"
         },
-        "dns_names": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "connection_type": "string",
-                "dns_scope": "string",
-                "name": "string"
-              }
-            ]
-          ]
-        },
         "encryption_key_name": {
           "sensitive": false,
           "type": "string"
@@ -2107,20 +1825,6 @@
         "instance_type": {
           "sensitive": false,
           "type": "string"
-        },
-        "ip_address": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "ip_address": "string",
-                "time_to_retire": "string",
-                "type": "string"
-              }
-            ]
-          ]
         },
         "maintenance_version": {
           "sensitive": false,
@@ -2172,22 +1876,6 @@
         "self_link": {
           "sensitive": false,
           "type": "string"
-        },
-        "server_ca_cert": {
-          "sensitive": true,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "cert": "string",
-                "common_name": "string",
-                "create_time": "string",
-                "expiration_time": "string",
-                "sha1_fingerprint": "string"
-              }
-            ]
-          ]
         },
         "service_account_email_address": {
           "sensitive": false,

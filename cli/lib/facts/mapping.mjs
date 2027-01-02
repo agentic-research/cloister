@@ -20,6 +20,15 @@
 // Every reader of a mapping file expands it first, and the validator then
 // checks every expanded entry against the provider's schema, so a type that
 // is `like` another is still held to its own schema.
+//
+// A data source looks up what another configuration makes. Of another team's
+// service only what a call to it needs is read (ADR-0073, amendment of
+// 2027-01-02): at which addresses it answers, which service it is and who
+// reaches it. Its entry reads those attributes and no other, and its `lookedUp`
+// says which type's entry says what they mean, with any difference laid over it
+// by the same rule:
+//
+//   "lookedUp": { "like": "google_cloud_run_v2_service" }
 
 import { isRecord, ownMember } from "../../../src/wire/json-object.ts";
 
@@ -32,13 +41,15 @@ function overlay(base, over) {
 }
 
 /**
- * The mapping with every `like` resolved. The input is not changed.
- * Throws by name on an unknown, chained or self-referring `like`.
+ * The mapping with every `like` resolved, an entry's and its `lookedUp`'s. The
+ * input is not changed. Throws by name on an unknown, chained or self-referring
+ * `like`.
  */
 export function expandMapping(mapping) {
   const types = mapping?.types ?? {};
   const out = {};
   for (const [type, entry] of Object.entries(types)) {
+    if (isRecord(entry?.lookedUp)) { out[type] = { ...entry, lookedUp: lookedUp(type, entry.lookedUp, types) }; continue; }
     if (!isRecord(entry) || entry.like === undefined) { out[type] = entry; continue; }
     const { like, ...differences } = entry;
     if (typeof like !== "string" || !Object.hasOwn(types, like)) {
@@ -51,6 +62,13 @@ export function expandMapping(mapping) {
     out[type] = overlay(types[like], differences);
   }
   return { ...mapping, types: out };
+}
+
+/** What `type`'s entry says of a service that is looked up, by what the entry it is like says of one that is made. */
+function lookedUp(type, { like, ...differences }, types) {
+  const { address, cloudRun, bundle } = ownMember(types, like)?.report ?? {};
+  if (cloudRun === undefined) throw new Error(`mapping: ${type} lookedUp is like ${JSON.stringify(like)}, which this mapping does not describe as a service on Cloud Run`);
+  return overlay({ address, cloudRun, exposure: bundle.exposure }, differences);
 }
 
 // A resource may hold an object of another API whole, in one attribute the
