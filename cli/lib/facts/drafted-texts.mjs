@@ -23,12 +23,13 @@ const LIST = new Intl.ListFormat("en");
  * The texts of one workload, which is drafted from the placement `env`.
  *
  * `run` is what it is started with, and knows what an address reaches
- * (`reaches`, `isOwn`, `cloudRunAt`, `instanceAt`, `instancesIn`). `called` gives the bundle
- * that a workload is drafted as, by its name, and `connectionTo` the connection
- * drafted to one: `{name, appProtocol, port}`, where `port` is the number it is
- * dialled at in `env`, or undefined where none is drafted. `connectionToInstance`
- * gives the one to a database Cloud SQL runs, and `connectionToService` the one to
- * a service on Cloud Run that no workload of the inputs is.
+ * (`reaches`, `isOwn`, `cloudRunAt`, `instanceAt`, `instancesIn`). `called`
+ * gives the bundle that a workload is drafted as, by its name, and
+ * `connectionTo` the connection drafted to one: `{name, appProtocol, port}`,
+ * where `port` is the number it is dialled at in `env`, or undefined where none
+ * is drafted. `connectionToInstance` gives the one to a database Cloud SQL runs,
+ * and `connectionToService` the one to a service on Cloud Run that no workload
+ * of the inputs is.
  */
 export function draftedTexts({ run, env, called, connectionTo, connectionToInstance, connectionToService }) {
   /** What stands for `address`, which is `whose`, by the connection to it: as `standsFor`. */
@@ -45,8 +46,8 @@ export function draftedTexts({ run, env, called, connectionTo, connectionToInsta
   /**
    * What stands for `address`, one of a text's (`addressesIn`), in a
    * declaration: a token of a connection, with the piece of the text it stands
-   * for; or `{stays}`, why it is left as it is; or null where it is the address
-   * of nothing that the inputs, or the address itself, say what it is.
+   * for; or `{stays}`, why it is left as it is; or null where neither the inputs
+   * nor the address itself say what it is the address of.
    */
   const standsFor = (address) => {
     const instance = run.instanceAt(address.host);

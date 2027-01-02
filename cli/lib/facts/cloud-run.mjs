@@ -22,7 +22,7 @@
 // (`lookedUp`, in its mapping). It is no workload of theirs, and what is read of
 // it is what a call to it needs (ADR-0073, amendment of 2027-01-02).
 
-import { cloudRunLabel, connectionToken, isCloudRunTarget } from "../cluster/connections.mjs";
+import { cloudRunLabel, connectionToken } from "../cluster/connections.mjs";
 import { predictedHost } from "../cluster/emit-cloud-run.mjs";
 import { addressesIn } from "../cluster/manifest-addresses.mjs";
 import { cloudRunNameProblem, regionProblem } from "../cluster/names.mjs";
@@ -34,9 +34,9 @@ const PREDICTED = /^([^.]+)-([0-9]+)\.([^.]+)\.run\.app$/;
 
 /**
  * The service that `host` says it is an address of, or null. In Google's other
- * address `a` stands where a region does in this one. One with a tag
- * leads to the revision that has the tag, and is not read. Google's rule for a
- * name does not keep `---` out of one, so where the tag ends is not always known
+ * address `a` stands where a region does in this one. One with a tag leads to
+ * the revision that has the tag, and is not read. Google's rule for a name does
+ * not keep `---` out of one, so where the tag ends is not always known
  * (https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.services/create).
  */
 export function cloudRunAt(host, projects) {
@@ -60,12 +60,8 @@ export function cloudRunOf(fact, projects) {
   return { name: fact.name, region: regionProblem(region) ? "" : region, project: projects(fact.attrs.ids[rule.project] ?? "") };
 }
 
-/** The service that a connection's target names (ADR-0069 §1, amendment of 2027-01-02), or null of any other target. */
-export function cloudRunTarget(target, projects) {
-  if (!isCloudRunTarget(target)) return null;
-  const { name, region, project } = target.cloudRun;
-  return { name, region, project: projects(project) };
-}
+/** The service that a connection's target names, where it names one (`isCloudRunTarget`, ADR-0069 §1, amendment of 2027-01-02). */
+export const cloudRunTarget = ({ cloudRun: { name, region, project } }, projects) => ({ name, region, project: projects(project) });
 
 /** The host of a service's address that can be predicted, or "" where the inputs do not show all it is made of. */
 export const cloudRunHost = ({ name, region, project }) => ([name, project.number, region].every(Boolean) ? predictedHost(name, project.number, region).join("") : "");
@@ -116,7 +112,7 @@ export function undecided(dialled, reached) {
  * and what to write by hand.
  *
  * `from` is the bundle, placed `kind` in `env`, and `taken` the names of the
- * connections it has. What the service speaks is not in the inputs: it serves
+ * connections it has. What the service speaks is not read (ADR-0073): it serves
  * HTTP, and which label says that best is its caller's to know.
  */
 export function draftedCall({ name, region, project }, { from, env, kind, taken }) {
@@ -154,6 +150,6 @@ export function projectsIn(facts) {
       .filter((at) => at !== null)
       .map((at) => [service.project.id, at.project.number]);
   });
-  // One that these inputs do not name is no one's.
-  return projectsOf(shown.filter(([id]) => id));
+  // What these inputs give one name of alone says nothing of the other.
+  return projectsOf(shown.filter(([id, number]) => id && number));
 }

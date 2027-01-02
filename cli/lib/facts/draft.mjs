@@ -382,7 +382,7 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     // A connection to a bundle has its bundle's name, whatever else has it. One
     // to a database, or to a service on Cloud Run that none of these inputs is,
     // takes its name where nothing has that.
-    const unplaced = (dial) => dial.instance !== undefined || dial.to === "";
+    const unplaced = (dial) => dial.instance !== undefined || dial.section === "";
     for (const dial of w.dials.toSorted((a, b) => Number(unplaced(a)) - Number(unplaced(b)))) {
       const how = dial.by === "address" ? dial.where : `referenced by configuration in ${dial.where}`;
       if (unplaced(dial)) {
@@ -435,9 +435,10 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     }
   }
 
-  const calls = connections.filter((c) => c.targets[0].cloudRun).map((c) => `"${c.name}" of "${c.from}"`);
-  if (calls.length) {
-    notes.push(`These inputs do not say what ${calls.length === 1 ? "the service speaks that" : "the services speak that"} ${LIST.format(calls)} ${calls.length === 1 ? "reaches, so that connection is" : "reach, so those connections are"} drafted with appProtocol = "art.http"`);
+  const calls = connections.filter((c) => c.targets[0].cloudRun);
+  for (const from of new Set(calls.map((c) => c.from))) {
+    const names = calls.filter((c) => c.from === from).map((c) => `"${c.name}"`);
+    notes.push(`"${from}": what a service that these inputs do not make speaks was not read, so appProtocol = "art.http" is assumed for ${LIST.format(names)}: check it`);
   }
 
   // What each is started with, once the connections exist: an address is drafted by the name of one.
@@ -448,7 +449,8 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     const { external } = bundleNamed(bundleName);
     const { run } = w.bundle;
     const connectionTo = (to) => {
-      const drawn = connections.find((c) => c.from === bundleName && c.name === called(to));
+      // By what it reaches: one to a database or a service may have a bundle's name.
+      const drawn = connections.find((c) => c.from === bundleName && c.targets[0].bundle === called(to));
       if (drawn === undefined) return undefined;
       const { ports: [port], placements: [here] } = bundleNamed(drawn.name);
       return { ...drawn, port: here.ports?.[0].port ?? port.port };

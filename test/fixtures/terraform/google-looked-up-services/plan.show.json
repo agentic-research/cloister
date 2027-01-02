@@ -221,6 +221,36 @@
     "root_module": {
       "resources": [
         {
+          "address": "data.google_cloud_run_v2_service.later",
+          "mode": "data",
+          "name": "later",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "urls": []
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "location": "us-central1",
+            "name": "later",
+            "project": null
+          }
+        },
+        {
+          "address": "data.google_cloud_run_v2_service.store",
+          "mode": "data",
+          "name": "store",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "urls": []
+          },
+          "type": "google_cloud_run_v2_service",
+          "values": {
+            "location": "us-central1",
+            "name": "store",
+            "project": null
+          }
+        },
+        {
           "address": "google_cloud_run_v2_job.nightly",
           "mode": "managed",
           "name": "nightly",
@@ -587,6 +617,32 @@
     }
   },
   "resource_changes": [
+    {
+      "address": "data.google_cloud_run_v2_service.later",
+      "change": {
+        "after_unknown": {
+          "ingress": true,
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "data",
+      "name": "later",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "data.google_cloud_run_v2_service.store",
+      "change": {
+        "after_unknown": {
+          "ingress": true,
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "data",
+      "name": "store",
+      "type": "google_cloud_run_v2_service"
+    },
     {
       "address": "google_cloud_run_v2_job.nightly",
       "change": {

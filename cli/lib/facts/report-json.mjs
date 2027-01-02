@@ -24,10 +24,10 @@ import { connectionNameOf } from "./cloud-sql.mjs";
 const unplacedRefs = ({ service = NO_SERVICE, cloudSql = NO_CLOUD_SQL, cloudRun = NO_CLOUD_RUN }) => ({ service, cloudSql, cloudRun });
 
 /** The same of a dial, which holds a database as the instance it is, and a service on Cloud Run where no resource of the inputs is known to be it. */
-const dialledRefs = ({ to, service, instance, cloudRun }) => ({
+const dialledRefs = ({ section, service, instance, cloudRun }) => ({
   ...unplacedRefs({ service }),
   ...(instance ? { cloudSql: { ...NO_CLOUD_SQL, instance: connectionNameOf(instance) } } : {}),
-  ...(to === "" && cloudRun ? { cloudRun: { name: cloudRun.name, region: cloudRun.region, projectNumber: cloudRun.project.number, project: cloudRun.project.id } } : {}),
+  ...(section === "" && cloudRun ? { cloudRun: { name: cloudRun.name, region: cloudRun.region, projectNumber: cloudRun.project.number, project: cloudRun.project.id } } : {}),
 });
 
 /** A finding as the declaration has it: its kind, what it is about, and what it rests on. */

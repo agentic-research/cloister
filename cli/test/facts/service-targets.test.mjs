@@ -70,8 +70,8 @@ const reportOf = async (doc, cluster) => buildReport(importFacts(doc), cluster ?
 const about = (report) => report.findings.filter((f) => !f.value || f.value.name === "LEDGER_URL").filter((f) => !(f.kind === "evidenced" && f.connection?.name === "server"));
 
 const LEDGER = { name: "ledger", namespace: "ops", port: 8080 };
-/** What the JSON output has beside `service`, empty where the target is no database Cloud SQL runs. */
-const NO_DATABASE = { cloudSql: { instance: "", port: 0 } };
+/** What the JSON output has beside `service`, empty where the target is nothing that Google Cloud runs. */
+const NOT_GOOGLES = { cloudSql: { instance: "", port: 0 }, cloudRun: { name: "", region: "", projectNumber: "", project: "" } };
 const SERVICE_LABEL = 'Service "ledger" in namespace "ops"';
 const VARIABLE = { bundle: "caller", workload: "caller", env: "prod", field: "env", name: "LEDGER_URL", section: "Kubernetes deployments" };
 
@@ -105,9 +105,9 @@ test("at another port the edge is unknown, the dial undeclared, and the variable
   // And as JSON: `to` is empty, and `service` names it.
   const json = (await declaredReport(report)).findings;
   assert.deepEqual(json.find((f) => f.kind === "undeclared").subject, {
-    dial: { from: "caller", to: "", section: "", by: "address", where: "env LEDGER_URL", service: { ...LEDGER, port: 9090 }, ...NO_DATABASE, cloudRun: { name: "", region: "", projectNumber: "", project: "" } },
+    dial: { from: "caller", to: "", section: "", by: "address", where: "env LEDGER_URL", service: { ...LEDGER, port: 9090 }, ...NOT_GOOGLES },
   });
-  assert.deepEqual(json.find((f) => f.subject.connection?.name === "ledger").subject.connection, { from: "caller", to: "", name: "ledger", env: "prod", service: LEDGER, ...NO_DATABASE });
+  assert.deepEqual(json.find((f) => f.subject.connection?.name === "ledger").subject.connection, { from: "caller", to: "", name: "ledger", env: "prod", service: LEDGER, ...NOT_GOOGLES });
   // A bundle edge's service is empty, so every consumer reads one shape.
   assert.deepEqual(json.find((f) => f.subject.connection?.name === "server").subject.connection.service, { name: "", namespace: "", port: 0 });
 });

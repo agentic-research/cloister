@@ -878,8 +878,12 @@ export const CLOUD_SQL_SOCKETS = "/cloudsql/";
  * How a message names a service on Cloud Run: by its name, its region and its
  * project, which goes by its ID, or by its number where that alone is known.
  */
-export const cloudRunLabel = ({ name, region, project, projectNumber }) =>
-  `Cloud Run service${name && ` "${name}"`}${region && ` in ${region}`}${project ? ` of project "${project}"` : projectNumber && ` of the project whose number is ${projectNumber}`}`;
+export const cloudRunLabel = ({ name, region, project, projectNumber }) => [
+  "Cloud Run service",
+  name && `"${name}"`,
+  region && `in ${region}`,
+  project ? `of project "${project}"` : projectNumber && `of the project whose number is ${projectNumber}`,
+].filter(Boolean).join(" ");
 
 /** The port a service on Cloud Run is called at, by https, whichever its container listens on. */
 export const CLOUD_RUN_PORT = 443;
@@ -918,7 +922,7 @@ export function cloudRunNamed(t) {
  * that is not the one every such target has.
  */
 export function toLabel(e) {
-  if (e.cloudRun?.name) return cloudRunLabel(e.cloudRun);
+  if (e.to === "" && e.cloudRun?.name) return cloudRunLabel(e.cloudRun);
   const [label, port] = e.service?.name ? [serviceLabel(e.service), e.service.port] : e.cloudSql?.instance ? [instanceLabel(e.cloudSql.instance), e.cloudSql.port] : [e.to, 0];
   return port ? `${label}, port ${port}` : label;
 }

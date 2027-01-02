@@ -141,7 +141,7 @@ The service reads `DATABASE_ADDR` and dials it. That is its whole contract.
 In the shipped `cluster.toml` bundles are `[[bundles]]` rows, so ports are
 `[[bundles.ports]]` inside one. The first slice declares only the `bundle`
 target kind; `cloudSql` / `cloudRun` arrive as appended fields.
-*(`cloudSql` has, on 2027-01-01: below.)*
+*(They have: `cloudSql` on 2027-01-01 and `cloudRun` on 2027-01-02, below.)*
 
 #### Amendment (2026-12-08): a target may be a Kubernetes Service cloister does not place
 
@@ -317,14 +317,85 @@ and in its second a volume has "A list of Cloud SQL instance connection names"
 Not here: the same target for a bundle placed `kubernetes` or `knative`, which
 cloister would have to give an address, and which needs `outside = "any"`
 ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §10);
-a `cloudRun` target, a service cloister does not place; and §3's `database` and
-`branch`.
+a `cloudRun` target, a service cloister does not place *(built on 2027-01-02:
+below)*; and §3's `database` and `branch`.
 
 Two plans that OpenTofu rendered of one configuration hold the reading
 (`test/fixtures/terraform/google-database.tf`): the first one, before its
 databases are made, and one after. A plan and a state of another do so for
 databases that it looks up
 (`test/fixtures/terraform/google-looked-up-databases/main.tf`).
+
+#### Amendment (2027-01-02): a target may be a service on Cloud Run that cloister does not place
+
+This section's example calls `payments`, a bundle on a local cluster and a
+service on Cloud Run in Google Cloud. Where another team's Terraform makes that
+service, it is no bundle, and the call had no word in `cluster.toml`. So
+`inspect` listed the call and did not judge it, and a draft kept the service's
+address in the program's settings. Lowered for a local cluster, the program was
+given the address of production. The `cloudRun` target is built:
+
+```toml
+[[connections]]
+from        = "orders"
+name        = "rates"
+appProtocol = "art.http"
+[[connections.targets]]
+env    = "local"
+bundle = "rates-stand-in"
+port   = "http"
+[[connections.targets]]
+env = "prod"
+[connections.targets.cloudRun]
+name    = "rates"
+region  = "us-central1"
+project = "other-project"
+```
+
+1. **A row names exactly one of a bundle's port, a `kubernetesService`, a
+   `cloudSql` and a `cloudRun`.** A service is named by the three parts of
+   Google's own name for it,
+   `projects/{project}/locations/{location}/services/{serviceId}`
+   ([services](https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.services)),
+   and Google's Terraform provider takes the same three where a configuration
+   looks one up. Each is required: two services may have one name, in two
+   regions or two projects. So it is a table, and not the one text of the
+   example above.
+2. **The project goes by its ID or its number.** Google's API takes either:
+   "{project} can be project id or number"
+   ([services.create](https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.services/create)).
+   An address that says which service it is of has the number alone, and a
+   caller may have been given no more than that.
+3. **It has no port.** Cloud Run answers at 443, whatever the service's
+   container listens on.
+4. **Only a bundle placed `cloudRun` in that env may name one**, as of a
+   database that Cloud SQL runs. How its program is given the address is in its
+   Terraform.
+5. **The connection speaks HTTP**: `art.http`, `art.http2`, `art.grpc` or
+   `art.mcp-jsonrpc`. Any other label is refused, a vendor's too. Which of the
+   four the service speaks is not read, so nothing holds the connection to it.
+6. **The edge's strength is `none`, and its role `unplaced`**, as for a Service
+   of the cluster's and for a database. Who else may call the service is up to
+   its own settings in Google Cloud.
+7. **What reads it.** `cluster graph` names the service, and `--json` gives it
+   as `cloudRun`, with `to` empty. Compose and `cluster k8s` write nothing for
+   it: no bundle they place may name one. `inspect` holds a plan and a state to
+   it ([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4,
+   amendment of this date). `cluster lower` refuses the connection by name until
+   it writes that address.
+8. **A draft writes it** where the inputs give the service's name, its region
+   and its project, whether by an address of it or by a lookup: a connection of
+   the service's name, and that connection's token where a text has the address.
+   It is drafted `art.http`, and a note says that this is assumed. Where the
+   inputs give less, a note says what is missing, and what to write.
+
+Not here: the same target for a bundle placed `kubernetes` or `knative`.
+Cloister would have to give it the address, and the bundle needs
+`outside = "any"`
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §10).
+
+A plan and a state that OpenTofu rendered of one configuration hold the reading
+(`test/fixtures/terraform/google-looked-up-services/main.tf`).
 
 ### 2. Rules
 
@@ -645,7 +716,7 @@ port. §4's single `port` still limits the native tier only.
 | §1 `ports[]` and `[[connections]]` (list form) | built: schema, build-time checks, lowering to §6 grants (#283), Kubernetes lowering (#284), `cluster up` (#287) |
 | `expose = "edge"` | in progress (`cloister-991e65`). An interim host relay in `cluster up` will be replaced by LLO's publish channel (`ley-line-open-797917`, `cloister-79bdeb`). |
 | §1 `[bundles.*.env]` and connection-derived env | not built (`cloister-2af426`); needs LLO v0.30.0's byte-exact env channel |
-| §2 per-env targets beyond `bundle` (`cloudRun`, `cloudSql`) | not built. Discovery from Terraform is researched in `docs/research/iac-graphs-as-cloister-input-2026-11-11.md`. *Since: a Kubernetes Service (2026-12-08) and `cloudSql` (2027-01-01), §1.* |
+| §2 per-env targets beyond `bundle` (`cloudRun`, `cloudSql`) | not built. Discovery from Terraform is researched in `docs/research/iac-graphs-as-cloister-input-2026-11-11.md`. *Since: a Kubernetes Service (2026-12-08), `cloudSql` (2027-01-01) and `cloudRun` (2027-01-02), §1.* |
 | §3 engine/wire check, `database`/`branch` | not built. *Since 2027-01-01 `inspect` makes the check, of a database Cloud SQL runs (§1).* |
 | Brokered connections across placements | `cloister-55424e`, on LLO Slice 1 |
 

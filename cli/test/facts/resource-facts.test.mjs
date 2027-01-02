@@ -737,6 +737,11 @@ test("jsr plan: the Cloud Run reference is listed as an observation, with no wir
   assert.match(renderReport(report), /Referenced by configuration:\n(?:.*\n)*? {2}deno-registry3-staging-jsr-lb: bindings reference google_cloud_run_v2_service registry-api\n/);
   assert.ok(!report.referencedByConfiguration.some((r) => r.workload.endsWith("-lb") && r.type === "cloudflare_r2_bucket"), "resolved bucket bindings are not repeated");
   assert.deepEqual(report.findings.map((f) => f.kind), ["unknown", "unknown"]);
+  // What it looks up is nothing that this configuration wires in.
+  const doc = jsrDoc();
+  const { bindings } = doc.configuration.root_module.resources.find((r) => r.address === "cloudflare_workers_script.jsr_lb").expressions;
+  bindings.references.push("data.google_cloud_run_v2_service.rates.uri", "data.google_cloud_run_v2_service.rates");
+  assert.deepEqual(buildReport(importFacts(doc), CLUSTER).referencedByConfiguration, report.referencedByConfiguration);
 });
 
 test("jsr plan: Cloud Run services, invokers, Cloud SQL, queues and R2 buckets", () => {
@@ -849,12 +854,13 @@ function assertMappedKeysOnly(doc) {
   }
 }
 
-test("resourceReferences keeps only <type>.<name> and drops the rest", () => {
+test("resourceReferences keeps only an address, a resource's or a lookup's, and drops the rest", () => {
   const kept = resourceReferences([
-    "var.x", "local.x", "data.a.b", "data.a", "module.m.x", "module.m", "a.b.c", "each.key", "count.index", "path.module", "terraform.workspace",
+    "var.x", "local.x", "data.a", "module.m.x", "module.m", "a.b.c", "each.key", "count.index", "path.module", "terraform.workspace",
     "google_x.y", "google_x.y", "aws_s3.b[0]", "cloudflare_r2_bucket.modules.name", "cloudflare_r2_bucket.modules",
+    "data.google_x.y.urls[0]", "data.google_x.y.urls", "data.google_x.y", "data.google_x.z[0]", "data.var.x",
   ]);
-  assert.deepEqual(kept, ["cloudflare_r2_bucket.modules", "google_x.y"]);
+  assert.deepEqual(kept, ["cloudflare_r2_bucket.modules", "data.google_x.y", "data.var.x", "google_x.y"]);
   assert.deepEqual(resourceReferences(undefined), []);
 });
 
@@ -1052,7 +1058,7 @@ test("validateMapping checks a relation's alternatives, scope and prefix against
   validateMapping(withRelation({}), GOOGLE_SPEC);
   assert.throws(() => validateMapping(withRelation({ toAttr: ["id", "nmae"] }), GOOGLE_SPEC), /targets bad attribute: unknown attribute .*nmae/);
   assert.throws(() => validateMapping(withRelation({ toAttr: [] }), GOOGLE_SPEC), /lists no attribute/);
-  assert.throws(() => validateMapping(withRelation({ toAttr: ["conditions"] }), GOOGLE_SPEC), /not a scalar/);
+  assert.throws(() => validateMapping(withRelation({ toAttr: ["urls"] }), GOOGLE_SPEC), /not a scalar/);
   assert.throws(() => validateMapping(withRelation({ scope: ["projekt"] }), GOOGLE_SPEC), /unknown attribute .*projekt/);
   // `ingress` is a scalar on the service but does not exist on the binding.
   assert.throws(() => validateMapping(withRelation({ scope: ["ingress"] }), GOOGLE_SPEC), /unknown attribute .*scope ingress/);
@@ -1122,6 +1128,8 @@ const runJob = (tf, name, containers) => [JOB, tf, { name, location: "us-central
 const sectionResource = (report, title, name) => sectionOf(report, title).resources.find((r) => r.name === name);
 /** What a dial says of a service that is reached from inside its network alone. */
 const inside = { attr: "ingress", setting: "INGRESS_TRAFFIC_INTERNAL_ONLY", expose: "cluster" };
+/** A service of this configuration's, as a dial to it holds which one it is. */
+const cloudRun = (name) => ({ name, region: "us-central1", project: { id: "example-project", number: "" } });
 
 test("nested blocks: containers, env, args and ports are read through lists of lists", () => {
   const { facts } = importFacts(docOf([
@@ -1182,12 +1190,12 @@ test("state: a service that holds another's address in its env or args dials it,
   ]));
   const report = buildReport(imported, CLUSTER);
   assert.deepEqual(sectionResource(report, "Cloud Run services", "workqueue").dials, [
-    { to: "reconciler", section: "Cloud Run services", by: "address", where: "env RECONCILER_URL", inside },
-    { to: "datastore", section: "Cloud Run services", by: "address", where: "args", inside },
+    { to: "reconciler", section: "Cloud Run services", by: "address", where: "env RECONCILER_URL", cloudRun: cloudRun("reconciler"), inside },
+    { to: "datastore", section: "Cloud Run services", by: "address", where: "args", cloudRun: cloudRun("datastore"), inside },
   ]);
   assert.deepEqual(sectionResource(report, "Cloud Run services", "reconciler").dials, []);
   assert.deepEqual(sectionResource(report, "Cloud Run jobs", "sweep").dials, [
-    { to: "datastore", section: "Cloud Run services", by: "address", where: "env TARGET", inside },
+    { to: "datastore", section: "Cloud Run services", by: "address", where: "env TARGET", cloudRun: cloudRun("datastore"), inside },
   ]);
   const text = renderReport(report);
   assert.match(text, / {2}workqueue {2}us-central1 {2}INGRESS_TRAFFIC_INTERNAL_ONLY\n {4}dials: reconciler {2}\(Cloud Run services; env RECONCILER_URL\)\n {4}dials: datastore {2}\(Cloud Run services; args\)\n/);
@@ -1229,7 +1237,7 @@ test("plan: an address unknown until apply resolves through the configuration's 
   assert.deepEqual(sectionResource(report, "Cloud Run services", "workqueue").dials, [
     // In the order the configuration's references sort: by resource address.
     // The row's own constant name says where: the env var, never its value.
-    { to: "reconciler", section: "Cloud Run services", by: "configuration", where: "env RECONCILER_URL" },
+    { to: "reconciler", section: "Cloud Run services", by: "configuration", where: "env RECONCILER_URL", cloudRun: cloudRun("reconciler") },
     {
       to: "main", section: "Databases", by: "configuration", where: "env DB",
       instance: { project: "example-project", region: "us-central1", id: "main" }, engine: { version: "POSTGRES_15", appProtocol: "art.postgres", port: 5432 },
@@ -1289,9 +1297,9 @@ test("real plan: edges come from the configuration, by env var name, with the en
   // whole env SET sensitive for it. So no env row is read at all...
   assert.deepEqual(workqueue.withheld, ["env"]);
   // ...and the edge is still found, from what the configuration references.
-  assert.deepEqual(workqueue.dials, [{ to: "reconciler", section: "Cloud Run services", by: "configuration", where: "env RECONCILER_URL", inside }]);
+  assert.deepEqual(workqueue.dials, [{ to: "reconciler", section: "Cloud Run services", by: "configuration", where: "env RECONCILER_URL", cloudRun: cloudRun("reconciler"), inside }]);
   assert.deepEqual(sectionResource(report, "Cloud Run jobs", "sweep").dials, [
-    { to: "reconciler", section: "Cloud Run services", by: "configuration", where: "env TARGET", inside },
+    { to: "reconciler", section: "Cloud Run services", by: "configuration", where: "env TARGET", cloudRun: cloudRun("reconciler"), inside },
   ]);
   // The invoker row names the service by a reference that is known at plan time.
   assert.deepEqual(sectionResource(report, "Cloud Run services", "reconciler").access.map((a) => a.principal), [
@@ -1420,6 +1428,22 @@ test("a draft from the real plan parses, and compared with that plan every edge 
   assert.deepEqual(connectionFindings(report).map((f) => f.kind), ["evidenced", "evidenced"]);
   assert.equal(draft.bundles, 3);
   assert.equal(draft.connections, 2);
+});
+
+test("a draft of each recorded document is taken by the parser, its document contradicts nothing of it, and a call it has no connection for is in its notes", async () => {
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
+  const recorded = execFileSync("git", ["-C", root, "ls-files", "--", "*.show.json"], { env: GIT_CLEAN, encoding: "utf8" }).split("\n").filter(Boolean);
+  assert.ok(recorded.length >= 20, `found ${recorded.length}`);
+  for (const file of recorded) {
+    const doc = JSON.parse(readFileSync(join(root, file), "utf8"));
+    const { toml, notes } = draftOf(doc);
+    const { findings } = buildReport(importFacts(doc), await parseTomlToCluster(toml), { env: "prod" });
+    assert.deepEqual(findings.filter((f) => f.kind === "contradicted"), [], file);
+    for (const { from, dial } of findings.filter((f) => f.kind === "undeclared" && f.dial)) {
+      const how = dial.by === "address" ? dial.where : `referenced by configuration in ${dial.where}`;
+      assert.ok(notes.some((note) => note.startsWith(`${from} → `) && note.includes(` (${how}) is not drafted: `)), `${file}: "${from}", ${how}\n${notes.join("\n")}`);
+    }
+  }
 });
 
 test("a drafted bundle carries what was read: image, port, wire and the placement the mapping names", async () => {

@@ -607,7 +607,7 @@ for (const [what, change, message] of [
   ["a copy that is the object itself", (m) => { m.objects.kubernetes_manifest.given = "manifest"; }, /objects\.kubernetes_manifest needs a "given": another attribute/],
   ["a copy within an attribute", (m) => { m.objects.kubernetes_manifest.given = "object.spec"; }, /objects\.kubernetes_manifest needs a "given": another attribute/],
   ["a copy the provider does not have", (m) => { m.objects.kubernetes_manifest.given = "objects"; }, /unknown attribute "kubernetes_manifest\.objects"/],
-  ["a copy the provider types", (m) => { m.objects.kubernetes_manifest.given = "wait_for"; }, /kubernetes_manifest\.wait_for is typed by the provider/],
+  ["a copy the provider types", (m) => { m.objects.kubernetes_manifest.given = "computed_fields"; }, /kubernetes_manifest\.computed_fields is typed by the provider/],
 ]) {
   test(`the mapping validator refuses ${what}`, () => {
     assert.throws(edited(change), message);

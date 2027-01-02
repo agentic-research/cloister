@@ -760,7 +760,8 @@ provider. They applied it to a program that answers as Google's API does.
   report says which one is dialled, and by what. Another configuration may make
   it, and `cluster.toml` has no way to declare it yet. A database has one
   ([ADR-0069](0069-declared-connections.md) §1), so a call to one that is not
-  declared is `undeclared`.
+  declared is `undeclared`. *(Since 2027-01-02 a service has one too, and a call
+  to it is judged: the second amendment of that date.)*
 - **The two names of a secret are compared by the same knowledge.** One of them
   may have the number of its project in it. Where the inputs show whose number
   that is, the two are one secret's or they are not.
@@ -850,6 +851,52 @@ Rejected:
   ([ADR-0070](0070-placements-and-channel-strength.md) §2).
 
 Held by `cli/test/facts/networks.test.mjs` over the recorded documents.
+
+**Amendment (2027-01-02): a call to a service that another configuration makes
+is judged.** A connection may reach such a service now
+([ADR-0069](0069-declared-connections.md) §1, amendment of this date), so a call
+to one is held to `cluster.toml` as any other is. Until now it was listed.
+
+What a plan and a state show of a service that the configuration looks up was
+recorded (`test/fixtures/terraform/google-looked-up-services`), with OpenTofu
+1.10.7 and Terraform 1.17.3, each with versions 6.50.0 and 8.12.0 of the Google
+provider. They applied it to a program that answers as Google's API does. The
+findings are the same for all four.
+
+- **A program calls such a service where it is given an address of it:** the one
+  that has its project's number, either one where the configuration looks the
+  service up, or, in a plan, what the configuration takes of such a lookup. The
+  service is known by its name, its region and its project.
+- **The connection that names it is `evidenced`, if the call gets there.** A
+  lookup shows the service's ingress too, so the amendment above holds of it.
+  Where the inputs do not give one of the three parts, the service may be
+  another. Then the connection is `unknown`, and the finding says what is
+  missing. So it is where `cluster.toml` has the ID of a project, and an address
+  with its number is all that the inputs show. `cluster.toml` can have the
+  number too.
+- **A call that no connection reaches is `undeclared`.** It is not where a
+  connection may reach it: one to a service, or to a bundle that has the
+  service's name here, that these inputs do not show to be another. A service of
+  that name in another region or another project is another one. Where a plan
+  does not have the name yet, the region and the project are compared alone.
+- **Two calls are still listed alone:** one from a program that does not run on
+  Cloud Run, which has no way to declare it, and one that may be to the caller's
+  own address.
+- **What is given for the connection is held to the service.** The address of
+  another one is `contradicted`, whichever of the two is made here.
+- **A service that is made here is that one, looked up or not.** One file may
+  make it, and another look it up.
+
+Rejected:
+
+- **Take a service that is looked up for the bundle of its name.** Another
+  team's service may have a bundle's name, in another project.
+- **List each service that is looked up**, as the configuration's own are. It is
+  none of its workloads: nothing places it, and no bundle describes it.
+
+Held by `cli/test/facts/looked-up-services.test.mjs`,
+`drafted-services.test.mjs` and `cloud-run-addresses.test.mjs`, over the
+recorded documents.
 
 **Amendment (2026-11-19): who may call a target is compared too.** A provider
 enforces an edge with an access row: "this principal may invoke that
@@ -1435,6 +1482,7 @@ own in.
 | §4 A variable held to what a document shows of it: its secret, wherever the name is taken from, an empty text, and the port that the platform sets (amendment of 2027-01-01) | built (`inspect --env`, `inspect --draft`); held over a state that the provider wrote in CI (`task smoke:lowered-cloud-run`) |
 | §4 Which Cloud Run service an address is of, in a plan made before the service is, and a project's ID and number (amendment of 2027-01-01) | built (`inspect`, `cli/lib/facts/cloud-run.mjs`), over recorded documents |
 | §4 Whether what a caller sends gets to an address that only a network reaches (amendment of 2027-01-02) | built for Cloud Run (`inspect`), over recorded documents |
+| §4 A call to a service on Cloud Run that another configuration makes (amendment of 2027-01-02) | built (`inspect`, `inspect --draft`), over recorded documents |
 | §4 What a manifest starts its bundle with, held to `cluster.toml` (amendment of 2027-01-01) | built (`cluster k8s`), by the comparison `inspect --env` makes (`bundle-start.mjs`) |
 | §4 A secret of the gateway's host under compose, from compose's environment (amendment of 2026-12-09) | built: written `${VARIABLE:?…}` and named in the file's header; any other bundle's secret row is refused. Run against a real engine (`task smoke:compose-up-images`) |
 | §4 A run on this host reads a secret from the variable compose reads (amendment of 2026-12-19) | built: `task serve:local` reads it from its shell and stops without it; `task cluster:dev` stops at a row compose refuses and names each secret row of the gateway's host, which `wrangler dev` reads from `.env.local`, the one file the launcher names it (ADR-0042, amended 2026-12-22) |

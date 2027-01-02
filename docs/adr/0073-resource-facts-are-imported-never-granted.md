@@ -743,7 +743,8 @@ amendment of the same date). So:
   sources, which that schema has apart from its resources. The projection that
   cloister keeps has both.
 - **A plan has the ones it has read in `prior_state`, and a state has them among
-  its values.** A plan's planned values have none of them.
+  its values.** A plan's planned values have none of them. *(They have those that
+  wait for the apply: the amendment of 2027-01-02.)*
 - **Of a data source that no mapping names, nothing is read.** One may hold a
   credential: a plan has the access token that `google_client_config` gives. Nor
   is it counted as a resource that was not read, since it is none of the
@@ -765,6 +766,34 @@ amendment of the same date). So:
 - **A path may go into an attribute that the provider types as an object, or as
   a list of them.** A service of the first version of Cloud Run's API has its
   own address in such a one, its `status`. That address is read now.
+
+**Amendment (2027-01-02): of a service that another configuration makes, what a
+call to it needs is read.** A connection may reach one
+([ADR-0069](0069-declared-connections.md) §1, amendment of this date), and a
+configuration may look it up (`data "google_cloud_run_v2_service"`). The plan
+and the state then hold the whole service, with the texts of its containers'
+variables. So:
+
+- **`lookedUp`, on the entry of a data source,** says that it is a service that
+  Cloud Run runs and none of this configuration's own. Such an entry has no
+  `report`. It names the type that is made here (`like`) whose rules say where
+  its address, its project, its region and its ingress are, with what differs
+  written beside that. In the first version of the API a lookup gives the
+  ingress in `effective_annotations`, and `annotations` is empty. What the
+  service is started with is not read.
+- **A lookup that waits for the apply is read from what the plan has of it.**
+  One is read while the plan is made, and is in `prior_state`. One that depends
+  on what the plan makes or changes is read after. That one is among the planned
+  values, with what the configuration gives of it, and has a change whose action
+  is `read`. In a later plan that changes what it depends on, it waits again,
+  and `prior_state` does not have it. A database and a project are read so too.
+- **What the configuration takes from a lookup is followed as what it takes from
+  a resource is.** So a program is known to call a service, or a database, whose
+  address is not known yet.
+- **The projection that cloister keeps has of an object what the mapping
+  reads.** The provider gives most of what a lookup fills in as lists of
+  objects, each of which was kept whole. So the two lookups of a service added
+  35 KB to the Google file, for two attributes that the mapping reads in them.
 
 ## What exists today
 
@@ -792,6 +821,7 @@ amendment of the same date). So:
 | A database that Cloud SQL runs, by its addresses, its sockets and its connection name (amendment of 2027-01-01) | built |
 | Where a row's value comes from, and the names of a Secret Manager secret (amendment of 2027-01-01) | built |
 | What a configuration looks up, where a mapping names it: a project's ID and number, a database that Cloud SQL runs (amendment of 2027-01-01) | built |
+| A service on Cloud Run that a configuration looks up, and a lookup that waits for the apply (amendment of 2027-01-02) | built |
 | Other providers | not built |
 | Target resolution from facts; emitting a policy fragment | not built; each needs its own decision |
 

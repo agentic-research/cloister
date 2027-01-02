@@ -289,10 +289,10 @@ function onlyKeys(table, allowed, where) {
 
 /**
  * `report` and `access` say how a type appears in the inspect report, and
- * `project` and `lookedUp` what the report takes from it of others. They may only name
- * attributes the entry already lists under `read`, which the checks above hold
- * to the provider spec: the report cannot show, or decide on, anything the
- * importer was not allowed to read.
+ * `project` and `lookedUp` what the report takes from it of others. They may
+ * only name attributes the entry already reads, which the checks above hold to
+ * the provider spec: the report cannot show, or decide on, anything the importer
+ * was not allowed to read.
  */
 function checkReport(type, entry, types = {}, attributes = {}) {
   const read = entry.read ?? [];

@@ -132,7 +132,10 @@ A system may run its database in a container on a local cluster, and use Cloud
 SQL in Google Cloud. That is one connection with a target for each environment:
 a bundle's port in one, and the instance's connection name in the other. The
 program's settings name the connection, so they are the same in both ([an
-example](docs/plan-checker.md#a-database-that-cloud-sql-runs)).
+example](docs/plan-checker.md#a-database-that-cloud-sql-runs)). So is a call to
+a service on Cloud Run that another team's Terraform makes: a stand-in on the
+local cluster, and that service in Google Cloud ([an
+example](docs/plan-checker.md#a-service-that-another-configuration-makes)).
 
 ### Kubernetes or Knative manifests
 
