@@ -30,14 +30,14 @@ import { fileURLToPath } from "node:url";
 
 import { readCluster } from "../cli/lib/cluster/cluster-directory.mjs";
 import {
-  addressPieces, envSource, isBundleTarget, isCloudRunTarget, isCloudSqlTarget, isExposed, listenAddresses, placementFor, placementManifest, placementName, portsFor, secretIn,
+  addressPieces, envSource, isBundleTarget, isExposed, listenAddresses, placementFor, placementManifest, placementName, portsFor, secretIn,
 } from "../cli/lib/cluster/connections.mjs";
 import { importFacts } from "../cli/lib/facts/import.mjs";
 import { buildReport } from "../cli/lib/facts/report.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 import { tofu } from "../gen/facts-sources.mjs";
 import { testAuthority } from "../lint/lib/x509.mjs";
-import { HOSTS, PROJECTS, READS_SECRETS, hostsOf, standIn } from "./google-stand-in.mjs";
+import { HOSTS, READS_SECRETS, hostsOf, standIn } from "./google-stand-in.mjs";
 import { cloisterIn, reportOf } from "./live-check.mjs";
 import { quoted } from "./process-values.mjs";
 
@@ -67,16 +67,13 @@ function placedIn({ bundles }, env) {
 /** Each connection that has a target in `env`, with that target. */
 const targetsIn = ({ connections }, env) => connections.flatMap(({ from, name, targets }) => targets.filter((t) => t.env === env).map((target) => ({ from, name, target })));
 
-/** A service that cloister does not place, in words, whichever name of its project cluster.toml has. */
-const elsewhere = ({ name, region, project }) => `${name} in ${region} of ${PROJECTS[project] ?? project}`;
-
 /**
  * What is there before the module is applied: the services that `cluster lower`
  * writes no file for, and the databases that Cloud SQL runs, each at an address
  * of its own.
  */
 export function madeElsewhere(cluster, env) {
-  const instances = new Set(targetsIn(cluster, env).filter(({ target }) => isCloudSqlTarget(target)).map(({ target }) => target.cloudSql.instance));
+  const instances = new Set(targetsIn(cluster, env).filter(({ target }) => !isBundleTarget(target)).map(({ target }) => target.cloudSql.instance));
   return {
     services: placedIn(cluster, env).filter(({ lowered }) => !lowered).map(({ object }) => object),
     databases: [...instances].map((instance, i) => ({ instance, address: `10.20.0.${i + 3}` })),
@@ -85,15 +82,14 @@ export function madeElsewhere(cluster, env) {
 
 /**
  * What a bundle's service or job is by cluster.toml, a label and a text for each
- * part. The host of a service is written as its bundle's name, that of a
- * database as its instance's, and that of a service cloister does not place as
- * `elsewhere` has it, in angle brackets.
+ * part. The host of a service is written as its bundle's name, and that of a
+ * database as its instance's, in angle brackets.
  */
 function declaredParts({ bundle }, cluster, env) {
   const { external } = bundle.kind;
   const calls = new Map(targetsIn(cluster, env).filter(({ from }) => from === bundle.name).map(({ name, target }) => [name, target]));
   const forms = (target) => {
-    const [to, port] = isCloudSqlTarget(target) ? [target.cloudSql.instance, target.cloudSql.port] : [isCloudRunTarget(target) ? elsewhere(target.cloudRun) : target.bundle, 443];
+    const [to, port] = isBundleTarget(target) ? [target.bundle, 443] : [target.cloudSql.instance, target.cloudSql.port];
     return { URL: `https://<${to}>`, HOST: `<${to}>`, PORT: String(port), ADDR: `<${to}>:${port}` };
   };
   const addresses = listenAddresses(bundle, env);
@@ -113,7 +109,7 @@ function declaredParts({ bundle }, cluster, env) {
     }),
     ...["cpu", "memory"].filter((field) => external.limits?.[field]).map((field) => [`${field} limit`, external.limits[field]]),
     ...(port ? [["port", `${WIRES[port.appProtocol]} ${port.listen}`], ["reached by", port.expose === "edge" ? "INGRESS_TRAFFIC_ALL, by anyone" : "INGRESS_TRAFFIC_INTERNAL_ONLY, by its callers"]] : []),
-    ["leaves by", called.some(inside) ? `ALL_TRAFFIC through ${SUBNETWORK}` : called.some(isCloudSqlTarget) ? `PRIVATE_RANGES_ONLY through ${SUBNETWORK}` : "Cloud Run's own network"],
+    ["leaves by", called.some(inside) ? `ALL_TRAFFIC through ${SUBNETWORK}` : called.every(isBundleTarget) ? "Cloud Run's own network" : `PRIVATE_RANGES_ONLY through ${SUBNETWORK}`],
   ];
 }
 
@@ -162,8 +158,7 @@ export function differences(cluster, env, { asked, made, policies }) {
   const lowered = placed.filter((p) => p.lowered);
   // A longer host first: another may end with the whole of a shorter one.
   const hosts = [
-    ...placed.flatMap(({ bundle, object }) => hostsOf(object.split("/").at(-1), REGION, PROJECT).map((host) => [host, bundle.name])),
-    ...targetsIn(cluster, env).filter(({ target }) => isCloudRunTarget(target)).map(({ target: { cloudRun } }) => [hostsOf(cloudRun.name, cloudRun.region, cloudRun.project)[0], elsewhere(cloudRun)]),
+    ...placed.flatMap(({ bundle, object }) => hostsOf(object.split("/").at(-1), REGION).map((host) => [host, bundle.name])),
     ...madeElsewhere(cluster, env).databases.map(({ instance, address }) => [address, instance]),
   ].sort(([a], [b]) => b.length - a.length);
   const lines = [];

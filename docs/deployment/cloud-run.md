@@ -317,64 +317,6 @@ bundle = "postgres"
 port = "sql"
 ```
 
-## A service that another team runs
-
-A connection names the service by its name, its region and its project:
-
-```toml
-[[connections]]
-name = "rates"
-from = "orders"
-appProtocol = "art.http"
-
-[[connections.targets]]
-env = "prod"
-
-[connections.targets.cloudRun]
-name = "rates"
-region = "us-central1"
-project = "other-project"
-```
-
-A variable of `orders` takes its address:
-
-```toml
-[[bundles.external.env]]
-name = "RATES_URL"
-connection = "rates"
-```
-
-The file gives the program the address that [Google
-predicts](https://docs.cloud.google.com/run/docs/triggering/https-request) for
-that service, which has the number of its project. It changes nothing of the
-service, so its owner has a part in this:
-
-- **The project.** By its ID, as here, the file looks its number up. That takes
-  the right `resourcemanager.projects.get` on the project, which whoever plans
-  may not have. Ask its owner for the number then, and write that as the
-  `project`: nothing is looked up.
-- **Who may call it.** Its owner grants `roles/run.invoker` on it to the account
-  that your module makes for the bundle, unless anyone may call it. The header
-  names the account.
-- **How a call comes.** If its ingress is internal, it takes only what comes by
-  a network that [it counts as
-  internal](https://docs.cloud.google.com/run/docs/securing/ingress). Ask which
-  one, and see that the caller's file [sends its calls by
-  it](../plan-checker.md#whether-a-call-gets-there).
-
-Your program sends an ID token with each call, [as to a service
-inside](#what-your-program-does-to-call-another).
-
-On a kind cluster a bundle stands in for the service. Give the connection a
-target there too:
-
-```toml
-[[connections.targets]]
-env = "local"
-bundle = "rates"
-port = "http"
-```
-
 ## A service you describe yourself
 
 - **In the same module.** Name its file in the bundle's row. `cluster lower`
@@ -390,8 +332,9 @@ there](../plan-checker.md#whether-a-call-gets-there)).
 
 ## What is not written yet
 
-A connection to a bundle that runs elsewhere; a `state`; a bundle that is a
-Worker, this repository's gateway among them. Each is refused by name, and then
-nothing is written.
+A connection to a bundle that runs elsewhere, or to [a service that another
+configuration makes](../plan-checker.md#a-service-that-another-configuration-makes);
+a `state`; a bundle that is a Worker, this repository's gateway among them. Each
+is refused by name, and then nothing is written.
 [ADR-0070 §2](../adr/0070-placements-and-channel-strength.md#2-placement-is-declared-per-environment-beside-adr-0069s-targets)
 says why, and what else Cloud Run does not take.

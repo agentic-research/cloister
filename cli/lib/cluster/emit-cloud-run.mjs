@@ -13,8 +13,7 @@
 // call each other neither can be first, and a service that is described
 // elsewhere is no resource here. Their address is the one that Google says it
 // gives a service of that name. The number of its project is in that one, so the
-// file looks the project up. So is the address of a service that cloister does
-// not place, whose project cluster.toml names, by its ID or by that number.
+// file looks the project up.
 //
 // A database that Cloud SQL runs is dialled at the address it has in a network
 // of its operator's. The same module may make that database, and no variable can
@@ -28,8 +27,8 @@ import { posix } from "node:path";
 import { httpVersionsOf } from "../app-protocol.mjs";
 import { isLocalBuild, parseImageRef } from "../oci-artifact.mjs";
 import {
-  CLOUD_RUN_PORT, addressPieces, cloudRunNamed, cloudSqlOf, connectionsNamedIn, envSource, instanceLabel, isBundleTarget, isCloudRunTarget, isCloudSqlTarget, isExposed, listenAddresses,
-  placementFor, placementManifest, placementName, portsFor, secretIn, targetLabel,
+  CLOUD_RUN_PORT, addressPieces, cloudSqlOf, connectionsNamedIn, envSource, instanceLabel, isBundleTarget, isCloudRunTarget, isCloudSqlTarget, isExposed, listenAddresses, placementFor,
+  placementManifest, placementName, portsFor, secretIn, targetLabel,
 } from "./connections.mjs";
 import { placedEnvRows } from "./hosts.mjs";
 import { addressInSecret, addressesOf, boundTo, headerOf, limitsOf, requireWorkload, workloadImage } from "./lowered-file.mjs";
@@ -60,7 +59,6 @@ const VERSION = /^(?:latest|[1-9][0-9]*)$/;
 const PLAIN_URL = /(?:^|[^a-z0-9+.-])(http|ws):\/\/(?:[^/?#@\s]*@)?$/i;
 
 const TOKENS = "https://docs.cloud.google.com/run/docs/authenticating/service-to-service";
-const INGRESS = "https://docs.cloud.google.com/run/docs/securing/ingress";
 
 /** What a bundle's resources are called in the module: its own name, which no other bundle has. */
 const localName = (name) => (/^[0-9]/.test(name) ? `_${name}` : name);
@@ -68,8 +66,6 @@ const localName = (name) => (/^[0-9]/.test(name) ? `_${name}` : name);
 const LIST = new Intl.ListFormat("en");
 /** Names in words, each quoted. */
 const listed = (names) => LIST.format(names.map((name) => `"${name}"`));
-/** Services that cloister does not place, in words. */
-const services = (of) => `the service${of.length === 1 ? "" : "s"} ${listed(of.map(({ name }) => name))}`;
 
 const comesTo = (items) => (items.length ? [...items, ""] : []);
 
@@ -126,9 +122,11 @@ const calledBy = (from, { connections, env }) => connections.filter((c) => c.fro
 /** The databases that Cloud SQL runs among them. */
 const databasesOf = (bundle, at) => calledBy(bundle.name, at).filter(({ target }) => isCloudSqlTarget(target)).map(({ connection, target }) => ({ connection, ...cloudSqlOf(target) }));
 
-/** And the services on Cloud Run that cloister does not place. */
-const othersOf = (bundle, at) => calledBy(bundle.name, at).filter(({ target }) => isCloudRunTarget(target))
-  .map(({ connection, target }) => ({ connection, ...cloudRunNamed(target), label: targetLabel(target) }));
+/** Throws by name where `bundle` calls a service that cloister does not place: nothing here gives its address yet. */
+function assertPlacedServices(bundle, at) {
+  const other = calledBy(bundle.name, at).find(({ target }) => isCloudRunTarget(target));
+  if (other) throw new Error(`bundle "${bundle.name}": connection "${other.connection}" reaches ${targetLabel(other.target)}, which cloister does not place, and nothing lowers the address of one yet`);
+}
 
 /**
  * The bundles that `bundle` calls in `env`, each with the connection that
@@ -171,20 +169,16 @@ function calleesOf(bundle, { byName, connections, env }) {
  */
 export const predictedHost = (name, number, region) => [`${name}-`, number, ".", region, ".run.app"];
 
-/** The address of a service at `host` in each form an address token has (`ADDRESS_FORMS`), in pieces. */
-const addressAt = (host, url = ["https://", ...host]) => ({ URL: url, HOST: host, PORT: [String(CLOUD_RUN_PORT)], ADDR: [...host, `:${CLOUD_RUN_PORT}`] });
-
-/** The number of a project that the file looks up as `label`. */
-const numberOf = (label) => expression(`data.google_project.${label}.number`);
-
-/** The address of `callee`, in a file that looks its project up as `project`. */
+/**
+ * The address of `callee` in each form an address token has (`ADDRESS_FORMS`),
+ * in pieces, in a file that looks its project up as `project`.
+ */
 function addressOf({ bundle, name, first }, project) {
   const uri = `google_cloud_run_v2_service.${localName(bundle)}.uri`;
-  return first ? addressAt([expression(`trimprefix(${uri}, "https://")`)], [expression(uri)]) : addressAt(predictedHost(name, numberOf(project), expression("var.region")));
+  const predicted = predictedHost(name, expression(`data.google_project.${project}.number`), expression("var.region"));
+  const host = first ? [expression(`trimprefix(${uri}, "https://")`)] : predicted;
+  return { URL: first ? [expression(uri)] : ["https://", ...predicted], HOST: host, PORT: [String(CLOUD_RUN_PORT)], ADDR: [...host, `:${CLOUD_RUN_PORT}`] };
 }
-
-/** What the file of the bundle whose resources are called `id` looks `project` up as. */
-const lookedUpAs = (id, project) => `${id}_${project.replace(/[.:]/g, "_")}`;
 
 /** What the module has of a database's host: a local value that its operator writes, by the instance's connection name. */
 const databaseHost = (instance) => `local.cloud_sql_hosts["${instance}"]`;
@@ -304,19 +298,13 @@ export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {},
   if (unnamed) throw new Error(`${where}: its placement row for env "${env}" calls its container ${JSON.stringify(container)}, and Cloud Run takes a DNS label: it ${unnamed}`);
   const port = kind === "job" ? null : servedPort(bundle, env);
   const id = localName(bundle.name);
+  assertPlacedServices(bundle, { connections, env });
   const callees = calleesOf(bundle, { byName: new Map(bundles.map((b) => [b.name, b])), connections, env });
   const databases = databasesOf(bundle, { connections, env });
-  const others = othersOf(bundle, { connections, env });
-  const dialled = new Map([
-    ...callees.map((c) => [c.connection, addressOf(c, id)]),
-    ...databases.map((d) => [d.connection, databaseAddress(d)]),
-    ...others.map((o) => [o.connection, addressAt(predictedHost(o.name, o.projectNumber || numberOf(lookedUpAs(id, o.project)), o.region))]),
-  ]);
+  const dialled = new Map([...callees.map((c) => [c.connection, addressOf(c, id)]), ...databases.map((d) => [d.connection, databaseAddress(d)])]);
   const { command, args, rows, reads, hosts, said } = startOn(bundle, { dialled, env, kind, listen: port?.listen });
   const inward = callees.filter((c) => c.inside).map((c) => c.bundle);
   const numbered = callees.filter((c) => !c.first && hosts.has(c.connection)).map((c) => c.bundle);
-  /** Each project of another's whose number is in an address here and not in cluster.toml, with the services it is in the address of. */
-  const projects = Map.groupBy(others.filter((o) => o.projectNumber === "" && hosts.has(o.connection)), (o) => o.project);
   const instances = LIST.format(databases.map((d) => instanceLabel(d.instance)));
   const limits = limitsOf(bundle);
 
@@ -364,9 +352,6 @@ export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {},
   ];
   const blocks = [
     ...(numbered.length ? [{ type: "data", labels: ["google_project", id], note: [`Its number is in the address of ${listed(numbered)}.`], body: [] }] : []),
-    ...[...projects].map(([project, of]) => ({
-      type: "data", labels: ["google_project", lookedUpAs(id, project)], note: [`Its number is in the address of ${services(of)}.`], body: [["project_id", project]],
-    })),
     resource("google_service_account", id, [["account_id", account], ["display_name", name]]),
     ...(reads.length
       ? [resource("google_secret_manager_secret_iam_member", id, [
@@ -402,9 +387,6 @@ export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {},
         : []),
       ...databases.filter((d) => hosts.has(d.connection)).map((d) => `${databaseHost(d.instance)}: that instance's address there, or a name for it`),
       ...(numbered.length ? [`the right to read its project, by the Cloud Resource Manager API: the project's number is in the address of ${listed(numbered)}`] : []),
-      ...[...projects].map(([project, of]) =>
-        `the right to read project "${project}", by the Cloud Resource Manager API: its number is in the address of ${services(of)}. Where you have none, name the project by that number in cluster.toml`),
-      ...others.map(({ label }) => `from the owner of ${label}: roles/run.invoker on it for google_service_account.${id}.member, unless anyone may call it`),
       ...callees.filter((c) => !c.beside).map((c) => `the service "${c.name}", which is "${c.bundle}" there, in the same project and region: make it before you apply this`),
       ...said.secrets,
     ],
@@ -418,22 +400,12 @@ export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {},
             `are granted roles/run.invoker on it. Its declared callers: ${callers.length ? listed(callers) : "none"}.`,
           ]),
       "",
-      ...comesTo(inward.length || others.length
-        ? [
-          "Cloud Run answers 403 to a call that carries no ID token, so its program sends one of this",
-          `account's with each call of ${[...(inward.length ? [listed(inward)] : []), ...(others.length ? [services(others)] : [])].join(" and ")}:`, TOKENS,
-          ...(others.length ? ["A service that anyone may call asks for none."] : []),
-        ]
-        : []),
-      ...comesTo(others.length
-        ? [
-          `cluster.toml does not say from where ${services(others)} may be reached. One whose ingress is`, "internal takes only what comes by a network that it counts as its own. So a call of such a one has",
-          'to leave by that network, through a vpc_access with egress = "ALL_TRAFFIC" and a subnetwork of it:', INGRESS,
-        ]
+      ...comesTo(inward.length
+        ? ["Cloud Run answers 403 to a call that carries no ID token, so its program sends one of this", `account's with each call of ${listed(inward)}:`, TOKENS]
         : []),
       ...comesTo(callsOutside(bundle)
         ? inward.length ? ["It calls hosts outside (outside = \"any\"), and all that it sends leaves by that subnetwork, so its", "network needs a way out, such as a Cloud NAT gateway."] : []
-        : ["Nothing here keeps its program from hosts outside, and cluster.toml does not say that it calls any", `${others.length ? "other " : ""}(ADR-0078 §10).`]),
+        : ["Nothing here keeps its program from hosts outside, and cluster.toml does not say that it calls any", "(ADR-0078 §10)."]),
       ...(needsRoot(bundle)
         ? ["It needs root (needsRoot), and it starts as the user that its image names: one that names another", "user than root does not have it there (ADR-0078 §11)."]
         : ["It starts as the user that its image names. Nothing here takes root's rights from an image that", "names none (ADR-0078 §11)."]),

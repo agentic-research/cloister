@@ -5,8 +5,7 @@
 // calls another team's: a bundle that stands in for it on a local cluster, and
 // the service itself in production. What the parser accepts and refuses, what is
 // written back, what the program is given on that cluster, and what `cluster
-// graph` says of the edge. What is written for Cloud Run is in
-// emit-cloud-run.test.mjs, and what `inspect` holds a plan to in
+// graph` says of the edge. What `inspect` holds a plan to is in
 // ../facts/looked-up-services.test.mjs.
 //
 //   node --test cli/test/cluster/cloud-run-targets.test.mjs
@@ -16,6 +15,7 @@ import { stringify } from "smol-toml";
 
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { NO_CLOUD_RUN, NO_CLOUD_SQL, NO_SERVICE, cloudRunNamed, toLabel } from "../../lib/cluster/connections.mjs";
+import { cloudRunWorkload } from "../../lib/cluster/emit-cloud-run.mjs";
 import { lowerK8s } from "../../lib/cluster/emit-k8s.mjs";
 import { kubernetesWorkload } from "../../lib/cluster/emit-workload.mjs";
 import { clusterGraph, renderGraph } from "../../lib/cluster/graph.mjs";
@@ -136,6 +136,22 @@ test("compose leaves the target out, in an environment of its own name too", asy
     prodOf(doc).env = "compose";
   });
   assert.deepEqual(networkPlan(cluster).edges, []);
+});
+
+test("nothing lowers the address of such a service yet, and cluster lower says so by its connection, of the bundle that has one", async () => {
+  const cluster = await parsed(({ bundles }) => {
+    bundles.push(bundle("sweep", { kind: "cloudRun" }));
+    for (const { external, name, placements } of bundles.filter((b) => b.placements.length > 1)) {
+      external.runs = "job";
+      placements[1].manifest = `${name}.tf`;
+    }
+  });
+  const { bundles, connections } = cluster;
+  const lowered = (name) => cloudRunWorkload(named(bundles, name, "bundles"), { bundles, connections, env: "prod", declared: cluster });
+  assert.throws(() => lowered("web"), {
+    message: `bundle "web": connection "rates" reaches ${LABEL}, which cloister does not place, and nothing lowers the address of one yet`,
+  });
+  assert.match(lowered("sweep"), /^resource "google_cloud_run_v2_job" "sweep" \{$/m);
 });
 
 test("a service is named as Google names it, its project by an ID, one with a domain in it, or a number", async () => {

@@ -25,14 +25,13 @@ const issued = authority.issue([...HOSTS]);
 
 /**
  * Four bundles of the example, with what they call: `web` and the job `sweep`
- * call `store`, which calls a service that cloister does not place, `sweep`
- * calls `ledger`, which is made elsewhere, and `orders` has a database that
- * Cloud SQL runs.
+ * call `store`, `sweep` calls `ledger`, which is made elsewhere, and `orders`
+ * has a database that Cloud SQL runs.
  */
 async function clusterOf(t, edit = () => {}) {
   const dir = testDirectory(t, "lowered-cloud-run-");
   writeFileSync(join(dir, "cluster.toml"), editToml(readFileSync(join(CLUSTER, "cluster.toml"), "utf8"), (doc) => {
-    const kept = ["store", "web", "sweep", "ledger", "orders", "postgres", "rates"];
+    const kept = ["store", "web", "sweep", "ledger", "orders", "postgres"];
     doc.bundles = doc.bundles.filter(({ name }) => kept.includes(name));
     doc.connections = doc.connections.filter(({ from }) => kept.includes(from));
     edit(doc);
@@ -90,7 +89,6 @@ const asApplied = () => ({
           env: [
             { name: "RATES_KEY", valueSource: { secretKeyRef: { secret: "projects/other-project/secrets/rates-key", version: "latest" } } },
             { name: "MODE", value: "full" }, { name: "PIN", valueSource: { secretKeyRef: { secret: "store-pin", version: "3" } } },
-            { name: "RATES_URL", value: "https://rates-210987654321.us-central1.run.app" },
           ],
           ports: [{ name: "http1", containerPort: 8080 }], resources: { cpuIdle: true, limits: { cpu: "1", memory: "512Mi" } },
         }],
@@ -194,12 +192,6 @@ test("a module that makes what cluster.toml declares differs in nothing", async 
   const { google, refusals } = await applied(t, cluster);
   assert.deepEqual({ refusals, refused: google.refused, differs: differences(cluster, ENV, google) }, { refusals: {}, refused: [], differs: [] });
   assert.equal(google.asked.length, Object.keys(asApplied()).length);
-  // Another's project goes by its number as well, and its service is in a region of its own.
-  const calling = (change) => clusterOf(t, (doc) => { Object.assign(doc.connections.find((c) => c.name === "rates").targets[1].cloudRun, change); });
-  assert.deepEqual(differences(await calling({ project: "210987654321" }), ENV, google), []);
-  const inEurope = await calling({ region: "europe-west1" });
-  const asked = await applied(t, inEurope, ({ store }) => { containerOf(store).env[3].value = "https://rates-210987654321.europe-west1.run.app"; });
-  assert.deepEqual(differences(inEurope, ENV, asked.google), []);
 });
 
 const DIGEST = IMAGE.split("@")[1];
@@ -213,8 +205,6 @@ const differing = [
   ["an argument that is left out", ({ web }) => { containerOf(web).args[3] = null; }, [sent(["web", "args[3]"], '"the \\"shop\\""', 'args[3] "nothing at all"')]],
   ["an argument more", ({ store }) => { containerOf(store).args.push("--more"); }, [sent(["store", "env MODE"], '"full"', 'args[2] "--more"')]],
   ["an address of another service", ({ sweep }) => { containerOf(sweep).args[0] = "--store=https://shop-web-h4sh3dname-uc.a.run.app"; }, [sent(["sweep", "args[0]"], '"--store=https://<store>"', 'args[0] "--store=https://<web>"')]],
-  ["an address in another project", ({ store }) => { containerOf(store).env[3].value = "https://rates-123456789012.us-central1.run.app"; },
-    [sent(["store", "env RATES_URL"], '"https://<rates in us-central1 of 210987654321>"', 'env RATES_URL "https://rates-123456789012.us-central1.run.app"')]],
   ["another value", ({ store }) => { containerOf(store).env[1].value = "fast"; }, [sent(["store", "env MODE"], '"full"', 'env MODE "fast"')]],
   ["no value", ({ store }) => { delete containerOf(store).env[1].value; }, [sent(["store", "env MODE"], '"full"', 'env MODE ""')]],
   ["a variable more", ({ sweep }) => { containerOf(sweep).env = [{ name: "MORE", value: "1" }]; }, [sent(["sweep", "memory limit"], '"512Mi"', 'env MORE "1"')]],
@@ -286,9 +276,6 @@ test("the stand-in refuses what could not work there, and keeps each request wit
   assert.deepEqual((await get(PROJECTS, `/v1/${PROJECT}?alt=json`)).body, { projectId: "example-project", projectNumber: "123456789012", name: "example-project", lifecycleState: "ACTIVE" });
   assert.deepEqual((await get(BILLS, `/v1/${PROJECT}/billingInfo?alt=json`)).body, { name: `${PROJECT}/billingInfo`, projectId: "example-project", billingEnabled: false });
   assert.equal((await ask(google, { host: PROJECTS, path: `/v1/${PROJECT}`, body: {} })).status, 404);
-  // Another's has a number of its own, and one that is not there may not be read.
-  assert.equal((await get(PROJECTS, "/v1/projects/other-project")).body.projectNumber, "210987654321");
-  for (const [host, path] of [[PROJECTS, "/v1/projects/no-project"], [BILLS, "/v1/projects/no-project/billingInfo"]]) assert.equal((await get(host, path)).status, 403);
   // A database that cluster.toml names is there, at the address its program is given.
   const database = (await get(DATABASES, `/sql/v1beta4/${PROJECT}/instances/orders?alt=json`)).body;
   assert.deepEqual([database.connectionName, database.ipAddresses], ["example-project:us-central1:orders", [{ type: "PRIVATE", ipAddress: "10.20.0.3" }]]);

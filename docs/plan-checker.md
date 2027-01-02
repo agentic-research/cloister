@@ -352,9 +352,9 @@ project = "other-project"
 ```
 
 The project goes by its ID or its number. So far only a bundle placed `cloudRun`
-in that environment may have such a target. `cloister cluster lower` writes the
-service's address [into that bundle's
-file](deployment/cloud-run.md#a-service-that-another-team-runs).
+in that environment may have such a target, and `cloister cluster lower` writes
+no file for a bundle that has one yet: [describe that service
+yourself](deployment/cloud-run.md#a-service-you-describe-yourself).
 
 What the program is given names the connection, and is declared once:
 

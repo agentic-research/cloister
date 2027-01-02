@@ -54,10 +54,6 @@ name = "RATES_KEY"
 secret = "rates"
 secretKey = "key"
 
-[[bundles.external.env]]
-name = "RATES_URL"
-connection = "rates"
-
 [[bundles.placements]]
 env = "local"
 kind = "kubernetes"
@@ -143,10 +139,6 @@ image = "us-docker.pkg.dev/example-project/shop/prices@sha256:99c6b4bb4a1e1df3f0
 name = "STOCK"
 value = "${CLOISTER_CONNECTION_ADDR_stock}"
 
-[[bundles.external.env]]
-name = "RATES"
-value = "${CLOISTER_CONNECTION_HOST_rates}"
-
 [[bundles.placements]]
 env = "local"
 kind = "kubernetes"
@@ -222,27 +214,6 @@ name = "shop-ledger"
 [[bundles.placements.ports]]
 name = "http"
 port = 443
-
-# It stands in on the kind cluster for a service of another team's, which its
-# callers reach in "prod".
-[[bundles]]
-name = "rates"
-kind = "external"
-tier = "cluster"
-
-[[bundles.ports]]
-name = "http"
-port = 8080
-appProtocol = "art.http"
-expose = "cluster"
-
-[bundles.external]
-image = "us-docker.pkg.dev/example-project/shop/rates-stand-in@sha256:99c6b4bb4a1e1df3f0b3752168c89358794d02258ebebc26bf21c29399011a85"
-
-[[bundles.placements]]
-env = "local"
-kind = "kubernetes"
-manifest = "kind/rates.yaml"
 
 # Its database is "postgres" on the kind cluster, and in "prod" an instance that
 # Cloud SQL runs. Where that one is in the network, main.tf says.
@@ -418,43 +389,6 @@ port = "http"
 env = "prod"
 bundle = "store"
 port = "http"
-
-[[connections]]
-name = "rates"
-from = "store"
-appProtocol = "art.http"
-
-[[connections.targets]]
-env = "local"
-bundle = "rates"
-port = "http"
-
-[[connections.targets]]
-env = "prod"
-
-[connections.targets.cloudRun]
-name = "rates"
-region = "us-central1"
-project = "other-project"
-
-# The same service, whose project goes by its number here.
-[[connections]]
-name = "rates"
-from = "prices"
-appProtocol = "art.http"
-
-[[connections.targets]]
-env = "local"
-bundle = "rates"
-port = "http"
-
-[[connections.targets]]
-env = "prod"
-
-[connections.targets.cloudRun]
-name = "rates"
-region = "us-central1"
-project = "210987654321"
 
 [[connections]]
 name = "stock"

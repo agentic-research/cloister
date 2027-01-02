@@ -6,233 +6,108 @@ name: measure
 permissions:
   contents: read
 jobs:
-  cloudrun:
-    name: cloudrun
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      with:
-        persist-credentials: false
-    - name: Setup Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - name: Install pnpm (the version package.json pins)
-      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-    - name: Install Task
-      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Install Node dependencies
-      run: pnpm install --frozen-lockfile
-    - name: Install OpenTofu
-      uses: ./.github/actions/opentofu
-    - name: Lower a cluster for Cloud Run, apply it, and hold what is made to cluster.toml
-      run: task smoke:lowered-cloud-run
-    - name: More
-      if: ${{ !cancelled() }}
-      shell: bash {0}
-      run: |
-        # What the check leaves unprinted, and the same with another release of the provider and with Terraform.
-        set +e -u
-        python3 - <<'PY'
-        p = "dev/lowered-cloud-run.mjs"
-        t = open(p).read()
-        gone = "    rmSync(work, { recursive: true, force: true });\n"
-        assert t.count(gone) == 1
-        t = t.replace(gone, '    writeFileSync(join(work, "asked.json"), JSON.stringify(google?.asked ?? []));\n    console.log(`work ${work}`);\n')
-        open("dev/zz-measured.mjs", "w").write(t)
-        PY
-        dump() { # <name> <file>
-          echo "== begin $1"; gzip -9 -n < "$2" | base64 -w 200; echo "== end $1"
-        }
-        measured() { # <name>
-          node dev/zz-measured.mjs > "$RUNNER_TEMP/said-$1" 2>&1
-          echo "== $1 exit $?"
-          grep -v '^    | ' "$RUNNER_TEMP/said-$1" | grep -v '^work ' | tail -60
-          W=$(sed -n 's/^work //p' "$RUNNER_TEMP/said-$1")
-          for f in plan state asked; do if [ -f "$W/$f.json" ]; then dump "$1-$f" "$W/$f.json"; fi; done
-          dump "$1-said" "$RUNNER_TEMP/said-$1"
-        }
-        measured tofu-6.50.0
-        sed -i 's/version = "6.50.0"/version = "8.12.0"/' test/e2e/lowered-cloud-run/cloud-run/main.tf
-        measured tofu-8.12.0
-        V=1.17.3
-        mkdir -p "$RUNNER_TEMP/terraform"
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_linux_amd64.zip"
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/sums" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_SHA256SUMS"
-        (cd "$RUNNER_TEMP" && grep "terraform_${V}_linux_amd64.zip" sums | sha256sum -c -) || exit 1
-        unzip -q -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" terraform -d "$RUNNER_TEMP/terraform"
-        export TOFU="$RUNNER_TEMP/terraform/terraform"
-        measured terraform-8.12.0
-        sed -i 's/version = "8.12.0"/version = "6.50.0"/' test/e2e/lowered-cloud-run/cloud-run/main.tf
-        measured terraform-6.50.0
-
-        # What each tool says where whoever plans may not read the other team's project: the stand-in has no "no-project".
-        cat > "$RUNNER_TEMP/stand.mjs" <<'EOF2'
-        import { writeFileSync } from "node:fs";
-        import { pathToFileURL } from "node:url";
-        const [root, at] = process.argv.slice(2);
-        const { HOSTS, standIn } = await import(pathToFileURL(`${root}/dev/google-stand-in.mjs`));
-        const { testAuthority } = await import(pathToFileURL(`${root}/lint/lib/x509.mjs`));
-        const authority = testAuthority("unread");
-        writeFileSync(`${at}/authority.pem`, authority.certificate);
-        const google = await standIn(authority.issue([...HOSTS]));
-        writeFileSync(`${at}/url`, google.url);
-        process.on("SIGTERM", async () => {
-          for (const { method, path, status } of google.asked) console.log(status, method, path);
-          await google.close();
-          process.exit(0);
-        });
-        EOF2
-        for release in 6.50.0 8.12.0; do
-          for tool in tofu "$RUNNER_TEMP/terraform/terraform"; do
-            D=$(mktemp -d)
-            printf 'terraform {\n  required_providers {\n    google = {\n      source  = "hashicorp/google"\n      version = "%s"\n    }\n  }\n}\n\nprovider "google" {\n  project = "example-project"\n}\n\ndata "google_project" "store_other-project" {\n  project_id = "no-project"\n}\n\noutput "url" {\n  value = "https://rates-${data.google_project.store_other-project.number}.us-central1.run.app"\n}\n' "$release" > "$D/main.tf"
-            echo "== unread $(basename "$tool") $release"
-            "$tool" -chdir="$D" init -input=false -no-color > "$D/init" 2>&1; echo "init exit $?"
-            node "$RUNNER_TEMP/stand.mjs" "$PWD" "$D" > "$D/asked" 2>&1 & STAND=$!
-            for _ in $(seq 1 50); do [ -s "$D/url" ] && break; sleep 0.2; done
-            HTTPS_PROXY="$(cat "$D/url")" SSL_CERT_FILE="$D/authority.pem" GOOGLE_OAUTH_ACCESS_TOKEN=placeholder CHECKPOINT_DISABLE=1 \
-              "$tool" -chdir="$D" plan -no-color -input=false > "$D/plan" 2>&1; echo "plan exit $?"; grep -E "Error|Warning" -A 12 "$D/plan"
-            kill -TERM "$STAND"; wait "$STAND"; cat "$D/asked"
-          done
-        done
-        echo "== done"
-  guide:
-    name: guide
+  survey:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      with:
-        persist-credentials: false
-    - name: Setup Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - name: Install pnpm (the version package.json pins)
-      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-      with:
-        install: false
-        node-version-file: false
-    - name: Install Task
-      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-      with:
-        version: 3.55.0
-        repo-token: ${{ secrets.GITHUB_TOKEN }}
-    - name: Install Node dependencies
-      run: pnpm install --frozen-lockfile
-    - name: Install OpenTofu
-      uses: ./.github/actions/opentofu
-    - name: The guide
+    - name: survey
       shell: bash {0}
       run: |
-        # docs/deployment/cloud-run.md, by the letter, with the database and the other team's service of their own sections: its blocks as files, and each command it gives.
-        set +e -u
-        HERE=$PWD
-        cat > "$RUNNER_TEMP/blocks.mjs" <<'EOF'
-        import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-        import { pathToFileURL } from "node:url";
-        const [root, dir] = process.argv.slice(2);
-        const { codeBlocks } = await import(pathToFileURL(`${root}/lint/lib/markdown.mjs`));
-        const page = readFileSync(`${root}/docs/deployment/cloud-run.md`, "utf8");
-        // What a reader puts in place of the page's own project.
-        const mine = (text) => text.replaceAll("your-project", () => "example-project");
-        const [cluster, , connection, variable, , call, address] = codeBlocks(page, "toml").map(mine);
-        const [module, databases] = codeBlocks(page, "hcl").map(mine);
-        const project = process.argv[4];
-        const theirs = 'project = "other-project"';
-        if (call.split(theirs).length !== 2) throw new Error("the other team's project is not where it was");
-        // As a reader adds them: the variable beside the bundle's other one, the connection at the end.
-        const after = 'secretKey = "password"\n';
-        if (cluster.split(after).length !== 2) throw new Error("where the variable goes is not clear");
-        mkdirSync(`${dir}/cloud-run`, { recursive: true });
-        writeFileSync(`${dir}/cluster.toml`, `${cluster.replace(after, () => `${after}\n${variable}\n\n${address}\n`)}\n\n${connection}\n\n${call.replace(theirs, () => `project = "${project}"`)}\n`);
-        writeFileSync(`${dir}/cloud-run/main.tf`, `${module}\n\n${databases}\n`);
-        console.log(codeBlocks(page, "sh").join("\n----\n"));
-        EOF
-        cat > "$RUNNER_TEMP/stand.mjs" <<'EOF'
-        import { writeFileSync } from "node:fs";
-        import { pathToFileURL } from "node:url";
-        const [root, at, ...instances] = process.argv.slice(2);
-        const { HOSTS, standIn } = await import(pathToFileURL(`${root}/dev/google-stand-in.mjs`));
-        const { testAuthority } = await import(pathToFileURL(`${root}/lint/lib/x509.mjs`));
-        const authority = testAuthority("guide");
-        writeFileSync(`${at}/authority.pem`, authority.certificate);
-        const google = await standIn(authority.issue([...HOSTS]), { databases: instances.map((instance) => ({ instance, address: "10.20.0.3" })) });
-        writeFileSync(`${at}/url`, google.url);
-        process.on("SIGTERM", async () => {
-          writeFileSync(`${at}/looked`, google.asked.map(({ method, path, status }) => `${status} ${method} ${path}\n`).join(""));
-          for (const { method, path, status, body } of google.asked) if (method === "POST" || status !== 200) console.log(status, method, path, JSON.stringify(body));
-          console.log("refused", JSON.stringify(google.refused));
-          await google.close();
-          process.exit(0);
-        });
-        EOF
-        mkdir -p "$RUNNER_TEMP/bin"
-        printf '#!/bin/sh\nexec node %s/bin/cloister.mjs "$@"\n' "$HERE" > "$RUNNER_TEMP/bin/cloister"
-        chmod +x "$RUNNER_TEMP/bin/cloister"
-        V=1.17.3
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_linux_amd64.zip"
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/sums" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_SHA256SUMS"
-        (cd "$RUNNER_TEMP" && grep "terraform_${V}_linux_amd64.zip" sums | sha256sum -c -) || exit 1
-        unzip -q -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" terraform -d "$RUNNER_TEMP/real"
-        stand() { # <dir> [<instance>…]: starts the stand-in, and sets what reaches it
-          node "$RUNNER_TEMP/stand.mjs" "$HERE" "$@" > "$1/asked" 2>&1 & STAND=$!
-          for _ in $(seq 1 50); do [ -s "$1/url" ] && break; sleep 0.2; done
-          HTTPS_PROXY="$(cat "$1/url")"; SSL_CERT_FILE="$1/authority.pem"; GOOGLE_OAUTH_ACCESS_TOKEN=placeholder; CHECKPOINT_DISABLE=1
-          export HTTPS_PROXY SSL_CERT_FILE GOOGLE_OAUTH_ACCESS_TOKEN CHECKPOINT_DISABLE
-        }
-        for tool in tofu terraform; do
-          echo "== the guide with $tool"
-          W="$RUNNER_TEMP/guide-$tool"; mkdir -p "$W/shop" "$W/bin"
-          node "$RUNNER_TEMP/blocks.mjs" "$HERE" "$W/shop" other-project > "$W/commands"
-          if [ "$tool" = tofu ]; then ln -sf "$(command -v tofu)" "$W/bin/terraform"; else ln -sf "$RUNNER_TEMP/real/terraform" "$W/bin/terraform"; fi
-          ( cd "$W/shop"
-            export PATH="$W/bin:$RUNNER_TEMP/bin:$PATH"
-            terraform version | head -1
-            cloister cluster lower --env prod; echo "lower exit $?"
-            cd cloud-run && ls
-            terraform init -input=false -no-color > "$W/init" 2>&1; echo "init exit $?"; grep -i "installed\|installing\|error" "$W/init"
-            stand "$W" example-project:us-central1:orders
-            export TF_VAR_subnetwork=projects/example-project/regions/us-central1/subnetworks/apps
-            terraform fmt -check -diff -no-color; echo "fmt exit $?"
-            terraform validate -no-color; echo "validate exit $?"
-            terraform plan -out plan.out -no-color > "$W/plan" 2>&1; echo "plan exit $?"; grep -E "^Plan:|Error|Warning|No changes" "$W/plan"
-            terraform show -json plan.out > plan.json; echo "show exit $?"
-            cloister inspect --terraform plan.json --dir .. --env prod \
-              --fail-on undeclared,contradicted; echo "inspect exit $?"
-            terraform apply -no-color plan.out > "$W/apply" 2>&1; echo "apply exit $?"; grep -E "^Apply|Error|Warning" "$W/apply"
-            terraform plan -no-color -detailed-exitcode > "$W/again" 2>&1; echo "a second plan exit $?"; grep -E "^Plan:|Error|No changes" "$W/again"
-            terraform show -json > state.json; cloister inspect --terraform state.json --dir .. --env prod --fail-on undeclared,contradicted; echo "inspect of the state exit $?"
-            kill -TERM "$STAND"; wait "$STAND"
-          )
-          echo "== asked by $tool"; cat "$W/asked"
-          echo "== by the number with $tool"
-          N="$RUNNER_TEMP/number-$tool"; mkdir -p "$N/shop"
-          node "$RUNNER_TEMP/blocks.mjs" "$HERE" "$N/shop" 210987654321 > /dev/null
-          ( cd "$N/shop"
-            export PATH="$W/bin:$RUNNER_TEMP/bin:$PATH"
-            cloister cluster lower --env prod; echo "lower exit $?"
-            grep -n "google_project\|RATES_URL\|run.app\|from the owner" cloud-run/*.tf
-            cd cloud-run
-            terraform init -input=false -no-color > "$N/init" 2>&1; echo "init exit $?"
-            stand "$N" example-project:us-central1:orders
-            export TF_VAR_subnetwork=projects/example-project/regions/us-central1/subnetworks/apps
-            terraform plan -out plan.out -no-color > "$N/plan" 2>&1; echo "plan exit $?"; grep -E "^Plan:|Error|Warning|No changes" "$N/plan"
-            terraform show -json plan.out > plan.json
-            cloister inspect --terraform plan.json --dir .. --env prod --fail-on undeclared,contradicted | grep "rates\|RATES"; echo "inspect exit ${PIPESTATUS[0]}"
-            kill -TERM "$STAND"; wait "$STAND"
-          )
-          echo "== projects asked for by the number with $tool"; cat "$N/asked"; grep -c "v1/projects/other-project\|v1/projects/210987654321" "$N/looked"
-        done
-        echo "== the page's commands"; cat "$RUNNER_TEMP/guide-tofu/commands"
+        python3 -m venv /tmp/venv && /tmp/venv/bin/pip -q install python-hcl2==4.3.5
+        mkdir -p /tmp/repos /tmp/files
+        cat > /tmp/files/survey.py <<'END_OF_FILE'
+        """Counts how public repositories write their Cloud Run programs in Terraform. Reads .tf files, runs nothing of theirs."""
+        import collections, os, re, subprocess, sys
+        import hcl2
 
-        for tool in tofu terraform; do echo "== looked up by $tool, by the ID"; sort "$RUNNER_TEMP/guide-$tool/looked" | uniq -c | grep "v1/projects"; done
-        echo "== done"
+        REPOS = sys.argv[1:]
+        RUN = ("google_cloud_run_v2_service", "google_cloud_run_service", "google_cloud_run_v2_job", "google_cloud_run_v2_worker_pool")
+        ROOTS = re.compile(r"(?<![\w.])(var|local|module|each|count|data\.\w+|path|terraform|(?:google|random|kubernetes|cloudflare|null|time|docker|ko|cosign)_\w+)\.")
+        total = collections.Counter()
+        apis = collections.Counter()
+
+        def text(v):
+            return v if isinstance(v, str) else repr(v)
+        def kind_of(v):
+            """What an expression takes from, as the source writes it."""
+            if v is None: return "nothing"
+            if not isinstance(v, str) or "${" not in v: return "literal"
+            found = sorted({m.group(1) for m in ROOTS.finditer(v)})
+            if not found: return "iterator or function"
+            found = [f if f in ("var", "local", "module", "each", "count", "path", "terraform") else ("lookup" if f.startswith("data.") else "resource:" + f) for f in found]
+            return "+".join(sorted(set(found)))
+        def blocks(v):
+            return v if isinstance(v, list) else [v] if isinstance(v, dict) else []
+        def envs(node, out, dynamic):
+            """Every env block beneath a node, and every dynamic one."""
+            for item in blocks(node):
+                if not isinstance(item, dict): continue
+                for key, value in item.items():
+                    if key == "dynamic":
+                        for d in blocks(value):
+                            for name, body in d.items():
+                                if name == "env": dynamic.append(body if isinstance(body, dict) else {})
+                                else: envs(body, out, dynamic)
+                    elif key == "env" and all(isinstance(e, dict) and "name" in e for e in blocks(value)): out.extend(blocks(value))
+                    elif isinstance(value, (list, dict)): envs(value, out, dynamic)
+        def secret_of(row):
+            for source, ref in (("value_source", "secret"), ("value_from", "name")):
+                for s in blocks(row.get(source)):
+                    for k in blocks(s.get("secret_key_ref")): return k.get(ref)
+            return None
+
+        for repo in REPOS:
+            at = "/tmp/repos/" + repo.replace("/", "__")
+            got = subprocess.run(["git", "clone", "-q", "--depth", "1", f"https://github.com/{repo}", at], capture_output=True, text=True, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+            if got.returncode: print(f"== {repo}: not cloned"); continue
+            sha = subprocess.run(["git", "-C", at, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            dirs, unread = {}, 0
+            for base, names, files in os.walk(at):
+                names[:] = [n for n in names if n not in (".git", ".terraform", "node_modules")]
+                for f in files:
+                    if not f.endswith(".tf"): continue
+                    try:
+                        with open(os.path.join(base, f)) as handle: doc = hcl2.load(handle)
+                    except Exception: unread += 1; continue
+                    d = dirs.setdefault(os.path.normpath(base), {"resource": [], "module": []})
+                    for r in doc.get("resource", []):
+                        for t, by in r.items():
+                            for n, body in by.items(): d["resource"].append((t, n, body))
+                    for m in doc.get("module", []):
+                        for n, body in m.items(): d["module"].append((n, body))
+            called, remote = set(), collections.Counter()
+            for base, d in dirs.items():
+                for n, body in d["module"]:
+                    src = text(body.get("source"))
+                    if src.startswith("."): called.add(os.path.normpath(os.path.join(base, src)))
+                    else: remote[src.split("?")[0]] += 1
+            c = collections.Counter()
+            for base, d in dirs.items():
+                for t, n, body in d["resource"]:
+                    if t.startswith(("google_pubsub_topic", "google_pubsub_subscription", "google_storage_bucket", "google_firestore", "google_bigquery", "google_spanner", "google_bigtable", "google_cloud_tasks", "google_redis", "google_sql_database_instance", "google_eventarc", "google_cloud_scheduler")):
+                        apis[t] += 1; c["api:" + re.sub(r"_iam_\w+$", "_iam", t)] += 1
+                    if t not in RUN: continue
+                    c["programs"] += 1
+                    c["programs in a module that is called here"] += base in called
+                    c["programs with for_each"] += "for_each" in body
+                    c["programs with count"] += "count" in body
+                    rows, dynamic = [], []
+                    envs(body, rows, dynamic)
+                    c["env blocks"] += len(rows)
+                    c["dynamic env"] += len(dynamic)
+                    c["programs with a dynamic env"] += bool(dynamic)
+                    for row in rows:
+                        secret = secret_of(row)
+                        if secret is not None or row.get("value_source") or row.get("value_from"): c["secret: " + kind_of(secret)] += 1
+                        else: c["value: " + kind_of(row.get("value"))] += 1
+            total.update(c)
+            print(f"== {repo} {sha[:12]}: {sum(len(d['resource']) for d in dirs.values())} resources in {len(dirs)} directories, {unread} files not read")
+            for k, v in sorted(c.items()):
+                if v: print(f"     {v:5} {k}")
+            runs = {s: v for s, v in remote.items() if re.search(r"run|service|job|common/infra", s)}
+            if runs: print("     modules from elsewhere:", dict(sorted(runs.items(), key=lambda x: -x[1])[:8]))
+        print("\n== all")
+        for k, v in sorted(total.items()): print(f"     {v:5} {k}")
+        print("     ", dict(apis.most_common(30)))
+        END_OF_FILE
+        timeout 900 /tmp/venv/bin/python /tmp/files/survey.py jsr-io/jsr google/exposure-notifications-server google/exposure-notifications-verification-server GoogleCloudPlatform/terraform-dynamic-python-webapp GoogleCloudPlatform/terraform-dynamic-javascript-webapp GoogleCloudPlatform/avocano-demo GoogleCloudPlatform/emblem GoogleCloudPlatform/terraform-google-cloud-run GoogleCloudPlatform/cloud-foundation-fabric GoogleCloudPlatform/terraform-docs-samples chainguard-dev/terraform-infra-common octo-sts/app abcxyz/jvs abcxyz/guardian abcxyz/github-metrics-aggregator abcxyz/terraform-modules abcxyz/lumberjack GoogleCloudPlatform/hackathon-in-a-box GoogleCloudPlatform/generative-ai GoogleCloudPlatform/genai-databases-retrieval-app GoogleCloudPlatform/terraform-google-three-tier-web-app GoogleCloudPlatform/terraform-genai-knowledge-base GoogleCloudPlatform/terraform-ml-image-annotation-gcf GoogleCloudPlatform/deploystack-nosql-client-server GoogleCloudPlatform/reconciler-oss transparency-dev/distributor transparency-dev/static-ct transparency-dev/tessera transparency-dev/witness FerretDB/FerretDB sigstore/scaffolding wolfi-dev/wolfictl chainguard-dev/terraform-google-cron GoogleCloudPlatform/cloud-run-samples GoogleCloudPlatform/serverless-expeditions GoogleCloudPlatform/ai-on-gke pulumi/examples osinfra-io/terraform-google-cloud-run 2>&1
