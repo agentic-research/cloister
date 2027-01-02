@@ -76,9 +76,9 @@ export const CloudRunRefSchema: z.ZodType<CloudRunRef> = z.lazy(() =>
     name: z.string().default(""),
     /** The region it runs in. */
     region: z.string().default(""),
-    /** The number of its project; empty when neither cluster.toml nor the inputs show it. */
+    /** The number of its project, where cluster.toml or the inputs name it so. */
     projectNumber: z.string().default(""),
-    /** The ID of its project; empty when neither cluster.toml nor the inputs show it. */
+    /** The ID of its project, where cluster.toml or the inputs name it so. */
     project: z.string().default(""),
   }).strict());
 
@@ -369,7 +369,7 @@ export const DialRefSchema: z.ZodType<DialRef> = z.lazy(() =>
     service: ServiceRefSchema,
     /** The database dialled, when it is one that Cloud SQL runs and the inputs give its connection name. Its port is 0, since none is read of such a dial. */
     cloudSql: CloudSqlRefSchema,
-    /** The Cloud Run service dialled, when its address says which one it is and the inputs do not show it to be one of theirs. */
+    /** The Cloud Run service dialled, when the inputs say which one it is and do not show it to be one of theirs: by its address, or by what they look up of it. */
     cloudRun: CloudRunRefSchema,
   }).strict());
 

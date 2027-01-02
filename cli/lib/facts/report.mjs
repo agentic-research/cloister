@@ -32,11 +32,14 @@ import { httpVersionsOf } from "../app-protocol.mjs";
 import {
   FORWARDED_KINDS,
   checkableBundle,
+  cloudRunLabel,
+  cloudRunNamed,
+  cloudSqlOf,
   envSource,
   environmentsOf,
-  cloudSqlOf,
   instanceLabel,
   isBundleTarget,
+  isCloudRunTarget,
   isCloudSqlTarget,
   isExposed,
   isServiceTarget,
@@ -62,7 +65,7 @@ import { addressesIn, clusterService, oneUrl, schemePort } from "../cluster/mani
 import { LIMIT_FIELDS } from "../cluster/limits.mjs";
 import { decidedImage } from "../oci-artifact.mjs";
 import { printedLine } from "../printed-text.mjs";
-import { cloudRunAt, cloudRunCalled, cloudRunHost, cloudRunOf, projectsIn, sameCloudRun, unshownOf } from "./cloud-run.mjs";
+import { cloudRunAt, cloudRunCalled, cloudRunHost, cloudRunOf, cloudRunTarget, projectsIn, sameCloudRun, undecided, unshownOf } from "./cloud-run.mjs";
 import { connectionNameOf, connectionNames, engineOf, firstOfEach, instanceAt, instanceCalled, instanceNamed, instanceOf, instancesIn, sameInstance } from "./cloud-sql.mjs";
 import { PRESENT_BLOCKS, SHIPPED, WITHHELD_FIELDS, bindingTarget, isBlockAfterApply, isWorkloadBinding, pathWithheld, reasonOf, resolveBinding, resolveRelations, withheldSpots } from "./cloudflare.mjs";
 import { AFTER_APPLY, SENSITIVE, entryOf, pairedRow, rowAt, within } from "./facts.mjs";
@@ -125,10 +128,13 @@ function addressHost(value) {
  * then. `known` is the connection names a text is searched for, beside a
  * socket's directory.
  *
- * One of a Cloud Run service's addresses says which service it is, by its
- * project's number (cloud-run.mjs). Where no resource here is known to be that
- * one, a dial to it holds it as its `cloudRun`, and `to` and `section` are "".
- * `projects` is what the inputs show of each project.
+ * A dial to a service on Cloud Run holds which one it is as its `cloudRun`. It
+ * need not be among the inputs: one of its addresses says which service it is, by
+ * its project's number (cloud-run.mjs), and they may look one up that another
+ * configuration makes, which is then dialled by any address of it or by a
+ * reference to one. Where no resource here is known to be that one, `to` and
+ * `section` are "". `serviceAt` gives the service that a host is an address of,
+ * and `projects` is what the inputs show of each project.
  *
  * `onlyThrough` holds the dials made only through such names: for each, by
  * its section and target, the Services it was made through. A dial made only
@@ -184,7 +190,7 @@ function clusterNames(fact) {
   return out;
 }
 
-function dialsOf(fact, entry, facts, kind, { addressed, inNetwork, known, projects }) {
+function dialsOf(fact, entry, facts, kind, { addressed, inNetwork, known, projects, serviceAt }) {
   const out = [];
   const serviceKey = (named) => `${named.service}\u0000${named.namespace}`;
   const add = (named, by, where, through, privately = false) => {
@@ -204,8 +210,10 @@ function dialsOf(fact, entry, facts, kind, { addressed, inNetwork, known, projec
       return;
     }
     const instance = instanceOf(target);
+    const cloudRun = cloudRunOf(target, projects);
     out.push({
-      address: target.address, to: target.name, section: entryOf(target)?.report?.section ?? "", by, where, ...(instance ? { instance, engine: engineOf(target) } : {}),
+      address: target.address, to: target.name, section: entryOf(target)?.report?.section ?? "", by, where,
+      ...(instance ? { instance, engine: engineOf(target) } : {}), ...(cloudRun ? { cloudRun } : {}),
       through: keys, plain: keys.length === 0, inside,
     });
   };
@@ -220,9 +228,12 @@ function dialsOf(fact, entry, facts, kind, { addressed, inNetwork, known, projec
     if (here) add(here, "address", where, []);
     else if (!out.some((d) => d.address === address)) out.push({ address, to: "", section: "", by: "address", where, instance, through: [], plain: true });
   };
-  // A Cloud Run service by the address of it at `host`, once.
-  const addCloudRun = (cloudRun, host, where) => {
-    if (cloudRun !== null && !out.some((d) => d.address === host)) out.push({ address: host, to: "", section: "", by: "address", where, cloudRun, through: [], plain: true });
+  // A Cloud Run service, once: the resource it is, where one of these inputs is
+  // it. `inside` is what says that it takes only what comes by a network.
+  const addCloudRun = ({ cloudRun, inside }, by, where) => {
+    const here = facts.find((f) => entryOf(f)?.report?.cloudRun && sameCloudRun(cloudRunOf(f, projects), cloudRun));
+    if (here) add(here, by, where, []);
+    else if (!out.some((d) => d.cloudRun && sameCloudRun(d.cloudRun, cloudRun))) out.push({ address: "", to: "", section: "", by, where, cloudRun, through: [], plain: true, inside });
   };
   // A Service by its cluster DNS name, once for each port it is named at.
   const byAddress = [];
@@ -251,8 +262,9 @@ function dialsOf(fact, entry, facts, kind, { addressed, inNetwork, known, projec
           const named = clusterService(host);
           if (named) addService(byAddress, named, port, "address", where);
           const targets = addressed.get(host) ?? [];
+          const service = targets.length === 0 ? serviceAt(host) : null;
           if (targets.length === 1) add(targets[0], "address", where, named ? [named] : [], inNetwork.has(host));
-          else if (targets.length === 0) addCloudRun(cloudRunAt(host, projects), host, where);
+          else if (service) addCloudRun(service, "address", where);
         }
       }
     }
@@ -263,7 +275,13 @@ function dialsOf(fact, entry, facts, kind, { addressed, inNetwork, known, projec
         const target = facts.find((f) => f.address === address);
         // Where in the block the reference is written, when the configuration says.
         const sites = (fact.attrs.referenceSites?.[attr] ?? []).filter((s) => s.address === address);
-        const report = target && entryOf(target)?.report;
+        const { report, lookedUp } = (target && entryOf(target)) ?? {};
+        if (lookedUp) {
+          // A service of another configuration's is called by a reference to an
+          // address of it (`uri`, `urls[0]`), and not by one to anything else.
+          const site = sites.find(({ named }) => named.some((name) => [].concat(lookedUp.address).includes(name.replace(/\[[0-9]+\]/g, ""))));
+          if (site) addCloudRun({ cloudRun: cloudRunOf(target, projects), inside: insideOf(target, false) }, "configuration", site.where);
+        }
         // A namespace's name is a part of its Services' addresses, and nothing
         // answers at the namespace itself.
         if (!report || report.dialled === false) continue;
@@ -392,7 +410,7 @@ const hiddenField = (row, field) => ownMember(hiddenIn(row), field);
  * a port that is there unread is not one that is not there (ADR-0073,
  * amendments of 2026-12-04 and 2027-01-01).
  */
-function bundleOf(fact, rule, facts, withRun, addressed, projects, named) {
+function bundleOf(fact, rule, facts, withRun, { addressed, projects, serviceAt }, named) {
   // A container the document does not give is one these inputs cannot choose, or draft.
   const containersWithheld = rule.container ? reasonOf(withheldSpots(fact, rule.container.list).map(({ why }) => why)) : undefined;
   const container = rule.container ? containerOf(fact, rule.container, named, containersWithheld !== undefined) : { chosen: null, names: [] };
@@ -498,12 +516,13 @@ function bundleOf(fact, rule, facts, withRun, addressed, projects, named) {
       // The workload whose address a URL is in these inputs, by name, or
       // null: asked of what it is started with, when that is compared.
       reaches: (url) => addressedBy(url, fact, facts, addressed)?.target.name ?? null,
-      // The Cloud Run service that the address in a URL says it is of, whether
-      // or not it is one of these inputs; null where it says none, and where
-      // more than one of these inputs has that address.
+      // The Cloud Run service that a URL is an address of, whether or not it is
+      // one of these inputs; null where these do not say, and where more than one
+      // of them has that address.
       cloudRunAt: (url) => {
-        const whole = wholeUrl(url);
-        return whole && (addressed.get(whole.url.hostname) ?? []).length < 2 ? cloudRunAt(whole.url.hostname, projects) : null;
+        const host = wholeUrl(url)?.url.hostname;
+        const has = addressed.get(host) ?? [];
+        return host === undefined || has.length > 1 ? null : has.length === 1 ? cloudRunOf(has[0], projects) : serviceAt(host)?.cloudRun ?? null;
       },
       // The Cloud SQL instance a host is the address of, or null, and those
       // that a text names otherwise.
@@ -628,9 +647,9 @@ function networkOf(fact, rule) {
  * that is not known.
  */
 function insideOf(target, privately) {
-  const report = entryOf(target)?.report;
+  const { report, lookedUp } = entryOf(target) ?? {};
   if (report?.cloudSql) return privately ? { private: true } : null;
-  const exposure = exposureOf(target, report?.bundle?.exposure);
+  const exposure = exposureOf(target, lookedUp ? lookedUp.exposure : report?.bundle?.exposure);
   return exposure && (exposure.expose === "cluster" || exposure.why) ? exposure : null;
 }
 
@@ -1086,9 +1105,10 @@ export const sectionsOf = (facts, kind, options) => declaredSections(facts, kind
  * holds the facts its entry read. `containers` is the container the operator
  * named for a workload, by the workload's name (`inspect --draft --container`).
  * `databases` is the connection names of the Cloud SQL instances cluster.toml
- * names: a text may hold one that no resource here is.
+ * names: a text may hold one that no resource here is. `projects` is what the
+ * facts show of each project of Google's.
  */
-function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, containers = new Map(), databases = [] } = {}) {
+function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, containers = new Map(), databases = [], projects = projectsIn(facts) } = {}) {
   const readBy = (entry) => facts.filter((f) => entryOf(f) === entry);
   const entries = registry.mappedEntries();
   const sections = new Map();
@@ -1096,28 +1116,38 @@ function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, co
   // and the hosts that are a database's private address.
   const addressed = new Map();
   const inNetwork = new Set();
-  const projects = projectsIn(facts);
+  // host → a service on Cloud Run that these inputs look up, which is no resource of theirs.
+  const elsewhere = new Map();
   // A database that several of these resources are is listed once, and is at each address of any of them.
   const firstOf = firstOfEach(facts);
   for (const [, entry] of entries) {
-    if (!entry.report) continue;
+    const said = entry.report ?? entry.lookedUp;
+    if (!said) continue;
     for (const fact of readBy(entry)) {
       const hosts = [];
       // One address attribute, or several; a list of strings is every URL it answers on.
-      for (const attr of [].concat(entry.report.address ?? [])) {
+      for (const attr of [].concat(said.address ?? [])) {
         const value = fact.attrs[attr];
         for (const one of Array.isArray(value) ? value : [value]) hosts.push(addressHost(one));
-        if (attr === entry.report.cloudSql?.private) inNetwork.add(addressHost(value));
+        if (attr === said.cloudSql?.private) inNetwork.add(addressHost(value));
       }
       // Names a resource answers to that are built, not stored: a cluster
       // DNS name is made of a Service's name and namespace.
-      for (const template of entry.report.hosts ?? []) hosts.push(fillHost(template, fact));
+      for (const template of said.hosts ?? []) hosts.push(fillHost(template, fact));
       // And the one Google gives a service by its name and its project's number.
       const service = cloudRunOf(fact, projects);
       if (service) hosts.push(cloudRunHost(service));
-      for (const host of hosts.filter(Boolean)) addressed.set(host, [...new Set([...(addressed.get(host) ?? []), firstOf(fact)])]);
+      for (const host of hosts.filter(Boolean)) {
+        if (entry.lookedUp) elsewhere.set(host, { cloudRun: service, inside: insideOf(fact, false) });
+        else addressed.set(host, [...new Set([...(addressed.get(host) ?? []), firstOf(fact)])]);
+      }
     }
   }
+  // The service on Cloud Run that `host` is an address of, where no resource here has it.
+  const serviceAt = (host) => {
+    const cloudRun = elsewhere.has(host) ? null : cloudRunAt(host, projects);
+    return elsewhere.get(host) ?? (cloudRun && { cloudRun, inside: null });
+  };
   const known = new Set([...databases, ...connectionNames(facts)]);
   for (const [type, entry] of entries) {
     if (!entry.report) continue;
@@ -1170,7 +1200,7 @@ function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, co
         // Whether the check is off is not known, so neither is who may call it.
         access.push({ label: unchecked.label, principal: "", public: false, unread: unchecked.attr, unreadReason: pathWithheld(fact, unchecked.attr), setting: true });
       }
-      const { dials, services, onlyThrough } = dialsOf(fact, entry, facts, kind, { addressed, inNetwork, known, projects });
+      const { dials, services, onlyThrough } = dialsOf(fact, entry, facts, kind, { addressed, inNetwork, known, projects, serviceAt });
       const instance = instanceOf(fact);
       const cloudRun = cloudRunOf(fact, projects);
       return {
@@ -1192,7 +1222,7 @@ function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, co
         identityWithheld: entry.report.bundle?.identity ? pathWithheld(fact, entry.report.bundle.identity.attr) ?? "" : "",
         // What a bundle drafted from this resource would hold (ADR-0074 §3),
         // for a type whose mapping says it is a workload.
-        bundle: entry.report.bundle ? bundleOf(fact, entry.report.bundle, facts, withRun, addressed, projects, containers.get(fact.name)) : null,
+        bundle: entry.report.bundle ? bundleOf(fact, entry.report.bundle, facts, withRun, { addressed, projects, serviceAt }, containers.get(fact.name)) : null,
         // A list the document marks sensitive, or the plan knows only after
         // apply, is not read, in whole or in part. Say so: "no edge found"
         // would otherwise read as "no edge".
@@ -1313,7 +1343,7 @@ function joinByName(sections, cluster, env) {
   };
 }
 
-function compareConnections(join, cluster, env, workerBundles = new Set(), unjoined = new Map()) {
+function compareConnections(join, cluster, env, projects, workerBundles = new Set(), unjoined = new Map()) {
   const { resources, renamed, named, bundleCalled, lookedFor, noBundle } = join;
   // The bundle whose workload dials a connection: the one that declares it,
   // or the host of a Worker inside one, whose process dials it (ADR-0089 §4).
@@ -1325,6 +1355,8 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
   const declared = [];
   // Of those that reach a database Cloud SQL runs: which one, and the wire.
   const databases = new Map();
+  // Of those that reach a service on Cloud Run that cloister does not place: which one.
+  const services = new Map();
   // Of those that reach a bundle: whose port cluster.toml lets callers of any kind reach.
   const forAnyone = new Set();
   for (const c of cluster?.connections ?? []) {
@@ -1333,9 +1365,18 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
       const row = { from: c.from, name: c.name, env: t.env, ...farEnd(t) };
       declared.push(row);
       if (row.cloudSql) databases.set(row, { database: instanceNamed(row.cloudSql.instance), appProtocol: c.appProtocol });
+      if (row.cloudRun) services.set(row, cloudRunTarget(t, projects));
       if (isBundleTarget(t) && portsFor(checkableBundle(byName.get(t.bundle)), t.env).find((p) => p.name === t.port).expose === "edge") forAnyone.add(row);
     }
   }
+  /** Whether dial `d` is to what connection `c` reaches, or null where these inputs do not show enough to say. */
+  const isTo = (c, d) => {
+    const { database } = databases.get(c) ?? {};
+    if (database) return d.instance ? sameInstance(d.instance, database) : false;
+    return services.has(c) ? (d.cloudRun ? sameCloudRun(d.cloudRun, services.get(c)) : false) : d.bundleName === c.to;
+  };
+  /** Whether dial `d` is to a service on Cloud Run that no workload here is known to be. */
+  const elsewhere = (d) => d.to === "" && d.cloudRun !== undefined;
   const inSecret = secretBorne(cluster?.bundles, env);
   const findings = [];
   // Without --env there is no one environment to take a name from.
@@ -1428,16 +1469,16 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
     // A Service is evidenced by a dial at its port, or at no port the text
     // gives. A dial to it at another port is not this connection.
     const atService = service ? (source.services ?? []).filter((d) => d.name === service.name && d.namespace === service.namespace) : [];
-    const dial = service
-      ? atService.find((d) => d.port === null || d.port === service.port)
-      : source.dials.find((d) => (database ? d.instance && sameInstance(d.instance, database) : d.bundleName === connection.to));
-    const maybe = database ? source.dials.find((d) => d.instance && sameInstance(d.instance, database) === null) : undefined;
-    // A Cloud Run service of the bundle's name, by an address that no workload
-    // here is known to have: one that may be the bundle's first.
-    const beside = source.dials.filter((d) => d.cloudRun && bundleCalled(d.cloudRun.name) === connection.to)
+    const dial = service ? atService.find((d) => d.port === null || d.port === service.port) : source.dials.find((d) => isTo(connection, d));
+    const maybe = source.dials.find((d) => isTo(connection, d) === null);
+    const cloudRun = services.get(connection);
+    // A Cloud Run service of the bundle's name that no workload here is known to
+    // be: one that may be the bundle's first.
+    const beside = source.dials.filter((d) => elsewhere(d) && connection.to !== "" && bundleCalled(d.cloudRun.name) === connection.to)
       .map((d) => ({ dialled: d, ...besideBundle(d.cloudRun, connection.to, join) }));
     const byName = beside.find(({ unknown }) => unknown) ?? beside[0];
-    const uncarried = dial && notCarried(from, database ? instanceLabel(connection.cloudSql.instance) : `"${connection.to}"`, source.bundle.network, dial);
+    const target = service ? serviceLabel(service) : database ? instanceLabel(connection.cloudSql.instance) : cloudRun ? cloudRunLabel(connection.cloudRun) : `"${connection.to}"`;
+    const uncarried = dial && notCarried(from, target, source.bundle.network, dial);
     if (uncarried) {
       findings.push({ kind: "unknown", connection, reason: uncarried });
     } else if (dial) {
@@ -1447,17 +1488,18 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
       findings.push({
         kind: "unknown",
         connection,
-        reason: `"${from}"${inside(connection, from)} names ${serviceLabel(service)} at port ${ports} (${atService.map(dialHow).join(", ")}), and the connection reaches port ${service.port}`,
+        reason: `"${from}"${inside(connection, from)} names ${target} at port ${ports} (${atService.map(dialHow).join(", ")}), and the connection reaches port ${service.port}`,
       });
     } else if (maybe) {
-      findings.push({ kind: "unknown", connection, reason: `"${from}"${inside(connection, from)} dials ${instanceCalled(maybe.instance)} (${dialHow(maybe)}), which may be this one` });
+      const [called, why] = cloudRun ? [cloudRunCalled(maybe.cloudRun), `: ${undecided(maybe.cloudRun, cloudRun)}`] : [instanceCalled(maybe.instance), ""];
+      findings.push({ kind: "unknown", connection, reason: `"${from}"${inside(connection, from)} dials ${called} (${dialHow(maybe)}), which may be this one${why}` });
     } else if (byName) {
       const { dialled, unknown, is } = byName;
       findings.push({ kind: "unknown", connection, reason: `"${from}"${inside(connection, from)} dials ${cloudRunCalled(dialled.cloudRun)} (${dialHow(dialled)}), ${unknown ?? `and "${connection.to}" in these inputs is ${is}`}` });
     } else if (connection.to !== "" && named(connection.to).length === 0) {
       // What is no bundle need not be among the inputs: a Service cloister does
-      // not place is known by its cluster DNS name, and a database Cloud SQL
-      // runs by its connection name.
+      // not place is known by its cluster DNS name, a database Cloud SQL runs by
+      // its connection name, and a service on Cloud Run by an address of it.
       findings.push({ kind: "unknown", connection, reason: `no workload named ${lookedFor(connection.to)} in these inputs` });
     } else {
       const withheld = notReadClause(source.dialsUnread[SENSITIVE], SENSITIVE) + notReadClause(source.dialsUnread[AFTER_APPLY], AFTER_APPLY);
@@ -1467,8 +1509,7 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
         // where the address is, and that is why nothing could be.
         findings.push({ kind: "unknown", connection, declaredIn, reason: `cluster.toml says its address is in secret "${declaredIn.secret}" (env ${declaredIn.env}). A secret's value is never read, so this edge is declared, not observed` });
       } else {
-        const target = service ? `${serviceLabel(service)} (${serviceHost(service)})` : database ? instanceLabel(connection.cloudSql.instance) : `"${connection.to}"`;
-        findings.push({ kind: "unknown", connection, reason: `nothing "${from}"${inside(connection, from)} is started with names ${target} in these inputs${withheld}` });
+        findings.push({ kind: "unknown", connection, reason: `nothing "${from}"${inside(connection, from)} is started with names ${target}${service ? ` (${serviceHost(service)})` : ""} in these inputs${withheld}` });
       }
     }
   }
@@ -1478,20 +1519,27 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
   const serviceKey = (name, namespace) => `${name}\u0000${namespace}`;
   const unplacedServices = new Set(declared.filter((c) => c.service).map((c) => serviceKey(c.service.name, c.service.namespace)));
   /**
-   * Whether `dial`, to a Cloud SQL instance, is one of what `resource` dials
-   * that a connection of its bundle reaches: it is that instance, or it may be,
-   * and no other dial here is. The connection's own finding says which.
+   * Whether a connection of the bundle that `resource` is says what there is to
+   * say of `dial`: it reaches what is dialled, or it may, and no other dial here
+   * is to what it reaches. And of a service on Cloud Run that no workload here is
+   * known to be, it reaches the bundle of the service's name.
    */
-  const reachesInstance = (resource, dial) => [...databases].some(([c, { database }]) => {
-    const same = sameInstance(dial.instance, database);
-    return dialerFor(c) === resource.bundleName && (same || (same === null && !resource.dials.some((d) => d.instance && sameInstance(d.instance, database))));
+  const saidOf = (resource, dial) => declared.filter((c) => dialerFor(c) === resource.bundleName).some((c) => {
+    const reached = isTo(c, dial);
+    return reached || (reached === null && !resource.dials.some((d) => isTo(c, d))) || (elsewhere(dial) && c.to !== "" && c.to === bundleCalled(dial.cloudRun.name));
   });
+  /**
+   * Whether a dial to such a service is listed and not judged: cluster.toml has
+   * no way to declare it of a workload that runs elsewhere than on Cloud Run, and
+   * it may be the workload's own address.
+   */
+  const onlyListed = (resource, dial) => resource.bundle.placement !== "cloudRun" || (resource.cloudRun !== undefined && sameCloudRun(dial.cloudRun, resource.cloudRun) !== false);
   /** Why cluster.toml has no connection for `dial`, and what it would take. */
   const notDeclared = (bundleName, dial) => {
-    if (dial.bundleName !== null) return "declares no such connection";
+    if (dial.bundleName !== null || elsewhere(dial)) return "declares no such connection";
     if (dial.runs) return noBundle(dial.to);
     const kind = env === undefined ? null : placementFor(checkableBundle(byName.get(bundleName)), env);
-    if (!dial.instance) return "has no way to declare it yet: a connection reaches a bundle, a Service cloister does not place or a database Cloud SQL runs";
+    if (!dial.instance) return "has no way to declare it yet: a connection reaches a bundle, a Service cloister does not place, a database Cloud SQL runs or a Cloud Run service cloister does not place";
     return kind === null || kind === "cloudRun"
       ? "declares no such connection"
       : `has no way to declare it yet: only a bundle placed cloudRun may dial a database Cloud SQL runs, and "${bundleName}" is placed ${kind} in "${env}"`;
@@ -1499,10 +1547,7 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
   for (const resource of resources) {
     if (!resource.dialer || resource.bundleName === null) continue;
     for (const dial of resource.dials) {
-      // A service these inputs are not known to have is listed, as what it is
-      // called, and not judged: it may be one that another configuration makes.
-      if (dial.cloudRun) continue;
-      if (dial.instance ? reachesInstance(resource, dial) : declared.some((c) => dialerFor(c) === resource.bundleName && c.to === dial.bundleName)) continue;
+      if (saidOf(resource, dial) || (elsewhere(dial) && onlyListed(resource, dial))) continue;
       // Made only through such Services: judged as them, below, and not as
       // the workload behind one.
       const through = resource.onlyThrough?.get(`${dial.section}\u0000${dial.to}`) ?? [];
@@ -1510,7 +1555,10 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
       findings.push({
         kind: "undeclared",
         from: resource.bundleName,
-        dial: { to: dial.bundleName ?? dial.to, section: dial.section, by: dial.by, where: dial.where, ...(dial.instance ? { instance: dial.instance } : {}) },
+        dial: {
+          to: dial.bundleName ?? dial.to, section: dial.section, by: dial.by, where: dial.where,
+          ...(dial.instance ? { instance: dial.instance } : {}), ...(elsewhere(dial) ? { cloudRun: dial.cloudRun } : {}),
+        },
         reason: notDeclared(resource.bundleName, dial),
       });
     }
@@ -1635,7 +1683,7 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
  * ADR-0083 §1), by the digest the declaration writes or the lock pins.
  * `locked` holds the image as a locked run does (`compareImage`).
  */
-function compareRuns(join, cluster, env, lock, locked) {
+function compareRuns(join, cluster, env, lock, locked, projects) {
   const findings = [];
   for (const b of cluster?.bundles ?? []) {
     const external = b.kind?.external;
@@ -1694,7 +1742,7 @@ function compareRuns(join, cluster, env, lock, locked) {
     compareImage(decidedImage(lock, b.name, cluster), w.bundle, run, (kind, basis) => say("image", "", kind, basis), locked);
     // A host is started with its args and then the address of each binding
     // that leaves its workerd (ADR-0075 §14).
-    const here = { reaches: run.reaches, instanceAt: run.instanceAt, cloudRunAt: run.cloudRunAt, join, cluster, env };
+    const here = { reaches: run.reaches, instanceAt: run.instanceAt, cloudRunAt: run.cloudRunAt, join, cluster, env, projects };
     const held = { bundle: b, env, judge: addressJudge(b, here) };
     const bindings = hostBindings(cluster, b);
     if (bindings.length === 0) compareCommand(held, run, (kind, basis) => say("command", "", kind, basis));
@@ -1727,7 +1775,7 @@ function besideBundle(service, bundle, join) {
   const here = join.named(bundle);
   if (here.length === 0) return { unknown: `and no workload in these inputs is named ${join.lookedFor(bundle)}` };
   const may = here.find(({ cloudRun }) => cloudRun && sameCloudRun(service, cloudRun) === null);
-  if (may) return { unknown: `which may be "${bundle}": these inputs do not give ${unshownOf(may.cloudRun)}` };
+  if (may) return { unknown: `which may be "${bundle}": these inputs do not give ${unshownOf(service, may.cloudRun).what}` };
   return { is: here.map(({ cloudRun, name, section }) => (cloudRun ? cloudRunCalled(cloudRun, service) : `"${name}" (${section})`)).join(" or ") };
 }
 
@@ -1743,13 +1791,15 @@ function besideBundle(service, bundle, join) {
  * the workload the join names for it, whose scheme and port are the
  * placement's, so they are not compared. An address of a Cloud Run service may
  * say which one it is of where no workload here is known to have it. It is then
- * another's, or these inputs do not show whose (`besideBundle`).
+ * another's, or these inputs do not show whose (`besideBundle`). One that
+ * cloister does not place is reached by any address of it, and is known by its
+ * name, its region and its project.
  *
  * `named` is the connection, in words. The rest is how the reader says what it
  * holds: `is` and `binds` before and after whose address it is, and what a text
  * that is no address of a Service (`noService`) or a workload (`noWorkload`) is.
  */
-function addressOff(url, target, { reaches, cloudRunAt, join, env }, { named, is, binds, noService, noWorkload }) {
+function addressOff(url, target, { reaches, cloudRunAt, join, env, projects }, { named, is, binds, noService, noWorkload }) {
   if (isServiceTarget(target)) {
     const s = serviceOf(target);
     const at = serviceAddressed(url);
@@ -1761,6 +1811,18 @@ function addressOff(url, target, { reaches, cloudRunAt, join, env }, { named, is
     return at.port === s.port ? null : { kind: "contradicted", reason: `it reaches port ${at.port} of ${serviceLabel(s)}, and ${named} reaches port ${s.port}` };
   }
   const to = reaches(url);
+  if (isCloudRunTarget(target)) {
+    const { label } = unplacedTarget(target);
+    const given = cloudRunAt(url);
+    if (given === null && to === null) return { kind: "unknown", reason: `${noWorkload}, so whether it reaches ${label} is not shown` };
+    const wanted = cloudRunTarget(target, projects);
+    const same = given !== null && sameCloudRun(given, wanted);
+    if (same) return null;
+    const whose = `${is} the address of ${given === null ? `"${to}"` : cloudRunCalled(given)}`;
+    return same === null
+      ? { kind: "unknown", reason: `${whose}, which may be the one that ${named} reaches: ${undecided(given, wanted)}` }
+      : { kind: "contradicted", reason: `${whose}${binds} ${named}, which reaches ${label} in "${env}"` };
+  }
   const service = to === null ? cloudRunAt(url) : null;
   if (service !== null) {
     const beside = besideBundle(service, target.bundle, join);
@@ -2079,13 +2141,15 @@ function joinWorkers(workers, bundles) {
 /**
  * What a connection's target row names, as a declared edge holds it: a bundle
  * (`to`), or what stands in place of one, a Service cloister does not place
- * (`service`) or a database Cloud SQL runs (`cloudSql`), by ADR-0069 §1's
- * amendments of 2026-12-08 and 2027-01-01.
+ * (`service`), a database Cloud SQL runs (`cloudSql`) or a service on Cloud Run
+ * (`cloudRun`), by ADR-0069 §1's amendments of 2026-12-08, 2027-01-01 and
+ * 2027-01-02.
  */
 const farEnd = (t) => ({
   to: t.bundle ?? "",
   ...(isServiceTarget(t) ? { service: serviceOf(t) } : {}),
   ...(isCloudSqlTarget(t) ? { cloudSql: cloudSqlOf(t) } : {}),
+  ...(isCloudRunTarget(t) ? { cloudRun: cloudRunNamed(t) } : {}),
 });
 
 /**
@@ -2125,8 +2189,8 @@ function undeclaredBindingReason(cluster, bundleName, binding, env) {
   return "declares no connection bound to it";
 }
 
-/** What a workload dials, in words: an instance, or a Cloud Run service by an address, by what the inputs give of its name. */
-const dialCalled = (dial) => (dial.instance ? instanceCalled(dial.instance) : dial.cloudRun ? cloudRunCalled(dial.cloudRun) : toLabel(dial));
+/** What a workload dials, in words: a resource of these inputs by its name, and an instance or a service that is none by what they give of its. */
+const dialCalled = (dial) => (dial.instance ? instanceCalled(dial.instance) : dial.to === "" && dial.cloudRun ? cloudRunCalled(dial.cloudRun) : toLabel(dial));
 
 /** How a dialled edge was found, in words. */
 const dialHow = (dial) => (dial.by === "address" ? dial.where : `referenced by configuration in ${dial.where}`);
@@ -2248,15 +2312,16 @@ export function buildReport({ facts, skipped, kind, formatVersion, partial, regi
     }
   }
   const databases = (cluster?.connections ?? []).flatMap((c) => c.targets ?? []).filter(isCloudSqlTarget).map((t) => cloudSqlOf(t).instance);
-  const sections = declaredSections(facts, kind, { registry, withRun: checkValues, containers, databases });
+  const projects = projectsIn(facts);
+  const sections = declaredSections(facts, kind, { registry, withRun: checkValues, containers, databases, projects });
   const join = joinByName(sections, cluster, env);
-  const connections = compareConnections(join, cluster, env, workerBundles, workerJoin.unjoined);
+  const connections = compareConnections(join, cluster, env, projects, workerBundles, workerJoin.unjoined);
   // A locked check holds each workload's image to its bundle's: with no
   // workload compared it would pass having checked nothing.
   if (locked && !checkValues) {
     throw new Error("internal: a locked check compares each workload's image with its bundle's, which needs an environment and a cluster");
   }
-  const values = checkValues ? compareRuns(join, cluster, env, lock, locked) : [];
+  const values = checkValues ? compareRuns(join, cluster, env, lock, locked, projects) : [];
 
   const workerNames = new Set(workers.map((w) => w.name));
   const routes = byType("cloudflare_workers_route").map((f) => {

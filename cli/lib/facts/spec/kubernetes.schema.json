@@ -2135,18 +2135,6 @@
         "object": {
           "sensitive": false,
           "type": "dynamic"
-        },
-        "wait_for": {
-          "sensitive": false,
-          "type": [
-            "object",
-            {
-              "fields": [
-                "map",
-                "string"
-              ]
-            }
-          ]
         }
       }
     },
@@ -2393,35 +2381,6 @@
           "nesting_mode": "list",
           "sensitive": false
         },
-        "status": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "load_balancer": [
-                  "list",
-                  [
-                    "object",
-                    {
-                      "ingress": [
-                        "list",
-                        [
-                          "object",
-                          {
-                            "hostname": "string",
-                            "ip": "string"
-                          }
-                        ]
-                      ]
-                    }
-                  ]
-                ]
-              }
-            ]
-          ]
-        },
         "wait_for_load_balancer": {
           "sensitive": false,
           "type": "bool"
@@ -2566,35 +2525,6 @@
           },
           "nesting_mode": "list",
           "sensitive": false
-        },
-        "status": {
-          "sensitive": false,
-          "type": [
-            "list",
-            [
-              "object",
-              {
-                "load_balancer": [
-                  "list",
-                  [
-                    "object",
-                    {
-                      "ingress": [
-                        "list",
-                        [
-                          "object",
-                          {
-                            "hostname": "string",
-                            "ip": "string"
-                          }
-                        ]
-                      ]
-                    }
-                  ]
-                ]
-              }
-            ]
-          ]
         },
         "wait_for_load_balancer": {
           "sensitive": false,

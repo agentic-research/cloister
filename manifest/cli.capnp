@@ -64,8 +64,8 @@ struct CloudSqlRef $Traits.doc("A database that Cloud SQL runs, as a connection'
 struct CloudRunRef $Traits.doc("A service on Cloud Run that cloister does not place, as a connection's target names it, or as an address of it does. Empty when there is none.") {
   name          @0 :Text $Traits.doc("The service's name.");
   region        @1 :Text $Traits.doc("The region it runs in.");
-  projectNumber @2 :Text $Traits.doc("The number of its project; empty when neither cluster.toml nor the inputs show it.");
-  project       @3 :Text $Traits.doc("The ID of its project; empty when neither cluster.toml nor the inputs show it.");
+  projectNumber @2 :Text $Traits.doc("The number of its project, where cluster.toml or the inputs name it so.");
+  project       @3 :Text $Traits.doc("The ID of its project, where cluster.toml or the inputs name it so.");
 }
 
 struct GraphEdge $Traits.doc("One edge: what carries it where it runs, and what holds it.") {
@@ -194,7 +194,7 @@ struct DialRef $Traits.doc("A dial the inputs show.") {
   where   @4 :Text;
   service @5 :ServiceRef $Traits.doc("The Service dialled by its cluster DNS name, when cluster.toml names it as a target cloister does not place. Its port is 0 when the text gives none.");
   cloudSql @6 :CloudSqlRef $Traits.doc("The database dialled, when it is one that Cloud SQL runs and the inputs give its connection name. Its port is 0, since none is read of such a dial.");
-  cloudRun @7 :CloudRunRef $Traits.doc("The Cloud Run service dialled, when its address says which one it is and the inputs do not show it to be one of theirs.");
+  cloudRun @7 :CloudRunRef $Traits.doc("The Cloud Run service dialled, when the inputs say which one it is and do not show it to be one of theirs: by its address, or by what they look up of it.");
 }
 
 struct PlacementRef $Traits.doc("A bundle placed in the environment checked (--env), and the name it is looked for by there.") {

@@ -38,8 +38,8 @@
       "properties": {
         "name": { "type": "string", "description": "The service's name." },
         "region": { "type": "string", "description": "The region it runs in." },
-        "projectNumber": { "type": "string", "description": "The number of its project; empty when neither cluster.toml nor the inputs show it." },
-        "project": { "type": "string", "description": "The ID of its project; empty when neither cluster.toml nor the inputs show it." }
+        "projectNumber": { "type": "string", "description": "The number of its project, where cluster.toml or the inputs name it so." },
+        "project": { "type": "string", "description": "The ID of its project, where cluster.toml or the inputs name it so." }
       },
       "required": ["name", "region", "projectNumber", "project"],
       "additionalProperties": false
@@ -212,7 +212,7 @@
         "where": { "type": "string" },
         "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service dialled by its cluster DNS name, when cluster.toml names it as a target cloister does not place. Its port is 0 when the text gives none." },
         "cloudSql": { "$ref": "#/$defs/CloudSqlRef", "description": "The database dialled, when it is one that Cloud SQL runs and the inputs give its connection name. Its port is 0, since none is read of such a dial." },
-        "cloudRun": { "$ref": "#/$defs/CloudRunRef", "description": "The Cloud Run service dialled, when its address says which one it is and the inputs do not show it to be one of theirs." }
+        "cloudRun": { "$ref": "#/$defs/CloudRunRef", "description": "The Cloud Run service dialled, when the inputs say which one it is and do not show it to be one of theirs: by its address, or by what they look up of it." }
       },
       "required": ["from", "to", "section", "by", "where", "service", "cloudSql", "cloudRun"],
       "additionalProperties": false

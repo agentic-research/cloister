@@ -879,7 +879,7 @@ export const CLOUD_SQL_SOCKETS = "/cloudsql/";
  * project, which goes by its ID, or by its number where that alone is known.
  */
 export const cloudRunLabel = ({ name, region, project, projectNumber }) =>
-  `Cloud Run service "${name}"${region && ` in ${region}`}${project ? ` of project "${project}"` : projectNumber && ` of the project whose number is ${projectNumber}`}`;
+  `Cloud Run service${name && ` "${name}"`}${region && ` in ${region}`}${project ? ` of project "${project}"` : projectNumber && ` of the project whose number is ${projectNumber}`}`;
 
 /** The port a service on Cloud Run is called at, by https, whichever its container listens on. */
 export const CLOUD_RUN_PORT = 443;
