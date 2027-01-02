@@ -1104,6 +1104,36 @@ same in both, whatever driver reads them.
   as its own. An instance with a public address alone has an empty private one,
   and the texts that hold it are `contradicted`.
 
+*Amended 2027-01-02:* **a service that cloister does not place is called at its
+deterministic URL.** A bundle with a connection to one
+([ADR-0069](0069-declared-connections.md) §1) was refused. `cluster.toml` names
+it by its name, its region and its project, which are what that URL is made of.
+So its caller's file has the URL, as it has the one of a bundle that is
+described elsewhere.
+
+- *The number of its project* is in the URL. Where `cluster.toml` has the
+  number, it is in the text, and nothing is looked up. Where it has the
+  project's ID, the file looks that project up, which takes the right
+  `resourcemanager.projects.get` there. Who plans a module may have none on
+  another team's project. So the header says that the number will do.
+- *Who may call it* is for its owner to say. It is no resource of this module,
+  so the file grants nothing on it. The header names the role and the account,
+  for its owner to grant.
+- *How a call is to come* is not in `cluster.toml` either. A service whose
+  ingress is internal takes only what comes by a network that it counts as its
+  own, and which ones those are depends on its project
+  ([ingress](https://docs.cloud.google.com/run/docs/securing/ingress)). So the
+  file chooses no network, and its header says what a call of such a service
+  needs. Where the inputs show the ingress, `inspect` says whether the call gets
+  there ([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4).
+- *`inspect` finds the connection in the first plan*, since the plan shows whose
+  number it is, or `cluster.toml` has it.
+- *Tried on 2027-01-02* with the same four pairs of a tool and a provider
+  (below). Two bundles of the example call one such service, and name its
+  project each in one of the two ways. Both are given one address, and `inspect`
+  finds both connections in the first plan. Where the stand-in refuses to show
+  the other project, the plan stops and says which lookup it was.
+
 **What the file cannot give is refused by name:** a bundle that names a Worker,
 since a workerd dials its peers by plain HTTP; a connection to a bundle placed
 otherwise; a port that speaks no HTTP, more ports than one, or none; a local
@@ -1144,11 +1174,10 @@ OpenTofu.
   would hold a credential beside the program, which is for
   [ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)'s
   boundary to decide;
-- a connection to a service that cloister does not place *(one may be declared
-  since 2027-01-02, and is refused by name here:
-  [ADR-0069](0069-declared-connections.md) §1)*, or to a database of Cloud SQL's
-  that has a public address alone. Cloud Run reaches that one by a
-  socket in the program's container ([connect from Cloud
+- a connection to a service that cloister does not place *(built since
+  2027-01-02: above)*, or to a database of Cloud SQL's that has a public address
+  alone. Cloud Run reaches that one by a socket in the program's container
+  ([connect from Cloud
   Run](https://docs.cloud.google.com/sql/docs/postgres/connect-run)), which has
   a path and no host;
 - a state, and a program that is a Worker.
@@ -1163,6 +1192,11 @@ Rejected:
 - **Look a database up in the written file**, as the project is. The plan that
   makes the instance could not read it, and nothing in `cluster.toml` says which
   of its addresses the program's network reaches.
+- **Look the other team's service up in the written file.**
+  `data "google_cloud_run_v2_service"` gives its address and its ingress. It
+  also puts the whole of its description in the plan and the state, with the
+  text of each variable that its program is given, and who plans would need the
+  right to read that.
 - **Leave the invoker check off for a service that is reached from inside**, so
   that no token is needed. Every workload of that network could call it.
 - **Refuse two bundles that call each other.** They run on Kubernetes, and their

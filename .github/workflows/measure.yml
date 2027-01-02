@@ -1,113 +1,35 @@
 name: measure
-'on':
+on:
   push:
     branches:
-    - claude/measure-default-cluster
+      - claude/measure-default-cluster
 permissions:
   contents: read
+concurrency:
+  group: measure-default-cluster
+  cancel-in-progress: true
 jobs:
-  survey:
+  schema:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
-    - name: survey
-      shell: bash {0}
-      run: |
-        python3 -m venv /tmp/venv && /tmp/venv/bin/pip -q install python-hcl2==4.3.5
-        mkdir -p /tmp/repos /tmp/files
-        cat > /tmp/files/survey.py <<'END_OF_FILE'
-        """Counts how public repositories write their Cloud Run programs in Terraform. Reads .tf files, runs nothing of theirs."""
-        import collections, os, re, subprocess, sys
-        import hcl2
-
-        REPOS = sys.argv[1:]
-        RUN = ("google_cloud_run_v2_service", "google_cloud_run_service", "google_cloud_run_v2_job", "google_cloud_run_v2_worker_pool")
-        ROOTS = re.compile(r"(?<![\w.])(var|local|module|each|count|data\.\w+|path|terraform|(?:google|random|kubernetes|cloudflare|null|time|docker|ko|cosign)_\w+)\.")
-        total = collections.Counter()
-        apis = collections.Counter()
-
-        def text(v):
-            return v if isinstance(v, str) else repr(v)
-        def kind_of(v):
-            """What an expression takes from, as the source writes it."""
-            if v is None: return "nothing"
-            if not isinstance(v, str) or "${" not in v: return "literal"
-            found = sorted({m.group(1) for m in ROOTS.finditer(v)})
-            if not found: return "iterator or function"
-            found = [f if f in ("var", "local", "module", "each", "count", "path", "terraform") else ("lookup" if f.startswith("data.") else "resource:" + f) for f in found]
-            return "+".join(sorted(set(found)))
-        def blocks(v):
-            return v if isinstance(v, list) else [v] if isinstance(v, dict) else []
-        def envs(node, out, dynamic):
-            """Every env block beneath a node, and every dynamic one."""
-            for item in blocks(node):
-                if not isinstance(item, dict): continue
-                for key, value in item.items():
-                    if key == "dynamic":
-                        for d in blocks(value):
-                            for name, body in d.items():
-                                if name == "env": dynamic.append(body if isinstance(body, dict) else {})
-                                else: envs(body, out, dynamic)
-                    elif key == "env" and all(isinstance(e, dict) and "name" in e for e in blocks(value)): out.extend(blocks(value))
-                    elif isinstance(value, (list, dict)): envs(value, out, dynamic)
-        def secret_of(row):
-            for source, ref in (("value_source", "secret"), ("value_from", "name")):
-                for s in blocks(row.get(source)):
-                    for k in blocks(s.get("secret_key_ref")): return k.get(ref)
-            return None
-
-        for repo in REPOS:
-            at = "/tmp/repos/" + repo.replace("/", "__")
-            got = subprocess.run(["git", "clone", "-q", "--depth", "1", f"https://github.com/{repo}", at], capture_output=True, text=True, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
-            if got.returncode: print(f"== {repo}: not cloned"); continue
-            sha = subprocess.run(["git", "-C", at, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-            dirs, unread = {}, 0
-            for base, names, files in os.walk(at):
-                names[:] = [n for n in names if n not in (".git", ".terraform", "node_modules")]
-                for f in files:
-                    if not f.endswith(".tf"): continue
-                    try:
-                        with open(os.path.join(base, f)) as handle: doc = hcl2.load(handle)
-                    except Exception: unread += 1; continue
-                    d = dirs.setdefault(os.path.normpath(base), {"resource": [], "module": []})
-                    for r in doc.get("resource", []):
-                        for t, by in r.items():
-                            for n, body in by.items(): d["resource"].append((t, n, body))
-                    for m in doc.get("module", []):
-                        for n, body in m.items(): d["module"].append((n, body))
-            called, remote = set(), collections.Counter()
-            for base, d in dirs.items():
-                for n, body in d["module"]:
-                    src = text(body.get("source"))
-                    if src.startswith("."): called.add(os.path.normpath(os.path.join(base, src)))
-                    else: remote[src.split("?")[0]] += 1
-            c = collections.Counter()
-            for base, d in dirs.items():
-                for t, n, body in d["resource"]:
-                    if t.startswith(("google_pubsub_topic", "google_pubsub_subscription", "google_storage_bucket", "google_firestore", "google_bigquery", "google_spanner", "google_bigtable", "google_cloud_tasks", "google_redis", "google_sql_database_instance", "google_eventarc", "google_cloud_scheduler")):
-                        apis[t] += 1; c["api:" + re.sub(r"_iam_\w+$", "_iam", t)] += 1
-                    if t not in RUN: continue
-                    c["programs"] += 1
-                    c["programs in a module that is called here"] += base in called
-                    c["programs with for_each"] += "for_each" in body
-                    c["programs with count"] += "count" in body
-                    rows, dynamic = [], []
-                    envs(body, rows, dynamic)
-                    c["env blocks"] += len(rows)
-                    c["dynamic env"] += len(dynamic)
-                    c["programs with a dynamic env"] += bool(dynamic)
-                    for row in rows:
-                        secret = secret_of(row)
-                        if secret is not None or row.get("value_source") or row.get("value_from"): c["secret: " + kind_of(secret)] += 1
-                        else: c["value: " + kind_of(row.get("value"))] += 1
-            total.update(c)
-            print(f"== {repo} {sha[:12]}: {sum(len(d['resource']) for d in dirs.values())} resources in {len(dirs)} directories, {unread} files not read")
-            for k, v in sorted(c.items()):
-                if v: print(f"     {v:5} {k}")
-            runs = {s: v for s, v in remote.items() if re.search(r"run|service|job|common/infra", s)}
-            if runs: print("     modules from elsewhere:", dict(sorted(runs.items(), key=lambda x: -x[1])[:8]))
-        print("\n== all")
-        for k, v in sorted(total.items()): print(f"     {v:5} {k}")
-        print("     ", dict(apis.most_common(30)))
-        END_OF_FILE
-        timeout 900 /tmp/venv/bin/python /tmp/files/survey.py jsr-io/jsr google/exposure-notifications-server google/exposure-notifications-verification-server GoogleCloudPlatform/terraform-dynamic-python-webapp GoogleCloudPlatform/terraform-dynamic-javascript-webapp GoogleCloudPlatform/avocano-demo GoogleCloudPlatform/emblem GoogleCloudPlatform/terraform-google-cloud-run GoogleCloudPlatform/cloud-foundation-fabric GoogleCloudPlatform/terraform-docs-samples chainguard-dev/terraform-infra-common octo-sts/app abcxyz/jvs abcxyz/guardian abcxyz/github-metrics-aggregator abcxyz/terraform-modules abcxyz/lumberjack GoogleCloudPlatform/hackathon-in-a-box GoogleCloudPlatform/generative-ai GoogleCloudPlatform/genai-databases-retrieval-app GoogleCloudPlatform/terraform-google-three-tier-web-app GoogleCloudPlatform/terraform-genai-knowledge-base GoogleCloudPlatform/terraform-ml-image-annotation-gcf GoogleCloudPlatform/deploystack-nosql-client-server GoogleCloudPlatform/reconciler-oss transparency-dev/distributor transparency-dev/static-ct transparency-dev/tessera transparency-dev/witness FerretDB/FerretDB sigstore/scaffolding wolfi-dev/wolfictl chainguard-dev/terraform-google-cron GoogleCloudPlatform/cloud-run-samples GoogleCloudPlatform/serverless-expeditions GoogleCloudPlatform/ai-on-gke pulumi/examples osinfra-io/terraform-google-cloud-run 2>&1
+      - name: What the provider offers
+        shell: bash -e {0}
+        run: |
+          set +e -u
+          work=$(mktemp -d); cd "$work"
+          curl -fsSL -o tofu.zip https://github.com/opentofu/opentofu/releases/download/v1.10.7/tofu_1.10.7_linux_amd64.zip
+          echo "c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6  tofu.zip" | sha256sum -c - || exit 1
+          unzip -q tofu.zip tofu
+          for version in 6.50.0 8.12.0; do
+            mkdir -p "$version"
+            printf 'terraform {\n  required_providers {\n    google = { source = "hashicorp/google", version = "%s" }\n  }\n}\n' "$version" > "$version/main.tf"
+            (cd "$version" && for try in 1 2 3; do ../tofu init -no-color > init.txt 2>&1 && break; done; grep -i "installed\|error" init.txt | head -3; ../tofu providers schema -json > schema.json)
+            wc -c "$version/schema.json"
+            jq -c '.provider_schemas[] | {data: (.data_source_schemas | with_entries(select(.key | IN("google_secret_manager_secret")))), resources: (.resource_schemas | with_entries(select(.key | IN("google_secret_manager_secret", "google_secret_manager_secret_version", "google_storage_bucket", "google_storage_bucket_iam_member", "google_storage_bucket_iam_binding", "google_pubsub_topic", "google_pubsub_topic_iam_member", "google_pubsub_topic_iam_binding", "google_pubsub_subscription", "google_pubsub_subscription_iam_member", "google_project_iam_member", "google_service_account", "google_cloud_scheduler_job", "google_secret_manager_secret_iam_member"))))}' "$version/schema.json" > "kept-$version.json"
+            wc -c "kept-$version.json"
+            echo "== begin schemas-$version.json.gz"
+            gzip -9 -c "kept-$version.json" | base64 -w 200
+            echo "== end schemas-$version.json.gz"
+          done
+          echo "== END"
