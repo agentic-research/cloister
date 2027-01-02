@@ -58,7 +58,7 @@ function notRead(rows) {
   const row = rows.find(({ mode }) => mode === "managed");
   return [
     { ...structuredClone(row), address: "google_storage_bucket.assets", type: "google_storage_bucket", name: "assets" },
-    { ...structuredClone(row), address: `data.${row.address}`, mode: "data" },
+    { ...structuredClone(row), address: "data.google_cloud_run_v2_job.assets", mode: "data", type: "google_cloud_run_v2_job", name: "assets" },
   ];
 }
 
@@ -67,9 +67,10 @@ test("of a whole document the trimmer leaves the recorded one, which reads the s
     const doc = JSON.parse(textOf(file));
     const { resources } = (doc.planned_values ?? doc.values).root_module;
     const looked = doc.prior_state?.values.root_module.resources ?? [];
+    const [made, waiting] = ["managed", "data"].map((mode) => resources.filter((r) => r.mode === mode));
     for (const r of [...resources, ...looked]) Object.assign(r, { schema_version: 1, values: withUnread(r.values, "x"), sensitive_values: withUnread(r.sensitive_values, true) });
     // What a plan had before it: what the configuration looked up, and each resource that is there already.
-    if (doc.planned_values) doc.prior_state = { format_version: "1.0", values: { outputs: {}, root_module: { resources: [...looked, ...structuredClone(resources), ...notRead(resources)] } } };
+    if (doc.planned_values) doc.prior_state = { format_version: "1.0", values: { outputs: {}, root_module: { resources: [...looked, ...structuredClone(made), ...notRead(resources)] } } };
     resources.push(...notRead(resources));
     doc.terraform_version = "1.10.7";
     if (doc.planned_values) {
@@ -78,7 +79,7 @@ test("of a whole document the trimmer leaves the recorded one, which reads the s
       changes.push(...notRead(changes), { ...structuredClone(changes[0]), deposed: "0bd3a1f4" });
       const configured = doc.configuration.root_module.resources;
       for (const r of configured) Object.assign(r, { mode: "managed", schema_version: 1, expressions: wholeExpressions(r.expressions) });
-      configured.push(...notRead(configured), ...looked.map(({ address, mode, type, name }) => ({ address, mode, type, name, expressions: { project_id: CONSTANT } })));
+      configured.push(...notRead(configured), ...[...looked, ...waiting].map(({ address, mode, type, name }) => ({ address, mode, type, name, expressions: { project_id: CONSTANT } })));
       doc.configuration.provider_config = { google: { name: "google", expressions: { project: CONSTANT } } };
       doc.variables = { unread: { value: "x" } };
     }
@@ -119,7 +120,7 @@ test("what the configuration of a module looked up is kept as what the root modu
     const inModule = structuredClone(doc);
     const { resources } = rootOf(doc).root_module;
     const looked = resources.filter(({ mode }) => mode === "data");
-    assert.equal(looked.length, 2, name);
+    assert.equal(looked.length, 3, name);
     for (const r of looked) r.address = `module.app.${r.address}`;
     rootOf(inModule).root_module = { resources: resources.filter(({ mode }) => mode !== "data"), child_modules: [{ address: "module.app", resources: looked }] };
     rootOf(doc).root_module.resources = [...resources.filter(({ mode }) => mode !== "data"), ...looked];

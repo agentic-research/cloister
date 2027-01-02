@@ -474,11 +474,11 @@ struct ConnectionSpec $Traits.doc("One declared outbound connection from a bundl
   minStrength @4 :Text $Traits.doc("The weakest enforcement this edge may have: 'none', 'policy' or 'capability'. The build fails if what holds the edge delivers less: the two ends' placements, or their host for an edge inside one workerd. Empty means no floor.");
 }
 
-# One environment's answer to a connection: a bundle's port, a Kubernetes
-# Service cloister does not place (ADR-0069 §1, amendment of 2026-12-08), or a
-# database that Cloud SQL runs (amendment of 2027-01-01), exactly one of the
-# three. A cloudRun target (ADR-0069 §1) arrives later as an appended field.
-struct ConnectionTarget $Traits.doc("What answers a connection in one environment: a bundle's port, a Kubernetes Service cloister does not place, or a database that Cloud SQL runs.") {
+# One environment's answer to a connection: a bundle's port, or exactly one of
+# what stands in place of one, which cloister does not place (ADR-0069 §1): a
+# Kubernetes Service (amendment of 2026-12-08), a database that Cloud SQL runs
+# (amendment of 2027-01-01), or a service on Cloud Run (amendment of 2027-01-02).
+struct ConnectionTarget $Traits.doc("What answers a connection in one environment: a bundle's port, or what cloister does not place: a Kubernetes Service, a database that Cloud SQL runs, or a service on Cloud Run.") {
   env @0 :Text $Traits.doc("The environment, for example 'local'. Unique within a connection.");      # e.g. "local", the name a command takes as `--env`; unique within a connection
   bundle @1 :Text $Traits.doc("The target bundle. Never the connection's own from bundle. Empty when the target is no bundle's.");   # a declared bundle, never the connection's `from`
   port @2 :Text $Traits.doc("The name of a port on the target bundle whose expose is not 'none'. Empty when the target is no bundle's.");     # a port NAME on `bundle`, whose expose is not "none"
@@ -497,6 +497,13 @@ struct ConnectionTarget $Traits.doc("What answers a connection in one environmen
   # the edge, so its strength is "none" (ADR-0070 §3).
   # Append-only ordinal per ADR-0004.
   cloudSql @4 :CloudSqlTarget = () $Traits.doc("A database that Cloud SQL runs, in place of bundle and port. Only a bundle placed cloudRun in this env may name one.");
+  # A service that another configuration makes, such as another team's, which on
+  # a local cluster is a bundle that stands in for it. Only a bundle placed
+  # cloudRun in this env may name one, as with a database: every other placement
+  # is given an address by cloister, and these three names are not one. Nothing
+  # cloister writes holds the edge, so its strength is "none" (ADR-0070 §3).
+  # Append-only ordinal per ADR-0004.
+  cloudRun @5 :CloudRunTarget = () $Traits.doc("A service on Cloud Run that cloister does not place, in place of bundle and port. Only a bundle placed cloudRun in this env may name one.");
 }
 
 # The cluster's own name for a Service: its name and namespace, which its DNS
@@ -520,6 +527,17 @@ struct KubernetesServiceTarget $Traits.doc("A Service in the cluster that is no 
 struct CloudSqlTarget $Traits.doc("A database that Cloud SQL runs: its instance's connection name and the port a caller dials.") {
   instance @0 :Text $Traits.doc("The instance's connection name, <project>:<region>:<instance>, as the Google Cloud console and the provider's connection_name give it.");
   port @1 :UInt16 $Traits.doc("The port a caller dials, 1-65535: 5432 of PostgreSQL, 3306 of MySQL.");
+}
+
+# Google's own name for a service, `projects/{project}/locations/{region}/
+# services/{name}`, in its three parts. Two services may have one name, in two
+# projects or in two regions, so each part is given. It is called at 443, where
+# Cloud Run answers whatever its container listens on (ADR-0069 §1, amendment of
+# 2027-01-02).
+struct CloudRunTarget $Traits.doc("A service on Cloud Run that cloister does not place: its name, its region and its project.") {
+  name @0 :Text $Traits.doc("The service's name.");
+  region @1 :Text $Traits.doc("The region it runs in, for example 'us-central1'.");
+  project @2 :Text $Traits.doc("The project it is in, by its ID or its number.");
 }
 
 enum Tier {

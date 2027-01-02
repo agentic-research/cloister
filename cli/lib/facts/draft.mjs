@@ -20,7 +20,8 @@
 //                                       differs in every placement, so each
 //                                       emitter writes it.
 //   one in an argument, or in a       → the connection's name in its place
-//   longer text                         (drafted-texts.mjs), for that reason.
+//   longer text, or of what no          (drafted-texts.mjs), for that reason.
+//   workload here is
 //   a secret reference                → a `secret` reference. Never a value.
 //   anything else (a variable, or a   → not drafted, and named at the top.
 //   value no configuration writes)
@@ -36,12 +37,12 @@
 import { stringify as stringifyToml } from "smol-toml";
 
 import { untextedForm } from "../cluster/bundle-start.mjs";
-import { DEFAULT_SECRET_KEY, connectionToken, noUrlForm, urlOf } from "../cluster/connections.mjs";
+import { CLOUD_RUN_PORT, DEFAULT_SECRET_KEY, connectionToken, noUrlForm, urlOf } from "../cluster/connections.mjs";
 import { LIMIT_FIELDS, limitValue } from "../cluster/limits.mjs";
 import { clusterNameProblem, dnsLabelProblem } from "../cluster/names.mjs";
 import { addressesIn } from "../cluster/manifest-addresses.mjs";
 import { printedLine } from "../printed-text.mjs";
-import { cloudRunCalled, sameCloudRun, unshownOf } from "./cloud-run.mjs";
+import { cloudRunCalled, cloudRunOf, cloudRunTarget, draftedCall, projectsIn, sameCloudRun, unshownOf } from "./cloud-run.mjs";
 import { connectionNameOf, draftedConnection, instanceCalled, instanceOf } from "./cloud-sql.mjs";
 import { draftedTexts } from "./drafted-texts.mjs";
 import { AFTER_APPLY, SENSITIVE } from "./facts.mjs";
@@ -379,28 +380,32 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
   const connections = [];
   for (const w of drafted.values()) {
     // A connection to a bundle has its bundle's name, whatever else has it. One
-    // to a database takes its name where nothing has that.
-    for (const dial of w.dials.toSorted((a, b) => Number(a.instance !== undefined) - Number(b.instance !== undefined))) {
+    // to a database, or to a service on Cloud Run that none of these inputs is,
+    // takes its name where nothing has that.
+    const unplaced = (dial) => dial.instance !== undefined || dial.section === "";
+    for (const dial of w.dials.toSorted((a, b) => Number(unplaced(a)) - Number(unplaced(b)))) {
       const how = dial.by === "address" ? dial.where : `referenced by configuration in ${dial.where}`;
-      if (dial.instance) {
+      if (unplaced(dial)) {
         const from = nameOf(w.name);
-        const { connection, not } = draftedConnection(dial.instance, {
-          from, env, kind: w.bundle.placement, engine: dial.engine ?? null, taken: connections.filter((c) => c.from === from).map((c) => c.name),
-        });
-        if (not) notes.push(`${from} → ${instanceCalled(dial.instance)} (${how}) is not drafted: ${not}`);
-        else connections.push(connection);
-        // What takes its place in another environment is not in these inputs.
-        if (connection && local) {
-          notes.push(`"${from}": connection "${connection.name}" has no target in "${local}", since Cloud SQL runs its database. Declare the one that takes its place there as a bundle, and add a target for env = "${local}" that names it and its port`);
+        const { instance, cloudRun } = dial;
+        const edge = `${from} → ${instance ? instanceCalled(instance) : cloudRunCalled(cloudRun)} (${how})`;
+        // Where one of these inputs may be the service, the operator knows whether it is.
+        const may = cloudRun && workloads.find((one) => one.cloudRun && one.name !== "" && one.name === cloudRun.name && sameCloudRun(cloudRun, one.cloudRun) === null);
+        if (may) {
+          const itself = may.name === w.name;
+          const then = !itself && drafted.has(may.name) ? `. If it is, declare a connection to "${called(may.name)}", and name it where the program is given the address` : "";
+          notes.push(`${edge} is not drafted: it may be "${called(may.name)}"${itself ? " itself" : ""}, and these inputs do not give ${unshownOf(cloudRun, may.cloudRun).what}${then}`);
+          continue;
         }
-        continue;
-      }
-      if (dial.cloudRun) {
-        // Where one of these inputs may be it, the operator knows whether it is.
-        const may = workloads.find(({ cloudRun }) => cloudRun && sameCloudRun(dial.cloudRun, cloudRun) === null);
-        const which = may && `it may be "${called(may.name)}"${may.name === w.name ? " itself" : ""}, and these inputs do not give ${unshownOf(may.cloudRun)}`;
-        const then = may && may.name !== w.name && drafted.has(may.name) ? `. If it is, declare a connection to "${called(may.name)}", and name it where the program is given the address` : "";
-        notes.push(`${nameOf(w.name)} → ${cloudRunCalled(dial.cloudRun)} (${how}) is not drafted: ${which ?? "these inputs do not show it to be one of theirs"}${then}`);
+        const caller = { from, env, kind: w.bundle.placement, taken: connections.filter((c) => c.from === from).map((c) => c.name) };
+        const { connection, not } = instance ? draftedConnection(instance, { ...caller, engine: dial.engine ?? null }) : draftedCall(cloudRun, caller);
+        if (not) { notes.push(`${edge} is not drafted: ${not}`); continue; }
+        connections.push(connection);
+        // What takes its place in another environment is not in these inputs.
+        if (local) {
+          const [whose, what] = instance ? ["Cloud SQL runs its database", "the one that takes its place"] : ["these inputs do not make the service it reaches", "what takes its place"];
+          notes.push(`"${from}": connection "${connection.name}" has no target in "${local}", since ${whose}. Declare ${what} there as a bundle, and add a target for env = "${local}" that names it and its port`);
+        }
         continue;
       }
       // A target is called what the draft calls it: its bundle name, when it is drafted.
@@ -430,14 +435,22 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     }
   }
 
+  const calls = connections.filter((c) => c.targets[0].cloudRun);
+  for (const from of new Set(calls.map((c) => c.from))) {
+    const names = calls.filter((c) => c.from === from).map((c) => `"${c.name}"`);
+    notes.push(`"${from}": what a service that these inputs do not make speaks was not read, so appProtocol = "art.http" is assumed for ${LIST.format(names)}: check it`);
+  }
+
   // What each is started with, once the connections exist: an address is drafted by the name of one.
+  const projects = projectsIn(imported.facts);
   let named = false;
   for (const w of drafted.values()) {
     const bundleName = nameOf(w.name);
     const { external } = bundleNamed(bundleName);
     const { run } = w.bundle;
     const connectionTo = (to) => {
-      const drawn = connections.find((c) => c.from === bundleName && c.name === called(to));
+      // By what it reaches: one to a database or a service may have a bundle's name.
+      const drawn = connections.find((c) => c.from === bundleName && c.targets[0].bundle === called(to));
       if (drawn === undefined) return undefined;
       const { ports: [port], placements: [here] } = bundleNamed(drawn.name);
       return { ...drawn, port: here.ports?.[0].port ?? port.port };
@@ -446,7 +459,11 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
       const drawn = connections.find((c) => c.from === bundleName && c.targets[0].cloudSql?.instance === connectionNameOf(instance));
       return drawn && { ...drawn, port: drawn.targets[0].cloudSql.port };
     };
-    const texts = draftedTexts({ run, env, called, connectionTo, connectionToInstance });
+    const connectionToService = (service) => {
+      const drawn = connections.find((c) => c.from === bundleName && c.targets[0].cloudRun && sameCloudRun(service, cloudRunTarget(c.targets[0], projects)));
+      return drawn && { ...drawn, port: CLOUD_RUN_PORT };
+    };
+    const texts = draftedTexts({ run, env, called, connectionTo, connectionToInstance, connectionToService });
     if (external.args) external.args = external.args.map((arg) => texts.declared(arg, "its args"));
     const rows = [];
     // The variables whose secret is known only by the name it has here, and
@@ -495,11 +512,12 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
             : entry.inObject ? `its value is written in an object that takes values from ${entry.from.length ? entry.from.join(", ") : "something these inputs do not show"}, and the configuration does not say which of them, if any, it came from`
               : `it is taken from ${entry.from.length ? entry.from.join(", ") : "something the configuration does not name"}, which these inputs do not resolve`);
         const addresses = new Set(tokens.map(({ form, connection }) => `The address of "${connection}" in its text is ${connectionToken(form, connection)} in cluster.toml`));
-        // Taken from a database whose address these inputs do not show.
+        // Taken from a database or a service whose address these inputs do not show.
         for (const address of text === undefined ? entry.from ?? [] : []) {
-          const instance = instanceOf(imported.facts.find((f) => f.address === address));
-          const to = instance && connectionToInstance(instance);
-          if (to) addresses.add(`Where it has the host of "${to.name}", cluster.toml has ${connectionToken("HOST", to.name)}`);
+          const fact = imported.facts.find((f) => f.address === address);
+          const [instance, service] = [instanceOf(fact), cloudRunOf(fact, projects)];
+          const to = instance ? connectionToInstance(instance) : service && connectionToService(service);
+          if (to) addresses.add(`Where it has the ${instance ? "host" : "address"} of "${to.name}", cluster.toml has ${connectionToken(instance ? "HOST" : "URL", to.name)}`);
         }
         notes.push(`"${bundleName}": env ${entry.name} is not drafted: ${[why, ...addresses].join(". ")}`);
       }

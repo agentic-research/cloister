@@ -14,10 +14,9 @@
 //              (none < policy < capability, ADR-0070 §3)
 //   why        the mechanism, or the absence of one, in a sentence
 //   role       wire, peer or upward, from the tiers of its two ends
-//              (ADR-0075 §9, §10); unplaced, to a Kubernetes Service
-//              cloister does not place or a database Cloud SQL runs, which
-//              have no tier (ADR-0069 §1, amendments of 2026-12-08 and
-//              2027-01-01)
+//              (ADR-0075 §9, §10); unplaced, to what cloister does not
+//              place, which has no tier: a Kubernetes Service, a database
+//              Cloud SQL runs or a service on Cloud Run (ADR-0069 §1)
 //
 // A strength here is never a hope. It is what the emitter for that placement
 // writes today. Where nothing enforces an edge the answer is "none", with the
@@ -43,6 +42,7 @@ import {
   MANIFEST_KINDS,
   STRENGTHS,
   checkableBundle,
+  cloudRunNamed,
   cloudSqlOf,
   isBridged,
   joinable,
@@ -315,7 +315,7 @@ export function clusterGraph(cluster, env) {
     const dialer = dialerOf(c, declared);
     const through = dialer === c.from ? "" : ` (through "${dialer}")`;
     // What the edge's far end is, where it is no bundle.
-    const named = { service: serviceOf(target), cloudSql: cloudSqlOf(target) };
+    const named = { service: serviceOf(target), cloudSql: cloudSqlOf(target), cloudRun: cloudRunNamed(target) };
     // No bundle. The parser says which placements may name one, and nothing
     // cloister writes holds the edge (ADR-0069 §1, ADR-0070 §3).
     const unplaced = unplacedTarget(target);

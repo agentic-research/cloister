@@ -36,8 +36,9 @@ export function parseShowJson(text) {
  * `values`. A data source is no resource this configuration owns: it is what
  * the configuration looked up. Each is in `lookups`, in the same form, its type
  * written as Terraform begins its address, `data.<type>`. A plan has the ones
- * it has read in `prior_state`, where its planned values have none of them
- * (ADR-0073, amendment of 2027-01-01).
+ * it has read in `prior_state`. One that waits for what the plan changes is
+ * read once that is made, and is among the planned values, with what the
+ * configuration gives of it (ADR-0073, amendments of 2027-01-01 and 2027-01-02).
  *
  * `markers` say which values are not read: those the document marks
  * sensitive, and in a plan those it knows only after apply (UNKNOWN), which
@@ -75,13 +76,17 @@ export function readShowJson(document) {
   const root = document.planned_values?.root_module ?? document.values?.root_module;
   const kind = document.planned_values ? "plan" : "state";
   const resources = collect(root, "managed");
-  if (kind === "plan") applyChanges(document.resource_changes, resources);
+  const lookups = collect(root, "data");
+  if (kind === "plan") {
+    applyChanges(document.resource_changes, [...resources, ...lookups]);
+    lookups.push(...collect(document.prior_state?.values?.root_module, "data"));
+  }
   return {
     kind,
     formatVersion: document.format_version,
     partial: document.complete === false ? "the plan is not complete (its `complete` is false), as when it is made with `-target`" : "",
     resources,
-    lookups: collect(kind === "plan" ? document.prior_state?.values?.root_module : root, "data"),
+    lookups,
     references: document.configuration ? readReferences(document.configuration) : new Map(),
     expressions: document.configuration ? readExpressions(document.configuration) : new Map(),
   };
@@ -107,7 +112,7 @@ const CONSTANTS = new Set(["string", "number", "boolean"]);
  * one element of it is.
  *
  *   { constant }                  a literal in the configuration
- *   { references, unresolved }    managed resources it is taken from, and
+ *   { references, unresolved }    resources and lookups it is taken from, and
  *                                 anything else it names (a variable, a local)
  */
 function configuredField(expression) {
@@ -120,9 +125,9 @@ function configuredField(expression) {
 }
 
 /**
- * Sort what an expression names into managed resource addresses and
- * everything else: a variable, a local, a data source, or a name this reader
- * cannot classify. Total: every string named is an address kept, a path into
+ * Sort what an expression names into addresses, of resources and of lookups,
+ * and everything else: a variable, a local, or a name this reader cannot
+ * classify. Total: every string named is an address kept, a path into
  * one (`google_x.y.uri` beside `google_x.y`, which that address stands for),
  * or "unresolved". Nothing named is dropped, so "names nothing" follows only
  * from an expression that names nothing.
@@ -135,11 +140,11 @@ function sourcesOf(named) {
 }
 
 /**
- * What one attribute's whole expression takes its value from: the managed
- * resources it references, and anything else it names (a variable, a local,
- * a data source). Both empty means the value is written in the source: its
- * literals, and files read from the module. Undefined when the configuration
- * has no expression for it, so nothing is known.
+ * What one attribute's whole expression takes its value from: the resources
+ * and the lookups it references, and anything else it names (a variable, a
+ * local). Both empty means the value is written in the source: its literals,
+ * and files read from the module. Undefined when the configuration has no
+ * expression for it, so nothing is known.
  */
 export function expressionSources(expression) {
   if (!isRecord(expression)) return undefined;
@@ -180,17 +185,17 @@ export function configuredRows(expressions, path, fields) {
   return rows;
 }
 
-/** Prefixes of a `references` entry that is not a managed resource. */
-const NOT_A_RESOURCE = ["var.", "local.", "data.", "module.", "each.", "count.", "path.", "terraform."];
+/** Prefixes of a `references` entry that is neither a managed resource nor a lookup. */
+const NOT_AN_ADDRESS = ["var.", "local.", "module.", "each.", "count.", "path.", "terraform."];
 // Terraform's identifiers are Unicode identifiers, with `-` allowed after the first character.
 const NAME_PART = /^[\p{ID_Start}_][\p{ID_Continue}-]*$/u;
 
-/** Keep only entries that are exactly `<type>.<name>`: a managed resource address. */
+/** Keep only entries that are exactly an address: `<type>.<name>`, a managed resource's, or `data.<type>.<name>`, a lookup's. */
 export function resourceReferences(references) {
   const out = new Set();
   for (const entry of Array.isArray(references) ? references : []) {
-    if (typeof entry !== "string" || NOT_A_RESOURCE.some((p) => entry.startsWith(p))) continue;
-    const parts = entry.split(".");
+    if (typeof entry !== "string" || NOT_AN_ADDRESS.some((p) => entry.startsWith(p))) continue;
+    const parts = (entry.startsWith("data.") ? entry.slice("data.".length) : entry).split(".");
     if (parts.length === 2 && parts.every((p) => NAME_PART.test(p))) out.add(entry);
   }
   return [...out].sort();
@@ -198,7 +203,7 @@ export function resourceReferences(references) {
 
 /**
  * Per managed resource address in the ROOT module: top-level attribute name ->
- * sorted resource addresses its expression references. Child modules are
+ * sorted addresses its expression references. Child modules are
  * skipped on purpose: their addresses are prefixed `module.<name>.` and their
  * expressions live under `module_calls`, so a reference there would not name
  * an address this reader imports with confidence.
@@ -270,7 +275,8 @@ function markersOf(markers) {
 }
 
 /**
- * Mark, in each planned resource, what the plan knows only after apply.
+ * Mark, in each planned resource, and in each lookup that waits, what the plan
+ * knows only after apply.
  *
  * `planned_values` leave such a value out, or render it null, as they do a
  * value that is not set, so the two cannot be told apart there. The plan's
@@ -286,7 +292,7 @@ function applyChanges(changes, resources) {
   if (changes !== undefined && !Array.isArray(changes)) throw new Error("the plan's resource_changes is not a list");
   const byAddress = new Map();
   for (const entry of changes ?? []) {
-    if (entry?.mode !== "managed" || typeof entry.address !== "string" || Object.hasOwn(entry, "deposed")) continue;
+    if (typeof entry?.address !== "string" || Object.hasOwn(entry, "deposed")) continue;
     if (byAddress.has(entry.address)) {
       throw new Error(`the plan describes two changes for ${printedLine(entry.address)} (resource_changes), and a resource's current object has one`);
     }

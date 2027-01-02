@@ -255,7 +255,7 @@ function checkScope(rel, attributes, targetAttributes, from) {
 }
 
 /** Every key a mapping entry may have, once `like` is resolved. */
-const ENTRY_KEYS = ["name", "read", "ids", "strings", "present", "referenceAttrs", "maps", "lists", "configLists", "relations", "report", "access", "project"];
+const ENTRY_KEYS = ["name", "read", "ids", "strings", "present", "referenceAttrs", "maps", "lists", "configLists", "relations", "report", "access", "project", "lookedUp"];
 
 /** Keys a fact's attrs already hold, which a list read under its own name would overwrite. */
 const RESERVED_ATTRS = new Set(["ids", "maps", "present", "references", "referenceSites", "configured", "takenFrom", "withheld"]);
@@ -289,10 +289,10 @@ function onlyKeys(table, allowed, where) {
 
 /**
  * `report` and `access` say how a type appears in the inspect report, and
- * `project` what the report takes from it of others. They may only name
- * attributes the entry already lists under `read`, which the checks above hold
- * to the provider spec: the report cannot show, or decide on, anything the
- * importer was not allowed to read.
+ * `project` and `lookedUp` what the report takes from it of others. They may
+ * only name attributes the entry already reads, which the checks above hold to
+ * the provider spec: the report cannot show, or decide on, anything the importer
+ * was not allowed to read.
  */
 function checkReport(type, entry, types = {}, attributes = {}) {
   const read = entry.read ?? [];
@@ -303,6 +303,22 @@ function checkReport(type, entry, types = {}, attributes = {}) {
     onlyKeys(entry.project, ["number"], `${type}.project`);
     if (!isText(entry.name)) throw new Error(`mapping: ${type}.project is for an entry that reads a "name", which is the project's ID`);
     if (!read.includes(entry.project.number)) throw new Error(`mapping: ${type}.project number "${entry.project.number}" is not in its "read" list`);
+  }
+  // `lookedUp`: this resource is a service on Cloud Run that another
+  // configuration makes. It is no workload of these inputs, so it has no
+  // report. What the rules for one that is made are about, this entry reads.
+  if (entry.lookedUp !== undefined) {
+    if (!isRecord(entry.lookedUp)) throw new Error(`mapping: ${type}.lookedUp must be a table`);
+    onlyKeys(entry.lookedUp, ["address", "cloudRun", "exposure"], `${type}.lookedUp`);
+    if (!isText(entry.name) || entry.report !== undefined) throw new Error(`mapping: ${type}.lookedUp is for an entry that reads a "name" and has no "report"`);
+    const { address, cloudRun, exposure } = entry.lookedUp;
+    const taken = [
+      ...[].concat(address).map((attr) => [attr, "read", "strings"]), [cloudRun.project, "ids"], [cloudRun.region, "read"],
+      [exposure.attr, exposure.key === undefined ? "read" : "maps"],
+    ];
+    for (const [attr, ...lists] of taken) {
+      if (!lists.some((list) => (entry[list] ?? []).includes(attr))) throw new Error(`mapping: ${type}.lookedUp takes "${attr}", which is not in its "${lists.join('" or "')}" list`);
+    }
   }
   if (entry.report !== undefined) {
     const { report } = entry;

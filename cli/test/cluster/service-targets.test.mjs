@@ -66,7 +66,7 @@ function envOf(text) {
 test("a target that names a Service is parsed as one, with no bundle and no port name", async () => {
   const cluster = await parseTomlToCluster(toml());
   assert.deepEqual(cluster.connections, [
-    { from: "app", name: "ledger", appProtocol: "art.http", minStrength: "", targets: [{ env: "local", bundle: "", port: "", kubernetesService: ledger, cloudSql: NO_CLOUD_SQL }] },
+    { from: "app", name: "ledger", appProtocol: "art.http", minStrength: "", targets: [{ env: "local", bundle: "", port: "", kubernetesService: ledger, cloudSql: NO_CLOUD_SQL, cloudRun: { name: "", region: "", project: "" } }] },
   ]);
   assert.deepEqual(serviceOf(cluster.connections[0].targets[0]), ledger);
 });
@@ -133,7 +133,7 @@ test("a bundle edge carries an empty service in the graph's JSON", async () => {
 const COMPOSE_PLACEMENT = { app: { kind: "compose", at: "compose" }, connection: { at: "compose" } };
 for (const [what, args, message] of [
   ["a bundle and a Service in one target", { connection: { extra: 'bundle = "app"\nport = "http"\n' } },
-    /connection "ledger" \(from "app"\) env "local": the target names bundle "app" and port "http" as well as a kubernetesService\. A target is a bundle's port, a Service cloister does not place \(kubernetesService\) or a database Cloud SQL runs \(cloudSql\), and exactly one of them/],
+    /connection "ledger" \(from "app"\) env "local": the target names bundle "app" and port "http" as well as a kubernetesService\. A target is a bundle's port, a Service cloister does not place \(kubernetesService\), a database Cloud SQL runs \(cloudSql\) or a Cloud Run service cloister does not place \(cloudRun\), and exactly one of them/],
   ["a Service name that is not a DNS label", { connection: { name: "Ledger" } },
     /kubernetesService name "Ledger" contains "L" \(allowed: a-z, 0-9, hyphen\)\. A Service's name is a DNS label/],
   ["a Service name of 64 characters", { connection: { name: "l".repeat(64) } }, /kubernetesService name "l{64}" is 64 characters \(at most 63\)/],
@@ -156,7 +156,7 @@ for (const [what, args, message] of [
 
 test("cluster.toml refuses a target that names neither a bundle nor a Service", async () => {
   const none = HEAD + bundle("app") + '\n[[connections]]\nfrom = "app"\nname = "ledger"\nappProtocol = "art.http"\n\n[[connections.targets]]\nenv = "local"\n';
-  await assert.rejects(parseTomlToCluster(none), /env "local": the target names no bundle\. Name a bundle and its port, a Service cloister does not place \(kubernetesService\) or a database Cloud SQL runs \(cloudSql\)/);
+  await assert.rejects(parseTomlToCluster(none), /env "local": the target names no bundle\. Name a bundle and its port, a Service cloister does not place \(kubernetesService\), a database Cloud SQL runs \(cloudSql\) or a Cloud Run service cloister does not place \(cloudRun\)/);
 });
 
 test("cluster.toml refuses two connections to one Service port as a duplicate edge", async () => {

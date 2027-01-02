@@ -821,6 +821,11 @@ export const cluster: Cluster = {
           "cloudSql": {
             "instance": "",
             "port": 0
+          },
+          "cloudRun": {
+            "name": "",
+            "region": "",
+            "project": ""
           }
         }
       ],
@@ -843,6 +848,11 @@ export const cluster: Cluster = {
           "cloudSql": {
             "instance": "",
             "port": 0
+          },
+          "cloudRun": {
+            "name": "",
+            "region": "",
+            "project": ""
           }
         }
       ],
@@ -865,6 +875,11 @@ export const cluster: Cluster = {
           "cloudSql": {
             "instance": "",
             "port": 0
+          },
+          "cloudRun": {
+            "name": "",
+            "region": "",
+            "project": ""
           }
         }
       ],
@@ -887,6 +902,11 @@ export const cluster: Cluster = {
           "cloudSql": {
             "instance": "",
             "port": 0
+          },
+          "cloudRun": {
+            "name": "",
+            "region": "",
+            "project": ""
           }
         }
       ],

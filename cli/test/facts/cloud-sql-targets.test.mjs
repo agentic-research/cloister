@@ -405,7 +405,7 @@ test("what is no workload is no bundle: a database or a queue of a bundle's name
   host.value = { references: [`${QUEUE}.name`, QUEUE] };
   assert.deepEqual(said(await reportOf(withChanges(queued), toBooks), "api").slice(0, 2), [
     'unknown api → books (connection "db", env prod): nothing "api" is started with names "books" in these inputs; its env is known only after apply and was not read',
-    "undeclared api dials books (Queues; referenced by configuration in env DB_HOST), and cluster.toml has no way to declare it yet: a connection reaches a bundle, a Service cloister does not place or a database Cloud SQL runs",
+    "undeclared api dials books (Queues; referenced by configuration in env DB_HOST), and cluster.toml has no way to declare it yet: a connection reaches a bundle, a Service cloister does not place, a database Cloud SQL runs or a Cloud Run service cloister does not place",
   ]);
 });
 
@@ -414,7 +414,7 @@ test("the JSON output has the database in `cloudSql`, with no port of a dial, an
   const { findings, declaredConnections, ...rest } = await declaredReport(report);
   const NO_SERVICE = { name: "", namespace: "", port: 0 };
   const cloudRun = { name: "", region: "", projectNumber: "", project: "" };
-  const api = { from: "api", to: "", name: "db", env: "prod", service: NO_SERVICE, cloudSql: { instance: `${PLACE}orders`, port: 5432 } };
+  const api = { from: "api", to: "", name: "db", env: "prod", service: NO_SERVICE, cloudSql: { instance: `${PLACE}orders`, port: 5432 }, cloudRun };
   assert.deepEqual(declaredConnections.find((c) => c.from === "api"), api);
   assert.deepEqual(findings.find((f) => f.subject.connection?.from === "api").subject.connection, api);
   // No resource here is the database that "report" dials.

@@ -747,7 +747,8 @@ export const COMMANDS = [
       "references, only when exactly one referenced resource has the target type. " +
       "Cloudflare resource types, Google Cloud Run services and jobs (with their invoker " +
       "member rows, and what each one dials, read from its containers' env and args and " +
-      "from the Cloud SQL instances it is given), Cloud SQL instances and Cloud Tasks queues, and " +
+      "from the Cloud SQL instances it is given), Cloud SQL instances and Cloud Tasks queues, " +
+      "what the configuration looks up of a Cloud Run service, a Cloud SQL instance or a project, and " +
       "wrangler.toml / wrangler.json are read today. With a cluster.toml, each " +
       "declared connection is also compared with what the inputs say a service " +
       "dials: evidenced, unknown, or undeclared, plus the services cluster.toml " +
@@ -774,8 +775,8 @@ export const COMMANDS = [
       "says, and then the workload's name is what the bundle is called in --env, " +
       "written on that placement row. The draft is printed, never written, and an " +
       "existing cluster.toml is not read. Its header lists what the inputs did not show: " +
-      "an env block marked sensitive, a port that was assumed, an edge whose target is " +
-      "not a workload, a resource type no mapping reads. Committing the draft is what " +
+      "an env block marked sensitive, a port that was assumed, an edge that no connection " +
+      "is drafted for, a resource type no mapping reads. Committing the draft is what " +
       "makes it a declaration. A checkout supplies the CRDs and entries for kinds cloister " +
       "does not ship in cluster.toml's [inspect], or for one run with --crd and --mapping; " +
       "the report says what checked each kind. ADR-0073, ADR-0074.",

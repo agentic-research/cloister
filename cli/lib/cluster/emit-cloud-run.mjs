@@ -27,18 +27,15 @@ import { posix } from "node:path";
 import { httpVersionsOf } from "../app-protocol.mjs";
 import { isLocalBuild, parseImageRef } from "../oci-artifact.mjs";
 import {
-  addressPieces, cloudSqlOf, connectionsNamedIn, envSource, instanceLabel, isBundleTarget, isExposed, listenAddresses, placementFor, placementManifest, placementName, portsFor, secretIn,
-  targetLabel,
+  CLOUD_RUN_PORT, addressPieces, cloudSqlOf, connectionsNamedIn, envSource, instanceLabel, isBundleTarget, isCloudRunTarget, isCloudSqlTarget, isExposed, listenAddresses, placementFor,
+  placementManifest, placementName, portsFor, secretIn, targetLabel,
 } from "./connections.mjs";
 import { placedEnvRows } from "./hosts.mjs";
 import { addressInSecret, addressesOf, boundTo, headerOf, limitsOf, requireWorkload, workloadImage } from "./lowered-file.mjs";
-import { dnsLabelProblem, serviceNameProblem } from "./names.mjs";
+import { cloudRunNameProblem, dnsLabelProblem, serviceNameProblem } from "./names.mjs";
 import { callsOutside } from "./outside.mjs";
 import { needsRoot } from "./privileges.mjs";
 import { expression, template, terraformText, textProblem } from "./terraform-text.mjs";
-
-/** The port a service is reached at, by https, whichever its container listens on. */
-const REACHED = 443;
 
 /** What Cloud Run names a service's one port, by the version of HTTP it serves there. */
 const WIRES = Object.freeze({ "art.http": "http1", "art.http2": "h2c" });
@@ -86,8 +83,7 @@ function accountId(name) {
 function calledIn(bundle, job, { bundles, env }) {
   const name = placementName(bundle, env);
   const called = `is called ${JSON.stringify(name)} in env "${env}"`;
-  // "must begin with letter, and cannot end with hyphen; must contain fewer than 50 characters"
-  const problem = serviceNameProblem(name) ?? (job || name.length < 50 ? null : `is ${name.length} characters (at most 49)`);
+  const problem = job ? serviceNameProblem(name) : cloudRunNameProblem(name);
   if (problem) {
     throw new Error(`bundle "${bundle.name}" ${called}, and Cloud Run takes no ${job ? "job" : "service"} of that name: it ${problem}. Its placement row's \`name\` says what it is called there`);
   }
@@ -110,10 +106,10 @@ function servedPort(bundle, env) {
   const [port] = ports;
   const [version] = httpVersionsOf(port.appProtocol) ?? [];
   if (!version) throw new Error(`${where} port "${port.name}" speaks "${port.appProtocol}", which Cloud Run has no wire for: a service serves HTTP only`);
-  if (port.port !== REACHED) {
+  if (port.port !== CLOUD_RUN_PORT) {
     throw new Error(
-      `${where} port "${port.name}" is dialled on ${port.port} in cluster.toml, but a Cloud Run service is reached on port ${REACHED}. Add a [[bundles.placements.ports]] row to its ` +
-        `placement for env "${env}" with name = "${port.name}" and port = ${REACHED}: the bundle's port stays what the workload listens on`,
+      `${where} port "${port.name}" is dialled on ${port.port} in cluster.toml, but a Cloud Run service is reached on port ${CLOUD_RUN_PORT}. Add a [[bundles.placements.ports]] row to its ` +
+        `placement for env "${env}" with name = "${port.name}" and port = ${CLOUD_RUN_PORT}: the bundle's port stays what the workload listens on`,
     );
   }
   return { ...port, wire: WIRES[version] };
@@ -123,8 +119,14 @@ function servedPort(bundle, env) {
 const calledBy = (from, { connections, env }) => connections.filter((c) => c.from === from)
   .flatMap((c) => c.targets.filter((t) => t.env === env).map((target) => ({ connection: c.name, target })));
 
-/** The databases that Cloud SQL runs among them: nothing else that is no bundle may be called from here (`assertUnplacedTarget`). */
-const databasesOf = (bundle, at) => calledBy(bundle.name, at).filter(({ target }) => !isBundleTarget(target)).map(({ connection, target }) => ({ connection, ...cloudSqlOf(target) }));
+/** The databases that Cloud SQL runs among them. */
+const databasesOf = (bundle, at) => calledBy(bundle.name, at).filter(({ target }) => isCloudSqlTarget(target)).map(({ connection, target }) => ({ connection, ...cloudSqlOf(target) }));
+
+/** Throws by name where `bundle` calls a service that cloister does not place: nothing here gives its address yet. */
+function assertPlacedServices(bundle, at) {
+  const other = calledBy(bundle.name, at).find(({ target }) => isCloudRunTarget(target));
+  if (other) throw new Error(`bundle "${bundle.name}": connection "${other.connection}" reaches ${targetLabel(other.target)}, which cloister does not place, and nothing lowers the address of one yet`);
+}
 
 /**
  * The bundles that `bundle` calls in `env`, each with the connection that
@@ -175,7 +177,7 @@ function addressOf({ bundle, name, first }, project) {
   const uri = `google_cloud_run_v2_service.${localName(bundle)}.uri`;
   const predicted = predictedHost(name, expression(`data.google_project.${project}.number`), expression("var.region"));
   const host = first ? [expression(`trimprefix(${uri}, "https://")`)] : predicted;
-  return { URL: first ? [expression(uri)] : ["https://", ...predicted], HOST: host, PORT: [String(REACHED)], ADDR: [...host, `:${REACHED}`] };
+  return { URL: first ? [expression(uri)] : ["https://", ...predicted], HOST: host, PORT: [String(CLOUD_RUN_PORT)], ADDR: [...host, `:${CLOUD_RUN_PORT}`] };
 }
 
 /** What the module has of a database's host: a local value that its operator writes, by the instance's connection name. */
@@ -296,6 +298,7 @@ export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {},
   if (unnamed) throw new Error(`${where}: its placement row for env "${env}" calls its container ${JSON.stringify(container)}, and Cloud Run takes a DNS label: it ${unnamed}`);
   const port = kind === "job" ? null : servedPort(bundle, env);
   const id = localName(bundle.name);
+  assertPlacedServices(bundle, { connections, env });
   const callees = calleesOf(bundle, { byName: new Map(bundles.map((b) => [b.name, b])), connections, env });
   const databases = databasesOf(bundle, { connections, env });
   const dialled = new Map([...callees.map((c) => [c.connection, addressOf(c, id)]), ...databases.map((d) => [d.connection, databaseAddress(d)])]);

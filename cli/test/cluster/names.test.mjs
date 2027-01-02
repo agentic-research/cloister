@@ -12,7 +12,9 @@ import { fileURLToPath } from "node:url";
 
 import { clusterDirectories } from "../../../lint/lib/clusters.mjs";
 import { readCluster } from "../../lib/cluster/cluster-directory.mjs";
-import { clusterNameProblem, dnsLabelProblem, instanceNameProblem, serviceNameProblem } from "../../lib/cluster/names.mjs";
+import {
+  cloudRunNameProblem, clusterNameProblem, dnsLabelProblem, instanceNameProblem, isProjectNumber, projectProblem, regionProblem, serviceNameProblem,
+} from "../../lib/cluster/names.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 
 const cluster = (name, ...bundles) => `[metadata]\nname = ${JSON.stringify(name)}\nversion = "0.0.1"\n\n${bundles.join("\n")}`;
@@ -81,6 +83,9 @@ test("each rule takes the names its pattern does, of every one of up to three ch
   const rules = [
     [dnsLabelProblem, /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/],
     [serviceNameProblem, /^[a-z]([a-z0-9-]*[a-z0-9])?$/],
+    [cloudRunNameProblem, /^[a-z]([a-z0-9-]*[a-z0-9])?$/],
+    [regionProblem, /^[a-z]+-[a-z0-9-]*[a-z0-9]$/],
+    [projectProblem, /^[a-z0-9.-]+(:[a-z0-9.-]+)*$/],
     [clusterNameProblem, /^[a-z0-9][a-z0-9_-]*$/],
   ];
   let names = [""];
@@ -88,8 +93,20 @@ test("each rule takes the names its pattern does, of every one of up to three ch
     for (const [problem, pattern] of rules) {
       for (const name of names) assert.equal(problem(name) === null, pattern.test(name), `${problem.name}(${JSON.stringify(name)})`);
     }
+    for (const name of names) assert.equal(isProjectNumber(name), /^[0-9]+$/.test(name), `isProjectNumber(${JSON.stringify(name)})`);
     names = names.flatMap((name) => characters.map((ch) => name + ch));
   }
+});
+
+test("a service on Cloud Run has a name of at most 49 characters, in one region of Google Cloud's, and of a project that says which it is", () => {
+  assert.deepEqual([49, 50, 64].map((length) => cloudRunNameProblem("r".repeat(length))), [null, "is 50 characters (at most 49)", "is 64 characters (at most 63)"]);
+  for (const region of ["us-central1", "europe-west12", "northamerica-northeast2", "me-central2"]) assert.equal(regionProblem(region), null, region);
+  const none = "is not the name of a region, such as us-central1";
+  // Where a service of several regions is said to be, a place of several, and an area whose name has a digit.
+  assert.deepEqual(["global", "us", "us1-central"].map(regionProblem), [none, none, none]);
+  assert.deepEqual(["", ":shop", "example.com:", "example.com::shop", "my_shop"].map(projectProblem), [
+    "is empty", ...Array(3).fill("has nothing on one side of a colon"), 'contains "_" (allowed: a-z, 0-9, hyphen)',
+  ]);
 });
 
 test("a Cloud SQL instance's connection name is taken as its pattern does, of two to four parts of at most a character", () => {
@@ -100,6 +117,8 @@ test("a Cloud SQL instance's connection name is taken as its pattern does, of tw
     names = names.flatMap((name) => parts.map((part) => `${name}:${part}`));
     for (const name of names) assert.equal(instanceNameProblem(name) === null, pattern.test(name), JSON.stringify(name));
   }
+  // An instance's ID is held to its end.
+  assert.deepEqual(["shop:us-central1:orders-2", "shop:us-central1:orders_db"].map(instanceNameProblem), [null, 'contains "_" (allowed: a-z, 0-9, hyphen)']);
 });
 
 // Two clusters of one name are one project to compose: an `up` of either acts on both.

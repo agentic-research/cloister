@@ -32,6 +32,31 @@ test("a mapping's data source is projected from the provider's data sources, and
   }
 });
 
+test("of what a provider fills in, which it types as an object, what a mapping reads is projected and no other object", () => {
+  const list = (attributes) => ["list", ["object", attributes]];
+  const attributes = {
+    name: { type: "string" },
+    urls: { type: ["list", "string"] },
+    status: { type: list({ url: "string", tags: ["map", "string"], conditions: list({ reason: "string" }), traffic: list({ percent: "number", parts: ["set", ["object", { part: "string" }]] }) }) },
+    only: { type: ["object", { one: "string", two: "string" }] },
+    template: { type: list({ env: list({ value: "string" }) }) },
+    labelled: { type: ["map", ["object", { text: "string" }]] },
+    nested: { nested_type: { nesting_mode: "single", attributes: { text: { type: "string" }, unread: { type: list({ value: "string" }) } } } },
+  };
+  const providers = { provider_schemas: { "registry.opentofu.org/hashicorp/google": { data_source_schemas: { google_service: { block: { attributes } } } } } };
+  const mapping = { provider: "hashicorp/google", types: { "data.google_service": { name: "name", read: ["status.url", "status.traffic.percent", "only.one"] } } };
+  const kept = (type) => ({ sensitive: false, type });
+  assert.deepEqual(projectSpec(providers, "1.2.3", mapping).resources["data.google_service"], {
+    attributes: {
+      name: kept("string"),
+      urls: kept(["list", "string"]),
+      status: kept(list({ url: "string", tags: ["map", "string"], traffic: list({ percent: "number" }) })),
+      only: kept(["object", { one: "string", two: "string" }]),
+      nested: { sensitive: false, nesting_mode: "single", attributes: { text: kept("string") } },
+    },
+  });
+});
+
 test("a block that a mapping asks of each row only whether it is there is projected, and one that it does not name is not", () => {
   const text = { type: "string", sensitive: false };
   const nested = (attributes, block_types) => ({ nesting_mode: "list", block: { attributes, block_types } });

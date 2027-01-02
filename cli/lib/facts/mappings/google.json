@@ -52,6 +52,13 @@
         }
       }
     },
+    "data.google_cloud_run_v2_service": {
+      "name": "name",
+      "read": ["location", "ingress", "uri"],
+      "strings": ["urls"],
+      "ids": ["project"],
+      "lookedUp": { "like": "google_cloud_run_v2_service" }
+    },
     "google_cloud_run_service_iam_member": {
       "read": ["role", "member", "service", "location"],
       "present": ["condition"],
@@ -125,6 +132,13 @@
           }
         }
       }
+    },
+    "data.google_cloud_run_service": {
+      "name": "name",
+      "read": ["location", "status.url"],
+      "ids": ["project"],
+      "maps": ["metadata.effective_annotations"],
+      "lookedUp": { "like": "google_cloud_run_service", "exposure": { "attr": "metadata.effective_annotations" } }
     },
     "google_cloud_run_service_iam_binding": {
       "read": ["role", "service", "location"],

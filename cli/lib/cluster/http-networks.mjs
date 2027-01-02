@@ -102,7 +102,7 @@ export function edgePortsOf(bundle) {
  *
  * Null when the connection has no target in the compose env, or its target
  * there is no bundle: it is another placement's to dial, which the parser
- * holds (ADR-0069 §1, amendments of 2026-12-08 and 2027-01-01).
+ * holds (ADR-0069 §1).
  *
  * The edge is named by the bundle that declares the connection (`from`) and
  * carried for the process that dials it (`dialer`): that bundle, or its host

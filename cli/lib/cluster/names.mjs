@@ -11,7 +11,8 @@
 // Char scans, no regex (cloister-6f06cc).
 
 const isLetter = (ch) => ch >= "a" && ch <= "z";
-const isLabelCharacter = (ch) => isLetter(ch) || (ch >= "0" && ch <= "9") || ch === "-";
+const isDigit = (ch) => ch >= "0" && ch <= "9";
+const isLabelCharacter = (ch) => isLetter(ch) || isDigit(ch) || ch === "-";
 
 /**
  * Why `name` is not a DNS-1123 label, or null: a-z, 0-9 and hyphen, 1-63
@@ -43,6 +44,45 @@ export function serviceNameProblem(name) {
 }
 
 /**
+ * Why `name` is not one that Cloud Run gives a service, or null: "It must begin
+ * with letter, and cannot end with hyphen; must contain fewer than 50
+ * characters" (https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.services/create).
+ */
+export const cloudRunNameProblem = (name) => serviceNameProblem(name) ?? (name.length < 50 ? null : `is ${name.length} characters (at most 49)`);
+
+/**
+ * Why `region` is not a region of Google Cloud's, or null. `us-central1` is one,
+ * and `global` is not: that is where a service of several regions is said to be.
+ */
+export function regionProblem(region) {
+  const problem = dnsLabelProblem(region);
+  if (problem) return problem;
+  const [area, ...rest] = region.split("-");
+  return rest.length > 0 && [...area].every(isLetter) ? null : "is not the name of a region, such as us-central1";
+}
+
+/**
+ * Whether what a project of Google's is called is its number, and not its ID,
+ * which starts with a letter
+ * (https://docs.cloud.google.com/resource-manager/docs/creating-managing-projects).
+ */
+export const isProjectNumber = (project) => project !== "" && [...project].every(isDigit);
+
+/**
+ * Why `project` is neither the ID of a project of Google's nor its number, or
+ * null. An ID is lowercase letters, digits and hyphens, and that of a project
+ * under a domain has the domain and a colon before it, `example.com:shop`.
+ */
+export function projectProblem(project) {
+  if (project === "") return "is empty";
+  if (project.split(":").includes("")) return "has nothing on one side of a colon";
+  for (const ch of project) {
+    if (!isLabelCharacter(ch) && ch !== "." && ch !== ":") return `contains ${JSON.stringify(ch)} (allowed: a-z, 0-9, hyphen)`;
+  }
+  return null;
+}
+
+/**
  * Why `name` is not the connection name of a Cloud SQL instance, or null: the
  * instance's project, its region and its ID, with a colon between each two
  * ("The INSTANCE_CONNECTION_NAME uses the format project:region:instance-id",
@@ -55,10 +95,10 @@ export function instanceNameProblem(name) {
   if (name === "") return "is empty";
   const parts = name.split(":");
   if (parts.length < 3 || parts.includes("")) return "is not a project, a region and an instance, with a colon between each two";
-  for (const [i, part] of parts.entries()) {
-    for (const ch of part) {
-      if (!isLabelCharacter(ch) && !(ch === "." && i < parts.length - 2)) return `contains ${JSON.stringify(ch)} (allowed: a-z, 0-9, hyphen)`;
-    }
+  const problem = projectProblem(parts.slice(0, -2).join(":"));
+  if (problem) return problem;
+  for (const ch of parts.slice(-2).join("")) {
+    if (!isLabelCharacter(ch)) return `contains ${JSON.stringify(ch)} (allowed: a-z, 0-9, hyphen)`;
   }
   const id = parts.at(-1);
   return isLetter(id[0]) ? null : `gives the instance an ID that starts with ${JSON.stringify(id[0])}, not a letter`;

@@ -59,6 +59,10 @@ test("a plan without the changes that say what it knows only after apply is refu
   assert.throws(() => importFacts({ ...doc, resource_changes: {} }), /the plan's resource_changes is not a list/);
   // A change for every planned resource but one is not enough either.
   assert.throws(() => importFacts({ ...doc, resource_changes: doc.resource_changes.filter((c) => c.address !== MEMBER) }), /describes no change for google_cloud_run_v2_service_iam_member\.workqueue_calls_reconciler/);
+  // Nor for one that it looks up once it has made what that depends on.
+  const waits = JSON.parse(readFileSync(new URL("../../../test/fixtures/terraform/google-looked-up-services/plan.show.json", import.meta.url), "utf8"));
+  const resource_changes = waits.resource_changes.filter((c) => c.address !== "data.google_cloud_run_v2_service.later");
+  assert.throws(() => importFacts({ ...waits, resource_changes }), /describes no change for data\.google_cloud_run_v2_service\.later/);
 });
 
 test("two changes for one object, or a change that does not say what is unknown, is refused", () => {

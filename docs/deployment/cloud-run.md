@@ -332,8 +332,9 @@ there](../plan-checker.md#whether-a-call-gets-there)).
 
 ## What is not written yet
 
-A connection to a bundle that runs elsewhere; a `state`; a bundle that is a
-Worker, this repository's gateway among them. Each is refused by name, and then
-nothing is written.
+A connection to a bundle that runs elsewhere, or to [a service that another
+configuration makes](../plan-checker.md#a-service-that-another-configuration-makes);
+a `state`; a bundle that is a Worker, this repository's gateway among them. Each
+is refused by name, and then nothing is written.
 [ADR-0070 §2](../adr/0070-placements-and-channel-strength.md#2-placement-is-declared-per-environment-beside-adr-0069s-targets)
 says why, and what else Cloud Run does not take.
