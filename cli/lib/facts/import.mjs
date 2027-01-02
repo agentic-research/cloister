@@ -18,7 +18,7 @@ import { readShowJson } from "./terraform.mjs";
  *   `registry` is what read them, for the report to read the same way.
  */
 export function importFacts(document, registry = SHIPPED) {
-  const { kind, formatVersion, partial, resources, lookups, references, expressions } = readShowJson(document);
+  const { kind, formatVersion, partial, resources, lookups, configured } = readShowJson(document);
   const facts = [];
   const skipped = new Map(); // a Map, so a type named `toString` counts like any other
   for (const found of resources) {
@@ -30,9 +30,7 @@ export function importFacts(document, registry = SHIPPED) {
       skipped.set(unread, (skipped.get(unread) ?? 0) + 1);
       continue;
     }
-    // Configuration references describe a PLAN: in a state document they are not read.
-    const plan = kind === "plan";
-    facts.push(importResource(resource, entry, plan ? references.get(resource.address) : undefined, plan ? expressions.get(resource.address) : undefined));
+    facts.push(importResource(resource, entry, configured(resource.address)));
   }
   // What the configuration looked up is read where a mapping names its type.
   // None of it is this configuration's, so what is not read is not counted.

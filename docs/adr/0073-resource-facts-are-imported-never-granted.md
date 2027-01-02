@@ -151,9 +151,12 @@ keeps those root-module resource addresses (exactly `<type>.<name>`; `var.`,
 `local.`, `data.`, `module.` and attribute paths are dropped). A relation uses
 them only when value equality found nothing, the document is a plan, and
 exactly one referenced address has the relation's target type. Zero or several
-candidates leave it unresolved. A state document never uses them. Account, zone and resource ids are
-kept only as join keys, so the report can resolve a binding to a name. They
-are not printed.
+candidates leave it unresolved. A state document never uses them. *(Since
+2027-01-02 each is a whole address, a lookup's too, in whichever module it is:
+the amendments of that date.)*
+
+Account, zone and resource ids are kept only as join keys, so the report can
+resolve a binding to a name. They are not printed.
 
 ### 4. A rendered document is a secret, and the tool treats it as one
 
@@ -795,6 +798,72 @@ variables. So:
   objects, each of which was kept whole. So the two lookups of a service added
   35 KB to the Google file, for two attributes that the mapping reads in them.
 
+**Amendment (2027-01-02): what a module writes is read as what the root module
+does.** The configuration was read for the root module's resources alone. So of
+one in a module, and of one that `count` or `for_each` makes, it was not known
+how its values are written. A call from it was not found before the apply, a
+literal in it was drafted only where `--with-values` asked for it, and what the
+provider sets was not told from a value that the plan does not know yet.
+*Counted on 2027-01-02*, in the Terraform of 19 public repositories: of the 57
+resources that run a program on Cloud Run, 10 are in a module that the same
+repository calls, and 9 have `count` or `for_each`.
+
+A plan has each resource as often as it is made, by its whole address
+(`module.app.google_x.y["a"]`). Its configuration has it once, in the module
+that writes it, and an expression there names things as that module does. So:
+
+- **An expression is read for one planned resource, and each thing it names is
+  told by its whole address.** One place reads the configuration,
+  `cli/lib/facts/configuration.mjs`.
+- **A module's variable is followed to what the call gives it, and an output to
+  what it puts out**, through each module on the way. That comes to a resource,
+  a lookup, text that the source writes out, or a name that is not followed.
+- **A name that is not followed is said as it is, with its module.** What is
+  taken from it may differ by environment. Such a name is a variable of the root
+  module, whatever its default, since a plan is given it from outside. So is a
+  local, whose expression is not in a plan, and so are `terraform.workspace` and
+  `path.module`. So is a part of an object that takes a value from elsewhere
+  (`module.app.var.peers["first"]`), since a plan does not say which of its
+  values that part is.
+- **`each.key`, `each.value` and `count.index` are text where what there is one
+  of each for is.** A plan says what `for_each` and `count` name. One that names
+  nothing is there as a constant, or is not there.
+- **One of several is told from the others where the source writes its key.**
+  `google_x.y["a"].uri` is that one's. `google_x.y[each.key].uri`, or a list of
+  all of theirs, names none of them, and is known by its address once it has
+  one.
+- **Text that a module is given is told from text that is written where it is
+  used.** It is a literal in the call, or the variable's default. Where each
+  environment calls one module, that is where the two differ. So a draft writes
+  it, and says to check it
+  ([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §7). The
+  text is read from the planned values alone, never from the call or the
+  default: one that the module calls sensitive stays withheld, though its caller
+  writes it out.
+- **A function of literals names nothing**, in a module as in the root, and its
+  value is read as text that the source writes out. Which function it is, a plan
+  does not say.
+
+*Measured* with OpenTofu 1.10.7 and Terraform 1.17.3, each with releases 6.50.0
+and 8.12.0 of the Google provider, over the configuration in
+`test/fixtures/terraform/google-modules`: a plan made before anything was, the
+state after it, and a later plan. The four write alike what each value is taken
+from.
+
+Rejected:
+
+- **Reading the files of the modules.** Cloister parses no template (ADR-0074
+  §1).
+- **Evaluating an expression whose parts are known.** A plan says what an
+  expression names, and not what it does with that.
+- **Drafting what a module is given with no word of it**, as what is written
+  where it is used is. The draft of one environment would then say that every
+  other gives the module the same.
+- **Leaving it out**, as what a variable of the root module gives is. That comes
+  from outside, and this is in the source.
+
+Held by `cli/test/facts/modules.test.mjs`, over that plan and that state.
+
 ## What exists today
 
 | Part | State |
@@ -807,7 +876,7 @@ variables. So:
 | §5 `cloister inspect` report | built |
 | Declared connections (ADR-0069) in the comparison | built |
 | Google types: Cloud Run services and jobs with invoker member rows, Cloud SQL, Cloud Tasks | built; own mapping and spec; report sections declared in the mapping |
-| Plan `configuration` references as a relation source | built; root module only |
+| Plan `configuration` references as a relation source | built, in every module (amendment of 2027-01-02) |
 | Invoker evidence listing (`publicly invocable`, or unknown) | built; member rows are non-authoritative |
 | Kubernetes types: Deployments, StatefulSets, DaemonSets, Jobs, Services and Namespaces (amendment of 2026-11-19) | built; own mapping and spec |
 | Objects a resource holds whole: `kubernetes_manifest` objects of the same six kinds, checked against Kubernetes' published schema (amendment of 2026-11-23) | built |

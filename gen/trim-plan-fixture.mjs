@@ -17,12 +17,17 @@
 //     the plan knows only after apply, and the importer refuses a plan without
 //     it (ADR-0073, amendment of 2026-12-04). A deposed object's change is not
 //     read, and is not kept;
-//   - and configuration.root_module.resources for those addresses, with of
-//     each expression only what the importer reads: `{ references }` of one it
-//     looks for a reference in, the constant of a field it reads from the
-//     configuration, and of one at a path it reads from the planned values,
-//     `{}`, that it is written. A value the plan knows only after apply is
-//     read as not set only where the configuration does not write it.
+//   - and the configuration of those resources, in the root module or in the
+//     one that makes them, with of each expression only what the importer
+//     reads: `{ references }` of one it looks for a reference in, the constant
+//     of a field it reads from the configuration, and of one at a path it
+//     reads from the planned values, `{}`, that it is written. A value the plan
+//     knows only after apply is read as not set only where the configuration
+//     does not write it;
+//   - and of each module, what one of those expressions leads to: the output
+//     it names, the argument its module is called with, the variable that is
+//     left at its default, or what there is one of each for. Of a text, only
+//     that it is there.
 // Everything else is dropped. Output has sorted keys, so it is deterministic.
 //
 //   node gen/trim-plan-fixture.mjs <plan-or-state.show.json> <out.json>
@@ -30,6 +35,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { SHIPPED } from "../cli/lib/facts/cloudflare.mjs";
+import { configurationOf, partsOf } from "../cli/lib/facts/configuration.mjs";
 import { heldObject } from "../cli/lib/facts/mapping.mjs";
 import { sortKeys } from "../cli/lib/facts/object-spec.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
@@ -93,6 +99,48 @@ function configured(node, read, at = "") {
 }
 const says = (value) => (Array.isArray(value) ? value.some(says) : Object.keys(value).length > 0);
 
+/** `{ [key]: value }` of each pair whose value has anything in it. */
+const thatSay = (pairs) => Object.fromEntries(pairs.filter(([, value]) => says(value)));
+const mapped = (object, of) => Object.entries(object ?? {}).map(([name, value]) => [name, of(value, name)]);
+
+/** What the importer reads of a plan's `configuration`, for `kept`: what is read of each resource, by its address. */
+function configurationRead(configuration, kept) {
+  // A resource is written once, however often its module is called and it is made.
+  const asWritten = (calls, resource) => [...calls, resource].join("/");
+  const made = [...kept].map(([address, read]) => ({ address, read, parts: partsOf(address) }));
+  const readAt = new Map(made.map(({ read, parts }) => [asWritten(parts.calls.map(({ name }) => name), parts.written), read]));
+  const resourcesRead = (module, calls) => ({
+    ...module,
+    resources: (module.resources ?? [])
+      .filter((r) => r.mode !== "data" && readAt.has(asWritten(calls, r.address)))
+      .map((r) => ({ ...r, expressions: configured(r.expressions, readAt.get(asWritten(calls, r.address))) })),
+    module_calls: Object.fromEntries(mapped(module.module_calls, (call, name) => ({ ...call, module: resourcesRead(call.module, [...calls, name]) }))),
+  });
+  const root = resourcesRead(configuration.root_module, []);
+
+  const followed = new Set();
+  const read = configurationOf({ root_module: root }, followed);
+  for (const { address } of made) read(address);
+
+  const isFollowed = ([, expression]) => expression !== undefined && followed.has(expression);
+  const followedIn = (expressions) => Object.fromEntries(Object.entries(expressions ?? {}).filter(isFollowed)
+    .map(([name, { references }]) => [name, references ? { references } : {}]));
+  const oneOfEach = ({ for_each_expression, count_expression }) => followedIn({ for_each_expression, count_expression });
+  const moduleRead = (module) => ({
+    resources: module.resources.map((r) => ({ address: r.address, type: r.type, name: r.name, expressions: r.expressions, ...oneOfEach(r) })),
+    ...thatSay([
+      ["variables", Object.fromEntries(Object.entries(module.variables ?? {}).filter(isFollowed).map(([name, variable]) => [name, Object.hasOwn(variable, "default") ? { default: null } : {}]))],
+      ["outputs", Object.fromEntries(mapped(followedIn(Object.fromEntries(mapped(module.outputs, ({ expression }) => expression))), (expression) => ({ expression })))],
+      ["module_calls", thatSay(mapped(module.module_calls, (call) => {
+        const { resources, ...rest } = moduleRead(call.module);
+        const inner = { ...(resources.length > 0 ? { resources } : {}), ...rest };
+        return says(inner) ? { expressions: followedIn(call.expressions), ...oneOfEach(call), module: inner } : {};
+      }))],
+    ]),
+  });
+  return { root_module: moduleRead(root) };
+}
+
 /** `document`, a parsed plan or state, with only what the facts mappings read of it. */
 export function trimmed(document) {
   const kept = new Map();
@@ -119,9 +167,6 @@ export function trimmed(document) {
   const changes = document.resource_changes
     .filter((c) => kept.has(c.address) && !Object.hasOwn(c, "deposed"))
     .map((c) => ({ address: c.address, mode: c.mode, type: c.type, name: c.name, change: { after_unknown: onTheWay(c.change.after_unknown, kept.get(c.address).values) } }));
-  const configuration = (document.configuration.root_module.resources ?? [])
-    .filter((r) => r.mode !== "data" && kept.has(r.address))
-    .map((r) => ({ address: r.address, type: r.type, name: r.name, expressions: configured(r.expressions, kept.get(r.address)) }));
   const ofItself = ["errored", "complete"].filter((key) => Object.hasOwn(document, key)).map((key) => [key, document[key]]);
   return sortKeys({
     format_version: document.format_version,
@@ -129,7 +174,7 @@ export function trimmed(document) {
     planned_values: rooted(resources),
     ...(lookups.length > 0 ? { prior_state: { values: rooted(lookups) } } : {}),
     resource_changes: changes,
-    configuration: { root_module: { resources: configuration } },
+    configuration: configurationRead(document.configuration, kept),
   });
 }
 

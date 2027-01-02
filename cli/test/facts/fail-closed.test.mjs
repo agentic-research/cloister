@@ -22,11 +22,11 @@ import {
   importResource,
   readsHeldObject,
 } from "../../lib/facts/cloudflare.mjs";
+import { configurationOf } from "../../lib/facts/configuration.mjs";
 import { draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { objectKind } from "../../lib/facts/mapping.mjs";
 import { sectionsOf } from "../../lib/facts/report.mjs";
-import { expressionSources } from "../../lib/facts/terraform.mjs";
 import { validateMapping } from "../../lib/facts/validate.mjs";
 import { withChanges } from "../fixtures/plan-changes.mjs";
 
@@ -112,16 +112,25 @@ const referenceString = fc.oneof(
   ),
 );
 
+/** What a resource's `value` is taken from, where its expression has `references`. What there is one of each for is no text, so neither is `each.value`. */
+function takenFrom(references) {
+  const each = { references: ["var.each"] };
+  const resource = { address: "t.x", expressions: { value: { references } }, for_each_expression: each, count_expression: each };
+  return configurationOf({ root_module: { resources: [resource] } })("t.x").expressions.value;
+}
+
 test("an expression names nothing only when it names nothing, and every name it gives is sorted (∀)", () => {
+  const covers = (whole, part) => part === whole || part.startsWith(`${whole}.`) || part.startsWith(`${whole}[`);
   fc.assert(fc.property(fc.array(fc.oneof(referenceString, fc.integer())), (refs) => {
-    const { references, unresolved } = expressionSources({ references: refs });
+    const { references, unresolved, given } = takenFrom(refs);
     const named = refs.filter((r) => typeof r === "string");
     assert.equal(references.length + unresolved.length === 0, named.length === 0);
-    const within = (r) => references.some((a) => r === a || r.startsWith(`${a}.`) || r.startsWith(`${a}[`));
-    for (const r of named) assert.ok(within(r) || unresolved.includes(r), `${JSON.stringify(r)} was dropped`);
+    assert.deepEqual(given, []);
+    // Each is there as it is named, or is a shorter form of what is.
+    for (const r of named) assert.ok(references.some((a) => covers(a, r) || covers(r, a)) || unresolved.some((u) => covers(r, u)), `${JSON.stringify(r)} was dropped`);
   }), { numRuns: 1000 });
   // A Terraform identifier is a Unicode identifier.
-  assert.deepEqual(expressionSources({ references: ["kubernetes_secret_v1.café.data", "kubernetes_secret_v1.café"] }).references, ["kubernetes_secret_v1.café"]);
+  assert.deepEqual(takenFrom(["kubernetes_secret_v1.café.data", "kubernetes_secret_v1.café"]).references, ["kubernetes_secret_v1.café"]);
 });
 
 test("a value is not drafted as a constant when the object takes from something the reader cannot classify", () => {

@@ -20,11 +20,12 @@ import { projectSpec } from "../../../gen/facts-spec.mjs";
 import { renderSpec } from "../../lib/facts/object-spec.mjs";
 import { FACT_KEYS, isMarked, makeFact, pickPublic } from "../../lib/facts/facts.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
+import { configurationOf, configuredRows } from "../../lib/facts/configuration.mjs";
 import { draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { resolveRelations } from "../../lib/facts/cloudflare.mjs";
 import { buildReport, renderReport } from "../../lib/facts/report.mjs";
-import { configuredRows, readShowJson, resourceReferences } from "../../lib/facts/terraform.mjs";
+import { readShowJson } from "../../lib/facts/terraform.mjs";
 import { stringsIn } from "../fixtures/parsed.mjs";
 import { changeOf, withChanges } from "../fixtures/plan-changes.mjs";
 import { wranglerConfigSchema } from "../fixtures/wrangler-config-schema.mjs";
@@ -857,14 +858,21 @@ function assertMappedKeysOnly(doc) {
   }
 }
 
-test("resourceReferences keeps only an address, a resource's or a lookup's, and drops the rest", () => {
-  const kept = resourceReferences([
-    "var.x", "local.x", "data.a", "module.m.x", "module.m", "a.b.c", "each.key", "count.index", "path.module", "terraform.workspace",
-    "google_x.y", "google_x.y", "aws_s3.b[0]", "cloudflare_r2_bucket.modules.name", "cloudflare_r2_bucket.modules",
-    "data.google_x.y.urls[0]", "data.google_x.y.urls", "data.google_x.y", "data.google_x.z[0]", "data.var.x",
-  ]);
-  assert.deepEqual(kept, ["cloudflare_r2_bucket.modules", "data.google_x.y", "data.var.x", "google_x.y"]);
-  assert.deepEqual(resourceReferences(undefined), []);
+/** `expressions` as the configuration of the one resource of a root module has them, once read. */
+const read = (expressions) => configurationOf({ root_module: { resources: [{ address: "t.x", expressions }] } })("t.x");
+
+test("a resource's references are the addresses that each attribute names, a resource's or a lookup's, and nothing else", () => {
+  const { references } = read({
+    attr: { references: [
+      "var.x", "local.x", "data.a", "module.m.x", "module.m", "a.b.c", "path.module", "terraform.workspace",
+      "google_x.y", "google_x.y", "aws_s3.b[0]", "cloudflare_r2_bucket.modules.name", "cloudflare_r2_bucket.modules",
+      "data.google_x.y.urls[0]", "data.google_x.y.urls", "data.google_x.y", "data.google_x.z[0]", "data.var.x",
+    ] },
+    other: { references: ["var.x"] },
+    nothing: {},
+    written: { constant_value: "text" },
+  });
+  assert.deepEqual(references, { attr: ["cloudflare_r2_bucket.modules", "data.google_x.y", "data.var.x", "google_x.y"] });
 });
 
 /** A plan whose route/member values are unknown, so only references can relate them. */
@@ -1588,7 +1596,7 @@ test("configuredRows reads constants and what a value is taken from, never a pla
     { name: { constant_value: "C" }, value_source: [{ secret_key_ref: [{ secret: { constant_value: "s" } }] }] },
     { name: { constant_value: "D" }, value: { constant_value: ["not", "a", "scalar"] } },
   ] }] }] };
-  assert.deepEqual(configuredRows(expressions, "template.containers.env", ["name", "value", "value_source.secret_key_ref.secret"]), [
+  assert.deepEqual(configuredRows(read(expressions).expressions, "template.containers.env", ["name", "value", "value_source.secret_key_ref.secret"]), [
     { name: { constant: "A" }, value: { constant: "x" } },
     { name: { constant: "B" }, value: { references: ["t.n"], unresolved: ["var.v"] } },
     { name: { constant: "C" }, "value_source.secret_key_ref.secret": { constant: "s" } },

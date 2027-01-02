@@ -74,7 +74,7 @@ const ON_CLOUD_RUN = {
     HIDDEN_NAME: [secret("hidden-name"), unknown("it reads a secret whose name is taken from var.hidden_name, and these inputs do not show it"), HIDDEN],
     LEVEL: [text("info"), TEXT, HIDDEN],
   },
-  // In a module, whose configuration is not read.
+  // In a module.
   app: { DB_PASSWORD: [secret("orders-db"), LATEST], LEVEL: [text("info"), TEXT], EMPTY: [text(""), TEXT] },
   // A service of the API's first version, which gives another project's secret a name of its own.
   first: {
@@ -409,8 +409,7 @@ test("a draft names the secret each variable is read from, and says of which one
   writtenRef(versioned, "LITERAL").version = { references: ["var.db_version"] };
   assert.ok(draftOf(versioned).notes("orders").some((note) => note.startsWith("env LITERAL, FROM_VAR, FROM_LOCAL, and FROM_SECRET_ID are each drafted with")));
   assert.deepEqual(plan.notes("either"), [`env PERHAPS is drafted with the name and key its secret has in "prod". ${HERE}`]);
-  assert.deepEqual([plan.env.app, plan.notes("app")], [{ DB_PASSWORD: secret("orders-db", "latest") }, [
-    `env EMPTY and LEVEL are not drafted. Of each: ${COPIED}`,
+  assert.deepEqual([plan.env.app, plan.notes("app")], [{ DB_PASSWORD: secret("orders-db", "latest"), LEVEL: text("info"), EMPTY: text("") }, [
     `env DB_PASSWORD is drafted with the name and key its secret has in "prod". ${HERE}`,
   ]]);
 

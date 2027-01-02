@@ -39,6 +39,8 @@ const envOf = ({ declares }) => Object.fromEntries((declares.bundles ?? []).map(
 /** What a draft's notes say of one bundle's variables. */
 const notesOf = ({ notes }, bundle) => notes.filter((note) => note.startsWith(`"${bundle}": env `)).map((note) => note.slice(`"${bundle}": `.length));
 const CHECK = "These inputs do not show that it is the same in every environment: check it";
+/** The variables of one bundle that a draft has the text of, and says to check. */
+const toCheck = (draft, bundle) => notesOf(draft, bundle).flatMap((note) => (note.endsWith(CHECK) ? /^env (.+?) (?:is|are each) drafted with the text it has in "prod"\. /.exec(note)[1].split(/, and |, | and /) : []));
 /** What a draft's header says where it left out a value that these inputs show. */
 const OFFERED = '# --with-values also drafts each env value that the inputs show, as "prod" has it.';
 
@@ -54,8 +56,8 @@ test("--with-values adds the text of each variable that a recorded document show
       const more = (bundle.external.env ?? []).filter(({ name }) => without[bundle.name][name] === undefined);
       added += more.length;
       for (const row of more) assert.deepEqual(Object.keys(row).sort(), ["name", "value"], `${file}: ${bundle.name} ${row.name}`);
-      const named = notesOf(kept, bundle.name).filter((note) => note.endsWith(CHECK));
-      assert.deepEqual(named, more.length === 0 ? [] : [`env ${new Intl.ListFormat("en").format(more.map(({ name }) => name))} ${more.length === 1 ? "is" : "are each"} drafted with the text it has in "prod". ${CHECK}`], file);
+      // Without the flag a draft has the text that a module is given, and says the same of that.
+      assert.deepEqual(toCheck(kept, bundle.name).sort(), [...toCheck(plain, bundle.name), ...more.map(({ name }) => name)].sort(), file);
       const rest = (bundle.external.env ?? []).filter((row) => !more.includes(row));
       if (rest.length) bundle.external.env = rest;
       else delete bundle.external.env;

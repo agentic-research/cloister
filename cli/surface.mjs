@@ -766,8 +766,9 @@ export const COMMANDS = [
       "address, which differs per placement), or a secret, by its name in --env. Where an argument, or " +
       "a value with more in it, has such an address, the connection's name is drafted in " +
       "its place. A value that the inputs do not show to be the same in every environment " +
-      "(one taken from a variable, or written in a `dynamic` block) is not drafted and is " +
-      "named in the header; --with-values drafts it as --env has it. From a plan, env is read " +
+      "(one taken from a variable of the root module, or written in a `dynamic` block) is not drafted and is " +
+      "named in the header; --with-values drafts it as --env has it. Text that a module is given " +
+      "is drafted, and named there too. From a plan, env is read " +
       "from the configuration, so it is found even when the provider marks the whole " +
       "block sensitive. --local <env> adds a kubernetes placement for a second " +
       "environment, which `cluster lower` then writes manifests for. A bundle is one " +

@@ -662,9 +662,10 @@ does, and the Kubernetes provider (2.38.0) to a cluster.
 - **A row names its secret, wherever the configuration takes that name from**: a
   variable, a local value, another resource. So it does in a module and in a
   `dynamic` block, of which a plan's configuration shows nothing, and in a
-  state, which has no configuration. The variable is held to that secret, at its
-  key or version. A name known only after apply, or marked sensitive, is
-  `unknown`, and the finding says what it is taken from.
+  state, which has no configuration. *(Since 2027-01-02 what a module writes is
+  read: ADR-0073, the last amendment of that date.)* The variable is held to
+  that secret, at its key or version. A name known only after apply, or marked
+  sensitive, is `unknown`, and the finding says what it is taken from.
 - **A row with no text is empty, unless something else gives its value.** A
   provider writes an empty text for `value = ""`, for `value = null`, for a row
   with its name alone, and for a value read from a secret. What tells the last
@@ -1078,6 +1079,11 @@ document names it, from a state too (§4).
 
 *Amended 2027-01-02:* a value that the document shows is drafted wherever it is
 taken from, where `--with-values` asks for that (below).
+
+*Amended 2027-01-02:* a variable of a module is followed to what the module is
+given (ADR-0073, the last amendment of that date). Text that it is given, or has
+by default, is drafted, and a note says to check it: another environment may
+give the module another.
 
 #### What lowering does
 

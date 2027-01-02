@@ -1,6 +1,87 @@
 {
   "configuration": {
     "root_module": {
+      "module_calls": {
+        "app": {
+          "expressions": {
+            "image": {
+              "references": [
+                "local.image"
+              ]
+            },
+            "secret": {
+              "references": [
+                "var.db_secret"
+              ]
+            }
+          },
+          "module": {
+            "resources": [
+              {
+                "address": "google_cloud_run_v2_service.app",
+                "expressions": {
+                  "location": {},
+                  "name": {},
+                  "template": [
+                    {
+                      "containers": [
+                        {
+                          "env": [
+                            {
+                              "name": {
+                                "constant_value": "DB_PASSWORD"
+                              },
+                              "value_source": [
+                                {
+                                  "secret_key_ref": [
+                                    {
+                                      "secret": {
+                                        "references": [
+                                          "var.secret"
+                                        ]
+                                      },
+                                      "version": {
+                                        "constant_value": "latest"
+                                      }
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "name": {
+                                "constant_value": "LEVEL"
+                              },
+                              "value": {
+                                "constant_value": "info"
+                              }
+                            },
+                            {
+                              "name": {
+                                "constant_value": "EMPTY"
+                              },
+                              "value": {
+                                "constant_value": ""
+                              }
+                            }
+                          ],
+                          "image": {
+                            "references": [
+                              "var.image"
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "name": "app",
+                "type": "google_cloud_run_v2_service"
+              }
+            ]
+          }
+        }
+      },
       "resources": [
         {
           "address": "google_cloud_run_service.first",
