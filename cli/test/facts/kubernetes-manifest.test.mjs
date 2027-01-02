@@ -335,8 +335,7 @@ test("a value that is not of the type meant, and that no copy shows, is said and
     `"server": its command and args are ${ITEM} and were not read, so neither entryPoint nor args is drafted; add them by hand`,
     `"server": its cpu limit is given as a number, which is not read exactly, and is not drafted: ${QUANTITY}`,
     `"server": a port it declares is ${PORT}; no port is assumed in its place`,
-    `"server": env PORT is not drafted: ${VALUE}`,
-    `"server": env VERBOSE is not drafted: ${VALUE}`,
+    `"server": env PORT and VERBOSE are not drafted. Of each: ${VALUE}`,
     `"server": env LISTEN is not drafted: kubelet expands $(PORT) in it, and the value of PORT is not shown (${VALUE})`,
   ]);
   const server = (await parseTomlToCluster(toml)).bundles.find((b) => b.name === "server");
@@ -476,7 +475,7 @@ test("a manifest's value is a constant only when its expression takes from nothi
   // A variable is named, never copied.
   const variable = asManifests(plan());
   manifestConfigOf(variable, address).expressions.manifest = { references: ["var.log_level"] };
-  assert.deepEqual(envOf(variable, "caller", "Kubernetes deployments").LOG_LEVEL, { name: "LOG_LEVEL", kind: "unknown", from: ["var.log_level"], inObject: true });
+  assert.deepEqual(envOf(variable, "caller", "Kubernetes deployments").LOG_LEVEL, { name: "LOG_LEVEL", kind: "unknown", from: ["var.log_level"], why: "its value is written in an object that takes values from var.log_level, and the configuration does not say which of them, if any, it came from" });
 
   // No configuration for it (a state document): nothing says where any value came from.
   const state = asManifests(plan());
@@ -484,7 +483,7 @@ test("a manifest's value is a constant only when its expression takes from nothi
   state.values = state.planned_values;
   delete state.planned_values;
   const stateEnv = envOf(state, "caller", "Kubernetes deployments");
-  assert.deepEqual(stateEnv.LOG_LEVEL, { name: "LOG_LEVEL", kind: "unknown", from: [], inObject: true });
+  assert.deepEqual(stateEnv.LOG_LEVEL, { name: "LOG_LEVEL", kind: "unknown", from: [], why: "its value is written in an object that takes values from something these inputs do not show, and the configuration does not say which of them, if any, it came from" });
   assert.equal(stateEnv.DB_PASSWORD.kind, "secret");
 });
 

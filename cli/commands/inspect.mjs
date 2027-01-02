@@ -46,7 +46,7 @@ export function parseArgs(argv) {
     if (error instanceof FlagsError) throw new InspectUsageError(error.message);
     throw error;
   }
-  /** @type {{json: boolean, wrangler: string[], crd: string[], mapping: string[], containers: Map<string, string>, bundles: Map<string, string>, terraform?: string, dir?: string, env?: string, name?: string, local?: string, localKind?: string, draft?: true, locked?: true, failOn?: string[]}} */
+  /** @type {{json: boolean, wrangler: string[], crd: string[], mapping: string[], containers: Map<string, string>, bundles: Map<string, string>, terraform?: string, dir?: string, env?: string, name?: string, local?: string, localKind?: string, draft?: true, withValues?: true, locked?: true, failOn?: string[]}} */
   const opts = {
     json: flags.json === true,
     wrangler: /** @type {string[]} */ (flags.wrangler),
@@ -59,6 +59,7 @@ export function parseArgs(argv) {
     if (flags[key] !== undefined) opts[key] = /** @type {string} */ (flags[key]);
   }
   if (flags.draft === true) opts.draft = true;
+  if (flags.withValues === true) opts.withValues = true;
   if (flags.locked === true) opts.locked = true;
   if (flags.failOn !== undefined) opts.failOn = failOnKinds(/** @type {string} */ (flags.failOn));
   for (const text of /** @type {string[]} */ (flags.container)) parseContainer(text, opts.containers);
@@ -81,7 +82,7 @@ export function parseArgs(argv) {
     if (opts.localKind && !opts.local) throw new InspectUsageError("--local-kind needs --local <env>");
     if (opts.localKind && !["kubernetes", "knative"].includes(opts.localKind)) throw new InspectUsageError(`--local-kind "${opts.localKind}" is not one of kubernetes, knative`);
   } else {
-    const draftOnly = [["--name", opts.name], ["--local", opts.local], ["--local-kind", opts.localKind], ["--container", opts.containers.size > 0], ["--bundle", opts.bundles.size > 0]];
+    const draftOnly = [["--name", opts.name], ["--local", opts.local], ["--local-kind", opts.localKind], ["--container", opts.containers.size > 0], ["--bundle", opts.bundles.size > 0], ["--with-values", opts.withValues]];
     const given = draftOnly.find(([, set]) => set);
     if (given) throw new InspectUsageError(`${given[0]} is only used with --draft`);
   }
@@ -206,7 +207,7 @@ export async function main(argv, deps = {}) {
       const { registry } = readWithCheckout({ ...flagged, read, env: opts.env });
       const imported = importFacts(document, registry);
       for (const wranglerFile of wranglerFiles) imported.facts.push(importWrangler(wranglerFile));
-      const draft = draftCluster(imported, { env: opts.env, name: opts.name, local: opts.local, localKind: opts.localKind, containers: opts.containers, bundles: opts.bundles });
+      const draft = draftCluster(imported, { env: opts.env, name: opts.name, local: opts.local, localKind: opts.localKind, containers: opts.containers, bundles: opts.bundles, withValues: opts.withValues });
       log(draft.toml);
       return 0;
     }

@@ -1071,6 +1071,9 @@ state document has no configuration, so its env is not drafted.
 *Amended 2027-01-01:* the secret that a variable is read from is drafted as the
 document names it, from a state too (§4).
 
+*Amended 2027-01-02:* a value that the document shows is drafted wherever it is
+taken from, where `--with-values` asks for that (below).
+
 #### What lowering does
 
 `cloister cluster lower --env <name>` writes, for each bundle placed
@@ -1390,6 +1393,46 @@ own in.
   is the same in every environment, and a database's private address may not be.
   Nothing in a plan's text tells the two apart.
 
+#### A draft may keep the values it is shown (amendment 2027-01-02)
+
+A draft copies the text of a variable only where the configuration shows that it
+is written out there. A `dynamic` block is not in a plan's configuration, and a
+state has no configuration at all (ADR-0073). *Counted on 2027-01-02*, in the
+Terraform of 19 public repositories: 42 of the 57 resources that run a program
+on Cloud Run write variables of it in a `dynamic` block. A draft names each of
+those in its header and leaves its text out, though the document shows it. Its
+operator copied it over by hand, and until then the check reports it
+`undeclared`.
+
+So `--draft --with-values` also writes each value that the document shows, as it
+is in `--env`.
+
+- **It is asked for.** Without it a draft leaves them out, as before, and the
+  header says what the flag would add. Two things about such a text are its
+  operator's to judge: whether it is the same in every environment, since
+  `cluster.toml` gives it in each (ADR-0078 §5), and whether it is a secret that
+  the document does not mark as one.
+- **The draft says which they are.** A note for each bundle names them. One that
+  is another in a second environment is `contradicted` where that environment's
+  plan is checked.
+- **What cloister does not read stays out.** A value marked sensitive, or known
+  only after apply, is not read (ADR-0073), so the flag writes none. The draft's
+  notes say so.
+- **An address in such a text is the connection's**, as in any other text
+  (above). One that the draft has no connection for stays as it is, and is
+  named.
+- **The variables that one reason leaves out are named together**, in one note.
+
+Rejected:
+
+- **Writing them unasked, with a note.** A draft is made to be committed, and a
+  password in one would be committed with it.
+- **Telling by a variable's name** whether its value may be a secret, or another
+  environment's. That is a guess.
+- **Reading the configuration's files.** Cloister parses no template (§1).
+
+Held by `cli/test/facts/drafted-values.test.mjs`, over every recorded document.
+
 #### What it does not do
 
 - **A secret binding is not lowered to a microVM.** `runtime plan` refuses a
@@ -1474,6 +1517,7 @@ own in.
 | §7 Lower a secret binding to a microVM | refused: a launch plan carries no secret, and the credential path into a guest is the vault |
 | §7 An address inside a text (`${CLOISTER_CONNECTION_ADDR_<connection>}` and its like in `args` and an env row's `value`, amendment of 2026-12-31) | built: written for compose, Kubernetes, Knative, a microVM and a run on this host by one function (`rowValue`), for Cloud Run from the same pieces (`addressPieces`), and read back by `inspect --env` |
 | §7 A draft that names a connection where a text of the plan has its address (amendment of 2027-01-01) | built (`inspect --draft`, `cli/lib/facts/drafted-texts.mjs`); drafted from a plan on Cloud Run, Kubernetes and Knative, and lowered for a second environment, in a test |
+| §7 A draft that keeps each env value it is shown, where asked (`inspect --draft --with-values`, amendment of 2027-01-02) | built, over recorded documents |
 | §4 A bundle's name per environment (`[[bundles.placements]] name`) | built: used by `inspect --env`, which reports a bundle placed there under a name no resource has, and an environment `cluster.toml` places nothing in (amendment 2026-12-01). Where a bundle goes by another name, a resource of its own name is not it (amendment 2026-12-04) |
 | §4 A workload drafted under the bundle name the operator gives, with its own name on the `--env` row (`inspect --draft --bundle`, amendment of 2026-12-04) | built; run in CI (`task smoke:lowered-drafted`), where GCP's names differ from kind's |
 | §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | built (`inspect --env`): placement, runs, container, image, command, env and ports, and a host's addresses on workerd's command line (ADR-0075 §15), each found `evidenced`, `contradicted`, `undeclared` or `unknown` by name, never by value; the draft reads env as the check does. Run in CI (`task smoke:lowered-drafted`) |

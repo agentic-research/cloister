@@ -110,6 +110,20 @@ the environment you drafted from. Any other host, such as a public API's, is
 copied, and the header does not name it. What a draft makes of a database is
 [below](#a-database-that-cloud-sql-runs).
 
+A variable's text is drafted where the plan's configuration shows that it is
+written out there. One that comes from a Terraform variable, or that a `dynamic`
+block writes, may be another in each environment. The draft leaves it out, and
+its header names it. To have each of those too, as this plan shows it:
+
+```sh
+node cloister.mjs inspect --terraform plan.json --draft --env prod --with-values > cluster.toml
+```
+
+The header then names each variable that is drafted so. `cluster.toml` gives a
+text in every environment, so check that it is right in each. Check too that
+none is a secret: a plan shows as plain text whatever your configuration does
+not mark sensitive.
+
 A plan does not know everything yet. An address, an image or an account made
 by the same apply is known only after it, and the plan leaves it out as if it
 were not set. The report and the draft say which values those are, and read
@@ -547,18 +561,18 @@ evidenced fields are one line.
 
 The draft reads the plan the same way, so it checks clean against the plan it
 was drafted from, except for what its notes name. A value taken from a variable,
-which may differ by environment, is not written, and nor is text that kubelet
-builds from one. A workload's address is, wherever it is taken from. So is the
-name that a secret has here, and the notes say which secrets another environment
-may call otherwise. The check reports each that is not written `undeclared`
-until you declare it. A value, a command or arguments that kubelet expands from
-what the plan does not show are not written either. A limit is written however
-the plan sets it: a bundle has one limit for every environment, so one that
-gives another is `contradicted` when it is checked. A secret read at no key or
-version, and a command of more than one word with no arguments, are written, and
-the notes say why the check reports them `unknown`. A limit the plan withholds,
-shows only as a number, or states in a form cloister refuses is not written, and
-the notes say why.
+which may differ by environment, is written only where `--with-values` asks for
+it, and so is text that kubelet builds from one. A workload's address is written
+wherever it is taken from. So is the name that a secret has here, and the notes
+say which secrets another environment may call otherwise. The check reports each
+that is not written `undeclared` until you declare it. A value, a command or
+arguments that kubelet expands from what the plan does not show are not written
+either. A limit is written however the plan sets it: a bundle has one limit for
+every environment, so one that gives another is `contradicted` when it is
+checked. A secret read at no key or version, and a command of more than one word
+with no arguments, are written, and the notes say why the check reports them
+`unknown`. A limit the plan withholds, shows only as a number, or states in a
+form cloister refuses is not written, and the notes say why.
 
 ## Kinds cloister does not ship
 

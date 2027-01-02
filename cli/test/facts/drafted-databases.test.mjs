@@ -85,7 +85,7 @@ test("where a plan does not give the whole of a database's name, the note says w
     `Write it by hand: a connection named "${name}" with appProtocol = "${label}", whose target for env = "prod" has cloudSql = { instance = "${instance}", port = ${port} }, and \${CLOISTER_CONNECTION_HOST_${name}} where the program is given its host`;
   const ofOrders = `api → Cloud SQL instance "orders" of project "example-project" (${by} DB_HOST) is not drafted: these inputs do not give its region, which its connection name has. ` +
     write("orders", "art.postgres", "example-project:<its region>:orders", 5432);
-  assert.deepEqual(notesOf(draft, "api"), [ofOrders, `"api": env DB_HOST is not drafted: it is taken from ${INSTANCE}.orders, which these inputs do not resolve`]);
+  assert.deepEqual(notesOf(draft, "api"), [ofOrders, `"api": env DB_HOST is not drafted: its value is taken from ${INSTANCE}.orders, and is known only after apply`]);
   assert.deepEqual(notesOf(draft, "trial")[0],
     `trial → a Cloud SQL instance of project "example-project" whose ID these inputs do not give (${by} INSTANCE_CONNECTION_NAME) is not drafted: these inputs do not give its region and ID, which its connection name has. ` +
       write("<a name>", "art.postgres", "example-project:<its region>:<its ID>", 5432));
@@ -95,7 +95,7 @@ test("where a plan does not give the whole of a database's name, the note says w
   ]);
   // One that states its region is drafted whole, and where its address goes is said.
   assert.deepEqual(connectionsOf(draft, "books"), [toDatabase("books", "ledger", "art.mysql", 3306)]);
-  assert.deepEqual(notesOf(draft, "books"), [`"books": env LEDGER_DSN is not drafted: it is taken from ${INSTANCE}.ledger, which these inputs do not resolve. Where it has the host of "ledger", cluster.toml has \${CLOISTER_CONNECTION_HOST_ledger}`]);
+  assert.deepEqual(notesOf(draft, "books"), [`"books": env LEDGER_DSN is not drafted: its value is taken from ${INSTANCE}.ledger, and is known only after apply. Where it has the host of "ledger", cluster.toml has \${CLOISTER_CONNECTION_HOST_ledger}`]);
 
   // Written as the note says, with the region filled in.
   const [, name, appProtocol, cloudSql, token] = /named "([^"]+)" with appProtocol = "([^"]+)", whose target for env = "prod" has (cloudSql = \{.*\}), and (\S+) where/.exec(ofOrders.replace("<its region>", "us-central1"));

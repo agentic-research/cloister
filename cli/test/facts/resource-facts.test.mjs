@@ -1462,7 +1462,7 @@ test("a draft says what the inputs did not show, and never prints a value", () =
   const draft = draftOf(googlePlan());
   // workqueue takes one value from a variable, and it configures no port, so
   // the plan knows its ports only after apply: Cloud Run sets them.
-  assert.ok(draft.notes.some((n) => n === '"workqueue": env API_TOKEN is not drafted: it is taken from var.api_token, which these inputs do not resolve'));
+  assert.ok(draft.notes.some((n) => n === '"workqueue": env API_TOKEN is not drafted: its value is taken from var.api_token, and these inputs do not show it'));
   assert.ok(draft.notes.some((n) => /^"workqueue": the plan knows its ports only after apply\. Where its configuration sets none, the provider does, and 8080 \("http1"\) is this provider's default: it was assumed, not read\. A `dynamic` ports block/.test(n)), draft.notes.join("\n"));
   for (const note of draft.notes) assert.ok(draft.toml.includes(`#   - ${note}`), `note missing from the draft's header: ${note}`);
   assert.ok(!draft.toml.includes("FIXTURE-SENSITIVE-VALUE"));

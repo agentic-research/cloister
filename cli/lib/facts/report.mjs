@@ -936,8 +936,8 @@ function readEnv(fact, rule, chosen, unpaired, facts, addressed, kubelet = false
   };
 }
 
-/** A variable whose value is not shown exactly, so it is not carried: why, in both views. */
-const notShown = (why, drafted = { kind: "unknown", from: [], why }) => ({ shown: { unknown: why }, drafted });
+/** A variable whose value is not shown exactly, so it is not carried: why, in both views. `from` is what it is taken from. */
+const notShown = (why, from = []) => ({ shown: { unknown: why }, drafted: { kind: "unknown", from, why } });
 
 /**
  * One variable, from the row the document gives (`given`) and the row the
@@ -989,7 +989,6 @@ function oneVariable(given, source, rule, fact, facts, addressed, expand = AS_WR
     if (value === undefined) return rule.from === undefined ? {} : { value: "" };
     return typeof value === "string" ? { value } : { withheld: "given as something other than text" };
   };
-  const withheld = (why) => notShown(`its value is ${why} and was not read`, { kind: "unknown", from: [], withheld: why });
   if (source) {
     const value = source[rule.value];
     if (value !== undefined && Object.hasOwn(value, "constant")) return exactly(String(value.constant), true);
@@ -1004,21 +1003,19 @@ function oneVariable(given, source, rule, fact, facts, addressed, expand = AS_WR
       const targets = value.references.map((address) => facts.find((f) => f.address === address)).map((f) => (f ? standsFor(f, facts) : f));
       const workloads = targets.filter((f) => f && entryOf(f)?.report?.bundle);
       const one = workloads.length === 1 && targets.length === 1 && value.unresolved.length === 0;
-      return notShown(
-        `its value is taken from ${takenFrom(value)}${known.withheld ? `, and is ${known.withheld}` : ", and these inputs do not show it"}`,
-        one ? { kind: "workload", to: workloads[0].name, section: entryOf(workloads[0]).report.section } : { kind: "unknown", from },
-      );
+      const said = notShown(`its value is taken from ${takenFrom(value)}, and ${known.withheld ? `is ${known.withheld}` : "these inputs do not show it"}`, from);
+      return one ? { ...said, drafted: { kind: "workload", to: workloads[0].name, section: entryOf(workloads[0]).report.section } } : said;
     }
   }
   // No configuration says how its value is written: a state, an object held
   // whole, or a row a `dynamic` block writes. It is shown, and not whether it
   // is the same in every environment.
   const known = knownValue();
-  if (known.withheld) return withheld(known.withheld);
+  if (known.withheld) return notShown(`its value is ${known.withheld} and was not read`);
   if (known.value !== undefined) {
-    return exactly(known.value, writtenOut, rule.list !== undefined
-      ? { kind: "unknown", from: objectFrom, inObject: true }
-      : { kind: "unknown", from: [], why: `${source ? "the configuration writes no value for it, and it is empty here" : "these inputs show its value and not how it is written"}, so whether it is the same in every environment is not known` });
+    return exactly(known.value, writtenOut, { kind: "unknown", from: objectFrom, why: rule.list !== undefined
+      ? `its value is written in an object that takes values from ${objectFrom.length ? objectFrom.join(", ") : "something these inputs do not show"}, and the configuration does not say which of them, if any, it came from`
+      : `${source ? "the configuration writes no value for it, and it is empty here" : "these inputs show its value and not how it is written"}, so whether it is the same in every environment is not known` });
   }
   return notShown(source ? "the configuration writes no value or secret for it, and the plan shows none" : "these inputs do not show its value, or where it comes from");
 }
