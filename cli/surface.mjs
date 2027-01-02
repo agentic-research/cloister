@@ -687,8 +687,9 @@ export const COMMANDS = [
       "and one pod at a time has (ADR-0078 §4): write in it how much this environment needs. The bundle that runs the gateway has what that serves at /etc/cloister, a ConfigMap that `cluster k8s` writes (ADR-0090 §4). On knative: " +
       "a Knative Service. On cloudRun: the Terraform of a Cloud Run service, or of a job when the " +
       "bundle has runs = \"job\", under a service account of its own that may read each secret the " +
-      "bundle is given and call each service its connections reach (ADR-0070 §2). The file's header lists " +
-      "what your module gives it, such as the region. A row there that names no manifest is of a service " +
+      "bundle is given and call each bundle its connections reach (ADR-0070 §2). The file's header lists " +
+      "what your module gives it, such as the region, and what to ask the owner of a service that another " +
+      "team runs. A row there that names no manifest is of a service " +
       "that your own configuration describes. A port is dialled on the number its placement row gives " +
       "([[bundles.placements.ports]]) and listened on at the bundle's own number, so a " +
       "Knative Service is dialled on 80, a Cloud Run service on 443, and a Kubernetes Service maps port to targetPort. " +
