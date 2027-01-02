@@ -245,7 +245,7 @@ for (const [what, change, message] of [
 
 test("no reader names a Kubernetes resource type: the mapping is the only place", () => {
   const named = [...Object.keys(KUBERNETES_MAPPING.types), ...Object.keys(KUBERNETES_MAPPING.objects)];
-  for (const file of ["report.mjs", "draft.mjs", "terraform.mjs", "facts.mjs", "import.mjs", "validate.mjs"]) {
+  for (const file of ["report.mjs", "draft.mjs", "terraform.mjs", "configuration.mjs", "facts.mjs", "import.mjs", "validate.mjs"]) {
     const source = readFileSync(here(`../../lib/facts/${file}`), "utf8");
     for (const type of named) assert.ok(!source.includes(type), `${file} names ${type}`);
   }

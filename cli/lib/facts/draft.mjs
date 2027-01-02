@@ -484,7 +484,8 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     // what is assumed of the names of any.
     const namedHere = [];
     const assumed = new Set();
-    // The variables drafted with the text they have here, and the ones left out, by why.
+    // The variables drafted with the text they have here, which another
+    // environment may have otherwise, and the ones left out, by why.
     const textHere = [];
     const leftOut = new Map();
     const leave = (name, why) => leftOut.set(why, [...(leftOut.get(why) ?? []), name]);
@@ -492,13 +493,20 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
       rows.push({ name, value: texts.declared(text, `env ${name}`) });
       textHere.push(name);
     };
+    /** One that is drafted because `withValues` asks for it. */
+    const keep = (name, text) => {
+      keepsValues = true;
+      asItIs(name, text);
+    };
     for (const entry of run.env ?? []) {
       const where = `env ${entry.name}`;
       const text = run.shown.rows.get(entry.name)?.text;
       const { tokens, stays } = text === undefined ? { tokens: [], stays: [] } : texts.read(text);
       // The address that begins its text, where that is the only one in it.
       const alone = tokens.length === 1 && stays.length === 0 && tokens[0].at === 0 ? tokens[0] : undefined;
-      if (entry.kind === "constant") {
+      if (entry.kind === "constant" && entry.given) {
+        asItIs(entry.name, entry.value);
+      } else if (entry.kind === "constant") {
         rows.push({ name: entry.name, value: texts.declared(entry.value, where) });
       } else if (entry.kind === "workload") {
         const drawn = connectionTo(entry.to);
@@ -516,7 +524,7 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
           rows.push({ name: entry.name, connection: called(entry.to), ...(known && entry.path !== "" ? { path: entry.path } : {}) });
           if (!known) say(`env ${entry.name} is the address of "${called(entry.to)}". If the inputs append a path to it, add \`path = "..."\` to that row`);
         } else if (withValues && text !== undefined) {
-          asItIs(entry.name, text);
+          keep(entry.name, text);
         } else {
           leavesValues ||= text !== undefined;
           leave(entry.name, `it is the address of "${called(entry.to)}" (${entry.section}), which has no drafted connection to bind it to`);
@@ -532,7 +540,7 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
         // Wherever it is taken from, it is an address and nothing else.
         rows.push({ name: entry.name, value: texts.declared(text, where) });
       } else if (withValues && text !== undefined) {
-        asItIs(entry.name, text);
+        keep(entry.name, text);
       } else {
         leavesValues ||= text !== undefined;
         const addresses = new Set(tokens.map(({ form, connection }) => `The address of "${connection}" in its text is ${connectionToken(form, connection)} in cluster.toml`));
@@ -548,10 +556,7 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     }
     if (rows.length) external.env = rows;
     for (const [why, names] of leftOut) say(`env ${LIST.format(names)} ${names.length === 1 ? "is not drafted" : "are not drafted. Of each"}: ${why}`);
-    if (textHere.length) {
-      keepsValues = true;
-      say(`env ${LIST.format(textHere)} ${textHere.length === 1 ? "is" : "are each"} drafted with the text it has in "${env}". These inputs do not show that it is the same in every environment: check it`);
-    }
+    if (textHere.length) say(`env ${LIST.format(textHere)} ${textHere.length === 1 ? "is" : "are each"} drafted with the text it has in "${env}". These inputs do not show that it is the same in every environment: check it`);
     if (namedHere.length) {
       say(`env ${LIST.format(namedHere)} ${namedHere.length === 1 ? "is" : "are each"} drafted with the name and key its secret has in "${env}". ` +
         "Where another environment names it otherwise, a [[bundles.placements.secrets]] row on the placement there says how");

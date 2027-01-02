@@ -8,7 +8,8 @@
 
 import { isRecord } from "../../../src/wire/json-object.ts";
 import { printedLine } from "../printed-text.mjs";
-import { atRow, mergeMarkers } from "./facts.mjs";
+import { configurationOf } from "./configuration.mjs";
+import { mergeMarkers } from "./facts.mjs";
 
 /** The only document major version this reader understands. */
 export const SUPPORTED_FORMAT_MAJOR = 1;
@@ -44,6 +45,8 @@ export function parseShowJson(text) {
  * sensitive, and in a plan those it knows only after apply (UNKNOWN), which
  * its `resource_changes` mark (ADR-0073, amendment of 2026-12-04). `partial`
  * is what a plan says of itself when it does not have every resource.
+ * `configured` gives what a plan's configuration writes for a resource, by its
+ * address (`configurationOf`); a state has none.
  */
 export function readShowJson(document) {
   if (!isRecord(document)) {
@@ -87,185 +90,8 @@ export function readShowJson(document) {
     partial: document.complete === false ? "the plan is not complete (its `complete` is false), as when it is made with `-target`" : "",
     resources,
     lookups,
-    references: document.configuration ? readReferences(document.configuration) : new Map(),
-    expressions: document.configuration ? readExpressions(document.configuration) : new Map(),
+    configured: kind === "plan" && isRecord(document.configuration) ? configurationOf(document.configuration) : () => undefined,
   };
-}
-
-/** Root-module resource address → its configuration expressions, as written. */
-function readExpressions(configuration) {
-  const out = new Map();
-  for (const resource of configuration.root_module?.resources ?? []) {
-    if (typeof resource?.address === "string" && resource.expressions && typeof resource.expressions === "object") {
-      out.set(resource.address, resource.expressions);
-    }
-  }
-  return out;
-}
-
-const CONSTANTS = new Set(["string", "number", "boolean"]);
-
-/**
- * What the configuration says about one field of a row: a constant written in
- * the source, or what the value is taken from. Never a planned value: this is
- * how a row is read when the provider marks the whole list sensitive because
- * one element of it is.
- *
- *   { constant }                  a literal in the configuration
- *   { references, unresolved }    resources and lookups it is taken from, and
- *                                 anything else it names (a variable, a local)
- */
-function configuredField(expression) {
-  if (!isRecord(expression)) return undefined;
-  if (Object.hasOwn(expression, "constant_value")) {
-    return CONSTANTS.has(typeof expression.constant_value) ? { constant: expression.constant_value } : undefined;
-  }
-  if (!Array.isArray(expression.references)) return undefined;
-  return sourcesOf(expression.references);
-}
-
-/**
- * Sort what an expression names into addresses, of resources and of lookups,
- * and everything else: a variable, a local, or a name this reader cannot
- * classify. Total: every string named is an address kept, a path into
- * one (`google_x.y.uri` beside `google_x.y`, which that address stands for),
- * or "unresolved". Nothing named is dropped, so "names nothing" follows only
- * from an expression that names nothing.
- */
-function sourcesOf(named) {
-  const strings = (Array.isArray(named) ? named : []).filter((r) => typeof r === "string");
-  const references = resourceReferences(strings);
-  const within = (r) => references.some((a) => r === a || r.startsWith(`${a}.`) || r.startsWith(`${a}[`));
-  return { references, unresolved: [...new Set(strings.filter((r) => !within(r)))].sort() };
-}
-
-/**
- * What one attribute's whole expression takes its value from: the resources
- * and the lookups it references, and anything else it names (a variable, a
- * local). Both empty means the value is written in the source: its literals,
- * and files read from the module. Undefined when the configuration has no
- * expression for it, so nothing is known.
- */
-export function expressionSources(expression) {
-  if (!isRecord(expression)) return undefined;
-  return sourcesOf(expression.references);
-}
-
-/**
- * The rows of the nested block list at `path` in a resource's configuration,
- * each reduced to the named `fields`. A field is a dotted path through single
- * nested blocks (`value_source.secret_key_ref.secret`).
- */
-export function configuredRows(expressions, path, fields) {
-  // Each row keeps its place, as a row of the planned values does
-  // (cloudflare.mjs rowsAt): a block is a list in both, item for item.
-  let level = [{ node: expressions, at: [] }];
-  for (const segment of path.split(".")) {
-    level = level.flatMap(({ node, at }) => {
-      const inner = isRecord(node) ? node[segment] : undefined;
-      return Array.isArray(inner) ? inner.map((item, index) => ({ node: item, at: [...at, index] })) : [];
-    });
-  }
-  const rows = [];
-  for (const { node, at } of level) {
-    if (!node || typeof node !== "object") continue;
-    const row = {};
-    for (const field of fields) {
-      let at = node;
-      const segments = field.split(".");
-      for (const segment of segments.slice(0, -1)) {
-        const inner = isRecord(at) ? at[segment] : undefined;
-        at = Array.isArray(inner) ? inner[0] : undefined;
-      }
-      const value = configuredField(at && typeof at === "object" ? at[segments.at(-1)] : undefined);
-      if (value) row[field] = value;
-    }
-    if (Object.keys(row).length) rows.push(atRow(row, at.join(".")));
-  }
-  return rows;
-}
-
-/** Prefixes of a `references` entry that is neither a managed resource nor a lookup. */
-const NOT_AN_ADDRESS = ["var.", "local.", "module.", "each.", "count.", "path.", "terraform."];
-// Terraform's identifiers are Unicode identifiers, with `-` allowed after the first character.
-const NAME_PART = /^[\p{ID_Start}_][\p{ID_Continue}-]*$/u;
-
-/** Keep only entries that are exactly an address: `<type>.<name>`, a managed resource's, or `data.<type>.<name>`, a lookup's. */
-export function resourceReferences(references) {
-  const out = new Set();
-  for (const entry of Array.isArray(references) ? references : []) {
-    if (typeof entry !== "string" || NOT_AN_ADDRESS.some((p) => entry.startsWith(p))) continue;
-    const parts = (entry.startsWith("data.") ? entry.slice("data.".length) : entry).split(".");
-    if (parts.length === 2 && parts.every((p) => NAME_PART.test(p))) out.add(entry);
-  }
-  return [...out].sort();
-}
-
-/**
- * Per managed resource address in the ROOT module: top-level attribute name ->
- * sorted addresses its expression references. Child modules are
- * skipped on purpose: their addresses are prefixed `module.<name>.` and their
- * expressions live under `module_calls`, so a reference there would not name
- * an address this reader imports with confidence.
- */
-function readReferences(configuration) {
-  const out = new Map();
-  for (const resource of configuration.root_module?.resources ?? []) {
-    // No mode check: what a data source refers to is here too, and is not asked for.
-    if (typeof resource?.address !== "string") continue;
-    const byAttr = {};
-    const sites = {};
-    for (const [attr, expression] of Object.entries(resource.expressions ?? {})) {
-      const found = deepReferences(expression, attr);
-      const refs = resourceReferences(found.flatMap((site) => site.references));
-      if (refs.length === 0) continue;
-      byAttr[attr] = refs;
-      // Where each one is written, for a reference inside a nested block, and
-      // which attributes of the resource it names.
-      sites[attr] = found.flatMap((site) => resourceReferences(site.references).map((address) => ({
-        address,
-        where: site.where,
-        named: site.references.filter((r) => typeof r === "string" && r.startsWith(`${address}.`)).map((r) => r.slice(address.length + 1)),
-      })));
-    }
-    // Not enumerable: `byAttr` stays exactly the attr → addresses table it was.
-    Object.defineProperty(byAttr, SITES, { value: sites });
-    out.set(resource.address, byAttr);
-  }
-  return out;
-}
-
-/**
- * Every `references` entry under one top-level expression, with where it sits.
- *
- * A plain attribute's expression is `{ references: [...] }`. A nested block's
- * is a list of objects that hold more expressions (a Cloud Run service's
- * `template` holds `containers`, which hold `env`, whose `value` is the
- * expression that references another resource). All of them belong to the
- * top-level attribute they sit under.
- */
-function deepReferences(expression, key, out = [], list = key) {
-  if (Array.isArray(expression)) {
-    // The rows of the list named `key`.
-    for (const item of expression) deepReferences(item, key, out, key);
-    return out;
-  }
-  if (!expression || typeof expression !== "object") return out;
-  if (Array.isArray(expression.references)) {
-    out.push({ references: expression.references, where: key });
-    return out;
-  }
-  // A row that states its own name as a constant (`env { name = "X" }`) lends
-  // it to the references in its other fields: "env X", never the value.
-  const named = typeof expression.name?.constant_value === "string" ? `${list} ${expression.name.constant_value}` : null;
-  for (const [inner, value] of Object.entries(expression)) {
-    const before = out.length;
-    deepReferences(value, inner, out, inner);
-    if (named && value && typeof value === "object" && Array.isArray(value.references)) {
-      for (const site of out.slice(before)) site.where = named;
-    }
-  }
-  return out;
 }
 
 /** A resource's sensitivity markers: an object, or `true` when they are malformed (fail closed). */
@@ -316,9 +142,6 @@ function applyChanges(changes, resources) {
     resource.markers = mergeMarkers(resource.markers, unknown);
   }
 }
-
-/** The key under which a resource's reference table carries where each reference is written. */
-export const SITES = Symbol("reference sites");
 
 /** What of `mode` is in a module and the ones within it, resources or data sources; none where there is no module. */
 function collect(module, mode, out = []) {

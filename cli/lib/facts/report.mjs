@@ -732,11 +732,15 @@ function serviceAddressed(text) {
   return { ...named, port: url.port !== "" ? Number(url.port) : schemePort(url.protocol.slice(0, -1)), path };
 }
 
+/**
+ * What the value of a configured expression may differ with. With nothing, it
+ * is text that the configuration writes out: where it is used, or where it
+ * gives it to a module (`given`).
+ */
+const namedIn = (expression) => [...(expression.references ?? []), ...(expression.unresolved ?? [])];
+
 /** What a configured expression is taken from, in words. */
-const takenFrom = (expression) => {
-  const named = [...(expression.references ?? []), ...(expression.unresolved ?? [])];
-  return named.length ? named.join(", ") : "something the configuration does not name";
-};
+const takenFrom = (expression) => [...namedIn(expression), ...(expression.given ?? [])].join(", ") || "an expression that names nothing";
 
 /** A value as a platform that expands no reference starts a process with it: as written. */
 const AS_WRITTEN = (text) => ({ text, refs: [] });
@@ -960,7 +964,7 @@ function oneVariable(given, source, rule, fact, facts, addressed, expand = AS_WR
   // as one wherever it came from; other text is carried only as the literal
   // the source writes (`written`), and only where what kubelet expands in it
   // is carried too.
-  const exactly = (value, written, otherwise) => {
+  const exactly = (value, written, otherwise, given) => {
     const started = expand(value);
     if (started.unknown) return notShown(started.unknown);
     const { text } = started;
@@ -975,17 +979,17 @@ function oneVariable(given, source, rule, fact, facts, addressed, expand = AS_WR
     if (written && varying.length) {
       return { shown: { text }, drafted: { kind: "unknown", from: [], why: `it holds ${varying.join(" and ")}, which kubelet expands to text that may differ by environment` } };
     }
-    return { shown: { text }, drafted: written ? { kind: "constant", value: text } : otherwise };
+    return { shown: { text }, drafted: written ? { kind: "constant", value: text, ...(given ? { given } : {}) } : otherwise };
   };
   // An object held whole is one expression (ADR-0073, amendment of
   // 2026-11-23): the configuration says what it takes from, and not which
   // value took what. So what is in it is written out only where the object
-  // takes from nothing. With no configuration for it (a state, a child
-  // module), where a value came from is not known.
+  // takes from nothing. With no configuration for it (a state), where a value
+  // came from is not known.
   const object = rule.list === undefined ? undefined : fact.attrs.takenFrom;
-  const objectFrom = object ? [...object.references, ...object.unresolved] : [];
+  const objectFrom = object ? namedIn(object) : [];
   const writtenOut = object !== undefined && objectFrom.length === 0;
-  const secret = secretOf(given, source, rule, fact, writtenOut);
+  const secret = secretOf(given, source, rule, fact, writtenOut && !object.given);
   if (secret) return secret;
   if (given?.[PRESENT_BLOCKS]?.[rule.from]) return notShown("its value is taken from something cloister does not read, such as a ConfigMap or a field of the pod");
   const knownValue = () => {
@@ -1005,10 +1009,11 @@ function oneVariable(given, source, rule, fact, facts, addressed, expand = AS_WR
       // Taken from elsewhere: the value is what the document says it is,
       // where it knows it, and is carried only as an address. Where it does
       // not, a value taken from exactly one workload is drafted as that
-      // workload's address, and what may follow it is not known.
-      const from = [...value.references, ...value.unresolved];
+      // workload's address, and what may follow it is not known. One that
+      // differs with nothing is the source's own text, and is carried.
+      const from = namedIn(value);
       const known = knownValue();
-      if (known.value !== undefined) return exactly(known.value, false, { kind: "unknown", from, why: `it is taken from ${takenFrom(value)}, which may differ by environment` });
+      if (known.value !== undefined) return exactly(known.value, from.length === 0, { kind: "unknown", from, why: `it is taken from ${takenFrom(value)}, which may differ by environment` }, value.given);
       const targets = value.references.map((address) => facts.find((f) => f.address === address)).map((f) => (answers(f) ? standsFor(f, facts) : undefined));
       const workloads = targets.filter((f) => f && entryOf(f)?.report?.bundle);
       const one = workloads.length === 1 && targets.length === 1 && value.unresolved.length === 0;
@@ -1024,7 +1029,7 @@ function oneVariable(given, source, rule, fact, facts, addressed, expand = AS_WR
   if (known.value !== undefined) {
     return exactly(known.value, writtenOut, { kind: "unknown", from: objectFrom, why: rule.list !== undefined
       ? `its value is written in an object that takes values from ${objectFrom.length ? objectFrom.join(", ") : "something these inputs do not show"}, and the configuration does not say which of them, if any, it came from`
-      : `${source ? "the configuration writes no value for it, and it is empty here" : "these inputs show its value and not how it is written"}, so whether it is the same in every environment is not known` });
+      : `${source ? "the configuration writes no value for it, and it is empty here" : "these inputs show its value and not how it is written"}, so whether it is the same in every environment is not known` }, object?.given);
   }
   return notShown(source ? "the configuration writes no value or secret for it, and the plan shows none" : "these inputs do not show its value, or where it comes from");
 }
@@ -1036,9 +1041,9 @@ function oneVariable(given, source, rule, fact, facts, addressed, expand = AS_WR
  * Its name and its key are each as the configuration writes them out, which is
  * read where the document withholds the row. Otherwise they are what the
  * document's own row has, wherever the configuration takes them from, and where
- * no configuration is read for it: a state, a module, a row a `dynamic` block
- * writes (ADR-0074 §4, amendment of 2027-01-01). `writtenOut` is whether what
- * the document gives is known to be written out all the same.
+ * there is no configuration of it: a state, or a row a `dynamic` block writes
+ * (ADR-0074 §4, amendment of 2027-01-01). `writtenOut` is whether what the
+ * document gives is known to be written out all the same.
  *
  * The name may be one that the workload itself gives a secret (an alias): the
  * secret is then the one it stands for, by the name the document gives that.
@@ -1048,7 +1053,7 @@ function secretOf(given, source, rule, fact, writtenOut) {
     const expression = source?.[field];
     const constant = expression !== undefined && Object.hasOwn(expression, "constant") ? String(expression.constant) : undefined;
     if (constant) return { text: constant, written: true };
-    if (typeof given?.[field] === "string") return { text: given[field], written: writtenOut };
+    if (typeof given?.[field] === "string") return { text: given[field], written: writtenOut || (expression !== undefined && namedIn(expression).length === 0 && !expression.given) };
     const hidden = given && hiddenField(given, field);
     if (expression === undefined || constant === "") return { hidden };
     return { taken: `is taken from ${takenFrom(expression)}, and ${hidden ? `is ${hidden}` : "these inputs do not show it"}` };

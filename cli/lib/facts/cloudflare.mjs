@@ -38,7 +38,7 @@ import kubernetesSpec from "./spec/kubernetes.schema.json" with { type: "json" }
 import { AFTER_APPLY, SENSITIVE, UNKNOWN, atRow, deepFreeze, entryOf, isMarked, makeFact, pickPublic, whyMarked } from "./facts.mjs";
 import { expandMapping, heldObject, objectKind, objectType } from "./mapping.mjs";
 import { nestingOf, validateMapping } from "./validate.mjs";
-import { SITES, configuredRows, expressionSources } from "./terraform.mjs";
+import { SITES, configuredRows, expressionSources, partsOf } from "./configuration.mjs";
 
 /**
  * A mapping, with every `like` resolved (see mapping.mjs), and frozen all the
@@ -281,7 +281,7 @@ function unset(written, path) {
  *
  * A value the plan knows only after apply is withheld, with one exception: a
  * value the configuration does not set. `written` is the configuration of the
- * block the path starts in, where the reader has it (a plan's root module).
+ * block the path starts in, where the reader has it (a plan's).
  * Where it shows the block the attribute is in, and that block does not set
  * the attribute, the provider sets it, and it is read as not stated, as a
  * state document would have it before apply (ADR-0073, amendment of
@@ -439,7 +439,7 @@ function isThere(values, markers, path) {
 }
 
 /** The ONE generic importer: a resource of a mapped type in, a fact out. */
-export function importResource(resource, entry, references, expressions) {
+export function importResource(resource, entry, { references, expressions } = {}) {
   const { values, markers } = resource;
   // The configuration a value is paired with. An object held whole is one
   // expression there, so none of its values has a block of its own.
@@ -697,7 +697,7 @@ function factAt(facts, address) {
  * candidates give null: one is never picked.
  */
 function resolveByReference(fact, relation, facts) {
-  const candidates = (fact.attrs.references?.[relation.attr] ?? []).filter((a) => a.split(".")[0] === relation.toType);
+  const candidates = (fact.attrs.references?.[relation.attr] ?? []).filter((a) => partsOf(a)?.type === relation.toType);
   if (candidates.length !== 1) return null;
   const target = factAt(facts, candidates[0]);
   return target && target.type === relation.toType ? target : null;
