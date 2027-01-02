@@ -42,7 +42,15 @@
                         }
                       }
                     ],
-                    "service_account": {}
+                    "service_account": {},
+                    "vpc_access": [
+                      {
+                        "egress": {},
+                        "network_interfaces": [
+                          {}
+                        ]
+                      }
+                    ]
                   }
                 ]
               }
@@ -80,7 +88,15 @@
                         "image": {}
                       }
                     ],
-                    "service_account": {}
+                    "service_account": {},
+                    "vpc_access": [
+                      {
+                        "egress": {},
+                        "network_interfaces": [
+                          {}
+                        ]
+                      }
+                    ]
                   }
                 ]
               }
@@ -125,7 +141,15 @@
                     "image": {}
                   }
                 ],
-                "service_account": {}
+                "service_account": {},
+                "vpc_access": [
+                  {
+                    "egress": {},
+                    "network_interfaces": [
+                      {}
+                    ]
+                  }
+                ]
               }
             ]
           },
@@ -284,7 +308,14 @@
                         "resources": []
                       }
                     ],
-                    "volumes": []
+                    "volumes": [],
+                    "vpc_access": [
+                      {
+                        "network_interfaces": [
+                          {}
+                        ]
+                      }
+                    ]
                   }
                 ]
               }
@@ -332,7 +363,16 @@
                       }
                     ],
                     "service_account": "batch@example-project.iam.gserviceaccount.com",
-                    "volumes": []
+                    "volumes": [],
+                    "vpc_access": [
+                      {
+                        "connector": null,
+                        "egress": "ALL_TRAFFIC",
+                        "network_interfaces": [
+                          {}
+                        ]
+                      }
+                    ]
                   }
                 ]
               }
@@ -367,7 +407,14 @@
                         "resources": []
                       }
                     ],
-                    "volumes": []
+                    "volumes": [],
+                    "vpc_access": [
+                      {
+                        "network_interfaces": [
+                          {}
+                        ]
+                      }
+                    ]
                   }
                 ]
               }
@@ -403,7 +450,16 @@
                       }
                     ],
                     "service_account": "probe@example-project.iam.gserviceaccount.com",
-                    "volumes": []
+                    "volumes": [],
+                    "vpc_access": [
+                      {
+                        "connector": null,
+                        "egress": "ALL_TRAFFIC",
+                        "network_interfaces": [
+                          {}
+                        ]
+                      }
+                    ]
                   }
                 ]
               }
@@ -438,7 +494,14 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": [
+                  {
+                    "network_interfaces": [
+                      {}
+                    ]
+                  }
+                ]
               }
             ],
             "urls": []
@@ -476,7 +539,16 @@
                   }
                 ],
                 "service_account": "caller@example-project.iam.gserviceaccount.com",
-                "volumes": []
+                "volumes": [],
+                "vpc_access": [
+                  {
+                    "connector": null,
+                    "egress": "ALL_TRAFFIC",
+                    "network_interfaces": [
+                      {}
+                    ]
+                  }
+                ]
               }
             ]
           }
@@ -509,7 +581,8 @@
                     ]
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": []
@@ -552,7 +625,8 @@
                   }
                 ],
                 "service_account": "server@example-project.iam.gserviceaccount.com",
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ]
           }
@@ -578,7 +652,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": []
@@ -606,7 +681,8 @@
                   }
                 ],
                 "service_account": "stranger@example-project.iam.gserviceaccount.com",
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ]
           }
@@ -705,7 +781,14 @@
                       "resources": true
                     }
                   ],
-                  "volumes": []
+                  "volumes": [],
+                  "vpc_access": [
+                    {
+                      "network_interfaces": [
+                        {}
+                      ]
+                    }
+                  ]
                 }
               ]
             }
@@ -744,7 +827,14 @@
                       "resources": true
                     }
                   ],
-                  "volumes": []
+                  "volumes": [],
+                  "vpc_access": [
+                    {
+                      "network_interfaces": [
+                        {}
+                      ]
+                    }
+                  ]
                 }
               ]
             }
@@ -783,7 +873,14 @@
                   "resources": true
                 }
               ],
-              "volumes": []
+              "volumes": [],
+              "vpc_access": [
+                {
+                  "network_interfaces": [
+                    {}
+                  ]
+                }
+              ]
             }
           ],
           "uri": true,
@@ -821,7 +918,8 @@
                   ]
                 }
               ],
-              "volumes": []
+              "volumes": [],
+              "vpc_access": []
             }
           ],
           "uri": true,
@@ -852,7 +950,8 @@
                   "resources": true
                 }
               ],
-              "volumes": []
+              "volumes": [],
+              "vpc_access": []
             }
           ],
           "uri": true,

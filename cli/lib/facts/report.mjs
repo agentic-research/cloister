@@ -184,16 +184,19 @@ function clusterNames(fact) {
   return out;
 }
 
-function dialsOf(fact, entry, facts, kind, addressed, known, projects) {
+function dialsOf(fact, entry, facts, kind, { addressed, inNetwork, known, projects }) {
   const out = [];
   const serviceKey = (named) => `${named.service}\u0000${named.namespace}`;
-  const add = (named, by, where, through) => {
+  const add = (named, by, where, through, privately = false) => {
     // What was named may stand for the workload that answers there.
     const target = named ? standsFor(named, facts) : null;
     if (!target || target.address === fact.address) return;
     const keys = through.map(serviceKey);
     const existing = out.find((d) => d.address === target.address);
+    const inside = insideOf(target, privately);
     if (existing) {
+      // One way to it that needs no network is enough.
+      existing.inside &&= inside;
       // The value itself is better evidence than the reference it was built from.
       if (existing.by === "configuration" && by === "address") Object.assign(existing, { by, where });
       existing.through = [...new Set([...existing.through, ...keys])];
@@ -203,7 +206,7 @@ function dialsOf(fact, entry, facts, kind, addressed, known, projects) {
     const instance = instanceOf(target);
     out.push({
       address: target.address, to: target.name, section: entryOf(target)?.report?.section ?? "", by, where, ...(instance ? { instance, engine: engineOf(target) } : {}),
-      through: keys, plain: keys.length === 0,
+      through: keys, plain: keys.length === 0, inside,
     });
   };
   // A Cloud SQL instance by its connection name: the resource it is, where one
@@ -248,7 +251,7 @@ function dialsOf(fact, entry, facts, kind, addressed, known, projects) {
           const named = clusterService(host);
           if (named) addService(byAddress, named, port, "address", where);
           const targets = addressed.get(host) ?? [];
-          if (targets.length === 1) add(targets[0], "address", where, named ? [named] : []);
+          if (targets.length === 1) add(targets[0], "address", where, named ? [named] : [], inNetwork.has(host));
           else if (targets.length === 0) addCloudRun(cloudRunAt(host, projects), host, where);
         }
       }
@@ -259,15 +262,16 @@ function dialsOf(fact, entry, facts, kind, addressed, known, projects) {
       for (const address of fact.attrs.references?.[attr] ?? []) {
         const target = facts.find((f) => f.address === address);
         // Where in the block the reference is written, when the configuration says.
-        const site = (fact.attrs.referenceSites?.[attr] ?? []).find((s) => s.address === address);
+        const sites = (fact.attrs.referenceSites?.[attr] ?? []).filter((s) => s.address === address);
         const report = target && entryOf(target)?.report;
         // A namespace's name is a part of its Services' addresses, and nothing
         // answers at the namespace itself.
         if (!report || report.dialled === false) continue;
-        const where = site?.where ?? attr;
+        const where = sites[0]?.where ?? attr;
         const names = clusterNames(target);
         for (const named of names) addService(byConfiguration, named, null, "configuration", where);
-        add(target, "configuration", where, names);
+        const attributes = sites.flatMap((site) => site.named);
+        add(target, "configuration", where, names, attributes.length > 0 && attributes.every((name) => name === report.cloudSql?.private));
       }
     }
   }
@@ -286,7 +290,7 @@ function dialsOf(fact, entry, facts, kind, addressed, known, projects) {
     if (d.plain) { plainly.add(key); onlyThrough.delete(key); continue; }
     if (!plainly.has(key)) onlyThrough.set(key, [...new Set([...(onlyThrough.get(key) ?? []), ...d.through])]);
   }
-  return { dials: out.map(({ address: _address, through: _through, plain: _plain, ...dial }) => dial), services, onlyThrough };
+  return { dials: out.map(({ address: _address, through: _through, plain: _plain, inside, ...dial }) => ({ ...dial, ...(inside ? { inside } : {}) })), services, onlyThrough };
 }
 
 /**
@@ -443,7 +447,7 @@ function bundleOf(fact, rule, facts, withRun, addressed, projects, named) {
   const strings = (ref) => (ref && container.chosen ? container.chosen[ref.strings] ?? [] : []);
   const unreadStrings = (ref) => (ref && container.chosen ? hiddenField(container.chosen, ref.strings) : undefined);
   const bundle = {
-    placement: rule.placement, runs: rule.runs ?? "service", image, ports, exposure: exposureOf(fact, rule.exposure),
+    placement: rule.placement, runs: rule.runs ?? "service", image, ports, exposure: exposureOf(fact, rule.exposure), network: networkOf(fact, rule.network),
     // Every container the workload runs, and the one this bundle is (null
     // when it runs several and nothing says which serves). Whether the
     // operator named it, or why their choice cannot be used.
@@ -590,6 +594,61 @@ function exposureOf(fact, rule) {
   // A setting the document has and does not give is not one it does not state.
   const withheld = setting === "" ? pathWithheld(fact, rule.attr) : undefined;
   return { attr: rule.key === undefined ? rule.attr : `${rule.attr}["${rule.key}"]`, setting, expose, ...(why ? { why } : {}), ...(withheld ? { withheld } : {}) };
+}
+
+/**
+ * What a workload sends by a network of its operator's: `sends` is "all" of its
+ * traffic, what goes to a "private" address alone, or "none"; "some" where these
+ * inputs do not say which of the first two, and "" where they say nothing of it.
+ * `says` is what they have. Null when the mapping names no such setting.
+ */
+function networkOf(fact, rule) {
+  if (!rule) return null;
+  const { map, list, egress } = rule;
+  const unread = map === undefined ? reasonOf(withheldSpots(fact, list).map(({ why }) => why)) : pathWithheld(fact, map);
+  if (unread !== undefined) return { sends: "", says: `its ${map ?? list} is ${unread}` };
+  const row = map === undefined ? fact.attrs[list]?.[0] : fact.attrs.maps?.[map];
+  if (map === undefined ? row === undefined : !rule.keys.some((key) => ownMember(row, key) !== undefined)) {
+    return { sends: "none", says: map === undefined ? `it has no ${list}` : `its ${map} has no ${rule.keys.join(" or ")}` };
+  }
+  const setting = ownMember(row, egress);
+  const at = map === undefined ? `${list} ${egress}` : `${map}["${egress}"]`;
+  const hidden = map === undefined ? hiddenField(row, egress) : undefined;
+  if (hidden) return { sends: "some", says: `its ${at} is ${hidden}` };
+  const value = setting || rule.default;
+  const sends = rule.all.includes(value) ? "all" : rule.private.includes(value) ? "private" : "some";
+  return { sends, says: `its ${at} is ${value === setting ? value : `not set, which is ${value}`}${sends === "some" ? ", which the mapping does not sort" : ""}` };
+}
+
+/**
+ * What says that `target` takes only what comes by a network, or null where it
+ * does not or these inputs do not say. Of a database it is that what names it
+ * gives its private address alone (`privately`), which is in one. Of a workload
+ * it is its exposure: it is not reached from outside, or the mapping says why
+ * that is not known.
+ */
+function insideOf(target, privately) {
+  const report = entryOf(target)?.report;
+  if (report?.cloudSql) return privately ? { private: true } : null;
+  const exposure = exposureOf(target, report?.bundle?.exposure);
+  return exposure && (exposure.expose === "cluster" || exposure.why) ? exposure : null;
+}
+
+/**
+ * Why what the workload called `from` sends may not get to what `dial` found,
+ * which is called `to`, or "". What goes to a private address goes by any
+ * network the workload is in. A service's own address is a name, and the
+ * network says what it stands for.
+ */
+function notCarried(from, to, network, dial) {
+  const { inside } = dial;
+  if (!network || !inside || network.sends === "all" || (inside.private && network.sends !== "none" && network.sends !== "")) return "";
+  const sends = {
+    none: `nothing "${from}" sends does (${network.says})`,
+    private: `"${from}" sends by one only what goes to a private address (${network.says}): whether that address is private there is up to the network's name server`,
+  }[network.sends] ?? `what "${from}" sends by one is not known (${network.says})`;
+  const takes = `which ${inside.private || inside.expose === "cluster" ? "takes" : "may take"} only what comes by a network`;
+  return `"${from}" has ${inside.private ? "a private" : "the"} address of ${to} (${dialHow(dial)}), ${takes}${inside.private ? "" : ` (its ${inside.attr} is ${inside.setting})`}, and ${sends}`;
 }
 
 /**
@@ -1033,8 +1092,10 @@ function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, co
   const readBy = (entry) => facts.filter((f) => entryOf(f) === entry);
   const entries = registry.mappedEntries();
   const sections = new Map();
-  // host → the resources reached there, for every type that declares an address.
+  // host → the resources reached there, for every type that declares an address,
+  // and the hosts that are a database's private address.
   const addressed = new Map();
+  const inNetwork = new Set();
   const projects = projectsIn(facts);
   // A database that several of these resources are is listed once, and is at each address of any of them.
   const firstOf = firstOfEach(facts);
@@ -1046,6 +1107,7 @@ function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, co
       for (const attr of [].concat(entry.report.address ?? [])) {
         const value = fact.attrs[attr];
         for (const one of Array.isArray(value) ? value : [value]) hosts.push(addressHost(one));
+        if (attr === entry.report.cloudSql?.private) inNetwork.add(addressHost(value));
       }
       // Names a resource answers to that are built, not stored: a cluster
       // DNS name is made of a Service's name and namespace.
@@ -1108,7 +1170,7 @@ function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, co
         // Whether the check is off is not known, so neither is who may call it.
         access.push({ label: unchecked.label, principal: "", public: false, unread: unchecked.attr, unreadReason: pathWithheld(fact, unchecked.attr), setting: true });
       }
-      const { dials, services, onlyThrough } = dialsOf(fact, entry, facts, kind, addressed, known, projects);
+      const { dials, services, onlyThrough } = dialsOf(fact, entry, facts, kind, { addressed, inNetwork, known, projects });
       const instance = instanceOf(fact);
       const cloudRun = cloudRunOf(fact, projects);
       return {
@@ -1375,7 +1437,10 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
     const beside = source.dials.filter((d) => d.cloudRun && bundleCalled(d.cloudRun.name) === connection.to)
       .map((d) => ({ dialled: d, ...besideBundle(d.cloudRun, connection.to, join) }));
     const byName = beside.find(({ unknown }) => unknown) ?? beside[0];
-    if (dial) {
+    const uncarried = dial && notCarried(from, database ? instanceLabel(connection.cloudSql.instance) : `"${connection.to}"`, source.bundle.network, dial);
+    if (uncarried) {
+      findings.push({ kind: "unknown", connection, reason: uncarried });
+    } else if (dial) {
       findings.push({ kind: "evidenced", connection, dial: { section: dial.section, by: dial.by, where: dial.where } });
     } else if (atService.length) {
       const ports = [...new Set(atService.map((d) => d.port))].join(" and ");

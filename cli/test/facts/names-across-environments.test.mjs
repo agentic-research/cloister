@@ -30,7 +30,7 @@ import { declaredOutput } from "../../lib/output-format.mjs";
 const IMAGE = `registry.example.com/app@sha256:${"1".repeat(64)}`;
 const uri = (name) => `https://${name}-1111111111-uc.a.run.app`;
 
-/** A Cloud Run v2 service in a state document; `dials` names the service it calls by its URL. */
+/** A Cloud Run v2 service in a state document; `dials` names the service it calls by its URL, by its network. */
 function service(name, dials) {
   const env = dials ? [{ name: "PEER_URL", value: uri(dials) }] : [];
   return {
@@ -38,7 +38,7 @@ function service(name, dials) {
     name: name.replaceAll("-", "_"), provider_name: "registry.opentofu.org/hashicorp/google",
     values: {
       name, location: "us-central1", project: "example-project", ingress: "INGRESS_TRAFFIC_INTERNAL_ONLY", uri: uri(name),
-      template: [{ containers: [{ name: "app", image: IMAGE, env, ports: [{ name: "http1", container_port: 8080 }] }] }],
+      template: [{ containers: [{ name: "app", image: IMAGE, env, ports: [{ name: "http1", container_port: 8080 }] }], vpc_access: [{ egress: "ALL_TRAFFIC" }] }],
     },
     sensitive_values: {},
   };

@@ -459,7 +459,8 @@
                         "google_vpc_access_connector.default.id",
                         "google_vpc_access_connector.default"
                       ]
-                    }
+                    },
+                    "egress": {}
                   }
                 ]
               }
@@ -638,7 +639,8 @@
                         "google_vpc_access_connector.default.id",
                         "google_vpc_access_connector.default"
                       ]
-                    }
+                    },
+                    "egress": {}
                   }
                 ]
               }
@@ -1338,7 +1340,12 @@
                     ]
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": [
+                  {
+                    "network_interfaces": []
+                  }
+                ]
               }
             ],
             "urls": []
@@ -1631,7 +1638,13 @@
                   }
                 ],
                 "service_account": "registry-api@deno-registry3-staging.iam.gserviceaccount.com",
-                "volumes": []
+                "volumes": [],
+                "vpc_access": [
+                  {
+                    "egress": "PRIVATE_RANGES_ONLY",
+                    "network_interfaces": []
+                  }
+                ]
               }
             ]
           }
@@ -1660,7 +1673,12 @@
                     ]
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": [
+                  {
+                    "network_interfaces": []
+                  }
+                ]
               }
             ],
             "urls": []
@@ -1940,7 +1958,13 @@
                   }
                 ],
                 "service_account": "registry-api@deno-registry3-staging.iam.gserviceaccount.com",
-                "volumes": []
+                "volumes": [],
+                "vpc_access": [
+                  {
+                    "egress": "PRIVATE_RANGES_ONLY",
+                    "network_interfaces": []
+                  }
+                ]
               }
             ]
           }
@@ -2427,7 +2451,13 @@
                   ]
                 }
               ],
-              "volumes": []
+              "volumes": [],
+              "vpc_access": [
+                {
+                  "connector": true,
+                  "network_interfaces": []
+                }
+              ]
             }
           ],
           "uri": true,
@@ -2635,7 +2665,13 @@
                   ]
                 }
               ],
-              "volumes": []
+              "volumes": [],
+              "vpc_access": [
+                {
+                  "connector": true,
+                  "network_interfaces": []
+                }
+              ]
             }
           ],
           "uri": true,

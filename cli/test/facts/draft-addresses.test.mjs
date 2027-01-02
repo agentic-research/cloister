@@ -53,7 +53,7 @@ const PLATFORMS = {
       const written = ({ text, from }) => (from === undefined ? { constant_value: text } : { references: [from] });
       return [resource("google_cloud_run_v2_service", name, "google", {
         name, location: "us-central1", project: "example-project", ingress: "INGRESS_TRAFFIC_INTERNAL_ONLY", uri: `https://${this.host(name)}`,
-        template: [{ containers: [container(runs, (port, number) => ({ name: port, container_port: number }))] }],
+        template: [{ containers: [container(runs, (port, number) => ({ name: port, container_port: number }))], vpc_access: [{ egress: "ALL_TRAFFIC" }] }],
       }, { template: [{ containers: [{ env: Object.entries(runs.env).map(([variable, value]) => ({ name: { constant_value: variable }, value: written({ text: value.text ?? value, from: value.from }) })) }] }] })];
     },
   },
