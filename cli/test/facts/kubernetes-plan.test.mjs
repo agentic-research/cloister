@@ -105,22 +105,24 @@ test("a Service that matches no workload, or two, stands for neither: an edge is
   assert.deepEqual(named(empty, "probe", "Kubernetes jobs").dials, []);
 });
 
-test("a program whose address has its namespace's name by a reference dials the Service, and no namespace", async () => {
-  // Planned of "http://${kubernetes_service_v1.server.metadata[0].name}.${kubernetes_namespace_v1.shop.metadata[0].name}.svc.cluster.local:8080".
-  const doc = plan();
-  const shop = "kubernetes_namespace_v1.shop";
-  const [url] = doc.configuration.root_module.resources.find((r) => r.address === "kubernetes_deployment_v1.caller")
-    .expressions.spec[0].template[0].spec[0].container[0].env;
-  url.value.references = [...url.value.references.filter((r) => !r.endsWith(".namespace")), `${shop}.metadata[0].name`, `${shop}.metadata[0]`, `${shop}.metadata`, shop];
-  const said = async (of) => {
-    const draft = draftCluster(importFacts(of), { env: "prod" });
-    const report = buildReport(importFacts(of), await parseTomlToCluster(draft.toml), { env: "prod" });
-    return { notes: draft.notes, toml: draft.toml, findings: report.findings, dials: named(of, "caller", "Kubernetes deployments").dials };
-  };
-  const before = await said(plan());
-  assert.deepEqual(before.dials.map((d) => d.to), ["server"]);
-  assert.deepEqual(await said(doc), before);
-});
+// Planned of "http://${kubernetes_service_v1.server.metadata[0].name}.${kubernetes_namespace_v1.shop.metadata[0].name}.svc.cluster.local:8080",
+// and of one with "?by=${kubernetes_job_v1.probe.metadata[0].name}" after it.
+for (const [what, address] of [["its namespace's", "kubernetes_namespace_v1.shop"], ["a job's", "kubernetes_job_v1.probe"]]) {
+  test(`a program whose address has ${what} name by a reference dials the Service, and nothing else`, async () => {
+    const doc = plan();
+    const [url] = doc.configuration.root_module.resources.find((r) => r.address === "kubernetes_deployment_v1.caller")
+      .expressions.spec[0].template[0].spec[0].container[0].env;
+    url.value.references = [...url.value.references.filter((r) => !r.endsWith(".namespace")), `${address}.metadata[0].name`, `${address}.metadata[0]`, `${address}.metadata`, address];
+    const said = async (of) => {
+      const draft = draftCluster(importFacts(of), { env: "prod" });
+      const report = buildReport(importFacts(of), await parseTomlToCluster(draft.toml), { env: "prod" });
+      return { notes: draft.notes, toml: draft.toml, findings: report.findings, dials: named(of, "caller", "Kubernetes deployments").dials };
+    };
+    const before = await said(plan());
+    assert.deepEqual(before.dials.map((d) => d.to), ["server"]);
+    assert.deepEqual(await said(doc), before);
+  });
+}
 
 test("a Service in another namespace does not stand for a workload in this one", () => {
   const doc = plan();
