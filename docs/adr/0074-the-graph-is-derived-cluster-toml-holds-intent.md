@@ -88,7 +88,9 @@ known until apply.
   taken from another node. *Amended 2027-01-01:* a value taken from a namespace
   makes none. An address in a cluster has its Service's namespace in it, and
   nothing answers at the namespace itself. A mapping says which resources are so
-  (`report.dialled`).
+  (`report.dialled`). *Amended 2027-01-02:* nor does one taken from a job. A job
+  serves nothing (§7), and its name is what an API starts it by. Which workload
+  may start one is in its access rows.
 - **Who may call** is read from access rows (an invoker IAM member), and
   **who can reach** from the exposure setting (Cloud Run `ingress`).
 
@@ -913,7 +915,10 @@ wider scope, or by hand. So:
 - a row granting everyone **contradicts** a private connection. *Amended
   2027-01-01:* it is evidence for one into a port that `cluster.toml` lets
   callers of any kind reach (`expose = "edge"`), since that is what it says;
-- a row for a workload with no declared connection is **undeclared**;
+- a row for a workload with no declared connection is **undeclared**. *Amended
+  2027-01-02:* where the target is a job, the finding says that `cluster.toml`
+  has no way to declare it yet, since a connection reaches a port and a job
+  serves none;
 - no row is **unknown**. It is never read as "refused".
 
 For the same reason an evidenced row does not raise the edge's strength. A
@@ -1503,6 +1508,7 @@ Held by `cli/test/facts/drafted-values.test.mjs`, over every recorded document.
 | `ingress` beside a port's `expose` | built (`inspect --terraform --dir`) |
 | Access rows (invoker) | compared with declared connections: `evidenced` when the row names the caller's own service account, or is public where the port is too (`expose`), `contradicted` when the row is public and the port is not, `undeclared` when a workload is granted with no connection, otherwise `unknown`. Never raises an edge's strength |
 | Access from member and binding rows, each read with its condition (amendment of 2026-11-26) | built: a conditional grant is `unknown`, never `evidenced` |
+| Declaring that one workload starts another, which is a job | not built: a grant that lets one do so is `undeclared`, and the finding says so |
 | Addresses in Kubernetes and Knative manifests, held to declared connections | built (`cluster k8s`) |
 | §5.1 Check a hand-written `cluster.toml` against the derived graph | built (`inspect --terraform --dir`) |
 | §5.2 Draft a `cluster.toml` | built (`inspect --terraform --draft --env`) |

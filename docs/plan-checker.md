@@ -461,7 +461,9 @@ writes each port's `expose` from the service's `ingress`:
 
 A grant made under a condition is `unknown`, since cloister doesn't evaluate the
 condition. So is an `ingress` that admits a load balancer's callers, since it
-doesn't read what the load balancer serves.
+doesn't read what the load balancer serves. A grant that lets one workload start
+a job is `undeclared`, and `cluster.toml` has no way to declare it yet: a
+connection reaches a port, and a job serves none.
 
 ## What each workload runs
 

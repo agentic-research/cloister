@@ -168,6 +168,17 @@ function standsFor(fact, facts) {
   return matches.length === 1 ? matches[0] : null;
 }
 
+/**
+ * Whether anything answers at a resource, so that a value taken from it may be
+ * its address. Nothing does at a namespace, whose name is a part of its
+ * Services' addresses (`dialled` in its mapping), nor at a job, whose name is
+ * what an API starts it by.
+ */
+function answers(fact) {
+  const report = entryOf(fact)?.report;
+  return report !== undefined && report.dialled !== false && report.bundle?.runs !== "job";
+}
+
 /** A `hosts` template with each `{attribute}` filled in, or null if one is missing. */
 function fillHost(template, fact) {
   let missing = false;
@@ -284,9 +295,7 @@ function dialsOf(fact, entry, facts, kind, { addressed, firstOf, inNetwork, know
           const site = sites.find(({ named }) => named.some((name) => [].concat(lookedUp.address).includes(name.replace(/\[[0-9]+\]/g, ""))));
           if (site) addCloudRun({ cloudRun: cloudRunOf(target, projects), inside: insideOf(target, false) }, "configuration", site.where);
         }
-        // A namespace's name is a part of its Services' addresses, and nothing
-        // answers at the namespace itself.
-        if (!report || report.dialled === false) continue;
+        if (!answers(target)) continue;
         const where = sites[0]?.where ?? attr;
         const names = clusterNames(target);
         for (const named of names) addService(byConfiguration, named, null, "configuration", where);
@@ -1000,7 +1009,7 @@ function oneVariable(given, source, rule, fact, facts, addressed, expand = AS_WR
       const from = [...value.references, ...value.unresolved];
       const known = knownValue();
       if (known.value !== undefined) return exactly(known.value, false, { kind: "unknown", from, why: `it is taken from ${takenFrom(value)}, which may differ by environment` });
-      const targets = value.references.map((address) => facts.find((f) => f.address === address)).map((f) => (f ? standsFor(f, facts) : f));
+      const targets = value.references.map((address) => facts.find((f) => f.address === address)).map((f) => (answers(f) ? standsFor(f, facts) : undefined));
       const workloads = targets.filter((f) => f && entryOf(f)?.report?.bundle);
       const one = workloads.length === 1 && targets.length === 1 && value.unresolved.length === 0;
       const said = notShown(`its value is taken from ${takenFrom(value)}, and ${known.withheld ? `is ${known.withheld}` : "these inputs do not show it"}`, from);
@@ -1636,7 +1645,10 @@ function compareConnections(join, cluster, env, projects, workerBundles = new Se
         if (holder.length !== 1 || holder[0].bundleName === target.bundleName) continue;
         if (callers.some((c) => dialerFor(c) === holder[0].bundleName)) continue;
         const from = holder[0].bundleName ?? holder[0].name;
-        findings.push({ kind: "undeclared", access: { from, to: target.bundleName, label }, reason: holder[0].bundleName !== null ? "declares no such connection" : noBundle(holder[0].name) });
+        const undeclared = target.bundle.runs === "job"
+          ? `has no way to declare it yet: a connection reaches a port, and the job "${target.bundleName}" serves none`
+          : "declares no such connection";
+        findings.push({ kind: "undeclared", access: { from, to: target.bundleName, label }, reason: holder[0].bundleName !== null ? undeclared : noBundle(holder[0].name) });
       }
     }
   }

@@ -140,6 +140,25 @@ test("a row for a workload that declares no connection to the target is undeclar
   assert.deepEqual(undeclared, [{ kind: "undeclared", access: { from: "workqueue", to: "reconciler", label: "invoker" }, reason: "declares no such connection" }]);
 });
 
+test("a job is called by nobody: a program that has its name does not, and no connection can say yet that one may start it", async () => {
+  const doc = plan();
+  const workqueue = doc.configuration.root_module.resources.find((r) => r.address === "google_cloud_run_v2_service.workqueue");
+  workqueue.expressions.template[0].containers[0].env.push({ name: { constant_value: "SWEEP" }, value: { references: ["google_cloud_run_v2_job.sweep.name", "google_cloud_run_v2_job.sweep"] } });
+  const row = structuredClone(member(doc));
+  Object.assign(row, { address: "google_cloud_run_v2_job_iam_member.workqueue_starts_sweep", type: "google_cloud_run_v2_job_iam_member", name: "workqueue_starts_sweep" });
+  row.values.name = "sweep";
+  resourcesOf(doc).push(row);
+  const { toml, notes } = draftCluster(importFacts(withChanges(doc)), { env: "prod" });
+  assert.deepEqual(notes.filter((note) => note.includes("sweep") && note.includes("workqueue")), [
+    '"workqueue": env SWEEP is not drafted: its value is taken from google_cloud_run_v2_job.sweep, and these inputs do not show it',
+  ]);
+  const report = buildReport(importFacts(withChanges(doc)), await parseTomlToCluster(toml), { env: "prod" });
+  const found = report.findings.filter((f) => f.kind === "undeclared" && !f.value);
+  const reason = 'has no way to declare it yet: a connection reaches a port, and the job "sweep" serves none';
+  assert.deepEqual(found, [{ kind: "undeclared", access: { from: "workqueue", to: "sweep", label: "invoker" }, reason }]);
+  assert.ok(renderReport(report).includes(reason));
+});
+
 test("the report prints each access finding, and no value beyond the principal", async () => {
   const imported = importFacts(plan());
   const text = renderReport(buildReport(imported, await drafted(), { env: "prod" }));
