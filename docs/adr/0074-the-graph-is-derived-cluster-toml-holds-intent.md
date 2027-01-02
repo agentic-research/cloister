@@ -786,6 +786,71 @@ Not read:
 Held by `cli/test/facts/cloud-run-addresses.test.mjs` over the recorded
 documents.
 
+**Amendment (2027-01-02): a connection is `evidenced` where a call gets there.**
+Until now the document only had to give the caller its target's address, which
+does not say that a call gets to it. A Cloud Run service whose `ingress` is
+internal takes only what comes by its project's network: "When calling from
+Cloud Run or App Engine to a Cloud Run service that's set to "Internal" or
+"Internal and Cloud Load Balancers", traffic must route through a VPC network
+that's considered internal"
+([ingress](https://docs.cloud.google.com/run/docs/securing/ingress)). A
+database's private address is in a network too. What a program sends goes by one
+only where its own `vpc_access` says so. On a kind cluster each such call gets
+there, so nothing shows before the system is in Google Cloud that the setting is
+missing.
+
+Now such a connection is `unknown`, and the finding says what is missing:
+
+| What the caller sends by a network | To a service that keeps to its network | To a database's private address |
+|---|---|---|
+| nothing: it is in none | `unknown` | `unknown` |
+| what goes to a private address | `unknown` | `evidenced` |
+| all of it | `evidenced` | `evidenced` |
+| the inputs withhold it | `unknown` | `unknown`, or `evidenced` where they show that it is in one |
+
+What a plan and a state show of the setting was recorded
+(`test/fixtures/terraform/google-networks`), in each way that a service, a job
+and a service of the first API version may write it, with OpenTofu 1.10.7 and
+Terraform 1.17.3, each with versions 6.50.0 and 8.12.0 of the Google provider.
+They applied it to a program that answers as Google's API does. The findings are
+the same for all four.
+
+- **The mapping says what puts a workload in a network**
+  (`report.bundle.network`), what each value of its setting sends by it, and
+  what the setting is where it is not written: "If not provided, it defaults to
+  PRIVATE_RANGES_ONLY"
+  ([VpcAccess](https://docs.cloud.google.com/run/docs/reference/rest/v2/VpcAccess)).
+  The first API version has the same in annotations.
+- **What the target takes is read already.** A service's exposure says that it
+  is not reached from outside, or that cloister does not read how it is. Where
+  the inputs do not state it, or withhold it, no call is held to it. Of a
+  database the mapping says which address is a private one. A program that is
+  given the database in another way too, by its public address, its socket or
+  its connection name, is not held to that one.
+- **It is `unknown`, and never `contradicted`.** A program may be given an
+  address that something else calls for it: what Cloud Tasks and Cloud Scheduler
+  send, in the service's own project, is taken as internal. And where the
+  network's name server gives a service's name a private address, what goes to
+  private addresses gets there ([private
+  networking](https://docs.cloud.google.com/run/docs/securing/private-networking)).
+- **A first plan says what the state does.** It has no address of a database
+  that it makes. Its configuration names the attribute that a text is taken
+  from, and that is read now.
+
+Not read: whether the two are in one network; whether the caller's subnetwork
+has Private Google Access; the network's firewall rules and its name server; and
+what a workload on Kubernetes sends.
+
+Rejected:
+
+- **`contradicted` for a caller that is in no network.** It would stop a plan
+  that is right, as above.
+- **A field of `cluster.toml` for it.** What a caller needs follows from what it
+  calls, and `cluster lower` writes it
+  ([ADR-0070](0070-placements-and-channel-strength.md) §2).
+
+Held by `cli/test/facts/networks.test.mjs` over the recorded documents.
+
 **Amendment (2026-11-19): who may call a target is compared too.** A provider
 enforces an edge with an access row: "this principal may invoke that
 service". The report already listed those rows. It now holds them beside the
@@ -1369,6 +1434,7 @@ own in.
 | §4 A variable that is a secret in one environment alone (`[[bundles.placements.secrets]]`, amendment of 2026-12-31) | built: lowered for Kubernetes, Knative and Cloud Run, and read by `cluster k8s` and `inspect --env`, through one function (`envSource`) |
 | §4 A variable held to what a document shows of it: its secret, wherever the name is taken from, an empty text, and the port that the platform sets (amendment of 2027-01-01) | built (`inspect --env`, `inspect --draft`); held over a state that the provider wrote in CI (`task smoke:lowered-cloud-run`) |
 | §4 Which Cloud Run service an address is of, in a plan made before the service is, and a project's ID and number (amendment of 2027-01-01) | built (`inspect`, `cli/lib/facts/cloud-run.mjs`), over recorded documents |
+| §4 Whether what a caller sends gets to an address that only a network reaches (amendment of 2027-01-02) | built for Cloud Run (`inspect`), over recorded documents |
 | §4 What a manifest starts its bundle with, held to `cluster.toml` (amendment of 2027-01-01) | built (`cluster k8s`), by the comparison `inspect --env` makes (`bundle-start.mjs`) |
 | §4 A secret of the gateway's host under compose, from compose's environment (amendment of 2026-12-09) | built: written `${VARIABLE:?…}` and named in the file's header; any other bundle's secret row is refused. Run against a real engine (`task smoke:compose-up-images`) |
 | §4 A run on this host reads a secret from the variable compose reads (amendment of 2026-12-19) | built: `task serve:local` reads it from its shell and stops without it; `task cluster:dev` stops at a row compose refuses and names each secret row of the gateway's host, which `wrangler dev` reads from `.env.local`, the one file the launcher names it (ADR-0042, amended 2026-12-22) |

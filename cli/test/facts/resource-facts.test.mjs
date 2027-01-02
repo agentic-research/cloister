@@ -1120,6 +1120,8 @@ const runService = (tf, name, containers, extra = {}) => [RUN, tf, {
 }];
 const runJob = (tf, name, containers) => [JOB, tf, { name, location: "us-central1", project: "example-project", template: [{ template: [{ containers, vpc_access: [{ egress: "ALL_TRAFFIC" }] }] }] }];
 const sectionResource = (report, title, name) => sectionOf(report, title).resources.find((r) => r.name === name);
+/** What a dial says of a service that is reached from inside its network alone. */
+const inside = { attr: "ingress", setting: "INGRESS_TRAFFIC_INTERNAL_ONLY", expose: "cluster" };
 
 test("nested blocks: containers, env, args and ports are read through lists of lists", () => {
   const { facts } = importFacts(docOf([
@@ -1180,12 +1182,12 @@ test("state: a service that holds another's address in its env or args dials it,
   ]));
   const report = buildReport(imported, CLUSTER);
   assert.deepEqual(sectionResource(report, "Cloud Run services", "workqueue").dials, [
-    { to: "reconciler", section: "Cloud Run services", by: "address", where: "env RECONCILER_URL" },
-    { to: "datastore", section: "Cloud Run services", by: "address", where: "args" },
+    { to: "reconciler", section: "Cloud Run services", by: "address", where: "env RECONCILER_URL", inside },
+    { to: "datastore", section: "Cloud Run services", by: "address", where: "args", inside },
   ]);
   assert.deepEqual(sectionResource(report, "Cloud Run services", "reconciler").dials, []);
   assert.deepEqual(sectionResource(report, "Cloud Run jobs", "sweep").dials, [
-    { to: "datastore", section: "Cloud Run services", by: "address", where: "env TARGET" },
+    { to: "datastore", section: "Cloud Run services", by: "address", where: "env TARGET", inside },
   ]);
   const text = renderReport(report);
   assert.match(text, / {2}workqueue {2}us-central1 {2}INGRESS_TRAFFIC_INTERNAL_ONLY\n {4}dials: reconciler {2}\(Cloud Run services; env RECONCILER_URL\)\n {4}dials: datastore {2}\(Cloud Run services; args\)\n/);
@@ -1287,9 +1289,9 @@ test("real plan: edges come from the configuration, by env var name, with the en
   // whole env SET sensitive for it. So no env row is read at all...
   assert.deepEqual(workqueue.withheld, ["env"]);
   // ...and the edge is still found, from what the configuration references.
-  assert.deepEqual(workqueue.dials, [{ to: "reconciler", section: "Cloud Run services", by: "configuration", where: "env RECONCILER_URL" }]);
+  assert.deepEqual(workqueue.dials, [{ to: "reconciler", section: "Cloud Run services", by: "configuration", where: "env RECONCILER_URL", inside }]);
   assert.deepEqual(sectionResource(report, "Cloud Run jobs", "sweep").dials, [
-    { to: "reconciler", section: "Cloud Run services", by: "configuration", where: "env TARGET" },
+    { to: "reconciler", section: "Cloud Run services", by: "configuration", where: "env TARGET", inside },
   ]);
   // The invoker row names the service by a reference that is known at plan time.
   assert.deepEqual(sectionResource(report, "Cloud Run services", "reconciler").access.map((a) => a.principal), [

@@ -1,81 +1,96 @@
 name: measure
-'on':
+on:
   push:
     branches:
-    - claude/measure-default-cluster
+      - claude/measure-default-cluster
 permissions:
   contents: read
 jobs:
-  record:
+  cloudrun:
+    name: cloudrun
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
-    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      with:
-        persist-credentials: false
-    - name: Setup Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: '22'
-    - name: tools
-      run: |
-        set -euo pipefail
-        mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
-        curl -fsSL --retry 3 --retry-all-errors -o tofu.zip "https://github.com/opentofu/opentofu/releases/download/v1.10.7/tofu_1.10.7_linux_amd64.zip"
-        echo "c79bb458e7d7fa08c44be98b373ab3434647598808fc2a75dc9338aef7432ae6  tofu.zip" | sha256sum -c -
-        unzip -q -o tofu.zip tofu -d bin
-        curl -fsSL --retry 3 --retry-all-errors -O https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_amd64.zip
-        curl -fsSL --retry 3 --retry-all-errors -O https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_SHA256SUMS
-        grep " terraform_1.17.3_linux_amd64.zip$" terraform_1.17.3_SHA256SUMS | sha256sum -c -
-        unzip -q -o terraform_1.17.3_linux_amd64.zip terraform -d bin
-        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - name: files
-      run: |
-        mkdir -p /tmp/files && base64 -d <<'END_OF_FILES' | tar -xz -C /tmp/files
-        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
-        eAAA
-        END_OF_FILES
-        ls -R /tmp/files | head -20
-    - name: record
-      shell: bash {0}
-      run: |
-        node /tmp/files/record.mjs /tmp/files 2>&1
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Install pnpm (the version package.json pins)
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          install: false
+          node-version-file: false
+      - name: Install Task
+        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+        with:
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install OpenTofu
+        uses: ./.github/actions/opentofu
+      - name: Lower a cluster for Cloud Run, apply it, and hold what is made to cluster.toml
+        run: task smoke:lowered-cloud-run
+  kind:
+    name: kind
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Install pnpm (the version package.json pins)
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
+      - name: Install Task
+        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+        with:
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Node dependencies
+        run: task deps:node
+      - name: Show the cluster tooling
+        run: |
+          kind version
+          kubectl version --client
+      - name: Lower, apply to kind, and observe the graph
+        run: task smoke:lowered-kind
+      - name: The same from a Terraform plan nobody edited (draft, lower, apply, observe)
+        run: task smoke:lowered-drafted
+  facts:
+    name: facts
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Install pnpm (the version package.json pins)
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          install: false
+          node-version-file: false
+      - name: Install Task
+        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+        with:
+          version: 3.55.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install OpenTofu
+        uses: ./.github/actions/opentofu
+      - name: Every vendored facts projection is rebuilt from the release it records
+        run: task facts:sources:check

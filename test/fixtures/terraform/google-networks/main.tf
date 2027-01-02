@@ -12,7 +12,7 @@ provider "google" {
 
 # Programs on Cloud Run that are given an address that takes only what comes by
 # a network, in each way that one of them may state what it sends by one
-# (ADR-0074 §4, amendment of 2027-01-01). Read by `cloister inspect` from the
+# (ADR-0074 §4, amendment of 2027-01-02). Read by `cloister inspect` from the
 # plan before any of it is made, and from the state once all of it is. Nothing
 # was asked of Google Cloud: it was applied to a program that answers as
 # Google's API does, which chose each address.

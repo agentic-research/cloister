@@ -31,3 +31,15 @@ test("a mapping's data source is projected from the provider's data sources, and
     assert.throws(() => projectSpec(providers(none), "1.2.3", mapping), new Error('the provider\'s schema has no "data.google_project"'));
   }
 });
+
+test("a block that a mapping asks of each row only whether it is there is projected, and one that it does not name is not", () => {
+  const text = { type: "string", sensitive: false };
+  const nested = (attributes, block_types) => ({ nesting_mode: "list", block: { attributes, block_types } });
+  const described = { block: { attributes: { name: text }, block_types: { network: nested({ egress: text }, { interfaces: nested({ subnetwork: text }), other: nested({ unread: text }) }) } } };
+  const providers = { provider_schemas: { "registry.opentofu.org/hashicorp/google": { resource_schemas: { google_service: described } } } };
+  const mapping = { provider: "hashicorp/google", types: { google_service: { name: "name", lists: [{ path: "network", read: ["egress"], present: ["interfaces"] }] } } };
+  const block = (attributes) => ({ sensitive: false, nesting_mode: "list", attributes });
+  assert.deepEqual(projectSpec(providers, "1.2.3", mapping).resources.google_service, {
+    attributes: { name: { sensitive: false, type: "string" }, network: block({ egress: { sensitive: false, type: "string" }, interfaces: block({ subnetwork: { sensitive: false, type: "string" } }) }) },
+  });
+});

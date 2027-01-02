@@ -2,7 +2,7 @@
 //
 // `inspect` and the network that a program on Cloud Run sends by, where it is
 // given an address that takes only what comes by one (ADR-0074 §4, amendment of
-// 2027-01-01). The plan is the first one of
+// 2027-01-02). The plan is the first one of
 // test/fixtures/terraform/google-networks/main.tf, and the state is the one
 // after its apply.
 //
@@ -23,9 +23,9 @@ import { named } from "../fixtures/parsed.mjs";
 const jsonIn = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 const recorded = (name) => jsonIn(`../../../test/fixtures/terraform/google-networks/${name}.show.json`);
 
-/** The report on `doc`, held to a cluster.toml that connects each program to what the document shows it is given. */
-async function reportOf(doc) {
-  const { toml } = draftCluster(importFacts(recorded("state")), { env: "prod", name: "networks" });
+/** The report on `doc`, held to a cluster.toml that connects each program to what `made`, the state after the apply, shows it is given. */
+async function reportOf(doc, made = recorded("state")) {
+  const { toml } = draftCluster(importFacts(made), { env: "prod", name: "networks" });
   return buildReport(importFacts(doc), await parseTomlToCluster(toml), { env: "prod" });
 }
 const calledIn = ({ to, cloudSql }) => cloudSql?.instance.split(":").at(-1) ?? to;
@@ -37,7 +37,6 @@ function connectionsIn(report) {
 }
 /** A resource's row in each part of a document that has it. */
 const plannedIn = (doc, address) => named((doc.planned_values ?? doc.values).root_module.resources, address.split(".")[1], "resources");
-const templateOf = (doc, name) => plannedIn(doc, `google_cloud_run_v2_service.${name}`).values.template[0];
 
 const nothing = (says) => (from) => `nothing "${from}" sends does (${says})`;
 const privately = (says) => (from) => `"${from}" sends by one only what goes to a private address (${says}): whether that address is private there is up to the network's name server`;
@@ -97,25 +96,29 @@ test("a program that is given an address which only a network reaches is said to
 test("one way to a database that needs no network is enough", async () => {
   const MADE = "google_sql_database_instance.made";
   const ofNone = async (doc) => connectionsIn(await reportOf(doc))["by-none"];
-  // Its public address, or its socket, beside its private one.
-  for (const value of ["203.0.113.8", "/cloudsql/example-project:us-central1:made"]) {
+  // Its public address, or its socket, before or after its private one.
+  for (const value of ["203.0.113.8", "/cloudsql/example-project:us-central1:made"]) for (const add of ["push", "unshift"]) {
     const doc = recorded("state");
     plannedIn(doc, MADE).values.public_ip_address = "203.0.113.8";
-    templateOf(doc, "by_none").containers[0].env.push({ name: "MADE_TOO", value });
+    const { values, sensitive_values } = plannedIn(doc, "google_cloud_run_v2_service.by_none");
+    values.template[0].containers[0].env[add]({ name: "MADE_TOO", value });
+    sensitive_values.template[0].containers[0].env[add]({});
     const found = await ofNone(doc);
-    assert.deepEqual([found.made, found.orders], [there, findingsOf(SENDS, () => "")["by-none"].orders], value);
+    assert.deepEqual([found.made, found.orders], [there, findingsOf(SENDS, () => "")["by-none"].orders], `${add} ${value}`);
   }
   // A first plan says which of its attributes each variable is taken from, or that it is taken from the whole of it.
-  for (const [references, expected] of [
-    [[`${MADE}.private_ip_address`, MADE], findingsOf(SENDS, () => "referenced by configuration in ")["by-none"].made],
-    [[`${MADE}.connection_name`, MADE], there],
-    [[`${MADE}.private_ip_address`, `${MADE}.public_ip_address`, MADE], there],
-    [[MADE], there],
+  const inside = [`${MADE}.private_ip_address`, MADE];
+  for (const [variables, expected] of [
+    [{ MADE_HOST: inside }, findingsOf(SENDS, () => "referenced by configuration in ")["by-none"].made],
+    [{ MADE_HOST: [`${MADE}.connection_name`, MADE] }, there],
+    [{ MADE_HOST: [`${MADE}.private_ip_address`, `${MADE}.public_ip_address`, MADE] }, there],
+    [{ MADE_HOST: [MADE] }, there],
+    [{ OPEN_URL: inside, MADE_HOST: [`${MADE}.connection_name`, MADE] }, there],
   ]) {
     const doc = recorded("plan");
     const { env } = named(doc.configuration.root_module.resources, "by_none", "resources").expressions.template[0].containers[0];
-    env.find((row) => row.name.constant_value === "MADE_HOST").value.references = references;
-    assert.equal((await ofNone(doc)).made, expected, JSON.stringify(references));
+    for (const [name, references] of Object.entries(variables)) env.find((row) => row.name.constant_value === name).value.references = references;
+    assert.equal((await ofNone(doc)).made, expected, JSON.stringify(variables));
   }
 });
 
@@ -138,8 +141,35 @@ test("where a document withholds what a program sends by a network, or has a set
   assert.deepEqual(await said(later), [unknown, unknown]);
   // It is in a network, whatever the setting says, and what goes to a private address goes by that.
   const other = recorded("state");
-  templateOf(other, "by_private").vpc_access[0].egress = "SOME_TRAFFIC";
+  plannedIn(other, "google_cloud_run_v2_service.by_private").values.template[0].vpc_access[0].egress = "SOME_TRAFFIC";
   assert.deepEqual(await said(other), [notKnown("its vpc_access egress is SOME_TRAFFIC, which the mapping does not sort")("by-private"), there]);
+});
+
+test("a service of the first API version is in a network by its connector or its interface, and says by a third annotation what it sends", async () => {
+  const [CONNECTOR, EGRESS] = ["run.googleapis.com/vpc-access-connector", "run.googleapis.com/vpc-access-egress"];
+  const other = `${OLDER}["${EGRESS}"] is some-traffic, which the mapping does not sort`;
+  for (const [annotations, expected] of [
+    [{ [CONNECTOR]: "inside", [EGRESS]: "all" }, null],
+    [{ [CONNECTOR]: "inside", [EGRESS]: "" }, SENDS["older-private"].store],
+    [{ [CONNECTOR]: "inside", [EGRESS]: "some-traffic" }, notKnown(other)],
+    [{ [EGRESS]: "all-traffic" }, OLDER_NONE],
+  ]) {
+    const doc = recorded("state");
+    plannedIn(doc, "google_cloud_run_service.older_private").values.template[0].metadata[0].annotations = annotations;
+    const wanted = findingsOf({ "older-private": { store: expected ?? there } }, () => "")["older-private"].store;
+    assert.equal(connectionsIn(await reportOf(doc))["older-private"].store, wanted, JSON.stringify(annotations));
+  }
+});
+
+test("a caller of a kind whose mapping reads no such setting is held to what it is given alone", async () => {
+  const doc = recorded("state");
+  const { uri } = plannedIn(doc, "google_cloud_run_v2_service.store").values;
+  const container = [{ name: "web", image: "registry.example/web:1", env: [{ name: "STORE_URL", value: uri, value_from: [] }] }];
+  doc.values.root_module.resources.push({
+    address: "kubernetes_deployment_v1.web", mode: "managed", type: "kubernetes_deployment_v1", name: "web", provider_name: "registry.opentofu.org/hashicorp/kubernetes",
+    values: { metadata: [{ name: "web", namespace: "shop" }], spec: [{ template: [{ spec: [{ container }] }] }] }, sensitive_values: {},
+  });
+  assert.deepEqual(connectionsIn(await reportOf(doc, doc)).web, { store: there });
 });
 
 test("a service whose setting these inputs do not state, or withhold, is not said to take only what comes by a network", async () => {
@@ -164,6 +194,7 @@ test("a mapping says what puts a workload in a network, and sorts each value of 
     return validateMapping(mapping, SPEC);
   };
   for (const type of [SERVICE, OLDER_SERVICE, INSTANCE]) assert.doesNotThrow(edited(type, () => {}));
+  assert.doesNotThrow(edited(INSTANCE, (r) => { delete r.cloudSql.private; }));
   const network = (type, edit) => edited(type, (report) => edit(report.bundle.network, report.bundle));
   const at = (type) => `mapping: ${type}.report bundle network`;
   for (const [type, edit, message] of [
@@ -173,6 +204,7 @@ test("a mapping says what puts a workload in a network, and sorts each value of 
     [SERVICE, (n) => { delete n.list; }, `${at(SERVICE)} needs a "list" the entry reads and an "egress" it reads from it`],
     [SERVICE, (n) => { n.egress = "tags"; }, `${at(SERVICE)} needs a "list" the entry reads and an "egress" it reads from it`],
     [SERVICE, (n) => { n.all = []; }, `${at(SERVICE)} needs "all" to be a list of values`],
+    [SERVICE, (n) => { n.all.push(""); }, `${at(SERVICE)} needs "all" to be a list of values`],
     [SERVICE, (n) => { n.private = "PRIVATE_RANGES_ONLY"; }, `${at(SERVICE)} needs "private" to be a list of values`],
     [SERVICE, (n) => { n.private.push("ALL_TRAFFIC"); }, `${at(SERVICE)} lists one value as both "all" and "private"`],
     [SERVICE, (n) => { n.default = "NONE"; }, `${at(SERVICE)} default "NONE" is in neither "all" nor "private"`],

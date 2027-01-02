@@ -615,7 +615,7 @@ function networkOf(fact, rule) {
   const at = map === undefined ? `${list} ${egress}` : `${map}["${egress}"]`;
   const hidden = map === undefined ? hiddenField(row, egress) : undefined;
   if (hidden) return { sends: "some", says: `its ${at} is ${hidden}` };
-  const value = typeof setting === "string" && setting !== "" ? setting : rule.default;
+  const value = setting || rule.default;
   const sends = rule.all.includes(value) ? "all" : rule.private.includes(value) ? "private" : "some";
   return { sends, says: `its ${at} is ${value === setting ? value : `not set, which is ${value}`}${sends === "some" ? ", which the mapping does not sort" : ""}` };
 }

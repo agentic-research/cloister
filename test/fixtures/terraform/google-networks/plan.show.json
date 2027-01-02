@@ -557,7 +557,7 @@
                   {
                     "egress": {
                       "references": [
-                        "var.hidden"
+                        "var.egress"
                       ]
                     },
                     "network_interfaces": [
@@ -614,38 +614,6 @@
             ]
           },
           "name": "by_later",
-          "type": "google_cloud_run_v2_service"
-        },
-        {
-          "address": "google_cloud_run_v2_service.by_no_block",
-          "expressions": {
-            "ingress": {},
-            "location": {},
-            "name": {},
-            "template": [
-              {
-                "containers": [
-                  {
-                    "env": [
-                      {
-                        "name": {
-                          "constant_value": "STORE_URL"
-                        },
-                        "value": {
-                          "references": [
-                            "google_cloud_run_v2_service.store.uri",
-                            "google_cloud_run_v2_service.store"
-                          ]
-                        }
-                      }
-                    ],
-                    "image": {}
-                  }
-                ]
-              }
-            ]
-          },
-          "name": "by_no_block",
           "type": "google_cloud_run_v2_service"
         },
         {
@@ -832,50 +800,6 @@
             ]
           },
           "name": "by_private",
-          "type": "google_cloud_run_v2_service"
-        },
-        {
-          "address": "google_cloud_run_v2_service.by_variable",
-          "expressions": {
-            "ingress": {},
-            "location": {},
-            "name": {},
-            "template": [
-              {
-                "containers": [
-                  {
-                    "env": [
-                      {
-                        "name": {
-                          "constant_value": "STORE_URL"
-                        },
-                        "value": {
-                          "references": [
-                            "google_cloud_run_v2_service.store.uri",
-                            "google_cloud_run_v2_service.store"
-                          ]
-                        }
-                      }
-                    ],
-                    "image": {}
-                  }
-                ],
-                "vpc_access": [
-                  {
-                    "egress": {
-                      "references": [
-                        "var.egress"
-                      ]
-                    },
-                    "network_interfaces": [
-                      {}
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          "name": "by_variable",
           "type": "google_cloud_run_v2_service"
         },
         {
@@ -1943,60 +1867,6 @@
           }
         },
         {
-          "address": "google_cloud_run_v2_service.by_no_block",
-          "mode": "managed",
-          "name": "by_no_block",
-          "provider_name": "registry.opentofu.org/hashicorp/google",
-          "sensitive_values": {
-            "template": [
-              {
-                "containers": [
-                  {
-                    "env": [
-                      {
-                        "value_source": []
-                      }
-                    ],
-                    "ports": [],
-                    "resources": []
-                  }
-                ],
-                "volumes": [],
-                "vpc_access": []
-              }
-            ],
-            "urls": []
-          },
-          "type": "google_cloud_run_v2_service",
-          "values": {
-            "ingress": "INGRESS_TRAFFIC_ALL",
-            "invoker_iam_disabled": null,
-            "location": "us-central1",
-            "name": "by-no-block",
-            "project": "example-project",
-            "template": [
-              {
-                "containers": [
-                  {
-                    "args": null,
-                    "command": null,
-                    "env": [
-                      {
-                        "name": "STORE_URL",
-                        "value_source": []
-                      }
-                    ],
-                    "image": "example.com/by-no-block:1",
-                    "name": null
-                  }
-                ],
-                "volumes": [],
-                "vpc_access": []
-              }
-            ]
-          }
-        },
-        {
           "address": "google_cloud_run_v2_service.by_none",
           "mode": "managed",
           "name": "by_none",
@@ -2181,74 +2051,6 @@
                   {
                     "connector": null,
                     "egress": "PRIVATE_RANGES_ONLY",
-                    "network_interfaces": [
-                      {}
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "address": "google_cloud_run_v2_service.by_variable",
-          "mode": "managed",
-          "name": "by_variable",
-          "provider_name": "registry.opentofu.org/hashicorp/google",
-          "sensitive_values": {
-            "template": [
-              {
-                "containers": [
-                  {
-                    "env": [
-                      {
-                        "value_source": []
-                      }
-                    ],
-                    "ports": [],
-                    "resources": []
-                  }
-                ],
-                "volumes": [],
-                "vpc_access": [
-                  {
-                    "network_interfaces": [
-                      {}
-                    ]
-                  }
-                ]
-              }
-            ],
-            "urls": []
-          },
-          "type": "google_cloud_run_v2_service",
-          "values": {
-            "ingress": "INGRESS_TRAFFIC_ALL",
-            "invoker_iam_disabled": null,
-            "location": "us-central1",
-            "name": "by-variable",
-            "project": "example-project",
-            "template": [
-              {
-                "containers": [
-                  {
-                    "args": null,
-                    "command": null,
-                    "env": [
-                      {
-                        "name": "STORE_URL",
-                        "value_source": []
-                      }
-                    ],
-                    "image": "example.com/by-variable:1",
-                    "name": null
-                  }
-                ],
-                "volumes": [],
-                "vpc_access": [
-                  {
-                    "connector": null,
-                    "egress": "ALL_TRAFFIC",
                     "network_interfaces": [
                       {}
                     ]
@@ -2971,38 +2773,6 @@
       "type": "google_cloud_run_v2_service"
     },
     {
-      "address": "google_cloud_run_v2_service.by_no_block",
-      "change": {
-        "after_unknown": {
-          "id": true,
-          "template": [
-            {
-              "containers": [
-                {
-                  "env": [
-                    {
-                      "value": true,
-                      "value_source": []
-                    }
-                  ],
-                  "ports": true,
-                  "resources": true
-                }
-              ],
-              "service_account": true,
-              "volumes": [],
-              "vpc_access": []
-            }
-          ],
-          "uri": true,
-          "urls": true
-        }
-      },
-      "mode": "managed",
-      "name": "by_no_block",
-      "type": "google_cloud_run_v2_service"
-    },
-    {
       "address": "google_cloud_run_v2_service.by_none",
       "change": {
         "after_unknown": {
@@ -3108,44 +2878,6 @@
       },
       "mode": "managed",
       "name": "by_private",
-      "type": "google_cloud_run_v2_service"
-    },
-    {
-      "address": "google_cloud_run_v2_service.by_variable",
-      "change": {
-        "after_unknown": {
-          "id": true,
-          "template": [
-            {
-              "containers": [
-                {
-                  "env": [
-                    {
-                      "value": true,
-                      "value_source": []
-                    }
-                  ],
-                  "ports": true,
-                  "resources": true
-                }
-              ],
-              "service_account": true,
-              "volumes": [],
-              "vpc_access": [
-                {
-                  "network_interfaces": [
-                    {}
-                  ]
-                }
-              ]
-            }
-          ],
-          "uri": true,
-          "urls": true
-        }
-      },
-      "mode": "managed",
-      "name": "by_variable",
       "type": "google_cloud_run_v2_service"
     },
     {

@@ -326,6 +326,10 @@ port = "sql"
   says that it wrote none, and the callers' files have the service's name and
   the address that Google predicts for it. Make the service first.
 
+One of yours that calls a service inside has to send the call by the network, as
+the written files do. `inspect` says where it does not ([whether a call gets
+there](../plan-checker.md#whether-a-call-gets-there)).
+
 ## What is not written yet
 
 A connection to a bundle that runs elsewhere; a `state`; a bundle that is a
