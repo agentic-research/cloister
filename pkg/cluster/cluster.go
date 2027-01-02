@@ -796,7 +796,7 @@ type BodyFieldSpec struct {
 	Path string `json:"path"`
 }
 
-// What answers a connection in one environment: a bundle's port, a Kubernetes Service cloister does not place, or a database that Cloud SQL runs.
+// What answers a connection in one environment: a bundle's port, or what cloister does not place: a Kubernetes Service, a database that Cloud SQL runs, or a service on Cloud Run.
 type ConnectionTarget struct {
 	// The environment, for example 'local'. Unique within a connection.
 	Env string `json:"env"`
@@ -808,6 +808,8 @@ type ConnectionTarget struct {
 	KubernetesService KubernetesServiceTarget `json:"kubernetesService"`
 	// A database that Cloud SQL runs, in place of bundle and port. Only a bundle placed cloudRun in this env may name one.
 	CloudSql CloudSqlTarget `json:"cloudSql"`
+	// A service on Cloud Run that cloister does not place, in place of bundle and port. Only a bundle placed cloudRun in this env may name one.
+	CloudRun CloudRunTarget `json:"cloudRun"`
 }
 
 // A Service in the cluster that is no bundle: its name, its namespace and the port a caller dials.
@@ -826,6 +828,16 @@ type CloudSqlTarget struct {
 	Instance string `json:"instance"`
 	// The port a caller dials, 1-65535: 5432 of PostgreSQL, 3306 of MySQL.
 	Port uint16 `json:"port"`
+}
+
+// A service on Cloud Run that cloister does not place: its name, its region and its project.
+type CloudRunTarget struct {
+	// The service's name.
+	Name string `json:"name"`
+	// The region it runs in, for example 'us-central1'.
+	Region string `json:"region"`
+	// The project it is in, by its ID or its number.
+	Project string `json:"project"`
 }
 
 // A CRD file, the environment it is for, and the kinds it replaces.

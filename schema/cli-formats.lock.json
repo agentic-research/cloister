@@ -2,8 +2,16 @@
   "$comment": "The format version of each JSON output the cloister CLI prints, and the shape it was recorded at (ADR-0077). Written by `node gen/cli-schema.mjs --bump <Output>`; checked by `task cli:schema:check`. Do not edit by hand.",
   "outputs": {
     "Graph": {
-      "formatVersion": "1.4",
+      "formatVersion": "1.5",
       "shape": {
+        "CloudRunRef": {
+          "fields": {
+            "name": "string",
+            "region": "string",
+            "projectNumber": "string",
+            "project": "string"
+          }
+        },
         "CloudSqlRef": {
           "fields": {
             "instance": "string",
@@ -47,7 +55,8 @@
             "why": "string",
             "role": "EdgeRole",
             "service": "ServiceRef",
-            "cloudSql": "CloudSqlRef"
+            "cloudSql": "CloudSqlRef",
+            "cloudRun": "CloudRunRef"
           }
         },
         "GraphElsewhere": {
@@ -89,7 +98,7 @@
       }
     },
     "InspectReport": {
-      "formatVersion": "1.11",
+      "formatVersion": "1.12",
       "shape": {
         "AccessApplication": {
           "fields": {
@@ -205,7 +214,8 @@
             "name": "string",
             "env": "string",
             "service": "ServiceRef",
-            "cloudSql": "CloudSqlRef"
+            "cloudSql": "CloudSqlRef",
+            "cloudRun": "CloudRunRef"
           }
         },
         "Dial": {
@@ -441,7 +451,8 @@
             "to": "string",
             "binding": "string",
             "service": "ServiceRef",
-            "cloudSql": "CloudSqlRef"
+            "cloudSql": "CloudSqlRef",
+            "cloudRun": "CloudRunRef"
           }
         },
         "WorkerBinding": {

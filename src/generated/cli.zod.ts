@@ -69,12 +69,32 @@ export interface CloudSqlRef {
   port: number;
 }
 
+/** A service on Cloud Run that cloister does not place, as a connection's target names it, or as an address of it does. Empty when there is none. */
+export const CloudRunRefSchema: z.ZodType<CloudRunRef> = z.lazy(() =>
+  z.object({
+    /** The service's name. */
+    name: z.string().default(""),
+    /** The region it runs in. */
+    region: z.string().default(""),
+    /** The number of its project; empty when neither cluster.toml nor the inputs show it. */
+    projectNumber: z.string().default(""),
+    /** The ID of its project; empty when neither cluster.toml nor the inputs show it. */
+    project: z.string().default(""),
+  }).strict());
+
+export interface CloudRunRef {
+  name: string;
+  region: string;
+  projectNumber: string;
+  project: string;
+}
+
 /** One edge: what carries it where it runs, and what holds it. */
 export const GraphEdgeSchema: z.ZodType<GraphEdge> = z.lazy(() =>
   z.object({
     /** The calling bundle. */
     from: z.string().default(""),
-    /** The bundle called; empty when the target is no bundle (service, cloudSql). */
+    /** The bundle called; empty when the target is no bundle (service, cloudSql, cloudRun). */
     to: z.string().default(""),
     /** How cluster.toml declares it. */
     declaredAs: EdgeDeclarationSchema.default("connection"),
@@ -96,6 +116,8 @@ export const GraphEdgeSchema: z.ZodType<GraphEdge> = z.lazy(() =>
     service: ServiceRefSchema,
     /** The database called, when the target is one that Cloud SQL runs. */
     cloudSql: CloudSqlRefSchema,
+    /** The service called, when the target is one on Cloud Run that cloister does not place. */
+    cloudRun: CloudRunRefSchema,
   }).strict());
 
 export interface GraphEdge {
@@ -111,6 +133,7 @@ export interface GraphEdge {
   role: EdgeRole;
   service: ServiceRef;
   cloudSql: CloudSqlRef;
+  cloudRun: CloudRunRef;
 }
 
 /** A connection with no target in this environment. */
@@ -212,7 +235,7 @@ export const WireRefSchema: z.ZodType<WireRef> = z.lazy(() =>
   z.object({
     /** The bundle with the env row. */
     from: z.string().default(""),
-    /** A bundle the connection targets; empty when the target is no bundle (service, cloudSql). */
+    /** A bundle the connection targets; empty when the target is no bundle (service, cloudSql, cloudRun). */
     to: z.string().default(""),
     /** The env row's name: the binding name a Worker reads. */
     binding: z.string().default(""),
@@ -220,6 +243,8 @@ export const WireRefSchema: z.ZodType<WireRef> = z.lazy(() =>
     service: ServiceRefSchema,
     /** The database the connection targets, when it is one that Cloud SQL runs. */
     cloudSql: CloudSqlRefSchema,
+    /** The service the connection targets, when it is one on Cloud Run that cloister does not place. */
+    cloudRun: CloudRunRefSchema,
   }).strict());
 
 export interface WireRef {
@@ -228,13 +253,14 @@ export interface WireRef {
   binding: string;
   service: ServiceRef;
   cloudSql: CloudSqlRef;
+  cloudRun: CloudRunRef;
 }
 
 /** A [[connections]] row's target in one environment. */
 export const ConnectionRefSchema: z.ZodType<ConnectionRef> = z.lazy(() =>
   z.object({
     from: z.string().default(""),
-    /** The bundle the connection targets; empty when it targets no bundle (service, cloudSql). */
+    /** The bundle the connection targets; empty when it targets no bundle (service, cloudSql, cloudRun). */
     to: z.string().default(""),
     /** The connection's name. */
     name: z.string().default(""),
@@ -244,6 +270,8 @@ export const ConnectionRefSchema: z.ZodType<ConnectionRef> = z.lazy(() =>
     service: ServiceRefSchema,
     /** The database the connection targets, when it is one that Cloud SQL runs. */
     cloudSql: CloudSqlRefSchema,
+    /** The service the connection targets, when it is one on Cloud Run that cloister does not place. */
+    cloudRun: CloudRunRefSchema,
   }).strict());
 
 export interface ConnectionRef {
@@ -253,6 +281,7 @@ export interface ConnectionRef {
   env: string;
   service: ServiceRef;
   cloudSql: CloudSqlRef;
+  cloudRun: CloudRunRef;
 }
 
 /** A declared connection, beside the access rows that admit its caller. */
@@ -325,24 +354,6 @@ export interface BindingRef {
   name: string;
   type: string;
   target: string;
-}
-
-/** A Cloud Run service, as an address of it gives it: <name>-<project number>.<region>.run.app. Empty when a dial is to anything else. */
-export const CloudRunRefSchema: z.ZodType<CloudRunRef> = z.lazy(() =>
-  z.object({
-    name: z.string().default(""),
-    region: z.string().default(""),
-    /** The number of its project. */
-    projectNumber: z.string().default(""),
-    /** The ID of its project; empty when the inputs do not show whose that number is. */
-    project: z.string().default(""),
-  }).strict());
-
-export interface CloudRunRef {
-  name: string;
-  region: string;
-  projectNumber: string;
-  project: string;
 }
 
 /** A dial the inputs show. */

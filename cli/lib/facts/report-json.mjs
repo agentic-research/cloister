@@ -13,7 +13,7 @@
 // or adds, fails there rather than reaching a consumer.
 
 import { isRecord } from "../../../src/wire/json-object.ts";
-import { NO_CLOUD_SQL, NO_SERVICE } from "../cluster/connections.mjs";
+import { NO_CLOUD_RUN, NO_CLOUD_SQL, NO_SERVICE } from "../cluster/connections.mjs";
 import { connectionNameOf } from "./cloud-sql.mjs";
 
 /**

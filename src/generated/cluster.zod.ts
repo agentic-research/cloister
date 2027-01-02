@@ -962,7 +962,7 @@ export interface BodyFieldSpec {
   path: string;
 }
 
-/** What answers a connection in one environment: a bundle's port, a Kubernetes Service cloister does not place, or a database that Cloud SQL runs. */
+/** What answers a connection in one environment: a bundle's port, or what cloister does not place: a Kubernetes Service, a database that Cloud SQL runs, or a service on Cloud Run. */
 export const ConnectionTargetSchema: z.ZodType<ConnectionTarget> = z.lazy(() =>
   z.object({
     /** The environment, for example 'local'. Unique within a connection. */
@@ -975,6 +975,8 @@ export const ConnectionTargetSchema: z.ZodType<ConnectionTarget> = z.lazy(() =>
     kubernetesService: KubernetesServiceTargetSchema.default({ "name": "", "namespace": "", "port": 0 }),
     /** A database that Cloud SQL runs, in place of bundle and port. Only a bundle placed cloudRun in this env may name one. */
     cloudSql: CloudSqlTargetSchema.default({ "instance": "", "port": 0 }),
+    /** A service on Cloud Run that cloister does not place, in place of bundle and port. Only a bundle placed cloudRun in this env may name one. */
+    cloudRun: CloudRunTargetSchema.default({ "name": "", "region": "", "project": "" }),
   }).strict());
 
 export interface ConnectionTarget {
@@ -983,6 +985,7 @@ export interface ConnectionTarget {
   port: string;
   kubernetesService: KubernetesServiceTarget;
   cloudSql: CloudSqlTarget;
+  cloudRun: CloudRunTarget;
 }
 
 /** A Service in the cluster that is no bundle: its name, its namespace and the port a caller dials. */
@@ -1014,6 +1017,23 @@ export const CloudSqlTargetSchema: z.ZodType<CloudSqlTarget> = z.lazy(() =>
 export interface CloudSqlTarget {
   instance: string;
   port: number;
+}
+
+/** A service on Cloud Run that cloister does not place: its name, its region and its project. */
+export const CloudRunTargetSchema: z.ZodType<CloudRunTarget> = z.lazy(() =>
+  z.object({
+    /** The service's name. */
+    name: z.string().default(""),
+    /** The region it runs in, for example 'us-central1'. */
+    region: z.string().default(""),
+    /** The project it is in, by its ID or its number. */
+    project: z.string().default(""),
+  }).strict());
+
+export interface CloudRunTarget {
+  name: string;
+  region: string;
+  project: string;
 }
 
 /** A CRD file, the environment it is for, and the kinds it replaces. */

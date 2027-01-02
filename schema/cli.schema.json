@@ -32,12 +32,24 @@
       "required": ["instance", "port"],
       "additionalProperties": false
     },
+    "CloudRunRef": {
+      "type": "object",
+      "description": "A service on Cloud Run that cloister does not place, as a connection's target names it, or as an address of it does. Empty when there is none.",
+      "properties": {
+        "name": { "type": "string", "description": "The service's name." },
+        "region": { "type": "string", "description": "The region it runs in." },
+        "projectNumber": { "type": "string", "description": "The number of its project; empty when neither cluster.toml nor the inputs show it." },
+        "project": { "type": "string", "description": "The ID of its project; empty when neither cluster.toml nor the inputs show it." }
+      },
+      "required": ["name", "region", "projectNumber", "project"],
+      "additionalProperties": false
+    },
     "GraphEdge": {
       "type": "object",
       "description": "One edge: what carries it where it runs, and what holds it.",
       "properties": {
         "from": { "type": "string", "description": "The calling bundle." },
-        "to": { "type": "string", "description": "The bundle called; empty when the target is no bundle (service, cloudSql)." },
+        "to": { "type": "string", "description": "The bundle called; empty when the target is no bundle (service, cloudSql, cloudRun)." },
         "declaredAs": { "$ref": "#/$defs/EdgeDeclaration", "description": "How cluster.toml declares it." },
         "name": { "type": "string", "description": "The connection's name." },
         "carrier": { "type": "string", "description": "What carries it where it runs, in a phrase." },
@@ -47,9 +59,10 @@
         "why": { "type": "string", "description": "The mechanism, or the absence of one, in a sentence." },
         "role": { "$ref": "#/$defs/EdgeRole", "description": "What the edge is, from the tiers of its two ends. Not declared, derived." },
         "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service called, when the target is one cloister does not place." },
-        "cloudSql": { "$ref": "#/$defs/CloudSqlRef", "description": "The database called, when the target is one that Cloud SQL runs." }
+        "cloudSql": { "$ref": "#/$defs/CloudSqlRef", "description": "The database called, when the target is one that Cloud SQL runs." },
+        "cloudRun": { "$ref": "#/$defs/CloudRunRef", "description": "The service called, when the target is one on Cloud Run that cloister does not place." }
       },
-      "required": ["from", "to", "declaredAs", "name", "carrier", "strength", "minStrength", "meetsMinimum", "why", "role", "service", "cloudSql"],
+      "required": ["from", "to", "declaredAs", "name", "carrier", "strength", "minStrength", "meetsMinimum", "why", "role", "service", "cloudSql", "cloudRun"],
       "additionalProperties": false
     },
     "GraphElsewhere": {
@@ -116,12 +129,13 @@
       "description": "A name a bundle reads through a connection: an env row bound to a connection, with one target the connection has.",
       "properties": {
         "from": { "type": "string", "description": "The bundle with the env row." },
-        "to": { "type": "string", "description": "A bundle the connection targets; empty when the target is no bundle (service, cloudSql)." },
+        "to": { "type": "string", "description": "A bundle the connection targets; empty when the target is no bundle (service, cloudSql, cloudRun)." },
         "binding": { "type": "string", "description": "The env row's name: the binding name a Worker reads." },
         "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service the connection targets, when it is one cloister does not place." },
-        "cloudSql": { "$ref": "#/$defs/CloudSqlRef", "description": "The database the connection targets, when it is one that Cloud SQL runs." }
+        "cloudSql": { "$ref": "#/$defs/CloudSqlRef", "description": "The database the connection targets, when it is one that Cloud SQL runs." },
+        "cloudRun": { "$ref": "#/$defs/CloudRunRef", "description": "The service the connection targets, when it is one on Cloud Run that cloister does not place." }
       },
-      "required": ["from", "to", "binding", "service", "cloudSql"],
+      "required": ["from", "to", "binding", "service", "cloudSql", "cloudRun"],
       "additionalProperties": false
     },
     "ConnectionRef": {
@@ -129,13 +143,14 @@
       "description": "A [[connections]] row's target in one environment.",
       "properties": {
         "from": { "type": "string" },
-        "to": { "type": "string", "description": "The bundle the connection targets; empty when it targets no bundle (service, cloudSql)." },
+        "to": { "type": "string", "description": "The bundle the connection targets; empty when it targets no bundle (service, cloudSql, cloudRun)." },
         "name": { "type": "string", "description": "The connection's name." },
         "env": { "type": "string", "description": "The environment of the target." },
         "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service the connection targets, when it is one cloister does not place." },
-        "cloudSql": { "$ref": "#/$defs/CloudSqlRef", "description": "The database the connection targets, when it is one that Cloud SQL runs." }
+        "cloudSql": { "$ref": "#/$defs/CloudSqlRef", "description": "The database the connection targets, when it is one that Cloud SQL runs." },
+        "cloudRun": { "$ref": "#/$defs/CloudRunRef", "description": "The service the connection targets, when it is one on Cloud Run that cloister does not place." }
       },
-      "required": ["from", "to", "name", "env", "service", "cloudSql"],
+      "required": ["from", "to", "name", "env", "service", "cloudSql", "cloudRun"],
       "additionalProperties": false
     },
     "AccessRef": {
@@ -184,18 +199,6 @@
         "target": { "type": "string", "description": "What it names, where the inputs state it." }
       },
       "required": ["from", "name", "type", "target"],
-      "additionalProperties": false
-    },
-    "CloudRunRef": {
-      "type": "object",
-      "description": "A Cloud Run service, as an address of it gives it: <name>-<project number>.<region>.run.app. Empty when a dial is to anything else.",
-      "properties": {
-        "name": { "type": "string" },
-        "region": { "type": "string" },
-        "projectNumber": { "type": "string", "description": "The number of its project." },
-        "project": { "type": "string", "description": "The ID of its project; empty when the inputs do not show whose that number is." }
-      },
-      "required": ["name", "region", "projectNumber", "project"],
       "additionalProperties": false
     },
     "DialRef": {
