@@ -33,6 +33,9 @@ import { wranglerConfigSchema } from "../fixtures/wrangler-config-schema.mjs";
 // inherited them staged this test's file into the repository being pushed
 // (cloister-10804d).
 const GIT_CLEAN = withoutRepositoryVariables();
+const CHECKOUT = fileURLToPath(new URL("../../../", import.meta.url));
+/** Every recorded plan and state. */
+const RECORDED = execFileSync("git", ["-C", CHECKOUT, "ls-files", "--", "*.show.json"], { env: GIT_CLEAN, encoding: "utf8" }).split("\n").filter(Boolean);
 
 const FIXTURE = fileURLToPath(new URL("../../../test/fixtures/terraform/cloudflare-state.show.json", import.meta.url));
 const WRANGLER_FIXTURE = fileURLToPath(new URL("../../../test/fixtures/terraform/wrangler.toml", import.meta.url));
@@ -1431,11 +1434,9 @@ test("a draft from the real plan parses, and compared with that plan every edge 
 });
 
 test("a draft of each recorded document is taken by the parser, its document contradicts nothing of it, and a call it has no connection for is in its notes", async () => {
-  const root = fileURLToPath(new URL("../../../", import.meta.url));
-  const recorded = execFileSync("git", ["-C", root, "ls-files", "--", "*.show.json"], { env: GIT_CLEAN, encoding: "utf8" }).split("\n").filter(Boolean);
-  assert.ok(recorded.length >= 20, `found ${recorded.length}`);
-  for (const file of recorded) {
-    const doc = JSON.parse(readFileSync(join(root, file), "utf8"));
+  assert.ok(RECORDED.length >= 20, `found ${RECORDED.length}`);
+  for (const file of RECORDED) {
+    const doc = JSON.parse(readFileSync(join(CHECKOUT, file), "utf8"));
     const { toml, notes } = draftOf(doc);
     const { findings } = buildReport(importFacts(doc), await parseTomlToCluster(toml), { env: "prod" });
     assert.deepEqual(findings.filter((f) => f.kind === "contradicted"), [], file);
@@ -1464,9 +1465,35 @@ test("a draft says what the inputs did not show, and never prints a value", () =
   // the plan knows its ports only after apply: Cloud Run sets them.
   assert.ok(draft.notes.some((n) => n === '"workqueue": env API_TOKEN is not drafted: its value is taken from var.api_token, and these inputs do not show it'));
   assert.ok(draft.notes.some((n) => /^"workqueue": the plan knows its ports only after apply\. Where its configuration sets none, the provider does, and 8080 \("http1"\) is this provider's default: it was assumed, not read\. A `dynamic` ports block/.test(n)), draft.notes.join("\n"));
-  for (const note of draft.notes) assert.ok(draft.toml.includes(`#   - ${note}`), `note missing from the draft's header: ${note}`);
   assert.ok(!draft.toml.includes("FIXTURE-SENSITIVE-VALUE"));
   assert.match(draft.toml, /^# DRAFT\. Written by `cloister inspect --draft` from a rendered plan\./);
+});
+
+test("a draft's header has each of its notes, and says once what holds of several bundles, with the name of each", () => {
+  const listed = ({ toml }) => toml.split("\n").filter((line) => line.startsWith("#   - ")).map((line) => line.slice("#   - ".length));
+  assert.equal(listed(draftOf(googlePlan()))[0], '"reconciler", "workqueue", and "sweep", each: its cpu limit and memory limit are known only after apply and were not read, so neither is drafted');
+  for (const file of RECORDED) {
+    const draft = draftOf(JSON.parse(readFileSync(join(CHECKOUT, file), "utf8")));
+    const lines = listed(draft);
+    const notes = draft.notes.map((note) => /^(?:"(?<of>[^"]+)": )?(?<text>.*)$/.exec(note).groups);
+    assert.equal(lines.length, new Set(notes.map(({ text }) => text)).size, file);
+    for (const { of, text } of notes) {
+      const [line, ...more] = lines.filter((one) => one === text || one.endsWith(`: ${text}`));
+      assert.deepEqual(more, [], `${file}: ${text}`);
+      assert.ok(of === undefined ? line === text : line.slice(0, -text.length).includes(`"${of}"`), `${file}: ${of}: ${text}`);
+    }
+  }
+  // Two ports that repeat another are the same note twice, of one bundle.
+  const doc = JSON.parse(readFileSync(join(CHECKOUT, "test/fixtures/terraform/kubernetes-plan.show.json"), "utf8"));
+  const server = doc.planned_values.root_module.resources.find(({ type, values }) => type.startsWith("kubernetes_deployment") && values.metadata[0].name === "server");
+  for (const given of [server.values, server.sensitive_values, doc.resource_changes.find(({ address }) => address === server.address).change.after_unknown]) {
+    const [container] = given.spec[0].template[0].spec[0].container;
+    container.port = [0, 1, 2].map(() => container.port[0]);
+  }
+  const repeated = draftOf(doc);
+  const REPEATS = '"server": port 8080 ("http") repeats a name or number already drafted; it is not drafted';
+  assert.deepEqual([repeated.notes, listed(repeated)].map((all) => all.filter((note) => note.includes("repeats")).length), [2, 1]);
+  assert.ok(listed(repeated).includes(REPEATS));
 });
 
 test("an edge to something that is not a workload is noted, not drafted", () => {
