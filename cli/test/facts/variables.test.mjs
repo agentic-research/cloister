@@ -377,6 +377,8 @@ function draftOf(doc) {
   const env = Object.fromEntries(structuredClone(parseToml(toml)).bundles.map((b) => [b.name, Object.fromEntries((b.external.env ?? []).map(({ name, ...row }) => [name, row]))]));
   return { env, notes: (bundle) => notes.filter((note) => note.startsWith(`"${bundle}": env `)).map((note) => note.slice(bundle.length + 4)) };
 }
+/** The variables of a bundle that a draft's notes say are not drafted. */
+const leftOut = (notes, bundle) => notes.flatMap((note) => note.match(new RegExp(`^"${bundle}": env (.+) (?:is|are) not drafted`))?.[1].split(/, and |, | and /) ?? []);
 const HERE = 'Where another environment names it otherwise, a [[bundles.placements.secrets]] row on the placement there says how';
 const COPIED = "these inputs show its value and not how it is written, so whether it is the same in every environment is not known";
 
@@ -394,12 +396,11 @@ test("a draft names the secret each variable is read from, and says of which one
   });
   const notes = plan.notes("orders");
   assert.ok(notes.includes(`env FROM_VAR, FROM_LOCAL, and FROM_SECRET_ID are each drafted with the name and key its secret has in "prod". ${HERE}`), notes.join("\n"));
-  for (const [name, why] of [
-    ["FROM_ID", "it reads a secret whose name is taken from google_secret_manager_secret.db, and is known only after apply"],
-    ["EMPTY_VAR", "it is taken from var.empty, which may differ by environment"],
-    ["NULL", "the configuration writes no value for it, and it is empty here, so whether it is the same in every environment is not known"],
-    ["ALONE", "the configuration writes no value for it, and it is empty here, so whether it is the same in every environment is not known"],
-  ]) assert.ok(notes.includes(`env ${name} is not drafted: ${why}`), `${name}: ${notes.join("\n")}`);
+  for (const left of [
+    "env FROM_ID and FROM_NAME are not drafted. Of each: it reads a secret whose name is taken from google_secret_manager_secret.db, and is known only after apply",
+    "env EMPTY_VAR is not drafted: it is taken from var.empty, which may differ by environment",
+    "env NULL and ALONE are not drafted. Of each: the configuration writes no value for it, and it is empty here, so whether it is the same in every environment is not known",
+  ]) assert.ok(notes.includes(left), `${left}\n${notes.join("\n")}`);
   // A name that a service gives another project's secret stands for it, and is not the secret's, so which one it is may differ too.
   assert.deepEqual(plan.env.first.ALIASED, secret("projects/other-project/secrets/literal-pin", "latest"));
   assert.ok(plan.notes("first").includes(`env ALIASED and FROM_VAR are each drafted with the name and key its secret has in "prod". ${HERE}`), plan.notes("first").join("\n"));
@@ -409,8 +410,7 @@ test("a draft names the secret each variable is read from, and says of which one
   assert.ok(draftOf(versioned).notes("orders").some((note) => note.startsWith("env LITERAL, FROM_VAR, FROM_LOCAL, and FROM_SECRET_ID are each drafted with")));
   assert.deepEqual(plan.notes("either"), [`env PERHAPS is drafted with the name and key its secret has in "prod". ${HERE}`]);
   assert.deepEqual([plan.env.app, plan.notes("app")], [{ DB_PASSWORD: secret("orders-db", "latest") }, [
-    `env EMPTY is not drafted: ${COPIED}`,
-    `env LEVEL is not drafted: ${COPIED}`,
+    `env EMPTY and LEVEL are not drafted. Of each: ${COPIED}`,
     `env DB_PASSWORD is drafted with the name and key its secret has in "prod". ${HERE}`,
   ]]);
 
@@ -446,7 +446,7 @@ test("a draft checks clean against the document it came from: what it does not d
     const { toml, notes } = drafted(document());
     for (const { kind, value } of check(document(), await parseTomlToCluster(toml)).findings) {
       assert.notEqual(kind, "contradicted", JSON.stringify(value));
-      if (kind === "undeclared") assert.ok(notes.some((note) => note.startsWith(`"${value.bundle}": env ${value.name} is not drafted: `)), `${value.bundle} ${value.name}`);
+      if (kind === "undeclared") assert.ok(leftOut(notes, value.bundle).includes(value.name), `${value.bundle} ${value.name}`);
     }
   }
 });

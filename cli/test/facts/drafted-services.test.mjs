@@ -94,8 +94,8 @@ test("where a plan does not give the whole of a service's name, the note says wh
     `web → ${label("store")} ${by("STORE_URL")} is not drafted: it may be "store", and these inputs do not give its project. If it is, declare a connection to "store", and name it where the program is given the address`,
     ASSUMED("web", '"books", "first", "prices", "quotes", and "rates"'),
     ASSUMED("nightly", '"books" and "rates"'),
-    `"web": env LATER_URL is not drafted: it is taken from ${DATA}.later, which these inputs do not resolve`,
-    `"web": env STORE_URL is not drafted: it is taken from ${DATA}.store, which these inputs do not resolve`,
+    `"web": env LATER_URL is not drafted: its value is taken from ${DATA}.later, and is known only after apply`,
+    `"web": env STORE_URL is not drafted: its value is taken from ${DATA}.store, and is known only after apply`,
     // What is taken of it is no address.
     `"web": env BOOKS_IMAGE is not drafted: it is taken from ${DATA}.books, which may differ by environment`,
   ]);
@@ -114,7 +114,7 @@ test("where a plan does not give the whole of a service's name, the note says wh
   rowIn(whole, `${DATA}.later`).values.project = ours;
   const more = drafted(whole);
   assert.deepEqual(reachedBy(more, "web").later, service("later", ours));
-  assert.ok(more.notes.includes(`"web": env LATER_URL is not drafted: it is taken from ${DATA}.later, which these inputs do not resolve. Where it has the address of "later", cluster.toml has \${CLOISTER_CONNECTION_URL_later}`), more.notes.join("\n"));
+  assert.ok(more.notes.includes(`"web": env LATER_URL is not drafted: its value is taken from ${DATA}.later, and is known only after apply. Where it has the address of "later", cluster.toml has \${CLOISTER_CONNECTION_URL_later}`), more.notes.join("\n"));
   // And with less, each part that is not there is named.
   const less = firstPlan();
   const { values } = rowIn(less, `${DATA}.later`);

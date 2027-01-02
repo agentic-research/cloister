@@ -23,8 +23,9 @@
 //   longer text, or of what no          (drafted-texts.mjs), for that reason.
 //   workload here is
 //   a secret reference                → a `secret` reference. Never a value.
-//   anything else (a variable, or a   → not drafted, and named at the top.
-//   value no configuration writes)
+//   anything else (a variable, or a   → not drafted, and named at the top. Where
+//   value no configuration writes)      `withValues` asks for it, the text that
+//                                       the inputs show, and named there too.
 //
 // What the inputs did not show is said, at the top of the draft. A draft that
 // stayed quiet about an unresolved variable or an unread resource type would
@@ -111,7 +112,7 @@ export class DraftChoiceError extends Error {}
 
 /**
  * @param {{facts: Array, skipped: Record<string, number>, kind: string|null}} imported
- * @param {{env: string, name?: string, local?: string, localKind?: string, containers?: Map<string, string>, bundles?: Map<string, string>}} options `env` names
+ * @param {{env: string, name?: string, local?: string, localKind?: string, containers?: Map<string, string>, bundles?: Map<string, string>, withValues?: boolean}} options `env` names
  *   the environment the inputs describe. `local` names a second environment:
  *   each bundle also gets a placement there (`localKind`: "kubernetes", the
  *   default, or "knative"), with a manifest path that `cloister cluster lower`
@@ -121,9 +122,11 @@ export class DraftChoiceError extends Error {}
  *   workload, the bundle it is drafted as, where that is not the workload's
  *   own name. The workload's name is then what the bundle is called in `env`,
  *   written as `name` on that placement row (amendment of 2026-12-04).
+ *   `withValues` also drafts each env value that the inputs show and do not
+ *   show to be the same in every environment (§7, amendment of 2027-01-02).
  * @returns {{toml: string, bundles: number, connections: number, notes: string[]}}
  */
-export function draftCluster(imported, { env, name = "drafted", local, localKind = "kubernetes", containers: chosen = new Map(), bundles: given = new Map() }) {
+export function draftCluster(imported, { env, name = "drafted", local, localKind = "kubernetes", containers: chosen = new Map(), bundles: given = new Map(), withValues = false }) {
   if (!["kubernetes", "knative"].includes(localKind)) throw new Error(`--local-kind "${localKind}" is not one of kubernetes, knative`);
   if (local !== undefined && local === env) throw new Error(`--local and --env are both "${env}"; a second placement needs a second environment`);
   const unnamed = clusterNameProblem(name);
@@ -444,6 +447,9 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
   // What each is started with, once the connections exist: an address is drafted by the name of one.
   const projects = projectsIn(imported.facts);
   let named = false;
+  // Whether a value is drafted as it is here, and whether one is shown and left out.
+  let keepsValues = false;
+  let leavesValues = false;
   for (const w of drafted.values()) {
     const bundleName = nameOf(w.name);
     const { external } = bundleNamed(bundleName);
@@ -470,6 +476,14 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     // what is assumed of the names of any.
     const namedHere = [];
     const assumed = new Set();
+    // The variables drafted with the text they have here, and the ones left out, by why.
+    const textHere = [];
+    const leftOut = new Map();
+    const leave = (name, why) => leftOut.set(why, [...(leftOut.get(why) ?? []), name]);
+    const asItIs = (name, text) => {
+      rows.push({ name, value: texts.declared(text, `env ${name}`) });
+      textHere.push(name);
+    };
     for (const entry of run.env ?? []) {
       const where = `env ${entry.name}`;
       const text = run.shown.rows.get(entry.name)?.text;
@@ -485,7 +499,7 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
           rows.push({ name: entry.name, value: texts.declared(text, where) });
         } else if (drawn && urlOf(drawn.appProtocol, "") === "") {
           // An operator's own mapping may sort a port into such a protocol.
-          notes.push(`"${bundleName}": env ${entry.name} is not drafted: it is the address of "${called(entry.to)}", and ${noUrlForm(drawn)}`);
+          leave(entry.name, `it is the address of "${called(entry.to)}", and ${noUrlForm(drawn)}`);
         } else if (drawn) {
           // A literal address shows what follows it. One taken from another
           // resource does not: the configuration records the reference, and
@@ -493,8 +507,11 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
           const known = typeof entry.path === "string";
           rows.push({ name: entry.name, connection: called(entry.to), ...(known && entry.path !== "" ? { path: entry.path } : {}) });
           if (!known) notes.push(`"${bundleName}": env ${entry.name} is the address of "${called(entry.to)}". If the inputs append a path to it, add \`path = "..."\` to that row`);
+        } else if (withValues && text !== undefined) {
+          asItIs(entry.name, text);
         } else {
-          notes.push(`"${bundleName}": env ${entry.name} is not drafted: it is the address of "${called(entry.to)}" (${entry.section}), which has no drafted connection to bind it to`);
+          leavesValues ||= text !== undefined;
+          leave(entry.name, `it is the address of "${called(entry.to)}" (${entry.section}), which has no drafted connection to bind it to`);
         }
       } else if (entry.kind === "secret") {
         rows.push({ name: entry.name, secret: run.secrets?.called(entry.secret) ?? entry.secret, ...(entry.version ? { secretKey: entry.version } : {}) });
@@ -506,23 +523,27 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
       } else if (alone !== undefined && alone.end === text.length) {
         // Wherever it is taken from, it is an address and nothing else.
         rows.push({ name: entry.name, value: texts.declared(text, where) });
+      } else if (withValues && text !== undefined) {
+        asItIs(entry.name, text);
       } else {
-        const why = entry.why
-          ?? (entry.withheld ? `its value is ${entry.withheld} and was not read`
-            : entry.inObject ? `its value is written in an object that takes values from ${entry.from.length ? entry.from.join(", ") : "something these inputs do not show"}, and the configuration does not say which of them, if any, it came from`
-              : `it is taken from ${entry.from.length ? entry.from.join(", ") : "something the configuration does not name"}, which these inputs do not resolve`);
+        leavesValues ||= text !== undefined;
         const addresses = new Set(tokens.map(({ form, connection }) => `The address of "${connection}" in its text is ${connectionToken(form, connection)} in cluster.toml`));
         // Taken from a database or a service whose address these inputs do not show.
-        for (const address of text === undefined ? entry.from ?? [] : []) {
+        for (const address of text === undefined ? entry.from : []) {
           const fact = imported.facts.find((f) => f.address === address);
           const [instance, service] = [instanceOf(fact), cloudRunOf(fact, projects)];
           const to = instance ? connectionToInstance(instance) : service && connectionToService(service);
           if (to) addresses.add(`Where it has the ${instance ? "host" : "address"} of "${to.name}", cluster.toml has ${connectionToken(instance ? "HOST" : "URL", to.name)}`);
         }
-        notes.push(`"${bundleName}": env ${entry.name} is not drafted: ${[why, ...addresses].join(". ")}`);
+        leave(entry.name, [entry.why, ...addresses].join(". "));
       }
     }
     if (rows.length) external.env = rows;
+    for (const [why, names] of leftOut) notes.push(`"${bundleName}": env ${LIST.format(names)} ${names.length === 1 ? "is not drafted" : "are not drafted. Of each"}: ${why}`);
+    if (textHere.length) {
+      keepsValues = true;
+      notes.push(`"${bundleName}": env ${LIST.format(textHere)} ${textHere.length === 1 ? "is" : "are each"} drafted with the text it has in "${env}". These inputs do not show that it is the same in every environment: check it`);
+    }
     if (namedHere.length) {
       notes.push(`"${bundleName}": env ${LIST.format(namedHere)} ${namedHere.length === 1 ? "is" : "are each"} drafted with the name and key its secret has in "${env}". ` +
         "Where another environment names it otherwise, a [[bundles.placements.secrets]] row on the placement there says how");
@@ -554,6 +575,11 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     "# Nor do they say which programs need root, so none is drafted as one: write",
     "# needsRoot = true there in each that changes a file's owner, or goes on as another user.",
     ...(named ? ["# ${CLOISTER_CONNECTION_…} stands for an address, and each environment has its own (ADR-0078 §5)."] : []),
+    ...(keepsValues ? [
+      `# --with-values: where a note says so, an env value is as "${env}" has it. It may be`,
+      "# a secret that the inputs do not mark as one: read each before you commit it.",
+    ] : []),
+    ...(leavesValues ? [`# --with-values also drafts each env value that the inputs show, as "${env}" has it.`] : []),
     ...(local ? [`# Next: \`cloister cluster lower --env ${local}\` writes each bundle's manifest for "${local}".`] : []),
     ...(notes.length ? ["#", "# Read these first:", ...notes.map((n) => `#   - ${n}`)] : ["#", "# Nothing in the inputs was left out."]),
     "",

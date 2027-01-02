@@ -230,18 +230,26 @@ test("an address of a workload that is not drafted stays the text it is", async 
   assert.deepEqual(draft.notes, [`in its args is the address of "server", which it has no drafted connection to. ${AS_IT_IS}`]);
 });
 
-test("a text that is taken from elsewhere is drafted where it is an address and nothing else, and its note says what stands for one it holds", async () => {
+test("a text that is taken from elsewhere is drafted where it is an address and nothing else, its note says what stands for one it holds, and --with-values writes that in it", async () => {
   const platform = PLATFORMS["Cloud Run"];
   const host = platform.host("server");
   const from = "var.peer";
-  const draft = await drafted(planOf(platform, {
+  const plan = planOf(platform, {
     server: {},
     caller: { env: { PEER: { text: `${host}:443`, from }, HOST: { text: host, from }, DSN: { text: `app@tcp(${host}:443)/shop`, from }, QUERY: { text: `peer=${host}:443`, from }, SLOT: { text: `${host}:443/7`, from }, BOTH: { text: `${host}:443,${host},${host}`, from }, LEVEL: { text: "info", from } } },
-  }));
+  });
+  const draft = await drafted(plan);
   assert.deepEqual([draft.row("PEER").value, draft.row("HOST").value], [AT("ADDR"), AT("HOST")]);
-  const NOT = (name) => `"caller": env ${name} is not drafted: it is taken from var.peer, which may differ by environment`;
+  const WHY = "it is taken from var.peer, which may differ by environment";
   const IS = (form) => `The address of "server" in its text is ${AT(form)} in cluster.toml`;
-  assert.deepEqual(draft.every.filter((note) => note.includes("is not drafted")), [`${NOT("DSN")}. ${IS("ADDR")}`, `${NOT("QUERY")}. ${IS("ADDR")}`, `${NOT("SLOT")}. ${IS("ADDR")}`, `${NOT("BOTH")}. ${IS("ADDR")}. ${IS("HOST")}`, NOT("LEVEL")]);
+  assert.deepEqual(draft.every.filter((note) => note.includes("not drafted")), [
+    `"caller": env DSN, QUERY, and SLOT are not drafted. Of each: ${WHY}. ${IS("ADDR")}`,
+    `"caller": env BOTH is not drafted: ${WHY}. ${IS("ADDR")}. ${IS("HOST")}`,
+    `"caller": env LEVEL is not drafted: ${WHY}`,
+  ]);
+  const kept = await drafted(plan, { withValues: true });
+  for (const [name, value] of [["PEER", AT("ADDR")], ["DSN", `app@tcp(${AT("ADDR")})/shop`], ["QUERY", `peer=${AT("ADDR")}`], ["SLOT", `${AT("ADDR")}/7`], ["BOTH", `${AT("ADDR")},${AT("HOST")},${AT("HOST")}`], ["LEVEL", "info"]]) assert.equal(kept.row(name).value, value, name);
+  assert.deepEqual([kept.every.filter((note) => note.includes("not drafted")), kept.other], [[], []]);
 });
 
 test("a connection to a bundle of several ports is drafted to the first, and the draft says that which one is dialled was not read, as where one port is dialled at two numbers", async () => {
