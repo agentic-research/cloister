@@ -10,9 +10,8 @@
 # needsRoot = true there in each that changes a file's owner, or goes on as another user.
 #
 # Read these first:
-#   - "caller": its cpu limit and memory limit are known only after apply and were not read, so neither is drafted
+#   - "caller" and "probe", each: its cpu limit and memory limit are known only after apply and were not read, so neither is drafted
 #   - "server": port 8080 is named "http", and its protocol (art.http) is taken from that name. A port name is free text here, so check it
-#   - "probe": its cpu limit and memory limit are known only after apply and were not read, so neither is drafted
 
 [metadata]
 name = "plan-check"
