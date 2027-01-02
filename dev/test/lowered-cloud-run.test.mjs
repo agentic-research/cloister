@@ -194,9 +194,12 @@ test("a module that makes what cluster.toml declares differs in nothing", async 
   const { google, refusals } = await applied(t, cluster);
   assert.deepEqual({ refusals, refused: google.refused, differs: differences(cluster, ENV, google) }, { refusals: {}, refused: [], differs: [] });
   assert.equal(google.asked.length, Object.keys(asApplied()).length);
-  // Another's project goes by its number as well.
-  const byNumber = await clusterOf(t, (doc) => { doc.connections.find((c) => c.name === "rates").targets[1].cloudRun.project = "210987654321"; });
-  assert.deepEqual(differences(byNumber, ENV, google), []);
+  // Another's project goes by its number as well, and its service is in a region of its own.
+  const calling = (change) => clusterOf(t, (doc) => { Object.assign(doc.connections.find((c) => c.name === "rates").targets[1].cloudRun, change); });
+  assert.deepEqual(differences(await calling({ project: "210987654321" }), ENV, google), []);
+  const inEurope = await calling({ region: "europe-west1" });
+  const asked = await applied(t, inEurope, ({ store }) => { containerOf(store).env[3].value = "https://rates-210987654321.europe-west1.run.app"; });
+  assert.deepEqual(differences(inEurope, ENV, asked.google), []);
 });
 
 const DIGEST = IMAGE.split("@")[1];

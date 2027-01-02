@@ -427,13 +427,13 @@ export function cloudRunWorkload(bundle, { bundles, connections, env, lock = {},
         : []),
       ...comesTo(others.length
         ? [
-          `cluster.toml does not say from where ${services(others)} may be reached. One whose ingress is`, "internal takes only what comes by a network that it counts as its own. A call of such a one needs",
-          'a vpc_access here, with egress = "ALL_TRAFFIC" and a subnetwork of that network:', INGRESS,
+          `cluster.toml does not say from where ${services(others)} may be reached. One whose ingress is`, "internal takes only what comes by a network that it counts as its own. So a call of such a one has",
+          'to leave by that network, through a vpc_access with egress = "ALL_TRAFFIC" and a subnetwork of it:', INGRESS,
         ]
         : []),
       ...comesTo(callsOutside(bundle)
         ? inward.length ? ["It calls hosts outside (outside = \"any\"), and all that it sends leaves by that subnetwork, so its", "network needs a way out, such as a Cloud NAT gateway."] : []
-        : [`Nothing here keeps its program from hosts outside, and cluster.toml does not say that it calls any${others.length ? " other" : ""}`, "(ADR-0078 §10)."]),
+        : ["Nothing here keeps its program from hosts outside, and cluster.toml does not say that it calls any", `${others.length ? "other " : ""}(ADR-0078 §10).`]),
       ...(needsRoot(bundle)
         ? ["It needs root (needsRoot), and it starts as the user that its image names: one that names another", "user than root does not have it there (ADR-0078 §11)."]
         : ["It starts as the user that its image names. Nothing here takes root's rights from an image that", "names none (ADR-0078 §11)."]),

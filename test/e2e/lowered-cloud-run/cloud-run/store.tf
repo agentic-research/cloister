@@ -29,12 +29,12 @@
 # A service that anyone may call asks for none.
 #
 # cluster.toml does not say from where the service "rates" may be reached. One whose ingress is
-# internal takes only what comes by a network that it counts as its own. A call of such a one needs
-# a vpc_access here, with egress = "ALL_TRAFFIC" and a subnetwork of that network:
+# internal takes only what comes by a network that it counts as its own. So a call of such a one has
+# to leave by that network, through a vpc_access with egress = "ALL_TRAFFIC" and a subnetwork of it:
 # https://docs.cloud.google.com/run/docs/securing/ingress
 #
-# Nothing here keeps its program from hosts outside, and cluster.toml does not say that it calls any other
-# (ADR-0078 §10).
+# Nothing here keeps its program from hosts outside, and cluster.toml does not say that it calls any
+# other (ADR-0078 §10).
 #
 # It starts as the user that its image names. Nothing here takes root's rights from an image that
 # names none (ADR-0078 §11).

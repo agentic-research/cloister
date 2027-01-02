@@ -104,3 +104,135 @@ jobs:
           done
         done
         echo "== done"
+  guide:
+    name: guide
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      with:
+        persist-credentials: false
+    - name: Setup Node
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: '22'
+    - name: Install pnpm (the version package.json pins)
+      uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      with:
+        install: false
+        node-version-file: false
+    - name: Install Task
+      uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
+      with:
+        version: 3.55.0
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Install Node dependencies
+      run: pnpm install --frozen-lockfile
+    - name: Install OpenTofu
+      uses: ./.github/actions/opentofu
+    - name: The guide
+      shell: bash {0}
+      run: |
+        # docs/deployment/cloud-run.md, by the letter, with the database and the other team's service of their own sections: its blocks as files, and each command it gives.
+        set +e -u
+        HERE=$PWD
+        cat > "$RUNNER_TEMP/blocks.mjs" <<'EOF'
+        import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const [root, dir] = process.argv.slice(2);
+        const { codeBlocks } = await import(pathToFileURL(`${root}/lint/lib/markdown.mjs`));
+        const page = readFileSync(`${root}/docs/deployment/cloud-run.md`, "utf8");
+        // What a reader puts in place of the page's own project.
+        const mine = (text) => text.replaceAll("your-project", () => "example-project");
+        const [cluster, , connection, variable, , call, address] = codeBlocks(page, "toml").map(mine);
+        const [module, databases] = codeBlocks(page, "hcl").map(mine);
+        const project = process.argv[4];
+        const theirs = 'project = "other-project"';
+        if (call.split(theirs).length !== 2) throw new Error("the other team's project is not where it was");
+        // As a reader adds them: the variable beside the bundle's other one, the connection at the end.
+        const after = 'secretKey = "password"\n';
+        if (cluster.split(after).length !== 2) throw new Error("where the variable goes is not clear");
+        mkdirSync(`${dir}/cloud-run`, { recursive: true });
+        writeFileSync(`${dir}/cluster.toml`, `${cluster.replace(after, () => `${after}\n${variable}\n\n${address}\n`)}\n\n${connection}\n\n${call.replace(theirs, () => `project = "${project}"`)}\n`);
+        writeFileSync(`${dir}/cloud-run/main.tf`, `${module}\n\n${databases}\n`);
+        console.log(codeBlocks(page, "sh").join("\n----\n"));
+        EOF
+        cat > "$RUNNER_TEMP/stand.mjs" <<'EOF'
+        import { writeFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const [root, at, ...instances] = process.argv.slice(2);
+        const { HOSTS, standIn } = await import(pathToFileURL(`${root}/dev/google-stand-in.mjs`));
+        const { testAuthority } = await import(pathToFileURL(`${root}/lint/lib/x509.mjs`));
+        const authority = testAuthority("guide");
+        writeFileSync(`${at}/authority.pem`, authority.certificate);
+        const google = await standIn(authority.issue([...HOSTS]), { databases: instances.map((instance) => ({ instance, address: "10.20.0.3" })) });
+        writeFileSync(`${at}/url`, google.url);
+        process.on("SIGTERM", async () => {
+          writeFileSync(`${at}/looked`, google.asked.map(({ method, path, status }) => `${status} ${method} ${path}\n`).join(""));
+          for (const { method, path, status, body } of google.asked) if (method === "POST" || status !== 200) console.log(status, method, path, JSON.stringify(body));
+          console.log("refused", JSON.stringify(google.refused));
+          await google.close();
+          process.exit(0);
+        });
+        EOF
+        mkdir -p "$RUNNER_TEMP/bin"
+        printf '#!/bin/sh\nexec node %s/bin/cloister.mjs "$@"\n' "$HERE" > "$RUNNER_TEMP/bin/cloister"
+        chmod +x "$RUNNER_TEMP/bin/cloister"
+        V=1.17.3
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_linux_amd64.zip"
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/sums" "https://releases.hashicorp.com/terraform/${V}/terraform_${V}_SHA256SUMS"
+        (cd "$RUNNER_TEMP" && grep "terraform_${V}_linux_amd64.zip" sums | sha256sum -c -) || exit 1
+        unzip -q -o "$RUNNER_TEMP/terraform_${V}_linux_amd64.zip" terraform -d "$RUNNER_TEMP/real"
+        stand() { # <dir> [<instance>…]: starts the stand-in, and sets what reaches it
+          node "$RUNNER_TEMP/stand.mjs" "$HERE" "$@" > "$1/asked" 2>&1 & STAND=$!
+          for _ in $(seq 1 50); do [ -s "$1/url" ] && break; sleep 0.2; done
+          HTTPS_PROXY="$(cat "$1/url")"; SSL_CERT_FILE="$1/authority.pem"; GOOGLE_OAUTH_ACCESS_TOKEN=placeholder; CHECKPOINT_DISABLE=1
+          export HTTPS_PROXY SSL_CERT_FILE GOOGLE_OAUTH_ACCESS_TOKEN CHECKPOINT_DISABLE
+        }
+        for tool in tofu terraform; do
+          echo "== the guide with $tool"
+          W="$RUNNER_TEMP/guide-$tool"; mkdir -p "$W/shop" "$W/bin"
+          node "$RUNNER_TEMP/blocks.mjs" "$HERE" "$W/shop" other-project > "$W/commands"
+          if [ "$tool" = tofu ]; then ln -sf "$(command -v tofu)" "$W/bin/terraform"; else ln -sf "$RUNNER_TEMP/real/terraform" "$W/bin/terraform"; fi
+          ( cd "$W/shop"
+            export PATH="$W/bin:$RUNNER_TEMP/bin:$PATH"
+            terraform version | head -1
+            cloister cluster lower --env prod; echo "lower exit $?"
+            cd cloud-run && ls
+            terraform init -input=false -no-color > "$W/init" 2>&1; echo "init exit $?"; grep -i "installed\|installing\|error" "$W/init"
+            stand "$W" example-project:us-central1:orders
+            export TF_VAR_subnetwork=projects/example-project/regions/us-central1/subnetworks/apps
+            terraform fmt -check -diff -no-color; echo "fmt exit $?"
+            terraform validate -no-color; echo "validate exit $?"
+            terraform plan -out plan.out -no-color > "$W/plan" 2>&1; echo "plan exit $?"; grep -E "^Plan:|Error|Warning|No changes" "$W/plan"
+            terraform show -json plan.out > plan.json; echo "show exit $?"
+            cloister inspect --terraform plan.json --dir .. --env prod \
+              --fail-on undeclared,contradicted; echo "inspect exit $?"
+            terraform apply -no-color plan.out > "$W/apply" 2>&1; echo "apply exit $?"; grep -E "^Apply|Error|Warning" "$W/apply"
+            terraform plan -no-color -detailed-exitcode > "$W/again" 2>&1; echo "a second plan exit $?"; grep -E "^Plan:|Error|No changes" "$W/again"
+            terraform show -json > state.json; cloister inspect --terraform state.json --dir .. --env prod --fail-on undeclared,contradicted; echo "inspect of the state exit $?"
+            kill -TERM "$STAND"; wait "$STAND"
+          )
+          echo "== asked by $tool"; cat "$W/asked"
+          echo "== by the number with $tool"
+          N="$RUNNER_TEMP/number-$tool"; mkdir -p "$N/shop"
+          node "$RUNNER_TEMP/blocks.mjs" "$HERE" "$N/shop" 210987654321 > /dev/null
+          ( cd "$N/shop"
+            export PATH="$W/bin:$RUNNER_TEMP/bin:$PATH"
+            cloister cluster lower --env prod; echo "lower exit $?"
+            grep -n "google_project\|RATES_URL\|run.app\|from the owner" cloud-run/*.tf
+            cd cloud-run
+            terraform init -input=false -no-color > "$N/init" 2>&1; echo "init exit $?"
+            stand "$N" example-project:us-central1:orders
+            export TF_VAR_subnetwork=projects/example-project/regions/us-central1/subnetworks/apps
+            terraform plan -out plan.out -no-color > "$N/plan" 2>&1; echo "plan exit $?"; grep -E "^Plan:|Error|Warning|No changes" "$N/plan"
+            terraform show -json plan.out > plan.json
+            cloister inspect --terraform plan.json --dir .. --env prod --fail-on undeclared,contradicted | grep "rates\|RATES"; echo "inspect exit ${PIPESTATUS[0]}"
+            kill -TERM "$STAND"; wait "$STAND"
+          )
+          echo "== projects asked for by the number with $tool"; cat "$N/asked"; grep -c "v1/projects/other-project\|v1/projects/210987654321" "$N/looked"
+        done
+        echo "== the page's commands"; cat "$RUNNER_TEMP/guide-tofu/commands"
+
+        for tool in tofu terraform; do echo "== looked up by $tool, by the ID"; sort "$RUNNER_TEMP/guide-$tool/looked" | uniq -c | grep "v1/projects"; done
+        echo "== done"

@@ -107,10 +107,10 @@ test("each header asks for what its file uses, and the example's main.tf gives t
 /** The blocks of the guide, in the order it has them. */
 function guide() {
   const page = readFileSync(new URL("../../../docs/deployment/cloud-run.md", import.meta.url), "utf8");
-  const [cluster, onKind, connection, variable, databaseOnKind, ...others] = codeBlocks(page, "toml");
+  const [cluster, onKind, connection, variable, databaseOnKind, call, address, standIn, ...others] = codeBlocks(page, "toml");
   const [module, databases, ...more] = codeBlocks(page, "hcl");
   assert.deepEqual([others, more], [[], []], "a block that no test here reads");
-  return { cluster, onKind, connection, variable, databaseOnKind, module, databases };
+  return { cluster, onKind, connection, variable, databaseOnKind, call, address, standIn, module, databases };
 }
 
 test("the guide's cluster is lowered as the page has it, for Cloud Run and for kind, and its module declares what those files ask for", async (t) => {
@@ -150,6 +150,30 @@ test("the guide's database is given to its bundle as the page has it, on Cloud R
   assert.deepEqual(written, ["kind/orders.yaml", "kind/postgres.yaml"]);
   const { spec } = objectsIn(readFileSync(join(root, written[0]), "utf8")).find((o) => o.kind === "Deployment").spec.template;
   assert.equal(spec.containers[0].env.find((row) => row.name === "DB_HOST").value, "postgres.postgres.svc.cluster.local");
+});
+
+test("the guide's call to another team's service is written as the page has it, by its project's number on Cloud Run and to a bundle on kind", async (t) => {
+  const { cluster, onKind, call, address, standIn, module } = guide();
+  const root = testDirectory(t, "emit-cloud-run-guide-");
+  const withCall = editToml(cluster, (doc) => {
+    bundleIn(doc, "orders").external.env.push(...parseToml(address).bundles.external.env);
+    doc.connections.push(...parseToml(call).connections);
+  });
+  writeFileSync(join(root, "cluster.toml"), withCall);
+  const files = await loweredIn(root);
+  // It asks the module for nothing more.
+  assert.deepEqual(givenIn(readTerraform(module)), askedFor(files));
+  assert.equal(variables(containerIn(files.orders)).RATES_URL, `https://${elsewhere("rates", "orders_other-project")}`);
+
+  writeFileSync(join(root, "cluster.toml"), editToml(withCall, (doc) => {
+    bundleIn(doc, "orders").placements.push(...parseToml(onKind).bundles.placements);
+    doc.bundles.push(bundleIn(parseToml(TOML), "rates"));
+    doc.connections.at(-1).targets.push(...parseToml(standIn).connections.targets);
+  }));
+  const { written } = await lowerDir({ root, env: "local" });
+  assert.deepEqual(written, ["kind/orders.yaml", "kind/rates.yaml"]);
+  const { spec } = objectsIn(readFileSync(join(root, written[0]), "utf8")).find((o) => o.kind === "Deployment").spec.template;
+  assert.equal(spec.containers[0].env.find((row) => row.name === "RATES_URL").value, "http://rates.rates.svc.cluster.local:8080");
 });
 
 test("the example holds every awkward string a program can be given, and each text in it is written as cluster.toml declares it", async (t) => {
@@ -286,12 +310,13 @@ test("a program is given the address of a service that cloister does not place b
 
   const { sweep, orders, web } = await lowered(t, (doc) => {
     const call = (from, name, cloudRun, appProtocol = "art.http") => doc.connections.push({ name, from, appProtocol, targets: [{ env: "prod", cloudRun: { region: "us-central1", ...cloudRun } }] });
-    // Two services of one project, and one of a project whose ID has a domain in it.
+    // Two services of one project, and one of a project whose ID has a domain in
+    // it, by a connection that has a name of its own.
     call("sweep", "rates", { name: "rates", project: "other-project" });
     call("sweep", "quotes", { name: "quotes", project: "other-project", region: "europe-west1" }, "art.grpc");
-    call("sweep", "books", { name: "books", project: "example.com:shop" });
+    call("sweep", "library", { name: "books", project: "example.com:shop" });
     bundleIn(doc, "sweep").external.env = [
-      { name: "RATES", connection: "rates", path: "/v1" }, { name: "QUOTES", value: "${CLOISTER_CONNECTION_ADDR_quotes}" }, { name: "BOOKS", value: "${CLOISTER_CONNECTION_HOST_books}" },
+      { name: "RATES", connection: "rates", path: "/v1" }, { name: "QUOTES", value: "${CLOISTER_CONNECTION_ADDR_quotes}" }, { name: "BOOKS", value: "${CLOISTER_CONNECTION_HOST_library}" },
     ];
     // One that no text has the host of needs no number.
     call("orders", "rates", { name: "rates", project: "other-project" });
@@ -322,8 +347,8 @@ test("nothing is granted on a service that cloister does not place, and the head
   assert.deepEqual(sends(store), ['account\'s with each call of the service "rates":', "A service that anyone may call asks for none."]);
   assert.deepEqual(sends(prices), ['account\'s with each call of "stock" and the service "rates":', "A service that anyone may call asks for none."]);
   assert.deepEqual(sends(stock), ['account\'s with each call of "prices":', ""]);
-  const network = /^cluster\.toml does not say from where the service "rates" may be reached\. One whose ingress is\ninternal takes only what comes by a network that it counts as its own\. A call of such a one needs\na vpc_access here, with egress = "ALL_TRAFFIC" and a subnetwork of that network:\nhttps:\/\/docs\.cloud\.google\.com\/run\/docs\/securing\/ingress$/m;
-  const nowhere = /^Nothing here keeps its program from hosts outside, and cluster\.toml does not say that it calls any other\n\(ADR-0078 §10\)\.$/m;
+  const network = /^cluster\.toml does not say from where the service "rates" may be reached\. One whose ingress is\ninternal takes only what comes by a network that it counts as its own\. So a call of such a one has\nto leave by that network, through a vpc_access with egress = "ALL_TRAFFIC" and a subnetwork of it:\nhttps:\/\/docs\.cloud\.google\.com\/run\/docs\/securing\/ingress$/m;
+  const nowhere = /^Nothing here keeps its program from hosts outside, and cluster\.toml does not say that it calls any\nother \(ADR-0078 §10\)\.$/m;
   for (const file of [store, prices]) for (const said of [network, nowhere]) assert.match(headerOf(file), said);
   for (const said of [network, nowhere]) assert.doesNotMatch(headerOf(stock), said);
   // It may be anyone's network, so none is written for it.
@@ -552,7 +577,7 @@ test("every field that a bundle may declare is written, said in the header, or r
       doc.connections = doc.connections.filter((c) => c.from !== "sweep");
     }, /^resource "google_cloud_run_v2_job" "store" \{$/m),
     outside: async () => {
-      const open = /^# Nothing here keeps its program from hosts outside, and cluster\.toml does not say that it calls any other\n# \(ADR-0078 §10\)\.$/m;
+      const open = /^# Nothing here keeps its program from hosts outside, and cluster\.toml does not say that it calls any\n# other \(ADR-0078 §10\)\.$/m;
       assert.match(await text(), open);
       assert.doesNotMatch(await text(store((own) => { own.outside = "any"; })), open);
     },
