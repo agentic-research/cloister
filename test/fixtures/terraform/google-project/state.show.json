@@ -22,7 +22,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": [
@@ -58,7 +59,8 @@
                   }
                 ],
                 "service_account": "",
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "uri": "https://ping-h4sh3dname-uc.a.run.app",
@@ -87,7 +89,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": [
@@ -123,7 +126,8 @@
                   }
                 ],
                 "service_account": "",
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "uri": "https://pong-h4sh3dname-uc.a.run.app",

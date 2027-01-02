@@ -560,7 +560,7 @@ export function importResource(resource, entry, references, expressions) {
   const sites = {};
   for (const attr of Object.keys(kept)) {
     const found = references?.[SITES]?.[attr];
-    if (Array.isArray(found) && found.length) sites[attr] = found.map(({ address, where }) => ({ address, where }));
+    if (Array.isArray(found) && found.length) sites[attr] = found;
   }
   if (Object.keys(sites).length) attrs.referenceSites = sites;
   // What the configuration says about each row of a list the mapping names

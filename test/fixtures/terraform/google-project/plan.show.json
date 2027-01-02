@@ -101,7 +101,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": []
@@ -128,7 +129,8 @@
                     "name": null
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ]
           }
@@ -152,7 +154,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": []
@@ -179,7 +182,8 @@
                     "name": null
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ]
           }
@@ -220,7 +224,8 @@
                 }
               ],
               "service_account": true,
-              "volumes": []
+              "volumes": [],
+              "vpc_access": []
             }
           ],
           "uri": true,
@@ -252,7 +257,8 @@
                 }
               ],
               "service_account": true,
-              "volumes": []
+              "volumes": [],
+              "vpc_access": []
             }
           ],
           "uri": true,

@@ -32,6 +32,8 @@ export function mappedPaths(entry, { held = false } = {}) {
     for (const field of list.read ?? []) paths.push(`${list.path}.${field}`);
     // A map on each row (a container's resource limits), read whole.
     for (const field of list.maps ?? []) paths.push(`${list.path}.${field}`);
+    // A block of each row whose being there is what is read.
+    for (const field of list.present ?? []) paths.push(`${list.path}.${field}`);
   }
   // A configured field is a path through nested blocks below the list.
   for (const list of entry.configLists ?? []) for (const field of list.fields ?? []) paths.push(`${list.path}.${field}`);

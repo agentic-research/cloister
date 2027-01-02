@@ -47,8 +47,11 @@ function reads(resource) {
   if (!entry) return undefined;
   const fields = (lists, keys) => (lists ?? []).flatMap((list) => keys.flatMap((key) => (list[key] ?? []).map((field) => `${list.path}.${field}`)));
   const values = [
-    ...["name", "read", "ids", "strings", "maps", "present"].flatMap((key) => entry[key] ?? []),
+    ...["name", "read", "ids", "strings", "maps"].flatMap((key) => entry[key] ?? []),
     ...fields(entry.lists, ["read", "strings", "maps"]),
+    // Of a block that is asked only whether it is there, nothing in it is read:
+    // no field of it has this path, so it is kept empty.
+    ...[...(entry.present ?? []), ...fields(entry.lists, ["present"])].map((path) => `${path}.`),
   ];
   const object = SHIPPED.mappings.map((mapping) => heldObject(mapping, resource.type)).find(Boolean);
   if (object) {

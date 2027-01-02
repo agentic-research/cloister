@@ -1237,6 +1237,41 @@
                   },
                   "nesting_mode": "list",
                   "sensitive": false
+                },
+                "vpc_access": {
+                  "attributes": {
+                    "connector": {
+                      "sensitive": false,
+                      "type": "string"
+                    },
+                    "egress": {
+                      "sensitive": false,
+                      "type": "string"
+                    },
+                    "network_interfaces": {
+                      "attributes": {
+                        "network": {
+                          "sensitive": false,
+                          "type": "string"
+                        },
+                        "subnetwork": {
+                          "sensitive": false,
+                          "type": "string"
+                        },
+                        "tags": {
+                          "sensitive": false,
+                          "type": [
+                            "list",
+                            "string"
+                          ]
+                        }
+                      },
+                      "nesting_mode": "list",
+                      "sensitive": false
+                    }
+                  },
+                  "nesting_mode": "list",
+                  "sensitive": false
                 }
               },
               "nesting_mode": "list",
@@ -1720,6 +1755,41 @@
                 "name": {
                   "sensitive": false,
                   "type": "string"
+                }
+              },
+              "nesting_mode": "list",
+              "sensitive": false
+            },
+            "vpc_access": {
+              "attributes": {
+                "connector": {
+                  "sensitive": false,
+                  "type": "string"
+                },
+                "egress": {
+                  "sensitive": false,
+                  "type": "string"
+                },
+                "network_interfaces": {
+                  "attributes": {
+                    "network": {
+                      "sensitive": false,
+                      "type": "string"
+                    },
+                    "subnetwork": {
+                      "sensitive": false,
+                      "type": "string"
+                    },
+                    "tags": {
+                      "sensitive": false,
+                      "type": [
+                        "list",
+                        "string"
+                      ]
+                    }
+                  },
+                  "nesting_mode": "list",
+                  "sensitive": false
                 }
               },
               "nesting_mode": "list",

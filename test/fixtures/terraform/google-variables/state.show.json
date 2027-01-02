@@ -14,6 +14,9 @@
                 "annotations": {}
               }
             ],
+            "status": [
+              {}
+            ],
             "template": [
               {
                 "metadata": [
@@ -80,6 +83,11 @@
             ],
             "name": "first",
             "project": "example-project",
+            "status": [
+              {
+                "url": "https://first-h4sh3dname-uc.a.run.app"
+              }
+            ],
             "template": [
               {
                 "metadata": [
@@ -173,6 +181,9 @@
                 "annotations": {}
               }
             ],
+            "status": [
+              {}
+            ],
             "template": [
               {
                 "metadata": [],
@@ -211,6 +222,11 @@
             ],
             "name": "plain",
             "project": "example-project",
+            "status": [
+              {
+                "url": "https://plain-h4sh3dname-uc.a.run.app"
+              }
+            ],
             "template": [
               {
                 "metadata": [],
@@ -279,7 +295,8 @@
                         "resources": []
                       }
                     ],
-                    "volumes": []
+                    "volumes": [],
+                    "vpc_access": []
                   }
                 ]
               }
@@ -327,7 +344,8 @@
                       }
                     ],
                     "service_account": "",
-                    "volumes": []
+                    "volumes": [],
+                    "vpc_access": []
                   }
                 ]
               }
@@ -374,7 +392,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": [
@@ -443,7 +462,8 @@
                   }
                 ],
                 "service_account": "",
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "uri": "https://each-h4sh3dname-uc.a.run.app",
@@ -478,7 +498,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": [
@@ -523,7 +544,8 @@
                   }
                 ],
                 "service_account": "",
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "uri": "https://either-h4sh3dname-uc.a.run.app",
@@ -548,7 +570,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": [
@@ -598,7 +621,8 @@
                   }
                 ],
                 "service_account": "",
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "uri": "https://hidden-h4sh3dname-uc.a.run.app",
@@ -729,7 +753,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": [
@@ -925,7 +950,8 @@
                   }
                 ],
                 "service_account": "",
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "uri": "https://orders-h4sh3dname-uc.a.run.app",
@@ -966,7 +992,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": [
@@ -1021,7 +1048,8 @@
                   }
                 ],
                 "service_account": "",
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "uri": "https://app-h4sh3dname-uc.a.run.app",

@@ -12,7 +12,8 @@
         { "path": "template.containers.env", "read": ["name", "value", "value_source.secret_key_ref.secret", "value_source.secret_key_ref.version"], "present": ["value_source"] },
         { "path": "template.containers.ports", "read": ["name", "container_port"] },
         { "path": "template.containers.resources", "maps": ["limits"] },
-        { "path": "template.volumes.cloud_sql_instance", "strings": ["instances"] }
+        { "path": "template.volumes.cloud_sql_instance", "strings": ["instances"] },
+        { "path": "template.vpc_access", "read": ["connector", "egress"], "present": ["network_interfaces"] }
       ],
       "configLists": [{ "path": "template.containers.env", "fields": ["name", "value", "value_source.secret_key_ref.secret", "value_source.secret_key_ref.version"] }],
       "report": {
@@ -46,7 +47,8 @@
             "unsorted": {
               "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER": "it is reached from outside only through an external load balancer, and cloister reads no load balancer"
             }
-          }
+          },
+          "network": { "list": "vpc_access", "egress": "egress", "all": ["ALL_TRAFFIC"], "private": ["PRIVATE_RANGES_ONLY"], "default": "PRIVATE_RANGES_ONLY" }
         }
       }
     },
@@ -115,6 +117,11 @@
             "unsorted": {
               "internal-and-cloud-load-balancing": "it is reached from outside only through an external load balancer, and cloister reads no load balancer"
             }
+          },
+          "network": {
+            "map": "template.metadata.annotations",
+            "keys": ["run.googleapis.com/vpc-access-connector", "run.googleapis.com/network-interfaces"],
+            "egress": "run.googleapis.com/vpc-access-egress", "all": ["all-traffic", "all"], "private": ["private-ranges-only"], "default": "private-ranges-only"
           }
         }
       }
@@ -179,7 +186,8 @@
         { "path": "template.template.containers.env", "read": ["name", "value", "value_source.secret_key_ref.secret", "value_source.secret_key_ref.version"], "present": ["value_source"] },
         { "path": "template.template.containers.ports", "read": ["name", "container_port"] },
         { "path": "template.template.containers.resources", "maps": ["limits"] },
-        { "path": "template.template.volumes.cloud_sql_instance", "strings": ["instances"] }
+        { "path": "template.template.volumes.cloud_sql_instance", "strings": ["instances"] },
+        { "path": "template.template.vpc_access", "read": ["connector", "egress"], "present": ["network_interfaces"] }
       ],
       "configLists": [{ "path": "template.template.containers.env", "fields": ["name", "value", "value_source.secret_key_ref.secret", "value_source.secret_key_ref.version"] }],
       "report": {
@@ -200,7 +208,8 @@
           "args": { "list": "containers", "strings": "args" },
           "command": { "list": "containers", "strings": "command" },
           "limits": { "list": "resources", "map": "limits" },
-          "env": { "configured": "env", "name": "name", "value": "value", "from": "value_source", "secret": "value_source.secret_key_ref.secret", "secretVersion": "value_source.secret_key_ref.version", "secretManager": { "project": "project" }, "only": true, "platform": ["CLOUD_RUN_JOB", "CLOUD_RUN_EXECUTION", "CLOUD_RUN_TASK_INDEX", "CLOUD_RUN_TASK_ATTEMPT", "CLOUD_RUN_TASK_COUNT"] }
+          "env": { "configured": "env", "name": "name", "value": "value", "from": "value_source", "secret": "value_source.secret_key_ref.secret", "secretVersion": "value_source.secret_key_ref.version", "secretManager": { "project": "project" }, "only": true, "platform": ["CLOUD_RUN_JOB", "CLOUD_RUN_EXECUTION", "CLOUD_RUN_TASK_INDEX", "CLOUD_RUN_TASK_ATTEMPT", "CLOUD_RUN_TASK_COUNT"] },
+          "network": { "list": "vpc_access", "egress": "egress", "all": ["ALL_TRAFFIC"], "private": ["PRIVATE_RANGES_ONLY"], "default": "PRIVATE_RANGES_ONLY" }
         }
       }
     },
@@ -246,6 +255,7 @@
           "project": "project",
           "region": "region",
           "version": "database_version",
+          "private": "private_ip_address",
           "engines": {
             "POSTGRES": { "appProtocol": "art.postgres", "port": 5432 },
             "MYSQL": { "appProtocol": "art.mysql", "port": 3306 }

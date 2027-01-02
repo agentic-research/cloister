@@ -62,6 +62,10 @@ resource "google_cloud_run_v2_service" "workqueue" {
         }
       }
     }
+    vpc_access {
+      connector = "projects/example-project/locations/us-central1/connectors/inside"
+      egress    = "ALL_TRAFFIC"
+    }
   }
 }
 
@@ -77,6 +81,10 @@ resource "google_cloud_run_v2_job" "sweep" {
           name  = "TARGET"
           value = "${google_cloud_run_v2_service.reconciler.uri}/sweep"
         }
+      }
+      vpc_access {
+        connector = "projects/example-project/locations/us-central1/connectors/inside"
+        egress    = "ALL_TRAFFIC"
       }
     }
   }

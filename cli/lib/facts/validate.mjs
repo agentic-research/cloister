@@ -333,16 +333,18 @@ function checkReport(type, entry, types = {}, attributes = {}) {
     // `cloudSql`: this resource is a database Cloud SQL runs, whose ID is the
     // name the entry reads (ADR-0069 §1, amendment of 2027-01-01). It says
     // where the rest of its connection name is, and its version, and what each
-    // engine speaks by what its version starts with.
+    // engine speaks by what its version starts with. `private` is the address
+    // it has in a network alone.
     if (report.cloudSql !== undefined) {
       const { cloudSql } = report;
       const where = `${type}.report cloudSql`;
       if (!isRecord(cloudSql)) throw new Error(`mapping: ${where} must be a table`);
-      onlyKeys(cloudSql, ["project", "region", "version", "engines"], where);
+      onlyKeys(cloudSql, ["project", "region", "version", "engines", "private"], where);
       if (!(entry.ids ?? []).includes(cloudSql.project)) throw new Error(`mapping: ${where} project "${cloudSql.project}" is not in its "ids" list`);
       for (const key of ["region", "version"]) {
         if (!read.includes(cloudSql[key])) throw new Error(`mapping: ${where} ${key} "${cloudSql[key]}" is not in its "read" list`);
       }
+      if (cloudSql.private !== undefined && ![].concat(report.address).includes(cloudSql.private)) throw new Error(`mapping: ${where} private "${cloudSql.private}" is not one of its "address"`);
       if (!isRecord(cloudSql.engines) || Object.keys(cloudSql.engines).length === 0) throw new Error(`mapping: ${where} needs a non-empty "engines" table`);
       for (const [engine, speaks] of Object.entries(cloudSql.engines)) {
         if (!isRecord(speaks)) throw new Error(`mapping: ${where} engine "${engine}" must be a table`);
@@ -400,7 +402,6 @@ function checkReport(type, entry, types = {}, attributes = {}) {
     for (const attr of report.show) {
       if (!read.includes(attr)) throw new Error(`mapping: ${type}.report shows "${attr}", which is not in its "read" list`);
     }
-    // `address`: the attribute holding where this resource is reached.
     // `address`: what the resource is dialled at. One attribute it reads, or
     // several (a URL, and every URL it answers on), each in its "read" list or
     // a list of strings in its "strings" list.
@@ -452,7 +453,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
       if (!isRecord(bundle) || !FORWARDED_KINDS.includes(bundle.placement)) {
         throw new Error(`mapping: ${where} needs a "placement" that is one of ${FORWARDED_KINDS.join(", ")}`);
       }
-      onlyKeys(bundle, ["placement", "runs", "container", "image", "args", "command", "env", "ports", "wires", "exposure", "identity", "limits"], where);
+      onlyKeys(bundle, ["placement", "runs", "container", "image", "args", "command", "env", "ports", "wires", "exposure", "network", "identity", "limits"], where);
       // `container`: the list of the workload's containers. A bundle is one
       // container (ADR-0074, amendment of 2026-11-26): what it is started
       // with is read from that one, never merged from several. `serving`
@@ -547,6 +548,27 @@ function checkReport(type, entry, types = {}, attributes = {}) {
             if (values.includes(value)) throw new Error(`mapping: ${where} exposure lists "${value}" as sorted and unsorted`);
           }
         }
+      }
+      // `network`: what puts the workload in a network of its operator's, and
+      // the setting of it, `egress`, that says which of its traffic goes by
+      // that network: "all" of it, or what goes to a "private" address alone.
+      // `default` is what it is where it is not set. A block puts it there, or
+      // one of some `keys` of a map, which has the setting too. A workload with
+      // neither sends nothing by a network.
+      if (bundle.network !== undefined) {
+        const { network } = bundle;
+        if (!isRecord(network)) throw new Error(`mapping: ${where} network must be a table`);
+        const ofMap = network.map !== undefined;
+        onlyKeys(network, [...(ofMap ? ["map", "keys"] : ["list"]), "egress", "all", "private", "default"], `${where} network`);
+        const listed = (key) => Array.isArray(network[key]) && network[key].length > 0 && network[key].every(isText);
+        if (ofMap && (!(entry.maps ?? []).includes(network.map) || !listed("keys") || !isText(network.egress))) {
+          throw new Error(`mapping: ${where} network with a "map" needs it to be one of the entry's "maps", and "keys" and an "egress" of it`);
+        }
+        if (!ofMap && !(lists.get(network.list)?.read ?? []).includes(network.egress)) throw new Error(`mapping: ${where} network needs a "list" the entry reads and an "egress" it reads from it`);
+        for (const key of ["all", "private"]) if (!listed(key)) throw new Error(`mapping: ${where} network needs "${key}" to be a list of values`);
+        const values = [...network.all, ...network.private];
+        if (new Set(values).size !== values.length) throw new Error(`mapping: ${where} network lists one value as both "all" and "private"`);
+        if (!values.includes(network.default)) throw new Error(`mapping: ${where} network default "${network.default}" is in neither "all" nor "private"`);
       }
       // How the workload runs: until it is stopped, or to completion.
       if (bundle.runs !== undefined && !["service", "job"].includes(bundle.runs)) {

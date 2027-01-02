@@ -613,6 +613,7 @@
           "provider_name": "registry.opentofu.org/hashicorp/google",
           "sensitive_values": {
             "metadata": [],
+            "status": [],
             "template": [
               {
                 "metadata": [
@@ -758,6 +759,7 @@
           "provider_name": "registry.opentofu.org/hashicorp/google",
           "sensitive_values": {
             "metadata": [],
+            "status": [],
             "template": [
               {
                 "metadata": [],
@@ -853,7 +855,8 @@
                         "resources": []
                       }
                     ],
-                    "volumes": []
+                    "volumes": [],
+                    "vpc_access": []
                   }
                 ]
               }
@@ -898,7 +901,8 @@
                         "ports": []
                       }
                     ],
-                    "volumes": []
+                    "volumes": [],
+                    "vpc_access": []
                   }
                 ]
               }
@@ -945,7 +949,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": []
@@ -1006,7 +1011,8 @@
                     "name": null
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ]
           }
@@ -1036,7 +1042,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": []
@@ -1073,7 +1080,8 @@
                     "name": null
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ]
           }
@@ -1093,7 +1101,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": []
@@ -1135,7 +1144,8 @@
                     "name": null
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ]
           }
@@ -1261,7 +1271,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": []
@@ -1446,7 +1457,8 @@
                     "name": null
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ]
           }
@@ -1482,7 +1494,8 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ],
             "urls": []
@@ -1529,7 +1542,8 @@
                     "name": null
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": []
               }
             ]
           }
@@ -1544,6 +1558,7 @@
         "after_unknown": {
           "id": true,
           "metadata": true,
+          "status": true,
           "template": [
             {
               "metadata": [
@@ -1612,6 +1627,7 @@
         "after_unknown": {
           "id": true,
           "metadata": true,
+          "status": true,
           "template": [
             {
               "metadata": true,
@@ -1676,7 +1692,8 @@
                     }
                   ],
                   "service_account": true,
-                  "volumes": []
+                  "volumes": [],
+                  "vpc_access": []
                 }
               ]
             }
@@ -1728,7 +1745,8 @@
                 }
               ],
               "service_account": true,
-              "volumes": []
+              "volumes": [],
+              "vpc_access": []
             }
           ],
           "uri": true,
@@ -1765,7 +1783,8 @@
                 }
               ],
               "service_account": true,
-              "volumes": []
+              "volumes": [],
+              "vpc_access": []
             }
           ],
           "uri": true,
@@ -1805,7 +1824,8 @@
                 }
               ],
               "service_account": true,
-              "volumes": []
+              "volumes": [],
+              "vpc_access": []
             }
           ],
           "uri": true,
@@ -1944,7 +1964,8 @@
                 }
               ],
               "service_account": true,
-              "volumes": []
+              "volumes": [],
+              "vpc_access": []
             }
           ],
           "uri": true,
@@ -1987,7 +2008,8 @@
                 }
               ],
               "service_account": true,
-              "volumes": []
+              "volumes": [],
+              "vpc_access": []
             }
           ],
           "uri": true,

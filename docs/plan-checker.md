@@ -237,8 +237,9 @@ https://<service>-<project number>.<region>.run.app
 ```
 
 The check reads which service that one names, so a connection given by it is
-`evidenced` on the first plan. For that, the plan has to show whose number it
-is. It does where the configuration looks the project up:
+`evidenced` on the first plan, if [its calls get
+there](#whether-a-call-gets-there). For that, the plan has to show whose number
+it is. It does where the configuration looks the project up:
 
 ```hcl
 data "google_project" "this" {}
@@ -309,7 +310,8 @@ value = "${CLOISTER_CONNECTION_PORT_db}"
 The connection is `evidenced` where the plan gives the program the instance: one
 of its addresses, the directory of its socket (`/cloudsql/<connection name>`),
 its connection name, or its socket by the service's own list of Cloud SQL
-instances. A plan that looks the instance up
+instances. At the instance's private address, [the calls have to get
+there](#whether-a-call-gets-there) too. A plan that looks the instance up
 (`data "google_sql_database_instance"`) shows its addresses before anything is
 applied. One that makes it knows no address of it yet: the connection is then
 `evidenced` by what the configuration refers to, and the variable is `unknown`
@@ -321,6 +323,43 @@ A draft writes the connection where the plan gives the instance's whole
 connection name and what it runs. Where it writes none, the draft's header says
 why, and what to write by hand. That is so of a plan that makes an instance
 whose configuration states no region.
+
+## Whether a call gets there
+
+On Google Cloud a program may have an address that its calls don't reach. A
+service that keeps callers from outside out takes only what comes by its
+project's network, and a database's private address is in a network too. What a
+program on Cloud Run sends goes by one only where its own `vpc_access` says so:
+
+| The program's `vpc_access` | A call to such a service | A call to a database's private address |
+|---|---|---|
+| none | `unknown` | `unknown` |
+| `egress` is `PRIVATE_RANGES_ONLY`, or not set | `unknown` | `evidenced` |
+| `egress` is `ALL_TRAFFIC` | `evidenced` | `evidenced` |
+
+The finding says what it read of the program and of the service. It isn't
+`contradicted`, since a plan doesn't show every way there: the program may have
+Cloud Tasks make the call, or the network's name server may give the service a
+private address.
+
+To send a call to such a service by the network, give the program this, and turn
+on Private Google Access on the subnetwork, which the check doesn't read
+([private
+networking](https://docs.cloud.google.com/run/docs/securing/private-networking)):
+
+```hcl
+vpc_access {
+  egress = "ALL_TRAFFIC"
+  network_interfaces {
+    subnetwork = var.subnetwork
+  }
+}
+```
+
+A file that [`cloister cluster lower`](deployment/cloud-run.md) writes has it
+where a call needs it. A database's public address and its socket need no
+network. A service of Cloud Run's first API version says the same in
+annotations, which are read too.
 
 ## Who may call each service
 

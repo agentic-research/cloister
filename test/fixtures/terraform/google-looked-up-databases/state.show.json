@@ -16,7 +16,7 @@
             "name": "orders",
             "private_ip_address": "10.20.0.3",
             "project": "example-project",
-            "public_ip_address": "",
+            "public_ip_address": "203.0.113.7",
             "region": "us-central1"
           }
         },
@@ -33,7 +33,7 @@
             "name": "ledger",
             "private_ip_address": "10.20.0.4",
             "project": "other-project",
-            "public_ip_address": "",
+            "public_ip_address": "203.0.113.7",
             "region": "us-central1"
           }
         },
@@ -50,7 +50,7 @@
             "name": "orders",
             "private_ip_address": "10.20.0.3",
             "project": "example-project",
-            "public_ip_address": "",
+            "public_ip_address": "203.0.113.7",
             "region": "us-central1"
           }
         },
@@ -75,7 +75,8 @@
                         "resources": []
                       }
                     ],
-                    "volumes": []
+                    "volumes": [],
+                    "vpc_access": []
                   }
                 ]
               }
@@ -109,7 +110,8 @@
                       }
                     ],
                     "service_account": "",
-                    "volumes": []
+                    "volumes": [],
+                    "vpc_access": []
                   }
                 ]
               }
@@ -141,7 +143,14 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": [
+                  {
+                    "network_interfaces": [
+                      {}
+                    ]
+                  }
+                ]
               }
             ],
             "urls": [
@@ -184,7 +193,16 @@
                   }
                 ],
                 "service_account": "",
-                "volumes": []
+                "volumes": [],
+                "vpc_access": [
+                  {
+                    "connector": "",
+                    "egress": "",
+                    "network_interfaces": [
+                      {}
+                    ]
+                  }
+                ]
               }
             ],
             "uri": "https://api-h4sh3dname-uc.a.run.app",
@@ -213,7 +231,14 @@
                     "resources": []
                   }
                 ],
-                "volumes": []
+                "volumes": [],
+                "vpc_access": [
+                  {
+                    "network_interfaces": [
+                      {}
+                    ]
+                  }
+                ]
               }
             ],
             "urls": [
@@ -249,7 +274,16 @@
                   }
                 ],
                 "service_account": "",
-                "volumes": []
+                "volumes": [],
+                "vpc_access": [
+                  {
+                    "connector": "",
+                    "egress": "PRIVATE_RANGES_ONLY",
+                    "network_interfaces": [
+                      {}
+                    ]
+                  }
+                ]
               }
             ],
             "uri": "https://books-h4sh3dname-uc.a.run.app",
