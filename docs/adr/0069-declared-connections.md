@@ -381,8 +381,10 @@ project = "other-project"
    as `cloudRun`, with `to` empty. Compose and `cluster k8s` write nothing for
    it: no bundle they place may name one. `inspect` holds a plan and a state to
    it ([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4,
-   amendment of this date). `cluster lower` refuses the connection by name until
-   it writes that address.
+   amendment of this date). `cluster lower` writes the address that Google says
+   it gives the service into the caller's Terraform
+   ([ADR-0070](0070-placements-and-channel-strength.md) §2, amendment of this
+   date).
 8. **A draft writes it** where the inputs give the service's name, its region
    and its project, whether by an address of it or by a lookup: a connection of
    the service's name, and that connection's token where a text has the address.

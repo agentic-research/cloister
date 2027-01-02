@@ -26,9 +26,7 @@ project = "other-project"
 - The project goes by its ID or its number. Only a bundle placed `cloudRun`
   may have such a target. The connection's `appProtocol` is `art.http`,
   `art.http2`, `art.grpc` or `art.mcp-jsonrpc`.
-- `cluster graph` shows the edge, whose strength is `none`. `cluster lower`
-  does not write the service's address yet, and refuses the connection by
-  name.
+- `cluster graph` shows the edge, whose strength is `none`.
 - `inspect` holds a plan and a state to it: that the program is given this
   service, by an address of it or by a reference, and that the call gets
   there. It reads a service that the configuration looks up
