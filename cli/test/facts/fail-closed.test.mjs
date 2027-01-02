@@ -129,7 +129,7 @@ test("a value is not drafted as a constant when the object takes from something 
   const doc = plan([manifest("app", object)]);
   doc.configuration.root_module.resources = [{ address: "kubernetes_manifest.app", mode: "managed", type: "kubernetes_manifest", name: "app", expressions: { manifest: { references: ["kubernetes_secret_v1.app[0].data"] } } }];
   const [app] = workloads(doc);
-  assert.deepEqual(app.bundle.run.env, [{ name: "FROM_SECRET", kind: "unknown", from: ["kubernetes_secret_v1.app[0].data"], inObject: true }]);
+  assert.deepEqual(app.bundle.run.env, [{ name: "FROM_SECRET", kind: "unknown", from: ["kubernetes_secret_v1.app[0].data"], why: "its value is written in an object that takes values from kubernetes_secret_v1.app[0].data, and the configuration does not say which of them, if any, it came from" }]);
   assert.ok(!draftCluster(importFacts(doc), { env: "prod" }).toml.includes("SYNTHETIC-2222"));
 });
 

@@ -731,7 +731,7 @@ export const COMMANDS = [
   {
     name: "inspect",
     standalone: true,
-    usage: "cloister inspect [--terraform <file>] [--wrangler <file>]... [--crd <file>]... [--mapping <file>]... [--dir <path>] [--env <name> [--locked]] [--json] [--fail-on <kinds>] | cloister inspect --terraform <file> --draft --env <name> [--crd <file>]... [--mapping <file>]... [--local <env> [--local-kind <kind>]] [--container <workload>=<container>]... [--bundle <workload>=<name>]... [--name <name>]",
+    usage: "cloister inspect [--terraform <file>] [--wrangler <file>]... [--crd <file>]... [--mapping <file>]... [--dir <path>] [--env <name> [--locked]] [--json] [--fail-on <kinds>] | cloister inspect --terraform <file> --draft --env <name> [--with-values] [--crd <file>]... [--mapping <file>]... [--local <env> [--local-kind <kind>]] [--container <workload>=<container>]... [--bundle <workload>=<name>]... [--name <name>]",
     summary: "Report what a rendered Terraform document and wrangler configs describe, beside cluster.toml",
     detail:
       "Reads the output of `terraform show -json` (or `tofu show -json`), state or " +
@@ -765,8 +765,9 @@ export const COMMANDS = [
       "An env value is drafted as what it is: a literal, a binding to a connection (an " +
       "address, which differs per placement), or a secret, by its name in --env. Where an argument, or " +
       "a value with more in it, has such an address, the connection's name is drafted in " +
-      "its place. A value taken from " +
-      "a variable is not drafted and is named in the header. From a plan, env is read " +
+      "its place. A value that the inputs do not show to be the same in every environment " +
+      "(one taken from a variable, or written in a `dynamic` block) is not drafted and is " +
+      "named in the header; --with-values drafts it as --env has it. From a plan, env is read " +
       "from the configuration, so it is found even when the provider marks the whole " +
       "block sensitive. --local <env> adds a kubernetes placement for a second " +
       "environment, which `cluster lower` then writes manifests for. A bundle is one " +
@@ -792,6 +793,7 @@ export const COMMANDS = [
       { flag: "--json", summary: "print the report as JSON: the InspectReport format in schema/cli.schema.json, versioned by formatVersion" },
       { flag: "--fail-on", value: "<kinds>", summary: "exit 3 when a finding of these kinds is reported, a comma list of undeclared, contradicted, unknown (for CI). Needs a cluster.toml. Exit 1 means the check could not run, 2 that it was called wrongly" },
       { flag: "--draft", summary: "print a cluster.toml drafted from --terraform, for you to review and commit; needs --env" },
+      { flag: "--with-values", summary: "with --draft: also draft each env value that the inputs show and do not show to be the same in every environment, as --env has it. One may be a secret that they do not mark as one: read the draft before you commit it" },
       { flag: "--local", value: "<env>", summary: "with --draft: also place every bundle in this environment, for `cluster lower`" },
       { flag: "--local-kind", value: "<kind>", summary: "with --local: kubernetes (default) or knative. A job is always placed kubernetes" },
       { flag: "--container", value: "<workload>=<container>", repeatable: true, summary: "with --draft: the container a workload is drafted from, where the inputs do not say which is its main one; once per workload. A container with no name is #1, #2 by its place. Refused when it names a workload not drafted, a container the workload does not run, or one other than the container that serves" },

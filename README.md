@@ -251,7 +251,9 @@ cloister cluster k8s --env local --out k8s
 ```
 
 1. **Draft.** `cluster.toml` describes each service once: its image, args and
-   environment, placed `cloudRun` for `prod` and `kubernetes` for `local`.
+   environment, placed `cloudRun` for `prod` and `kubernetes` for `local`. Its
+   header names each variable whose text may be another in each environment;
+   `--with-values` drafts those too, as the plan has them.
 2. **Lower.** Writes a Kubernetes manifest for each service from
    `cluster.toml`: the image by digest, the entry point, args, literal
    environment, CPU and memory limits, each connection's address for this
